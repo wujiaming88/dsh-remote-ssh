@@ -29,6 +29,14 @@ test('construction is inert; connect creates one binding and follows it',async t
  assert.equal(calls.filter(call=>call.method==='acpStart').length,1);
  assert.equal(client.state.binding.id,'acp');assert.equal(calls.at(-1).method,'acpAttach');
 });
+test('an existing Host binding restores immediately without a cold-start loading page',async t=>{
+ const resume=deferred(),calls=[];
+ const restored={...backend,binding:{...snapshot,transportState:'detached',cursor:{generation:'g',seq:0}}};
+ const client=new SessionClient(restored,{api:async method=>{calls.push(method);if(method==='acpResume')return resume.promise;return{ok:true,session:snapshot,events:[],cursor:{generation:'g',seq:0}};},stream:()=>new Promise(()=>{})});t.after(()=>client.dispose());
+ assert.equal(client.state.loading,false);assert.equal(client.state.binding.id,'acp');assert.equal(client.state.binding.transportState,'detached');assert.deepEqual(calls,[]);
+ const pending=client.connect();await tick();assert.equal(client.state.loading,false);assert.equal(client.state.resuming,true);assert.deepEqual(calls,['acpResume']);
+ resume.resolve({ok:true,session:snapshot});await pending;assert.deepEqual(calls,['acpResume','acpEvents']);assert.equal(client.state.resuming,false);
+});
 test('unmount aborts only browser requests, never Host work',async t=>{
  const {client,calls}=fixture(t);await client.connect();client.dispose();await tick();
  assert.ok(calls.at(-1).signal.aborted);assert.ok(!calls.some(call=>['acpCancel','acpClose'].includes(call.method)));

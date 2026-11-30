@@ -143,6 +143,48 @@ test('explicit close requires original identity and confirmation, retains histor
     assert.equal((await f.host.api.sessionBackend({ sessionId: native.id })).backend.type, 'claude');
   } finally { await f.close(); }
 });
+test('cold starts single-flight and reuse exact successful preflights with explicit invalidation', { skip: !installed }, async () => {
+  const f = await fixture();
+  const start = async title => {
+    const native = f.root.sessions.create(title, { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
+    return { native, started: await f.host.api.acpStart({ dshSessionId: native.id }) };
+  };
+  try {
+    const [first, second] = await Promise.all([start('preflight-a'), start('preflight-b')]);
+    assert.equal(f.calls.probe, 1); assert.equal(f.calls.create, 2);
+    await start('preflight-cached'); assert.equal(f.calls.probe, 1); assert.equal(f.calls.create, 3);
+    await f.host.api.acpPreflight({ sessionId: first.native.id }); assert.equal(f.calls.probe, 2);
+    await f.host.api.acpPrepareRuntime({ sessionId: first.native.id, confirm: true });
+    await start('preflight-after-prepare'); assert.equal(f.calls.probe, 3); assert.equal(f.calls.prepare, 1);
+    await f.host.api.saveProfile({ ...profile, name: 'invalidates-runtime-cache' });
+    await start('preflight-after-profile'); assert.equal(f.calls.probe, 4); assert.equal(f.calls.create, 5);
+    assert.ok(second.started.session.id);
+  } finally { await f.close(); }
+});
+test('failed preflight is not cached and start failures retain preparation guidance', { skip: !installed }, async () => {
+  const f = await fixture();
+  try {
+    const native = f.root.sessions.create('preflight-failure', { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
+    const original = f.runtime.probeRemote;
+    f.runtime.probeRemote = async options => { if (f.calls.probe === 0) { f.calls.probe++; throw Object.assign(new Error('prepare required'), { code: 'remote_prepare_required' }); } return original(options); };
+    await assert.rejects(f.host.api.acpStart({ dshSessionId: native.id }), error => {
+      assert.equal(error.code, 'remote_prepare_required'); assert.equal(error.details.needsPrepare, true); assert.ok(error.details.preparation); return true;
+    });
+    assert.equal(f.calls.create, 0); assert.equal(f.calls.probe, 1);
+    await f.host.api.acpStart({ dshSessionId: native.id });
+    assert.equal(f.calls.create, 1); assert.equal(f.calls.probe, 2);
+    const resumed = await f.host.api.acpStart({ dshSessionId: native.id }); assert.ok(resumed.session.id); assert.equal(f.calls.probe, 2);
+    const second = f.root.sessions.create('stale-cached-runtime', { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: second.id, backend: { type: 'claude', permission: 'plan' } });
+    const create = f.runtime.create; f.runtime.create = async () => { throw Object.assign(new Error('runtime changed'), { code: 'remote_prepare_required' }); };
+    await assert.rejects(f.host.api.acpStart({ dshSessionId: second.id }), error => error.details?.needsPrepare === true);
+    assert.equal(f.calls.probe, 2);
+    f.runtime.create = create; await f.host.api.acpStart({ dshSessionId: second.id });
+    assert.equal(f.calls.probe, 3); assert.equal(f.calls.create, 2);
+  } finally { await f.close(); }
+});
 test('modern Config consists only of current volatile fields', { skip: !installed }, () => {
   const value = configModule.Config({});
   assert.deepEqual(Object.keys(value).sort(), ['kerberosAutoRefresh', 'preventHostSleep', 'profiles', 'schemaVersion', 'workspacesV3']);

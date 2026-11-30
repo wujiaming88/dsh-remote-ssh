@@ -40,6 +40,10 @@ test('chat pane routes both start failure and routing failure through the shared
   assert.match(index,/h\(ConversationStatus, \{ kind: routing.phase === 'loading' \? 'loading' : 'error'/);
   assert.match(index,/onRetry: props.refreshBackend/);
 });
+test('restored approvals stay visible but cannot execute before resume attaches',()=>{
+  assert.match(chat,/if \(!client \|\| state\.resuming \|\| !state\.connected \|\| pendingAnswers\.has\(request\.requestId\)\) return;/);
+  assert.equal(chat.split('busy: inputUnavailable || pendingAnswers.has(request.requestId)').length-1,2);
+});
 test('status styles are calm, centered and theme-token only',async()=>{
   assert.match(css,/\.rssh-status\s*\{[^}]*align-items: center;[^}]*justify-content: center;/);
   assert.match(css,/\.rssh-status-code[^}]*font-family: var\(--ds-font-family-code/);

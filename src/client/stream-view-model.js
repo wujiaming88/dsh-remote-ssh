@@ -49,14 +49,16 @@ export function processTreeSummary(entry,childMap={}) {
 export function remoteConnectionPresentation(state) {
   const closed=state.binding?.status==='closed';
   const transport=state.binding?.transportState;
-  const offline=!closed&&!!state.binding?.remoteExecution&&!!transport&&transport!=='connected';
-  return {closed,offline,retryable:offline&&['error','disconnected','detached'].includes(transport)};
+  const resuming=state.resuming===true;
+  const offline=!closed&&!resuming&&!!state.binding?.remoteExecution&&!!transport&&transport!=='connected';
+  return {closed,...(resuming?{resuming:true}:{}),offline,retryable:offline&&['error','disconnected','detached'].includes(transport)};
 }
 // Browser subscription health and SSH transport health are independent. A normal
 // HTTP EOF must not tell the user that the remote SSH connection was lost.
 export function connectionLabelKey(state) {
   const remote=remoteConnectionPresentation(state);
   if(remote.closed)return null;
+  if(remote.resuming)return 'flow.remoteResuming';
   if(remote.offline)return remote.retryable?null:state.binding.transportState==='connecting'?'flow.remoteConnecting':'flow.remoteReconnecting';
   if(state.connected)return null;
   if(!state.everConnected)return 'flow.syncConnecting';
@@ -65,6 +67,7 @@ export function connectionLabelKey(state) {
 export function conversationActivity(state) {
   const remote=remoteConnectionPresentation(state);
   if(remote.closed)return {kind:'idle'};
+  if(remote.resuming)return {kind:'reconnecting'};
   if(remote.offline)return {kind:remote.retryable?'idle':'reconnecting'};
   if(!state.connected)return {kind:state.everConnected?'reconnecting':'connecting'};
   if(state.permissions?.length)return {kind:'permission'};

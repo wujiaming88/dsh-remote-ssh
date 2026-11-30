@@ -17,7 +17,11 @@ export class SessionClient {
     this.api = dependencies.api || api;
     this.stream = dependencies.stream || stream;
     this.uploadAttachment = dependencies.uploadAttachment || uploadFileAttachment;
-    this.state = initialState();
+    // The router's Host snapshot is authoritative for an existing binding. Restore
+    // its control state immediately; only history and the browser subscription
+    // are cold. A selected Agent without an ACP binding still shows real startup.
+    this.state = typeof backend.binding?.id === 'string' && backend.binding.id
+      ? applySnapshot(initialState(), backend.binding) : initialState();
     this.listeners = new Set();
     this.acknowledgements = new Set();
     this.events = new Map();
@@ -60,7 +64,7 @@ export class SessionClient {
     if(this.disposed||!snapshot||snapshot.id!==this.state.binding?.id)return;
     this.ready=false;this.retryBlocked=true;this.snapshotRevision++;
     this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);this.cancelTimer(this.probeTimer);this.probeController?.abort();this.attachController?.abort();
-    this.publish({...applySnapshot(this.state,{...snapshot,status:'closed',busy:false,pendingPermissions:[],pendingElicitations:[]}),connected:false,transportError:'',subscriptionDiagnostic:null,failure:null,error:snapshot.lastError||''});
+    this.publish({...applySnapshot(this.state,{...snapshot,status:'closed',busy:false,pendingPermissions:[],pendingElicitations:[]}),resuming:false,connected:false,transportError:'',subscriptionDiagnostic:null,failure:null,error:snapshot.lastError||''});
   }
   invalidate(error) {
     this.epoch++;this.retryBlocked=true;this.ready=false;
@@ -128,7 +132,7 @@ export class SessionClient {
     this.cancelTimer(this.retryTimer);this.attachController?.abort();
     // Keep a previously loaded transcript visible while the durable owner is
     // re-attached; only a genuinely cold Session needs the full-page loader.
-    this.publish({ loading: !this.state.binding?.id, connected:false, error: '', failure: null });
+    this.publish({ loading: !this.state.binding?.id, resuming: !!this.state.binding?.id, connected:false, error: '', failure: null });
     try {
       const id = this.state.binding?.id || this.backend.binding?.id;
       const result = id
@@ -142,9 +146,9 @@ export class SessionClient {
       if(this.disposed||this.suspended||this.retryBlocked||epoch!==this.epoch)return;
       this.onAuthorized();
       if(this.state.binding?.status==='closed'){this.markClosed(this.state.binding);return;}
-      this.ready=true;this.attach();
+      this.ready=true;this.publish({resuming:false});this.attach();
     } catch (error) {
-      if (!this.disposed&&!this.suspended&&epoch===this.epoch) this.publish({ loading: false, error: error.message, failure: error.result || { code: error.code } });
+      if (!this.disposed&&!this.suspended&&epoch===this.epoch) this.publish({ loading: false, resuming:false, error: error.message, failure: error.result || { code: error.code } });
     }
   }
   async history(beforeSeq,{beforeApply,canApply}={}) {

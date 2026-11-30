@@ -149,7 +149,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     finally { if (alive.current) setBusy(''); }
   }
   async function answer(request, payload, method) {
-    if (!client || pendingAnswers.has(request.requestId)) return;
+    if (!client || state.resuming || !state.connected || pendingAnswers.has(request.requestId)) return;
     setPendingAnswers(previous => new Set([...previous, request.requestId]));
     try { await client.action(method, { requestId: request.requestId, ...payload }); }
     catch (failure) { if (alive.current) setError(failure.message); }
@@ -239,9 +239,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
         }},h(NativeIcon,{name:'chevron-down',size:16})):null),
       waiting ? h('div', { className: 'ra-acp-perms' },
-        state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: pendingAnswers.has(request.requestId),
+        state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId),
           onAnswer: (request, optionId) => answer(request, { optionId }, 'acpPermission'), onDismiss: request => answer(request, { cancelled: true }, 'acpPermission') })),
-        state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
+        state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
       !state.running && state.suggestions.length ? h('div', {className:'ra-acp-suggestions', 'aria-label':t('acp.suggestions')},
         state.suggestions.filter(value=>value.text && Array.isArray(value.content) && value.content.every(block=>block.type==='text')).map((value,index)=>
           h(ui.Button, {key:index,variant:'ghost',size:'sm',onClick:()=>input(value.text)}, value.text))) : null,

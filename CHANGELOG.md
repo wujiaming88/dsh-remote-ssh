@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0-rc.67 — fewer cold-start screens and reusable preflights
+
+- Existing Sessions now initialize the browser client from the authoritative Host `backend.binding`. Browser reloads and client-cache eviction restore known control state immediately instead of incorrectly showing **正在启动远端 Agent** while `acpResume`, history and attach are still in progress.
+- A distinct `resuming` state displays **正在恢复远端会话** without falsely reporting a detached owner as a connection failure. Input and restored approval/form actions remain unavailable until the real attachment is ready; a genuinely new Session with no ACP binding keeps the full startup screen.
+- Successful remote preflights are single-flighted and reused only for the exact Host-lifetime profile/Agent/runtime/path identity. Explicit preflight remains fresh; failures are never cached; prepare, profile mutation and start failure invalidate the affected cache. Runtime start errors retain preparation guidance.
+- Durable launch now reports missing remote Node.js as terminal structured `remote_node_missing` instead of an unclassified exit/retry path.
+- Real devbox2 Claude benchmark, including first history: initial cold start **3059 ms**; second exact-config cold start **2201 ms**, saving **858 ms (28%)** by eliminating its redundant probe. Same-Host warm client **3 ms**; detached durable resume **803 ms**. No prompt was sent and all benchmark owners were closed.
+- Plugin tests: **1161/1161**; hand-written changed executable-line coverage: **97/98 (98.98%)**. Generated client bundles contain the restoration path. Browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.66 — opt-in Kerberos credential maintenance
 
 - Adds an independent **Automatically refresh Kerberos credentials** switch beside **Prevent system sleep while running** in Host runtime settings. It is off by default and shared by all Kerberos profiles without host, realm, principal or remote-script hardcoding.

@@ -14,6 +14,9 @@ test('connection labels distinguish browser message subscription from remote SSH
   for(const reason of ['error','heartbeat_timeout',undefined])assert.equal(connectionLabelKey(state({binding,connected:false,everConnected:true,subscriptionDiagnostic:{reason}})),'flow.syncReconnecting');
   assert.equal(connectionLabelKey(state({binding,connected:false,everConnected:true,subscriptionDiagnostic:{reason:'eof'}})),'flow.syncResuming');
   assert.equal(connectionLabelKey(state({binding})) ,null);
+  const detached={...binding,transportState:'detached'};
+  assert.equal(connectionLabelKey(state({binding:detached,resuming:true,connected:false})),'flow.remoteResuming');
+  assert.equal(conversationActivity(state({binding:detached,resuming:true,connected:false})).kind,'reconnecting');
 });
 test('actual SSH transport recovery takes precedence over subscription state',()=>{
   for(const connected of [false,true]){
@@ -27,7 +30,7 @@ test('actual SSH transport recovery takes precedence over subscription state',()
 test('running tail uses layer-specific localized connection labels without hiding recovery',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
   assert.match(source,/t\(connectionLabelKey\(state\)\|\|keys\[activity.kind\]\)/);
-  for(const key of ['remoteConnecting','remoteReconnecting','syncConnecting','syncResuming','syncReconnecting'])assert.equal(source.split(`'flow.${key}':`).length-1,2);
+  for(const key of ['remoteConnecting','remoteResuming','remoteReconnecting','syncConnecting','syncResuming','syncReconnecting'])assert.equal(source.split(`'flow.${key}':`).length-1,2);
 });
 
 test('default response copy is precisely the visible part; whole turn is explicitly separate',()=>{

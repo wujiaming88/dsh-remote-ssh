@@ -101,6 +101,13 @@ for(const [name,entry] of [
   assert.equal(error.code,'remote_private_file');
 });
 
+test('durable startup reports missing Node as a terminal structured protocol error',()=>{
+  const launch=buildDurableLaunchSpec({profile:{host:'example.invalid',user:'test',authMethod:'key'},identity,
+    workerSource:'worker-test-source',sessionOptions:{},create:true});
+  assert.match(launch.remoteCommand,/printf/);assert.match(launch.remoteCommand,/remote_node_missing/);
+  assert.match(launch.remoteCommand,/exec 1>&3 3>&-; command -v node/);
+});
+
 test('bootstrap identity and session secrets stay in stdin, not SSH argv',()=>{
   const launch=buildDurableLaunchSpec({profile:{host:'example.invalid',user:'test',authMethod:'key'},identity,
     workerSource:'worker-test-source',sessionOptions:{secret:'only-on-stdin-secret'},create:true});
