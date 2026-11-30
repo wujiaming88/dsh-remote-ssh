@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-rc.61 — canonical history without native-projection popups
+
+- Treats the ACP journal as the authoritative remote history and the native recorder as a derived projection. A historical turn without durable prompt admission stays ACP-only instead of failing `acpStart` / `acpResume` with `native_turn_history_gap`.
+- Skips the complete omitted derived turn, including steered input and stop, and releases its transient skip marker at the turn boundary. Later valid live prompts continue recording normally; a live turn without durable admission still fails closed.
+- Real read-only ACP/native log reproduction: the old recorder reported `native_turn_history_gap`; the fixed recorder returned `error: null`, while canonical seq stayed 1603 and no native prompt was invented. A real `createHost → acpStart` regression succeeds once, without retry or a second remote execution.
+- Plugin tests: **1127/1127**; hand-written changed executable-line coverage: **78/78 (100%)**. Host/DSH integration is not browser visual acceptance.
+
 ## 3.0.0-rc.60 — bounded connection and replay work
 
 - Fixed the main non-network loading bottleneck: an existing native projection no longer replays the entire ACP journal before `acpResume` returns. It reconciles only the latest 1,000 events; a blank native Session still performs the complete one-time backfill.

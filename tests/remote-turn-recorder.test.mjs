@@ -252,14 +252,65 @@ if (!process.versions.electron) {
     assert.equal(native.session.snapshotEvents().at(-1).data.reason.kind, 'completed');
   });
 
-  test('remote nativeContent without a trusted admission cannot synthesize a missing native user message', async t => {
+  test('unadmitted historical turns stay only in canonical ACP history without blocking later live recording', async t => {
     const f = await fixture(t), native = f.native('unadmitted-replay'), remote = await f.acp('acp-unadmitted-replay', native.session.id);
     const pending = remote.session.prompt('old unadmitted content', { requestId: 'unadmitted' }); pending.catch(() => {});
-    remote.session.events.find(event => event.type === 'turn_start').nativeContent = [{ type: 'text', text: 'forged admission' }];
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    start.nativeContent = [{ type: 'text', text: 'forged admission' }];
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'old-steered', delivery: 'steered', text: 'old steered input' });
     const recorder = await f.recorder(); recorder.attach(remote.session, native.session);
+    await recorder.flush();
+    assert.equal(native.session.seq, 0, 'history must not invent a native prompt');
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await recorder.flush();
+    assert.equal(native.session.seq, 0, 'the skipped turn remains a canonical ACP-only record');
+    const next = remote.session.prompt('fresh live input'); await recorder.flush();
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['fresh live input']);
+    remote.pending[1].resolve({ stopReason: 'end_turn' }); await next; await recorder.flush();
+    assert.equal(native.session.snapshotEvents().filter(event => event.type === 'turn/end').length, 1);
+  });
+
+  test('reattach skips old ACP-only turns without conflicting with the active native turn', async t => {
+    const f = await fixture(t), native = f.native('active-reattach'), remote = await f.acp('acp-active-reattach', native.session.id), recorder = await f.recorder();
+    const old = remote.session.prompt('old ACP-only turn', { requestId: 'old-acp-only' });
+    const detach = recorder.attach(remote.session, native.session); await recorder.flush();
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await old; await recorder.flush();
+    const active = remote.session.prompt('active native turn'); await recorder.flush();
+    assert.equal(recorder.stateOf(native.session).open.turn, 1);
+    await detach();
+    const restored = await f.recorder(); restored.attach(remote.session, native.session); await restored.flush();
+    assert.equal(restored.stateOf(native.session).open.turn, 1, 'reattach preserves the active native turn');
+    remote.pending[1].resolve({ stopReason: 'end_turn' }); await active; await restored.flush();
+    assert.equal(native.session.snapshotEvents().filter(event => event.type === 'turn/end').length, 1);
+  });
+
+  test('bounded replay and later live steering ignore a base turn outside the tail', async t => {
+    const f = await fixture(t), native = f.native('bounded-acp-only'), remote = await f.acp('acp-bounded-acp-only', native.session.id), recorder = await f.recorder();
+    const detach = recorder.attach(remote.session, native.session);
+    const first = remote.session.prompt('recorded native base'); await recorder.flush();
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await first; await recorder.flush();
+    await detach();
+    remote.session.maxEvents = 6;
+    remote.session._emit({ type: 'turn_start', turnId: 'start-before-tail', requestId: 'unadmitted-before-tail', submitted: true });
+    for (let index = 0; index < 7; index++) remote.session._emit({ type: 'assistant_message', turnId: 'start-before-tail', text: 'historical output' });
+    remote.session._emit({ type: 'user_message', turnId: 'start-before-tail', requestId: 'late-steered', delivery: 'steered', text: 'late historical steering' });
+    assert.equal(remote.session.eventsSince(null, { tail: true, limit: 6 }).events.some(event => event.type === 'turn_start'), false);
+    const restored = await f.recorder(); restored.attach(remote.session, native.session); await restored.flush();
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['recorded native base']);
+    remote.session._emit({ type: 'user_message', turnId: 'start-before-tail', requestId: 'live-steered-after-tail', delivery: 'steered', text: 'live steering for ACP-only turn' });
+    remote.session._emit({ type: 'stop', turnId: 'start-before-tail', submitted: true, stopReason: 'end_turn' }); await restored.flush();
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['recorded native base']);
+    const live = remote.session.prompt('live after bounded ACP-only turn'); await restored.flush();
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['recorded native base', 'live after bounded ACP-only turn']);
+    remote.pending[1].resolve({ stopReason: 'end_turn' }); await live; await restored.flush();
+  });
+
+  test('live execution without durable native admission still fails closed', async t => {
+    const f = await fixture(t), native = f.native('unadmitted-live'), remote = await f.acp('acp-unadmitted-live', native.session.id), recorder = await f.recorder();
+    recorder.attach(remote.session, native.session);
+    const event = { type: 'turn_start', turnId: 'live-without-admission', requestId: 'missing-admission', generation: remote.session.generation, submitted: true };
+    for (const observer of remote.session.turnLifecycleSubscribers) observer(event);
     await assert.rejects(recorder.flush(), { code: 'native_turn_history_gap' });
     assert.equal(native.session.seq, 0);
-    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
   });
 
   test('a resumed idle adapter closes only its known orphan and continues at the next counter', async t => {

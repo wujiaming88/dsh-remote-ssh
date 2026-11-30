@@ -140,7 +140,7 @@ npm test
 
 浏览器产物为 `lib/client.js`，只有一个模块 factory；不要直接编辑生成文件。候选版可通过 DSH **插件 → 添加插件 → 本地目录**安装。Git 提交和版本标签不等于 npm 发布；安装前请确认包的实际来源与版本。
 
-当前候选版门禁：**1127/1127** 测试通过，手写新增可执行行覆盖 **51/51（100%）**。真实 247,133-event / 209.6 MB journal 的原生记录器 attach + flush 从 **179.32 s 降至 4.31 ms**，head-cursor HTTP attach 从 **1.403 s 降至 0.328 ms**；这些是本地 I/O 测量，不包含网络或模型耗时。
+当前候选版门禁：**1127/1127** 测试通过，手写新增可执行行覆盖 **78/78（100%）**。真实 247,133-event / 209.6 MB journal 的原生记录器 attach + flush 从 **179.32 s 降至 4.31 ms**，head-cursor HTTP attach 从 **1.403 s 降至 0.328 ms**；这些是本地 I/O 测量，不包含网络或模型耗时。缺少 durable native admission 的旧 turn 仅保留在 ACP 权威历史中，不再阻断连接或伪造原生 prompt。
 
 HTTP 接口统一位于 `/remote-ssh/v3/`，仅使用单层 JSON 信封。它使用 DSH 当前连接认证与资源权限，现为 owner-only；不注册旧 URL、匿名 curl 授权或 LiveShare 权限兜底。
 

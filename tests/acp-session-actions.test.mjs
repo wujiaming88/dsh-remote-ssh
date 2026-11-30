@@ -37,7 +37,7 @@ async function fixture(t, options={}) {
     controllers.push(c)
     c.ready=Promise.resolve().then(async()=>{
       if(opts.forkSessionId) {
-        calls.push(['fork',n,opts.forkSessionId]);opts.onForkSubmitted?.()
+        calls.push(['fork',n,opts.forkSessionId]);opts.onForkSubmitted?.();options.onForkSubmitted?.()
         await options.forkGate?.promise
         if(options.forkError) throw options.forkError
         const result=options.forkResponse||response('remote-'+n)
@@ -262,9 +262,9 @@ test('same remote ID cannot masquerade as a fork',async t=>{
 })
 
 test('runtime shutdown interrupts local fork work and disposes independent controllers',async t=>{
-  const gate=deferred(),f=await fixture(t,{forkGate:gate})
+  const gate=deferred(),submitted=deferred(),f=await fixture(t,{forkGate:gate,onForkSubmitted:submitted.resolve})
   const pending=f.runtime.fork('source',{operationId:'shutdown'})
-  for(let i=0;i<20&&!f.calls.some(c=>c[0]==='fork');i++)await tick()
+  await submitted.promise
   assert.equal(f.calls.filter(c=>c[0]==='fork').length,1)
   const shutdown=f.runtime.shutdown();gate.resolve()
   await assert.rejects(pending,{code:'runtime_shutdown'});await shutdown

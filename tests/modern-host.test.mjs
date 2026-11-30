@@ -308,6 +308,23 @@ test('real remote execution records paired native lifecycle and consumes blank e
     assert.equal(native.seq, 3);
   } finally { await f.close(); }
 });
+test('canonical ACP-only history never blocks Host startup with a native projection popup', { skip: !installed }, async () => {
+  const f = await fixture();
+  try {
+    const native = f.root.sessions.create('canonical-only-history', { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
+    const create = f.runtime.create;
+    f.runtime.create = async options => {
+      const session = await create(options);
+      session._emit({ type: 'turn_start', turnId: 'old-acp-only-turn', requestId: 'old-unadmitted-request', submitted: true });
+      return session;
+    };
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    assert.equal(started.session.nativeRecordingError, null);
+    assert.equal(native.seq, 0, 'the derived native projection must not invent historical content');
+    assert.equal(f.calls.create, 1, 'startup succeeds without a retry or a second remote execution');
+  } finally { await f.close(); }
+});
 test('unknown existing nonblank native Session remains DSH', { skip: !installed }, async () => {
   const f = await fixture({ blank: false });
   try {
