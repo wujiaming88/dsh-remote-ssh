@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-rc.59 — persistent native-title Agent icons
+
+- Fixed missing Claude/Codex/Pi icons when the native title mounted after the trailing marker or an automatic title update replaced the title node or removed its children.
+- Reconcile one owned icon on actual row mutations, without polling, duplicates, or a leading-slot registration. Disposal disconnects the observer and prevents late reinsertion.
+- Confirmed the reported new Session has both a Claude backend binding and a Claude ACP record; this is a Client title-lifecycle fix, not a Host data repair.
+- Plugin tests: **1124/1124**; changed production-line coverage for this fix: **24/24 (100%)**. Real slot-component tests are not browser visual acceptance.
+
 ## 3.0.0-rc.58 — streaming, recoverable fork progress
 
 - Replaced paged O(n²)/synchronous journal copying with one asynchronous streaming pass. Batches are limited to 1,000 events and 8 MiB of **actual serialized UTF-8 bytes**, with one stringify per inherited event and awaited ordered writes.

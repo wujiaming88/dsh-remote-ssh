@@ -2,7 +2,7 @@
 
 English | [中文](./README.md)
 
-Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.58** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
+Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.59** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
 
 > Offline tests are not GUI acceptance; dark/light theme, focus and pixel-level appearance still need manual verification in a browser.
 
@@ -15,7 +15,7 @@ Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH work
 - **Durable execution and message delivery**: newly created durable tasks keep their remote owner across local network loss or Host exit, with native steering and removable queued input. When “Prevent system sleep while running” is enabled, the Host continuously holds a local sleep assertion (macOS `caffeinate -i -m -s`, Linux `systemd-inhibit`) whether or not any remote turn is running. A locked screen on power can keep working; turning the switch off releases it. It may use more power while enabled. Lid-close sleep, power loss or forced system sleep can still stop the local Host, but never cancel the remote task. Finish legacy tasks before upgrading; see [recovery and upgrade boundaries](<docs/DURABLE_EXECUTION.md>) and [delivery contracts](<docs/MESSAGE_DELIVERY.md>).
 - **Factual status**: turn status and elapsed time, context occupancy and unread-completion indicators, without inventing statistics absent from the protocol.
 
-Version **3.0.0-rc.58** passes **1120 automated tests**, the **94-module client build** and the **11-module remote worker build**. Changed production-line coverage is **98.31%**. Real GUI visual and interaction acceptance remains pending.
+Version **3.0.0-rc.59** passes **1124 automated tests**, the **94-module client build** and the **11-module remote worker build**. Changed production-line coverage for this icon fix is **100%**. Real GUI visual and interaction acceptance remains pending.
 
 [Changelog](./CHANGELOG.md) · [Native UI sources and adaptation boundaries](./docs/NATIVE_UI.md)
 
