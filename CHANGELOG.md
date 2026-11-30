@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.63 — make-before-break browser subscriptions
+
+- Separates the 120-second attach-open budget from the 45-second established-stream heartbeat watchdog, so durable-owner recovery is not misclassified as a missed heartbeat.
+- After 30 seconds without frames, opens a same-cursor standby `acpAttach` while retaining the primary. Only an actual standby frame atomically transfers the sole transcript writer; primary recovery cancels the probe, and retired streams cannot overwrite state or invalidate a recovered client.
+- Keeps continuous frame delivery after promotion and preserves the existing visible recovery path for genuine Host/network failures. This is make-before-break maintenance, not hidden errors or a claim that transport failures are impossible.
+- Real SessionClient + Host + devbox2 SSH/Claude E2E with a shortened test probe: **244.2 ms** handover, zero connected-to-disconnected transitions, unchanged remote session/owner/epoch, real prompt `end_turn`, and matching client/Host cursor **32**. The test session and subscriptions were closed.
+- Plugin tests: **1135/1135**; hand-written changed executable-line coverage: **82/82 (100%)**. Direct Host/client integration is not browser visual acceptance.
+
 ## 3.0.0-rc.62 — attach owns durable-session recovery
 
 - Makes `acpAttach` ensure the recorded session is running through the same implementation as `acpResume`. A facade that disconnects after a successful resume is reattached to its existing durable owner instead of failing the subscription with `acp_not_running`.

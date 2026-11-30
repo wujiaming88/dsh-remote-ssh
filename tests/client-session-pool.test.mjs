@@ -26,10 +26,10 @@ function harness(t,options={}) {
     if(options.stream){const value=options.stream(method,args,signal,emit);if(value!==undefined)return value;}
     return new Promise((resolve,reject)=>{
       const row={method,args,signal,emit,resolve,reject};streams.push(row);
-      const abort=()=>reject(Object.assign(new Error('Browser subscription detached'),{code:'cancelled'}));
+      const abort=()=>{if(!options.deferAbortRejection)reject(Object.assign(new Error('Browser subscription detached'),{code:'cancelled'}));};
       if(signal.aborted){abort();return;}
       signal.addEventListener('abort',abort,{once:true});
-      if(method==='acpAttach')emit({type:'replay',reset:false});
+      if(method==='acpAttach'&&!options.manualAttach)emit({type:'replay',reset:false});
     });
   };
   const pool=new SessionClientPool({storage,setTimeout:later,clearTimeout:cancel,...options,
@@ -155,6 +155,87 @@ test('history replay, empty reset and generation changes cannot disconnect a hea
   h.attached('a').emit(ev(2,{type:'text',text:'x',generation:'new'}));assert.equal(client.state.connected,true);
   assert.equal(client.state.everConnected,true);
 });
+test('attach opening uses its own budget before the established-stream heartbeat starts',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===45000),false,'opening must not be treated as a missed heartbeat');
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===120000),true,'opening remains bounded');
+  first.emit({type:'replay',reset:false});
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===120000),false);
+  await h.fire(30000);
+  await h.fire(45000);
+  assert.equal(first.signal.aborted,true);
+  assert.equal(a.client.state.subscriptionDiagnostic.reason,'heartbeat_timeout');
+});
+test('an actually stalled attach open times out and reattaches without waiting forever',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  await h.fire(120000);
+  assert.equal(first.signal.aborted,true);
+  assert.equal(a.client.state.subscriptionDiagnostic.reason,'attach_timeout');
+  await h.fire(1000);
+  assert.notEqual(h.attached('a'),first);
+});
+test('a probed standby takes over a silent stream before the watchdog disconnects it',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));
+  await h.fire(30000);
+  const standby=h.attached('a');
+  assert.notEqual(standby,first);
+  assert.equal(first.signal.aborted,false,'the old stream remains active while the standby opens');
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.subscriptionDiagnostic,null);
+  standby.emit(ev(2,{type:'text',text:'standby'}));
+  assert.equal(first.signal.aborted,true,'only an established standby retires the primary');
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.subscriptionDiagnostic,null);
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===1000),false,'proactive replacement is not a failure retry');
+  standby.emit(ev(3,{type:'text',text:'standby continued'}));
+  assert.equal(a.client.state.cursor.seq,3,'a promoted standby keeps consuming frames after its first');
+  first.emit(ev(4,{type:'text',text:'late primary'}));
+  assert.equal(a.client.state.cursor.seq,3,'a retired primary cannot overwrite the standby cursor');
+});
+test('primary recovery cancels a pending standby without changing ownership',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));await h.fire(30000);
+  const standby=h.attached('a');assert.notEqual(standby,first);
+  first.emit(ev(2,{type:'text',text:'recovered'}));
+  assert.equal(standby.signal.aborted,true);
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.cursor.seq,2);
+  assert.equal(a.client.state.subscriptionDiagnostic,null);
+});
+test('a failed standby probe does not disconnect the still-owned primary',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));await h.fire(30000);
+  const standby=h.attached('a');standby.reject(new Error('probe unavailable'));await tick();
+  assert.equal(first.signal.aborted,false);
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.subscriptionDiagnostic,null);
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===1000),false);
+});
+test('standby authorization denial invalidates the whole client without retaining the primary',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'secret'}));a.client.composer.setDraft('private');await h.fire(30000);
+  h.attached('a').reject(Object.assign(new Error('denied'),{code:'remote_access_denied'}));await tick();
+  assert.equal(first.signal.aborted,true);assert.equal(a.client.retryBlocked,true);
+  assert.equal(a.client.state.items.length,0);assert.equal(a.client.composer.getSnapshot().draft,'');
+  assert.equal([...h.timers.values()].some(timer=>timer.ms<=45000),false);
+});
+test('late denial from a cancelled standby cannot invalidate a recovered primary',async t=>{
+  const h=harness(t,{manualAttach:true,deferAbortRejection:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));a.client.composer.setDraft('kept');await h.fire(30000);
+  const standby=h.attached('a');first.emit(ev(2,{type:'text',text:'recovered'}));
+  assert.equal(standby.signal.aborted,true);assert.equal(a.client.retryBlocked,false);
+  standby.reject(Object.assign(new Error('late denial'),{code:'remote_access_denied'}));await tick();
+  assert.equal(a.client.retryBlocked,false);assert.equal(first.signal.aborted,false);
+  assert.equal(a.client.state.cursor.seq,2);assert.equal(a.client.composer.getSnapshot().draft,'kept');
+});
+test('suspending during a probe aborts both subscriptions without scheduling recovery',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit({type:'replay',reset:false});await h.fire(30000);const standby=h.attached('a');
+  a.client.suspend();await tick();
+  assert.equal(first.signal.aborted,true);assert.equal(standby.signal.aborted,true);
+  assert.equal([...h.timers.values()].some(timer=>[1000,30000,45000,120000].includes(timer.ms)),false);
+});
 test('heartbeat is not transcript data and renews the watchdog without changing cursor',async t=>{
   const h=harness(t),a=await h.acquire('a');const before=a.client.state.cursor;
   h.attached('a').emit({type:'heartbeat'});
@@ -204,10 +285,11 @@ for(const mode of ['warm','suspended','cold'])test(`Host disconnect and reopen r
 });
 
 test('missing heartbeats abort only the HTTP subscription and trigger a real reconnect',async t=>{
-  const h=harness(t),a=await h.acquire('a'),first=h.attached('a');a.client.publish({running:true});
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');a.client.publish({running:true});
+  first.emit({type:'replay',reset:false});await h.fire(30000);
   await h.fire(45000);assert.equal(first.signal.aborted,true);assert.equal(a.client.state.connected,false);assert.equal(a.client.state.running,true);
   assert.deepEqual(a.client.state.subscriptionDiagnostic,{reason:'heartbeat_timeout',code:null,retryAttempt:1});
-  await h.fire(1000);assert.notEqual(h.attached('a'),first);assert.equal(a.client.state.connected,true);
+  await h.fire(1000);assert.notEqual(h.attached('a'),first);h.attached('a').emit({type:'replay',reset:false});assert.equal(a.client.state.connected,true);
   assert.equal(a.client.state.transportError,'');assert.equal(a.client.state.subscriptionDiagnostic,null);
 });
 test('authorization loss clears pooled sensitive state and stops retries until explicit reauthorization',async t=>{

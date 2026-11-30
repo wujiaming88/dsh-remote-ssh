@@ -46,6 +46,8 @@ Host facade、网络连接和远端执行进程分别位于：
 
 浏览器到 Host 的 HTTP 订阅与 Host 到远端 owner 的 SSH 连接是两层独立状态。正常 HTTP EOF 显示“正在续接会话消息流”，订阅错误/心跳超时显示“正在恢复会话消息同步”；只有远端 transport 投影处于 connecting/reconnecting 时显示 SSH 连接提示。恢复消息订阅不等于远端任务停止，也不会调用取消或重复提交。
 
+订阅首帧之前使用独立的 120 秒 open timeout，不把 durable-owner 恢复时间误算成已连接心跳丢失。首帧之后，30 秒没有任何帧会从当前游标建立一个备用 `acpAttach`，同时保留 primary；只有备用订阅真正收到首帧才原子转移唯一写入权并关闭 primary，primary 恢复则取消备用订阅。备用订阅的迟到错误不能覆盖新 owner。这样可修复的单条 HTTP 流停滞采用 make-before-break，不产生可见断连；备用也无法建立或发生真实错误时，45 秒 watchdog 和既有恢复提示仍然保留。
+
 HTTP `res.write(false)` 表示数据已经被接收，但写缓冲需要排空，不是断线。订阅按顺序等待 `drain`，不重复写已接收的帧；每个订阅的队列加 Node 写缓冲总预算为 64 MiB，持续 10 秒无法排空才释放该 HTTP 连接，保留远端执行和持久游标。权限撤销、Host dispose 和浏览器 detach 仍清理订阅及计时器。
 
 ## Host 防休眠边界

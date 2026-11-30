@@ -36,7 +36,7 @@ test('default pool timers preserve the Window receiver on first acquire, remount
   } finally {clock.relax();pool.dispose();}
 });
 
-test('default client timers preserve the Window receiver through startup, watchdog, retry and invalidation',async t=>{
+test('default client timers preserve the Window receiver through startup, probe, watchdog, retry and invalidation',async t=>{
   const clock=windowTimerContract(t);let emit;
   const session={id:'timer-acp',sessionId:'timer-session',status:'ready',busy:false,pendingPermissions:[],pendingElicitations:[],config:{},capabilities:{}};
   const client=new SessionClient(backend,{storage:null,
@@ -47,7 +47,9 @@ test('default client timers preserve the Window receiver through startup, watchd
   });
   try {
     await client.connect();await tick();assert.equal(client.state.connected,true);
-    emit({type:'heartbeat'});assert.equal(clock.timers.size,1);
+    emit({type:'heartbeat'});assert.equal(clock.timers.size,2);
+    assert.deepEqual([...clock.timers.values()].map(timer=>timer.ms).sort((a,b)=>a-b),[30000,45000]);
+    clock.fire(30000);await tick();assert.equal(client.state.connected,true);assert.equal(clock.timers.size,2);
     clock.fire(45000);await tick();assert.equal(client.state.connected,false);
     clock.fire(1000);await tick();assert.equal(client.state.connected,true);
     client.invalidate({code:'remote_access_denied',message:'denied'});await tick();

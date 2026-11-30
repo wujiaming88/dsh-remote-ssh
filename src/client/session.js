@@ -43,7 +43,11 @@ export class SessionClient {
     this.later = dependencies.setTimeout || globalThis.setTimeout.bind(globalThis);
     this.cancelTimer = dependencies.clearTimeout || globalThis.clearTimeout.bind(globalThis);
     this.heartbeatMs = dependencies.heartbeatMs || 45000;
+    this.openTimeoutMs = dependencies.openTimeoutMs || 120000;
+    this.probeMs = dependencies.probeMs || Math.min(30000,Math.max(1000,Math.floor(this.heartbeatMs*2/3)));
     this.heartbeatTimer = null;
+    this.probeTimer = null;
+    this.probeController = null;
   }
   getSnapshot = () => this.state;
   subscribe = listener => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
@@ -55,12 +59,12 @@ export class SessionClient {
   markClosed(snapshot) {
     if(this.disposed||!snapshot||snapshot.id!==this.state.binding?.id)return;
     this.ready=false;this.retryBlocked=true;this.snapshotRevision++;
-    this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);this.attachController?.abort();
+    this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);this.cancelTimer(this.probeTimer);this.probeController?.abort();this.attachController?.abort();
     this.publish({...applySnapshot(this.state,{...snapshot,status:'closed',busy:false,pendingPermissions:[],pendingElicitations:[]}),connected:false,transportError:'',subscriptionDiagnostic:null,failure:null,error:snapshot.lastError||''});
   }
   invalidate(error) {
     this.epoch++;this.retryBlocked=true;this.ready=false;
-    this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);
+    this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);this.cancelTimer(this.probeTimer);
     for(const controller of this.controllers)controller.abort();
     this.events.clear();this.composer.clear();
     this.publish({...initialState(),everConnected:false,transportError:'',loading:false,error:error.message,failure:error.result||{code:error.code}});
@@ -182,43 +186,82 @@ export class SessionClient {
     const controller = this.controller();
     this.attachController=controller;
     const id = this.state.binding.id;
-    let outcome=null;
+    let outcome=null,established=false;
     const diagnostic=(reason,code=null)=>({reason,code,retryAttempt:Math.min(this.retryCount+1,Number.MAX_SAFE_INTEGER)});
+    const cancelProbe=()=>{
+      this.cancelTimer(this.probeTimer);this.probeTimer=null;
+      const probe=this.probeController;this.probeController=null;probe?.abort();
+    };
     const watch=()=>{
       this.cancelTimer(this.heartbeatTimer);
+      cancelProbe();
+      const active=this.attachController;
       this.heartbeatTimer=this.later(()=>{
-        if(this.disposed||controller.signal.aborted)return;
-        outcome='heartbeat_timeout';
-        this.publish({connected:false,transportError:'Connection heartbeat timed out',subscriptionDiagnostic:diagnostic(outcome)});
-        controller.abort();
-      },this.heartbeatMs);
+        if(this.disposed||active!==this.attachController||active?.signal.aborted)return;
+        outcome=established?'heartbeat_timeout':'attach_timeout';
+        const message=established?'Connection heartbeat timed out':'Connection opening timed out';
+        this.publish({connected:false,transportError:message,subscriptionDiagnostic:diagnostic(outcome)});
+        cancelProbe();active?.abort();
+      },established?this.heartbeatMs:this.openTimeoutMs);
+      // Make-before-break: a silent established stream gets a same-cursor
+      // standby while its primary remains connected. Only the first standby
+      // frame transfers ownership; a probe itself is never evidence of health.
+      if(established)this.probeTimer=this.later(startProbe,this.probeMs);
+    };
+    const run=async(controller,probing=false)=>{
+      try {
+        await this.stream('acpAttach', { id, cursor: this.state.cursor }, controller.signal, event => {
+          if (this.disposed||this.suspended||controller.signal.aborted||this.retryBlocked) return;
+          if(this.attachController!==controller){
+            if(!probing||this.probeController!==controller)return;
+            const previous=this.attachController;
+            this.attachController=controller;this.probeController=null;
+            previous?.abort();
+          }
+          established=true;this.retryCount=0;watch();
+          if(event.type!=='heartbeat')this.receive(event);
+          if (!controller.signal.aborted&&!this.retryBlocked&&(!this.state.connected||this.state.transportError||this.state.subscriptionDiagnostic))
+            this.publish({ connected: true, everConnected:true, transportError:'',subscriptionDiagnostic:null });
+        });
+      } catch(error) {
+        const ownsController=this.attachController===controller,activeProbe=probing&&this.probeController===controller;
+        // A late rejection from an aborted/retired probe is inert. Only the
+        // current primary or a still-active probe may invalidate authorization.
+        if(controller.signal.aborted||this.disposed||this.suspended||(!ownsController&&!activeProbe))return;
+        if(ACCESS_DENIED.has(error.code)){this.onAccessDenied(error);return;}
+        // A failed probe is not a primary failure. Keep the still-owned stream
+        // and its original watchdog instead of manufacturing a visible retry.
+        if(probing&&!ownsController)return;
+        if(TERMINAL_ATTACH.has(error.code)){
+          this.retryBlocked=true;this.ready=false;
+          this.publish({loading:false,failure:error.result||{code:error.code},error:error.message});
+        }
+        outcome='error';
+        this.publish({ connected: false, transportError: error.message,subscriptionDiagnostic:diagnostic(outcome,subscriptionFailureCode(error)) });
+      } finally {
+        if(this.probeController===controller)this.probeController=null;
+        const ownsAttach=this.attachController===controller;
+        if(ownsAttach){
+          this.cancelTimer(this.heartbeatTimer);this.heartbeatTimer=null;
+          cancelProbe();this.attaching=false;this.attachController=null;
+        }
+        this.controllers.delete(controller);
+        if (!ownsAttach||this.disposed||this.suspended||this.retryBlocked||this.connecting&&!this.ready) return;
+        this.publish({ connected: false,...(!outcome&&!controller.signal.aborted?{subscriptionDiagnostic:diagnostic('eof')}:{}) });
+        const delay=Math.min(1000 * 2 ** this.retryCount,10000);
+        this.retryCount=Math.min(this.retryCount+1,Number.MAX_SAFE_INTEGER);
+        this.retryTimer = this.later(() => this.attach(), delay);
+      }
+    };
+    const startProbe=()=>{
+      this.probeTimer=null;
+      const active=this.attachController;
+      if(!established||this.probeController||!active||active.signal.aborted||this.disposed||this.suspended||this.retryBlocked)return;
+      const candidate=this.controller();this.probeController=candidate;
+      void run(candidate,true);
     };
     watch();
-    Promise.resolve().then(()=>this.stream('acpAttach', { id, cursor: this.state.cursor }, controller.signal, event => {
-      if (this.disposed||this.suspended||controller.signal.aborted||this.retryBlocked) return;
-      this.retryCount = 0;watch();
-      if(event.type!=='heartbeat')this.receive(event);
-      if (!controller.signal.aborted&&!this.retryBlocked&&(!this.state.connected||this.state.transportError||this.state.subscriptionDiagnostic))
-        this.publish({ connected: true, everConnected:true, transportError:'',subscriptionDiagnostic:null });
-    })).catch(error => {
-      if(controller.signal.aborted||this.disposed||this.suspended)return;
-      if(ACCESS_DENIED.has(error.code)){this.onAccessDenied(error);return;}
-      if(TERMINAL_ATTACH.has(error.code)){
-        this.retryBlocked=true;this.ready=false;
-        this.publish({loading:false,failure:error.result||{code:error.code},error:error.message});
-      }
-      outcome='error';
-      this.publish({ connected: false, transportError: error.message,subscriptionDiagnostic:diagnostic(outcome,subscriptionFailureCode(error)) });
-    }).finally(() => {
-      const ownsAttach=this.attachController===controller;
-      if(ownsAttach){this.cancelTimer(this.heartbeatTimer);this.heartbeatTimer=null;this.attaching=false;this.attachController=null;}
-      this.controllers.delete(controller);
-      if (!ownsAttach||this.disposed||this.suspended||this.retryBlocked||this.connecting&&!this.ready) return;
-      this.publish({ connected: false,...(!outcome&&!controller.signal.aborted?{subscriptionDiagnostic:diagnostic('eof')}:{}) });
-      const delay=Math.min(1000 * 2 ** this.retryCount,10000);
-      this.retryCount=Math.min(this.retryCount+1,Number.MAX_SAFE_INTEGER);
-      this.retryTimer = this.later(() => this.attach(), delay);
-    });
+    void run(controller);
   }
   async action(method, payload = {}) {
     const epoch=this.epoch,snapshotRevision=this.snapshotRevision,startingCursor=this.state.cursor,id=this.state.binding?.id;
@@ -338,6 +381,7 @@ export class SessionClient {
     this.suspended = true;
     this.cancelTimer(this.retryTimer);this.retryTimer=null;
     this.cancelTimer(this.heartbeatTimer);this.heartbeatTimer=null;
+    this.cancelTimer(this.probeTimer);this.probeTimer=null;this.probeController=null;
     for (const controller of this.controllers) controller.abort();
     this.controllers.clear();
     this.attaching = false;this.attachController=null;
