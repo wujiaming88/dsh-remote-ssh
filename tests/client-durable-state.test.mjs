@@ -58,6 +58,16 @@ test('empty history cannot jump to a positive head or let a control snapshot ski
   assert.equal(value.state,before);
 });
 
+test('HTTP replay reset uses cursor metadata without a journal pre-scan',async()=>{
+  const req=new EventEmitter(),res=new EventEmitter(),frames=[],activeStreams=new Set();let disposed=0;
+  res.writeHead=()=>{};res.write=line=>{frames.push(JSON.parse(line));return true;};res.end=()=>{res.writableEnded=true;};
+  const session={generation:'g',eventsSince:()=>{throw new Error('attach must not pre-scan history');},subscribe:()=>()=>{disposed++;},state:()=>snapshot,
+    subscribeState(fn){return()=>{disposed++;};}};
+  const close=await streamAcpSubscription({session,req,res,cursor:{generation:'g',seq:2},permitted:()=>true,activeStreams,setInterval:()=>({unref(){}}),clearInterval:()=>{}});
+  assert.deepEqual(frames.map(frame=>frame.type),['replay','snapshot']);assert.equal(frames[0].reset,false);
+  close();assert.equal(disposed,2);
+});
+
 test('HTTP public-state subscription is unsequenced and detach releases both observers',async()=>{
   const req=new EventEmitter(),res=new EventEmitter(),frames=[],activeStreams=new Set();let callback,disposed=0;
   res.writeHead=()=>{};res.write=line=>{frames.push(JSON.parse(line));return true;};res.end=()=>{res.writableEnded=true;};

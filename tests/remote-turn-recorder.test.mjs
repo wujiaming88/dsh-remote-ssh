@@ -167,7 +167,12 @@ if (!process.versions.electron) {
     const restoredCount = restored.session.seq; // DSH itself appends session/end-seed on restore.
     assert.deepEqual(f.ctx.sessionProjections.snapshot(restored.session, [REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY], { remote: true });
     assert.equal(restored.session.seq, restoredCount); // The public fact rebuilds before any private ACP attach/RPC.
+    const reads = [], subscriptions = [], eventsSince = remote.session.eventsSince.bind(remote.session), subscribe = remote.session.subscribe.bind(remote.session);
+    remote.session.eventsSince = (cursor, options) => { reads.push({ cursor, options }); return eventsSince(cursor, options); };
+    remote.session.subscribe = (fn, options) => { subscriptions.push(options); return subscribe(fn, options); };
     nextRecorder.attach(remote.session, restored.session); await nextRecorder.flush();
+    assert.deepEqual(reads, [{ cursor: null, options: { tail: true, limit: 1000 } }], 'known native history reads only one recent page');
+    assert.deepEqual(subscriptions, [{ replay: false }], 'known native history never scans from cursor zero');
     assert.equal(restored.session.seq, restoredCount);
     const next = remote.session.prompt('after restore'); await nextRecorder.flush();
     remote.pending[1].resolve({ stopReason: 'end_turn' }); await next; await nextRecorder.flush();

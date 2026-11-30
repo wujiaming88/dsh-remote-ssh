@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0-rc.60 — bounded connection and replay work
+
+- Fixed the main non-network loading bottleneck: an existing native projection no longer replays the entire ACP journal before `acpResume` returns. It reconciles only the latest 1,000 events; a blank native Session still performs the complete one-time backfill.
+- HTTP replay-reset detection now uses cursor generation metadata instead of a synchronous `limit: 1` journal pre-scan. A hot suffix already retained by the Host, including an empty suffix at head, is served from memory instead of reparsing the event file.
+- Canonical events are still appended to the journal **before** their cursor advances, but no longer each rewrite the complete `sessions.json` snapshot. Authoritative state frames, attach completion and Host detach persist the cursor; identity, admission, fork and close persistence remain immediate.
+- Real 247,133-event / 209.6 MB journal: recorder attach + flush **179.32 s → 4.31 ms**; HTTP head attach **1.403 s → 0.328 ms**. The previous metadata path spent 5.64 s per 1,000 full-store writes; those per-canonical-event writes are now zero.
+- Real isolated devbox2 Claude E2E passed create, prompt, Host detach, same-owner resume and a second prompt. Create was 2.13 s, resume 772 ms, HTTP head attach 1.336 ms; both prompts returned `end_turn`, and maximum local heartbeat delay was approximately 11.99 ms.
+- Plugin tests: **1127/1127**; hand-written changed executable-line coverage: **51/51 (100%)**. Real Host/SSH/ACP tests are not browser visual acceptance.
+
 ## 3.0.0-rc.59 — persistent native-title Agent icons
 
 - Fixed missing Claude/Codex/Pi icons when the native title mounted after the trailing marker or an automatic title update replaced the title node or removed its children.

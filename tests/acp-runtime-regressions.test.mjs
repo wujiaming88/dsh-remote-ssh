@@ -191,6 +191,16 @@ test('durable journal exceeds memory cap and restores generation, cursor, config
   await offline.shutdown()
 })
 
+test('hot attach serves only the covered in-memory suffix without reading the journal', () => {
+  const events = [101, 102, 103].map(seq => ({ eventVersion: 1, generation: 'g', seq, type: 'text', text: String(seq) }));
+  const session = new AcpSession({ id: 'hot-attach', generation: 'g', history: { events, lastSeq: 103, generation: 'g' },
+    eventStore: { readEvents() { throw new Error('covered suffix must not touch disk'); } } });
+  assert.deepEqual(session.eventsSince({ generation: 'g', seq: 102 }).events.map(event => event.seq), [103]);
+  const head = session.eventsSince({ generation: 'g', seq: 103 });
+  assert.deepEqual(head.events, []); assert.equal(head.hasMore, false); assert.deepEqual(head.cursor, { generation: 'g', seq: 103 });
+  assert.throws(() => session.eventsSince({ generation: 'g', seq: 0 }), /must not touch disk/, 'uncovered history still uses the durable store');
+});
+
 test('journal Unicode boundaries and torn tail preserve recoverable complete events', t => {
   const f=fixture(t),store=new AcpStore({storePath:join(f.dir,'journal.json')})
   const text='🙂'.repeat(40000)

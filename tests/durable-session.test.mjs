@@ -162,7 +162,9 @@ test('canonical append failure does not advance cursor or publish an invented st
   runtime.store.appendEvent = original;
   link.options.onEvent(event); link.options.onEvent(event);
   assert.equal(session.eventSeq, before + 1); assert.equal(session.events.filter(event => event.text === 'must retry').length, 1);
-  assert.equal(runtime.store.get(session.id).eventSeq, before + 1);
+  assert.equal(runtime.store.readEvents(session.id).events.at(-1).text, 'must retry', 'the journal is the immediate recovery source');
+  link.options.onState({ headSeq: session.eventSeq, state: session.state(), requests: [] });
+  assert.equal(runtime.store.get(session.id).eventSeq, before + 1, 'the authoritative state frame persists metadata');
   await runtime.shutdown();
 });
 
@@ -259,6 +261,21 @@ test('shutdown interrupts permanently disconnected title and fork waits without 
   assert.ok(owner.forkReservation); assert.equal(owner.session.events.filter(event => event.type === 'stop').length, 0);
   assert.equal(states.at(-1).transportState, 'detached');
   assert.equal(states.some(state => state.remoteExecution.token !== undefined), false);
+});
+
+test('canonical events persist the journal before cursor progress without rewriting metadata per event', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args);
+  const before = session.eventSeq, journalBefore = runtime.store.readEvents(session.id).events.length;
+  const upsert = runtime.store.upsert.bind(runtime.store); let metadataWrites = 0;
+  runtime.store.upsert = record => { metadataWrites++; return upsert(record); };
+  for (let index = 0; index < 20; index++) f.links[0].owner.session._emit({ type: 'text', turnId: 'turn', text: String(index) });
+  assert.equal(session.eventSeq, before + 20, 'every canonical event advances only after append');
+  assert.equal(runtime.store.readEvents(session.id).events.length, journalBefore + 20, 'every canonical event is immediately durable');
+  assert.equal(metadataWrites, 0, 'canonical events do not each rewrite the full metadata store');
+  await tick();
+  assert.ok(metadataWrites > 0, 'authoritative state frames persist the final cursor');
+  assert.equal(runtime.store.get(session.id).eventSeq, before + 20);
+  await runtime.shutdown();
 });
 
 test('confirmed close preserves readable history and forbids a new execution for the same binding', async t => {

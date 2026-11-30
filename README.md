@@ -140,11 +140,13 @@ npm test
 
 浏览器产物为 `lib/client.js`，只有一个模块 factory；不要直接编辑生成文件。候选版可通过 DSH **插件 → 添加插件 → 本地目录**安装。Git 提交和版本标签不等于 npm 发布；安装前请确认包的实际来源与版本。
 
+当前候选版门禁：**1127/1127** 测试通过，手写新增可执行行覆盖 **51/51（100%）**。真实 247,133-event / 209.6 MB journal 的原生记录器 attach + flush 从 **179.32 s 降至 4.31 ms**，head-cursor HTTP attach 从 **1.403 s 降至 0.328 ms**；这些是本地 I/O 测量，不包含网络或模型耗时。
+
 HTTP 接口统一位于 `/remote-ssh/v3/`，仅使用单层 JSON 信封。它使用 DSH 当前连接认证与资源权限，现为 owner-only；不注册旧 URL、匿名 curl 授权或 LiveShare 权限兜底。
 
 ## 已知边界
 
-- 长历史 journal 目前顺序扫描，无自动永久删除策略。
+- 较早历史分页仍需要读取旧 journal，无自动永久删除策略；启动、热 attach 和已有原生历史的恢复使用有界 tail / 内存 suffix，不在每次连接时从头回放。
 - 远端机器重启、owner/adapter 崩溃及杀死整个登录 cgroup 的策略不属于本机断线恢复；缺失 owner 时明确未知，不重建任务。需要 user service/linger 的环境须另行配置，不会隐式启用。持久化故障或额度耗尽会安全关闭并报告未知，不能承诺无限资源或跨 owner 崩溃继续执行。
 - 不支持密码认证、ACP 原生音频内容块、任意 URI 附件、旧版数据迁移或自动为每个会话分配 worktree。音视频文件可以作为普通文件上传，但不保证远端具备解析能力。
 - ACP 只上报 `used/size/cost`，没有原生的 system/tools/messages 上下文细分，也没有每轮 input/output/cache token、token/s 或 LLM/tool 耗时。界面展示当前上下文 token、单段占用比例、回合数与运行状态；会话时长位于统计详情，不冒充执行耗时。费用数据不在界面展示，不伪造缺失指标。
