@@ -16,7 +16,7 @@ export const messages = {
     'rssh.settings.name': '名称', 'rssh.settings.host': '主机 / SSH 别名', 'rssh.settings.user': '用户名', 'rssh.settings.port': '端口',
     'rssh.settings.auth': '认证方式', 'rssh.settings.key': 'SSH 密钥', 'rssh.settings.kerberos': 'Kerberos',
     'rssh.settings.keyPath': '私钥路径（可选）', 'rssh.settings.keyHint': '留空时使用 SSH config 或 ssh-agent；不读取或上传私钥内容。',
-    'rssh.settings.krbHint': '使用本机现有 Kerberos 票据。请在本机先完成 kinit。',
+    'rssh.settings.krbHint': '使用本机现有 Kerberos 票据。自动维护首次需在本机交互式执行 kinit --keychain --renewable。',
     'rssh.settings.remoteRoot': '默认远端目录', 'rssh.settings.proxyJump': '跳板机 ProxyJump（可选）',
     'rssh.settings.save': '保存', 'rssh.settings.cancel': '取消', 'rssh.settings.close': '关闭', 'rssh.settings.edit': '编辑',
     'rssh.settings.delete': '删除连接', 'rssh.settings.test': '测试连接', 'rssh.settings.testOk': '连接成功',
@@ -31,11 +31,23 @@ export const messages = {
     'rssh.settings.removeWorktreeHint': '这将删除由本插件创建的远端 worktree 目录并解除注册。Git 分支及会话历史保留。未提交改动或活动实例会阻止移除；不会强制删除。',
     'rssh.settings.removeConfirm': '我确认移除上方显示的远端 worktree 目录', 'rssh.settings.saved': '配置已保存',
     'rssh.settings.loading': '加载中…', 'rssh.settings.loadFailed': '加载失败，请重试。', 'rssh.settings.owned': 'Owned worktree',
-    'rssh.settings.hostRuntime': 'Host 运行设置', 'rssh.settings.hostDescription': '控制 DSH Host 本机在远端任务期间的系统电源行为。',
+    'rssh.settings.hostRuntime': 'Host 运行设置', 'rssh.settings.hostDescription': '控制 DSH Host 本机的电源行为与 Kerberos 凭据维护。',
     'rssh.settings.preventSleepTitle': '运行时防止系统休眠',
     'rssh.settings.preventSleepDescription': '开启后 Host 会持续保持唤醒，无论是否有远端 turn 运行；锁屏但保持通电时可继续执行。关闭后释放断言，系统可照常休眠。开启期间可能增加耗电。',
     'rssh.settings.preventSleepEnable': '开启',
     'rssh.settings.preventSleepFailed': '无法保存防休眠设置，请重试。',
+    'rssh.settings.kerberosTitle': '自动刷新 Kerberos 凭据',
+    'rssh.settings.kerberosDescription': '为本机默认凭据缓存提供启动、定时及 SSH 前维护。优先无密码续期，macOS 可使用已有 Keychain；插件不会读取或保存密码。',
+    'rssh.settings.kerberosEnable': '开启', 'rssh.settings.kerberosFailed': '无法保存 Kerberos 设置，请重试。',
+    'rssh.settings.kerberosNoProfiles': '添加 Kerberos 连接后启用本机凭据维护。',
+    'rssh.settings.kerberosUnsupported': '当前 Host 平台不支持；仅支持 macOS 系统 Heimdal。',
+    'rssh.settings.kerberosChecking': '正在检查本机 Kerberos 凭据…', 'rssh.settings.kerberosRenewing': '正在续期 Kerberos 票据…',
+    'rssh.settings.kerberosReacquiring': '正在使用系统安全凭据重建票据…',
+    'rssh.settings.kerberosValid': '凭据有效至 {expiry}', 'rssh.settings.kerberosLastRefresh': '最近自动刷新：{time}',
+    'rssh.settings.kerberosAuthRequired': '需要重新认证。请在本机交互式执行 kinit --keychain --renewable（必要时附 principal）；插件不会请求密码。',
+    'rssh.settings.kerberosAuthRequiredValid': '当前票据仍有效至 {expiry}，但下一次刷新需要重新认证。',
+    'rssh.settings.kerberosRefreshFailed': '自动刷新失败；SSH 仍将使用现有认证流程。',
+    'rssh.settings.kerberosRefreshFailedValid': '自动刷新失败；当前票据仍有效至 {expiry}。',
   },
   en: {
     'rssh.settings.more': 'More actions', 'rssh.settings.testing': 'Testing connection…',
@@ -49,7 +61,7 @@ export const messages = {
     'rssh.settings.name': 'Name', 'rssh.settings.host': 'Host / SSH alias', 'rssh.settings.user': 'Username', 'rssh.settings.port': 'Port',
     'rssh.settings.auth': 'Authentication', 'rssh.settings.key': 'SSH key', 'rssh.settings.kerberos': 'Kerberos',
     'rssh.settings.keyPath': 'Private key path (optional)', 'rssh.settings.keyHint': 'Leave blank to use SSH config or ssh-agent. Private key contents are never read or uploaded.',
-    'rssh.settings.krbHint': 'Uses existing local Kerberos tickets. Run kinit locally first.',
+    'rssh.settings.krbHint': 'Uses existing local Kerberos tickets. For automatic maintenance, run kinit --keychain --renewable interactively once.',
     'rssh.settings.remoteRoot': 'Default remote directory', 'rssh.settings.proxyJump': 'ProxyJump (optional)',
     'rssh.settings.save': 'Save', 'rssh.settings.cancel': 'Cancel', 'rssh.settings.close': 'Close', 'rssh.settings.edit': 'Edit',
     'rssh.settings.delete': 'Delete connection', 'rssh.settings.test': 'Test connection', 'rssh.settings.testOk': 'Connection successful',
@@ -64,11 +76,23 @@ export const messages = {
     'rssh.settings.removeWorktreeHint': 'Deletes the remote worktree directory created by this plugin and unregisters it. Git branches and session history remain. Uncommitted changes or active instances block removal; deletion is never forced.',
     'rssh.settings.removeConfirm': 'I confirm removal of the remote worktree directory shown above', 'rssh.settings.saved': 'Configuration saved',
     'rssh.settings.loading': 'Loading…', 'rssh.settings.loadFailed': 'Could not load. Please retry.', 'rssh.settings.owned': 'Owned worktree',
-    'rssh.settings.hostRuntime': 'Host runtime', 'rssh.settings.hostDescription': 'Control the local DSH Host power behavior while remote work is active.',
+    'rssh.settings.hostRuntime': 'Host runtime', 'rssh.settings.hostDescription': 'Control local DSH Host power behavior and Kerberos credential maintenance.',
     'rssh.settings.preventSleepTitle': 'Prevent system sleep while running',
     'rssh.settings.preventSleepDescription': 'When on, the Host stays awake continuously whether or not any remote turn is running. A locked screen on power can keep working. Turn it off to release the assertion and let the system sleep normally. Keeping it on may use more power.',
     'rssh.settings.preventSleepEnable': 'On',
     'rssh.settings.preventSleepFailed': 'Could not save the sleep setting. Please retry.',
+    'rssh.settings.kerberosTitle': 'Automatically refresh Kerberos credentials',
+    'rssh.settings.kerberosDescription': 'Maintain the local default cache at startup, periodically and before SSH. Prefer noninteractive renewal and an existing macOS Keychain entry; this plugin never reads or stores passwords.',
+    'rssh.settings.kerberosEnable': 'On', 'rssh.settings.kerberosFailed': 'Could not save the Kerberos setting. Please retry.',
+    'rssh.settings.kerberosNoProfiles': 'Add a Kerberos connection to maintain its local credential cache.',
+    'rssh.settings.kerberosUnsupported': 'This Host platform is unsupported; macOS system Heimdal is required.',
+    'rssh.settings.kerberosChecking': 'Checking local Kerberos credentials…', 'rssh.settings.kerberosRenewing': 'Renewing the Kerberos ticket…',
+    'rssh.settings.kerberosReacquiring': 'Reacquiring a ticket with the operating system credential store…',
+    'rssh.settings.kerberosValid': 'Credential valid until {expiry}', 'rssh.settings.kerberosLastRefresh': 'Last automatic refresh: {time}',
+    'rssh.settings.kerberosAuthRequired': 'Authentication is required. Run kinit --keychain --renewable interactively on this Host (add the principal if needed); the plugin will not ask for a password.',
+    'rssh.settings.kerberosAuthRequiredValid': 'The current ticket remains valid until {expiry}, but its next refresh requires authentication.',
+    'rssh.settings.kerberosRefreshFailed': 'Automatic refresh failed; SSH will still use the existing authentication flow.',
+    'rssh.settings.kerberosRefreshFailedValid': 'Automatic refresh failed; the current ticket remains valid until {expiry}.',
   },
 };
 
@@ -196,11 +220,31 @@ function DeleteDialog({ target, kind, blocked, onClose, onSaved }) {
       worktree ? h(ui.Checkbox, { checked: confirmed, onChange: setConfirmed, disabled: request.busy, label: t('rssh.settings.removeConfirm') }) : null,
       blocked ? errorView(t('rssh.settings.deleteProfileBlocked')) : null, errorView(request.error)));
 }
+function localTime(value) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) ? new Date(time).toLocaleString() : '';
+}
+function kerberosStatusText(value, t) {
+  if (!value?.enabled) return '';
+  if (!value.managed) return t('rssh.settings.kerberosNoProfiles');
+  if (!value.supported || value.phase === 'unsupported') return t('rssh.settings.kerberosUnsupported');
+  if (value.phase === 'inspecting') return t('rssh.settings.kerberosChecking');
+  if (value.phase === 'renewing') return t('rssh.settings.kerberosRenewing');
+  if (value.phase === 'reacquiring') return t('rssh.settings.kerberosReacquiring');
+  const expiry = localTime(value.expiresAt);
+  if (value.lastError?.code === 'kerberos_authentication_required') return t(value.credential === 'valid' ? 'rssh.settings.kerberosAuthRequiredValid' : 'rssh.settings.kerberosAuthRequired', { expiry });
+  if (value.lastError) return t(value.credential === 'valid' ? 'rssh.settings.kerberosRefreshFailedValid' : 'rssh.settings.kerberosRefreshFailed');
+  if (value.credential === 'valid') return t('rssh.settings.kerberosValid', { expiry });
+  return t('rssh.settings.kerberosChecking');
+}
+
 export function SettingsSection(props) {
   const t = useT();
   const [profiles, setProfiles] = React.useState([]); const [workspaces, setWorkspaces] = React.useState([]);
   const [preventHostSleep, setPreventHostSleep] = React.useState(true);
   const [sleepSaving, setSleepSaving] = React.useState(false); const [sleepError, setSleepError] = React.useState('');
+  const [kerberosAutoRefresh, setKerberosAutoRefresh] = React.useState(false); const [kerberos, setKerberos] = React.useState(null);
+  const [kerberosSaving, setKerberosSaving] = React.useState(false); const [kerberosError, setKerberosError] = React.useState('');
   const [loaded, setLoaded] = React.useState(false); const [dialog, setDialog] = React.useState(null); const [status, setStatus] = React.useState('');
   // Independent load generation also covers the three-request snapshot and StrictMode replay.
   const loadGeneration = React.useRef(0); const live = React.useRef(false);
@@ -211,7 +255,8 @@ export function SettingsSection(props) {
       const [p, w, pref] = await Promise.all([api('listProfiles', {}), api('listWorkspaces', {}), api('getHostPreferences', {})]);
       if (!live.current || token !== loadGeneration.current) return;
       if (!p?.ok || !w?.ok || !pref?.ok) { setLoadError(formatError(!p?.ok ? p : !w?.ok ? w : pref)); return; }
-      setProfiles(p.profiles); setWorkspaces(w.workspaces); setPreventHostSleep(pref.preventHostSleep !== false); setLoaded(true);
+      setProfiles(p.profiles); setWorkspaces(w.workspaces); setPreventHostSleep(pref.preventHostSleep !== false);
+      setKerberosAutoRefresh(pref.kerberosAutoRefresh === true); setKerberos(pref.kerberos || null); setLoaded(true);
     } catch (error) { if (live.current && token === loadGeneration.current) setLoadError(formatError(error)); }
     finally { if (live.current && token === loadGeneration.current) setLoading(false); }
   }
@@ -226,6 +271,18 @@ export function SettingsSection(props) {
     } catch (error) {
       if (live.current) { setPreventHostSleep(previous); setSleepError(formatError(error) || t('rssh.settings.preventSleepFailed')); }
     } finally { if (live.current) setSleepSaving(false); }
+  }
+  async function toggleKerberos(value) {
+    if (kerberosSaving) return;
+    const previous = kerberosAutoRefresh;
+    setKerberosAutoRefresh(value); setKerberosSaving(true); setKerberosError('');
+    try {
+      const result = await api('saveHostPreferences', { kerberosAutoRefresh: value });
+      if (!result?.ok) throw result;
+      if (live.current) { setKerberosAutoRefresh(result.kerberosAutoRefresh === true); setKerberos(result.kerberos || null); }
+    } catch (error) {
+      if (live.current) { setKerberosAutoRefresh(previous); setKerberosError(formatError(error) || t('rssh.settings.kerberosFailed')); }
+    } finally { if (live.current) setKerberosSaving(false); }
   }
   React.useLayoutEffect(() => { live.current = true; return () => { live.current = false; loadGeneration.current++; }; }, []);
   React.useEffect(() => { load(); }, []);
@@ -252,7 +309,16 @@ export function SettingsSection(props) {
           h('div',{className:'rssh-settings-muted'},t('rssh.settings.preventSleepDescription')),
           sleepError?h('div',{className:'rssh-settings-row-result','data-tone':'error',role:'alert'},sleepError):null),
         h('div',{className:'rssh-settings-actions'},h(ui.Checkbox,{checked:preventHostSleep,disabled:loading||sleepSaving,
-          onChange:togglePreventSleep,label:t('rssh.settings.preventSleepEnable')})))),
+          onChange:togglePreventSleep,label:t('rssh.settings.preventSleepEnable')}))),
+      h('div',{className:'rssh-settings-row'},
+        h('div',{className:'rssh-settings-info'},
+          h('div',{className:'rssh-settings-row-title'},t('rssh.settings.kerberosTitle')),
+          h('div',{className:'rssh-settings-muted'},t('rssh.settings.kerberosDescription')),
+          kerberosAutoRefresh?h('div',{className:'rssh-settings-muted',role:'status'},kerberosStatusText(kerberos,t)):null,
+          kerberosAutoRefresh&&kerberos?.lastRefreshedAt?h('div',{className:'rssh-settings-muted'},t('rssh.settings.kerberosLastRefresh',{time:localTime(kerberos.lastRefreshedAt)})):null,
+          kerberosError?h('div',{className:'rssh-settings-row-result','data-tone':'error',role:'alert'},kerberosError):null),
+        h('div',{className:'rssh-settings-actions'},h(ui.Checkbox,{checked:kerberosAutoRefresh,disabled:loading||kerberosSaving,
+          onChange:toggleKerberos,label:t('rssh.settings.kerberosEnable')})))),
     h('section', {className:'rssh-settings-group','aria-label':t('rssh.settings.workspaces')},
       h('div',{className:'rssh-settings-header'},h('div',{className:'rssh-settings-heading'},h('h2',null,t('rssh.settings.workspaces')),h('p',{className:'rssh-settings-description'},t('rssh.settings.workspacesDescription')))),
       loaded&&!workspaces.length?h('p',{className:'rssh-settings-muted rssh-settings-empty'},t('rssh.settings.emptyWorkspaces')):null,

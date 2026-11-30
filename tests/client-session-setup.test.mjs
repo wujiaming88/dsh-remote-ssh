@@ -2,17 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
-import { sessionBackendPayload, createSessionSelection, createFreshSession } from '../src/client/session-setup-model.js';
+import { sessionBackendPayload, createSessionSelection, createFreshSession, permissionValuesForAgent, defaultPermissionForAgent, sessionFormForAgent, permissionMessageKey } from '../src/client/session-setup-model.js';
 
 const form = { type: 'claude', permission: 'acceptEdits', confirmBypass: false };
-test('Agent selection is session scoped, explicit, and validates permissions', () => {
-  for (const type of ['claude', 'codex', 'pi']) {
+test('Agent selection is session scoped, explicit, and validates each Agent capability', () => {
+  for (const type of ['claude', 'codex']) {
     assert.deepEqual(sessionBackendPayload('s', { ...form, type }).value, { sessionId: 's', backend: { type, permission: 'acceptEdits' } });
   }
-  for (const patch of [{ type: '' }, { type: 'dsh' }, { type: 'unknown' }, { permission: 'unknown' }]) {
+  assert.deepEqual(sessionBackendPayload('s', { type: 'pi', permission: 'default' }).value,
+    { sessionId: 's', backend: { type: 'pi', permission: 'default' } });
+  for (const patch of [{ type: '' }, { type: 'dsh' }, { type: 'unknown' }, { permission: 'unknown' }, { type: 'claude', permission: 'default' }]) {
     assert.equal(sessionBackendPayload('s', { ...form, ...patch }).error, 'invalid');
   }
+  for (const permission of ['plan', 'acceptEdits', 'bypass']) assert.equal(sessionBackendPayload('s', { type: 'pi', permission, confirmBypass: true }).error, 'invalid');
   assert.equal(sessionBackendPayload('', form).error, 'invalid');
+});
+test('Permission catalogs, defaults, labels and Agent switches preserve real backend semantics', () => {
+  assert.deepEqual(permissionValuesForAgent('claude'), ['plan', 'acceptEdits', 'bypass']);
+  assert.deepEqual(permissionValuesForAgent('codex'), ['plan', 'acceptEdits', 'bypass']);
+  assert.deepEqual(permissionValuesForAgent('pi'), ['default']);
+  assert.deepEqual(permissionValuesForAgent('unknown'), []);
+  assert.equal(defaultPermissionForAgent('pi'), 'default');
+  assert.deepEqual(sessionFormForAgent('codex'), { type: 'codex', permission: 'acceptEdits', confirmBypass: false });
+  assert.deepEqual(sessionFormForAgent('pi'), { type: 'pi', permission: 'default', confirmBypass: false });
+  assert.equal(permissionMessageKey('claude', 'plan'), 'rssh.flow.plan');
+  assert.equal(permissionMessageKey('codex', 'plan'), 'session.setup.codex.plan');
+  assert.equal(permissionMessageKey('codex', 'acceptEdits'), 'session.setup.codex.acceptEdits');
+  assert.equal(permissionMessageKey('codex', 'bypass'), 'session.setup.codex.bypass');
+  assert.equal(permissionMessageKey('pi', 'default'), 'session.setup.pi.default');
 });
 test('Bypass needs a fresh explicit confirmation; safe modes never forward it', () => {
   for (const confirmBypass of [false, undefined, 'true', 1]) assert.equal(sessionBackendPayload('s', { ...form, permission: 'bypass', confirmBypass }).error, 'bypassConfirm');
@@ -83,7 +100,12 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
   const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
   parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   assert.match(source, /type: ''/); assert.match(source, /key !== 'confirmBypass' \? \{ confirmBypass: false \}/);
-  assert.match(source, /h\('label'/); assert.match(source, /type: 'submit'/); assert.match(source, /role: 'alert'/);
+  assert.match(source, /h\(Select,/); assert.match(source, /h\(ui\.Modal,/); assert.match(source, /h\(ui\.Checkbox,/);
+  assert.match(source, /name: 'agent-preset-outline'/); assert.match(source, /name: 'permission'/);
+  assert.doesNotMatch(source, /ui\.SelectField/);
+  assert.match(source, /type: 'submit'/); assert.match(source, /role: 'alert'/);
+  assert.match(source, /invalidPermission\s*=\s*!!form\.type/); assert.match(source, /invalidPermission\s*\|\| form\.permission === 'bypass'/);
+  assert.match(source, /session\.setup\.riskAcknowledge.*permissionMessageKey\(form\.type, 'bypass'\)/s);
   assert.match(source, /backend.archived === true/); assert.match(source, /return \(\) => selection.dispose\(\)/);
   assert.doesNotMatch(source, /acpStart|acpResume|new SessionClient|@deepseek-ai\/dsh-client|#[0-9a-fA-F]{3,8}/);
   const workspace = readFileSync(new URL('../src/client/workspaces.js', import.meta.url), 'utf8');
@@ -91,9 +113,11 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
   const index = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8');
   assert.match(index, /routing.phase === 'selection' \? h\(SessionSetup, \{ key: props.sessionId/);
 });
-test('Pi is selectable and its autonomous tool policy is disclosed', () => {
+test('Pi uses only its disclosed autonomous policy instead of fake Claude permissions', () => {
   const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
-  assert.match(source, /\['pi', 'Pi'\]/);
+  assert.match(source, /\{ id: 'pi', label: 'Pi' \}/);
   assert.match(source, /session\.setup\.piPermission/);
   assert.match(source, /form\.type === 'pi'/);
+  assert.match(source, /session\.setup\.pi\.default/);
+  assert.doesNotMatch(source, /\['plan', 'acceptEdits', 'bypass'\]\.map/);
 });

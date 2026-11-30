@@ -282,8 +282,16 @@ test('confirmed close preserves readable history and forbids a new execution for
   const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), owner = f.links[0].owner;
   const prompt = session.prompt('retained history', { requestId: 'retained' }); await tick();
   owner.prompts[0].resolve({ stopReason: 'end_turn' }); await prompt;
-  const generation = session.generation;
+  const generation = session.generation, link = f.links[0], call = link.call;
+  let terminal = false; const methods = [];
+  link.call = (method, args, options) => {
+    methods.push(method);
+    if (method === 'status' && terminal) return Promise.reject(Object.assign(new Error('Terminal owner has exited'), { code: 'owner_closed' }));
+    const result = call(method, args, options);
+    return method === 'close' ? result.then(value => { terminal = true; return value; }) : result;
+  };
   const result = await runtime.close(session.id, { preserveHistory: true });
+  assert.equal(methods.filter((method, index) => method === 'status' && methods[index - 1] === 'close').length, 0, 'terminal close must not be followed by a status request');
   assert.equal(result.closed, true); assert.equal(result.removed, false); assert.equal(result.historyPreserved, true);
   const state = runtime.list()[0];
   assert.equal(state.status, 'closed'); assert.equal(state.resumable, false); assert.equal(state.alive, false); assert.equal(state.remoteExecution.taskStatus, 'closed');

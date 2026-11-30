@@ -60,9 +60,9 @@ async function fixture(t) {
   return { root, home, ssh, calls, run, assertOwned };
 }
 
-function fakeExecutor() {
+function fakeExecutor(options = {}) {
   const children = [];
-  const executor = createSshExecutor({ spawnFn(executable, args, options) {
+  const executor = createSshExecutor({ ...options, spawnFn(executable, args, options) {
     const child = new EventEmitter();
     Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(), kills: [], executable, args, options });
     child.kill = signal => { child.kills.push(signal); return true; };
@@ -182,6 +182,24 @@ test('Executor succeeds with bounded stdin/stdout without exposing profile extra
   assert.doesNotMatch(JSON.stringify(children[0].args), /SECRET_PROFILE|SECRET_INPUT/);
   assert.equal(children[0].stdin.read().toString(), 'SECRET_INPUT');
   executor.shutdown();
+});
+
+test('Kerberos preflight awaits only Kerberos spawns and auxiliary failures fail open', async () => {
+  let release, calls = 0;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { executor, children } = fakeExecutor({ beforeSsh: async () => { calls++; await gate; } });
+  const pending = executor.run(profile({ authMethod: 'kerberos' }), 'kerberos');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1); assert.equal(children.length, 0);
+  release(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(children.length, 1); children[0].stdout.end('ok'); children[0].emit('close', 0);
+  assert.equal((await pending).ok, true);
+  const key = executor.run(profile(), 'key'); assert.equal(calls, 1); assert.equal(children.length, 2);
+  children[1].emit('close', 0); await key;
+  const ignored = createSshExecutor({ beforeSsh: async () => { throw Object.assign(Error('helper unavailable'), { code: 'kerberos_refresh_failed' }); },
+    spawnFn() { const child = new EventEmitter(); Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough() }); child.kill = () => {}; queueMicrotask(() => child.emit('close', 0)); return child; } });
+  assert.equal((await ignored.run(profile({ authMethod: 'kerberos' }), 'fallback')).ok, true);
+  executor.shutdown(); ignored.shutdown();
 });
 
 test('Executor pre-abort, cancellation and disposal kill only its own children', async () => {

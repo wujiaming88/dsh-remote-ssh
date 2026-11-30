@@ -20,8 +20,24 @@ export function createFreshSession({ createSession, openSession, beginNavigation
   };
 }
 
+const AGENT_PERMISSIONS = Object.freeze({
+  claude: Object.freeze(['plan', 'acceptEdits', 'bypass']),
+  codex: Object.freeze(['plan', 'acceptEdits', 'bypass']),
+  pi: Object.freeze(['default']),
+});
+export function permissionValuesForAgent(type) { return AGENT_PERMISSIONS[type] || []; }
+export function defaultPermissionForAgent(type) { return type === 'pi' ? 'default' : 'acceptEdits'; }
+export function sessionFormForAgent(type) {
+  return { type, permission: defaultPermissionForAgent(type), confirmBypass: false };
+}
+export function permissionMessageKey(type, permission) {
+  if (type === 'codex') return 'session.setup.codex.' + permission;
+  if (type === 'pi') return 'session.setup.pi.default';
+  return 'rssh.flow.' + permission;
+}
+
 export function sessionBackendPayload(sessionId, form) {
-  if (!sessionId || !['claude', 'codex', 'pi'].includes(form.type) || !['plan', 'acceptEdits', 'bypass'].includes(form.permission)) return { error: 'invalid' };
+  if (!sessionId || !permissionValuesForAgent(form.type).includes(form.permission)) return { error: 'invalid' };
   if (form.permission === 'bypass' && form.confirmBypass !== true) return { error: 'bypassConfirm' };
   return { value: { sessionId, backend: { type: form.type, permission: form.permission },
     ...(form.permission === 'bypass' ? { confirmBypass: true } : {}) } };

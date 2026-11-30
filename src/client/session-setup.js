@@ -1,7 +1,7 @@
 import React from 'react';
-import { api, useT, ui, formatError } from './shared.js';
+import { api, useT, ui, formatError, NativeIcon, Select } from './shared.js';
 import { css as formCss } from './workspaces.js';
-import { sessionBackendPayload, createSessionSelection } from './session-setup-model.js';
+import { sessionBackendPayload, createSessionSelection, permissionValuesForAgent, permissionMessageKey, sessionFormForAgent } from './session-setup-model.js';
 
 const h = React.createElement;
 export const messages = {
@@ -18,7 +18,16 @@ export const messages = {
     'session.setup.new': '新建会话',
     'session.setup.newHint': '在同一工作区新建独立会话，重新选择 Agent；当前会话保留。',
     'session.setup.archived': '此会话已归档，请先取消归档再选择 Agent。',
-    'session.setup.piPermission': 'Pi 使用自身的工具策略；上方权限选择不会限制 Pi 的内置工具。',
+    'session.setup.workspace': '远端工作区',
+    'session.setup.pi.default': 'Pi 自主工具策略',
+    'session.setup.piPermission': 'Pi 使用自身的工具策略；不提供 ACP 权限模式切换。',
+    'session.setup.codex.plan': '仅可查看',
+    'session.setup.codex.acceptEdits': '工作区内修改',
+    'session.setup.codex.bypass': '完全权限',
+    'session.setup.codexRiskTitle': '确认启用完全权限？',
+    'session.setup.claudeRiskTitle': '确认启用 Bypass？',
+    'session.setup.confirmRisk': '确认启用',
+    'session.setup.riskAcknowledge': '我理解风险，确认启用 {mode}',
   },
   en: {
     'session.setup.loading': 'Loading remote session',
@@ -33,22 +42,40 @@ export const messages = {
     'session.setup.new': 'New session',
     'session.setup.newHint': 'Create a separate session in this workspace and choose its Agent. The current session is preserved.',
     'session.setup.archived': 'This session is archived. Unarchive it before choosing an Agent.',
-    'session.setup.piPermission': 'Pi uses its own tool policy. The permission selector above does not restrict Pi built-in tools.',
+    'session.setup.workspace': 'Remote workspace',
+    'session.setup.pi.default': 'Pi tool policy',
+    'session.setup.piPermission': 'Pi uses its own tool policy; ACP permission mode switching is not available.',
+    'session.setup.codex.plan': 'Read Only',
+    'session.setup.codex.acceptEdits': 'Workspace Write',
+    'session.setup.codex.bypass': 'Full access',
+    'session.setup.codexRiskTitle': 'Enable Full access?',
+    'session.setup.claudeRiskTitle': 'Enable Bypass?',
+    'session.setup.confirmRisk': 'Enable',
+    'session.setup.riskAcknowledge': 'I understand the risks and want to enable {mode}',
   },
 };
 const css = `
-.rssh-session-setup{flex:1;min-height:0;overflow:auto;padding:24px 16px;display:flex;align-items:safe center;justify-content:center}
-.rssh-session-setup-form{width:100%;max-width:480px;box-sizing:border-box}
-.rssh-session-setup-form h2{font-size:20px;line-height:28px;font-weight:600;margin:0}
-.rssh-session-setup-path{font-size:12px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
-.rssh-session-setup-actions{display:flex;justify-content:flex-end;padding-top:4px}
+.rssh-session-setup{flex:1;min-height:0;overflow:auto;padding:32px 24px;display:flex;align-items:safe center;justify-content:center}
+.rssh-session-setup-form{width:100%;max-width:640px;box-sizing:border-box}
+.rssh-session-setup-hero{text-align:center;margin-bottom:24px}
+.rssh-session-setup-hero h2{font-size:24px;line-height:32px;font-weight:600;margin:0 0 8px}
+.rssh-session-setup-panel{padding:16px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-bg-primary)}
+.rssh-session-setup-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.rssh-session-setup-workspace{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px}
+.rssh-session-setup-workspace span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rssh-session-setup-permission{margin-left:auto}
+.rssh-session-setup-note{margin-top:12px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.rssh-session-setup-fixed{margin-top:16px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
+.rssh-session-setup-actions{display:flex;justify-content:flex-end;padding-top:16px}
+@media(max-width:560px){.rssh-session-setup{padding:20px 12px}.rssh-session-setup-permission{margin-left:0}.rssh-session-setup-workspace{max-width:100%}}
 `;
 
 export function SessionSetup({ backend, onSelected }) {
   const t = useT();
-  const [form, setForm] = React.useState({ type: '', permission: 'acceptEdits', confirmBypass: false });
+  const [form, setForm] = React.useState({ type: '', permission: '', confirmBypass: false });
   const [status, setStatus] = React.useState({ busy: false, error: null });
   const [error, setError] = React.useState('');
+  const [confirmation, setConfirmation] = React.useState(false), [acknowledged, setAcknowledged] = React.useState(false);
   const controller = React.useRef(null), latest = React.useRef(onSelected); latest.current = onSelected;
   React.useLayoutEffect(() => {
     const selection = createSessionSelection({ request: api, changed: setStatus, selected: result => latest.current(result) });
@@ -56,34 +83,62 @@ export function SessionSetup({ backend, onSelected }) {
     return () => selection.dispose();
   }, [backend.sessionId]);
   const disabled = status.busy || backend.archived === true;
+  const clearError = () => { setError(''); setStatus(current => ({ ...current, error: null })); };
   const change = (key, value) => {
-    setForm(current => ({ ...current, [key]: value, ...(key !== 'confirmBypass' ? { confirmBypass: false } : {}) }));
-    setError(''); setStatus(current => ({ ...current, error: null }));
+    if (key === 'type') {
+      setForm(current => ({ ...current, ...sessionFormForAgent(value) }));
+      setConfirmation(false); setAcknowledged(false);
+    } else setForm(current => ({ ...current, [key]: value, ...(key !== 'confirmBypass' ? { confirmBypass: false } : {}) }));
+    clearError();
+  };
+  const choosePermission = value => {
+    if (value === 'bypass' && !(form.permission === 'bypass' && form.confirmBypass)) {
+      setAcknowledged(false); setConfirmation(true); return;
+    }
+    change('permission', value);
+  };
+  const cancelConfirmation = () => { setConfirmation(false); setAcknowledged(false); };
+  const confirmRisk = () => {
+    setForm(current => ({ ...current, permission: 'bypass', confirmBypass: true }));
+    cancelConfirmation(); clearError();
   };
   function submit(event) {
     event.preventDefault();
-    if (disabled) return;
+    if (disabled || confirmation) return;
     const payload = sessionBackendPayload(backend.sessionId, form);
     if (payload.error) { setError(t(payload.error === 'bypassConfirm' ? 'rssh.flow.bypassConfirm' : 'session.setup.invalid')); return; }
-    setError(''); void controller.current?.submit(payload.value);
+    clearError(); void controller.current?.submit(payload.value);
   }
-  const select = (key, options) => h(ui.SelectField, { className: 'rssh-flow-select', value: form[key], disabled, onChange: event => change(key, event.target.value) },
-    options.map(([value, label]) => h('option', { key: value, value }, label)));
-  const field = (label, control) => h('label', { className: 'rssh-flow-field' }, h('span', null, label), control);
+  const agents = [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'pi', label: 'Pi' }];
+  const permissions = permissionValuesForAgent(form.type).map(value => ({ id: value, label: t(permissionMessageKey(form.type, value)) }));
+  const invalidPermission = !!form.type && !permissions.some(option => option.id === form.permission);
+  const permissionControl = invalidPermission
+    ? h('div', { role: 'alert', className: 'rssh-flow-error' }, t('session.setup.invalid'))
+    : h(Select, { label: t('rssh.flow.permission'), value: form.permission, options: permissions, disabled: disabled || !form.type || form.type === 'pi', align: 'start', className: 'rssh-session-setup-permission', icon: h(NativeIcon, { name: 'permission', size: 16 }), onChange: choosePermission });
   return h('section', { className: 'rssh-session-setup', 'aria-label': t('session.setup.title') },
     h('style', null, formCss + css),
     h('form', { className: 'rssh-flow rssh-session-setup-form', onSubmit: submit, 'aria-busy': status.busy },
-      h('h2', null, t('session.setup.title')),
-      h('div', { className: 'rssh-session-setup-path' }, backend.workspace.remotePath),
-      h('p', { className: 'rssh-flow-muted' }, t('session.setup.description')),
-      field(t('rssh.flow.backend'), select('type', [['', t('session.setup.choose')], ['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi']])),
-      field(t('rssh.flow.permission'), select('permission', ['plan', 'acceptEdits', 'bypass'].map(value => [value, t('rssh.flow.' + value)]))),
-      form.type === 'pi' ? h('p', {className:'rssh-flow-warning', role:'status'}, t('session.setup.piPermission')) : null,
-      form.permission === 'bypass' ? h('div', { className: 'rssh-flow-warning' }, h('p', null, t('rssh.flow.bypassWarning')),
-        h(ui.Checkbox, { checked: form.confirmBypass, disabled, onChange: value => change('confirmBypass', value), label: t('rssh.flow.bypassConfirm') })) : null,
-      h('div', { className: 'rssh-flow-muted' }, t('session.setup.fixed')),
-      backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
-      error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null,
-      h('div', { className: 'rssh-session-setup-actions' }, h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
-        disabled: disabled || !form.type || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))));
+      h('div', { className: 'rssh-session-setup-hero' },
+        h('h2', null, t('session.setup.title')),
+        h('p', { className: 'rssh-flow-muted' }, t('session.setup.description'))),
+      h('div', { className: 'rssh-session-setup-panel' },
+        h('div', { className: 'rssh-session-setup-chips' },
+          h('span', { className: 'rssh-session-setup-workspace', title: backend.workspace.remotePath, 'aria-label': `${t('session.setup.workspace')}: ${backend.workspace.remotePath}` },
+            h(NativeIcon, { name: 'folder', size: 16 }), h('span', null, backend.workspace.remotePath)),
+          h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start', icon: h(NativeIcon, { name: 'agent-preset-outline', size: 16 }), onChange: value => change('type', value) }),
+          permissionControl),
+        form.type === 'pi' ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.piPermission')) : null,
+        h('div', { className: 'rssh-session-setup-note rssh-session-setup-fixed' }, t('session.setup.fixed')),
+        backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
+        error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null,
+        h('div', { className: 'rssh-session-setup-actions' }, h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
+          disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))),
+      h(ui.Modal, { open: confirmation, onClose: cancelConfirmation,
+        title: t(form.type === 'codex' ? 'session.setup.codexRiskTitle' : 'session.setup.claudeRiskTitle'),
+        description: t('rssh.flow.bypassWarning'), closeLabel: t('rssh.flow.close'),
+        footer: h(React.Fragment, null,
+          h(ui.Button, { type: 'button', variant: 'ghost', disabled: status.busy, onClick: cancelConfirmation }, t('rssh.flow.cancel')),
+          h(ui.Button, { type: 'button', variant: 'primary', disabled: !acknowledged || status.busy, onClick: confirmRisk }, t('session.setup.confirmRisk'))) },
+        h(ui.Checkbox, { checked: acknowledged, disabled: status.busy, onChange: setAcknowledged,
+          label: t('session.setup.riskAcknowledge', { mode: t(permissionMessageKey(form.type, 'bypass')) }) }))));
 }

@@ -63,6 +63,18 @@ test('Host sleep inhibition is an explicit persisted switch in plugin settings',
   assert.match(source,/const \[preventHostSleep, setPreventHostSleep\] = React\.useState\(true\)/);
   assert.match(source,/setPreventHostSleep\(pref\.preventHostSleep !== false\)/);
 });
+test('Kerberos auto-refresh is a truthful sibling Host preference with independent persistence',()=>{
+  assert.match(source,/api\('saveHostPreferences', \{ kerberosAutoRefresh: value \}\)/);
+  assert.match(source,/ui\.Checkbox,\{checked:kerberosAutoRefresh,disabled:loading\|\|kerberosSaving/);
+  assert.match(source,/const \[kerberosAutoRefresh, setKerberosAutoRefresh\] = React\.useState\(false\)/);
+  assert.match(source,/setKerberosAutoRefresh\(pref\.kerberosAutoRefresh === true\)/);
+  assert.match(source,/setKerberosAutoRefresh\(previous\)/);
+  assert.match(source,/result\.kerberosAutoRefresh === true/);
+  assert.match(source,/kerberosStatusText\(kerberos,t\)/);
+  assert.match(source,/value\.credential === 'valid'/);
+  for(const key of ['kerberosTitle','kerberosDescription','kerberosEnable','kerberosFailed','kerberosAuthRequired','kerberosAuthRequiredValid','kerberosValid','kerberosUnsupported'])assert.ok(source.includes(`rssh.settings.${key}`));
+  assert.doesNotMatch(source,/saveHostPreferences[^\n]*password|type:'password'/i);
+});
 test('primary action and modal styling stay scoped to SSH settings',()=>{
   assert.match(source,/variant:'primary',onClick:\(\)=>setDialog\(\{kind:'profile',target:null\}\)/);
   assert.equal((source.match(/className:'rssh-settings-dialog'/g)||[]).length,3);

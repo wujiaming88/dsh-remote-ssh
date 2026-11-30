@@ -1,5 +1,22 @@
 # Changelog
 
+## 3.0.0-rc.66 — opt-in Kerberos credential maintenance
+
+- Adds an independent **Automatically refresh Kerberos credentials** switch beside **Prevent system sleep while running** in Host runtime settings. It is off by default and shared by all Kerberos profiles without host, realm, principal or remote-script hardcoding.
+- Supports macOS system Heimdal with bounded, detached `/usr/bin/klist` and `/usr/bin/kinit` children. Startup, 60-second checks and pre-SSH reconciliation prefer noninteractive renewal and may use an existing Keychain entry. No password is read, collected, persisted or logged; other Host platforms report `unsupported` without mutation.
+- Verifies post-refresh principal identity, local-realm TGT, minimum remaining lifetime and advanced expiry before reporting success. Truthful valid/authentication-required/error/backoff states are separate from preference persistence, with exponential retry backoff and disposal cancellation.
+- Covers ordinary SSH, ACP probe/prepare/start, cold metadata, durable initial attach and every reconnect with one single-flight preflight. Auxiliary manager failures remain visible but fail open to the existing noninteractive OpenSSH authority; per-caller cancellation does not kill shared maintenance.
+- Real production-manager E2E advanced the local TGT through `klist → kinit --renew → klist`; strict GSSAPI-only connections then passed on `devbox`, `devbox2` and `devbox_sg`. The one-time interactive `kinit --keychain --renewable` bootstrap remains necessary when no noninteractive credential path exists.
+- Plugin tests: **1158/1158**; hand-written changed executable-line coverage: **594/594 (100%)**. Browser visual acceptance remains pending. See [Kerberos mechanism and boundaries](docs/KERBEROS.md).
+
+## 3.0.0-rc.64 — Agent-specific native setup and terminal close
+
+- Replaces the creation form's generic large selects with the shared native Menu chips and native Modal/Checkbox risk confirmation. Agent switches reset incompatible permissions and require fresh high-risk acknowledgement.
+- Claude keeps Plan / Accept edits / Bypass; Codex presents native Read Only / Workspace Write / Full access over the existing `plan` / `acceptEdits` / `bypass` mappings; Pi exposes only its disclosed `default` tool policy. Host selection accepts `default` only for Pi and rejects invalid Agent/permission combinations before binding.
+- Fixes a real terminal-close race: durable close no longer issues the generic post-operation `status` request after the close receipt has already made the remote owner eligible for broker reclamation. Other operations retain authoritative post-operation snapshots.
+- Real devbox2 Host + SessionClient + SSH E2E confirmed Claude `default / acceptEdits / plan / auto / bypassPermissions`, Codex `read-only / workspace-write / agent / agent-full-access`, and Pi with no ACP modes and `requested=effective=default`. Claude, Codex and Pi prompts all returned `end_turn`; explicit close completed.
+- Plugin tests: **1136/1136**; hand-written changed executable-line coverage: **58/58 (100%)**. Host/SSH/client integration and native-source comparison are not browser visual acceptance.
+
 ## 3.0.0-rc.63 — make-before-break browser subscriptions
 
 - Separates the 120-second attach-open budget from the 45-second established-stream heartbeat watchdog, so durable-owner recovery is not misclassified as a missed heartbeat.

@@ -84,10 +84,16 @@ async function fixture({ workspaceBackend = 'claude', blank = true } = {}) {
     const refs = configModule.Config(next); for (const key of Object.keys(refs)) config[key] = refs[key];
   } });
   const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'offline-entry' } }) });
-  const sleepCalls = [];
+  const sleepCalls = [], kerberosCalls = [];
   const sleepInhibitorFactory = () => ({ update: value => sleepCalls.push(value), dispose: () => sleepCalls.push('disposed'), get active() { return false; } });
-  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: () => runtime, sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory });
-  return { directory, mirror, root, list, raw, config, host, runtime, calls, sleepCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
+  let kerberosState = { enabled: false, managed: false, supported: true, phase: 'disabled', credential: 'unknown' };
+  const kerberosManagerFactory = () => ({
+    state: () => ({ ...kerberosState }),
+    update: async value => { kerberosCalls.push(value); kerberosState = { ...kerberosState, ...value, phase: value.enabled ? 'idle' : 'disabled' }; },
+    beforeSsh: async () => kerberosState, dispose: () => kerberosCalls.push('disposed')
+  });
+  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: () => runtime, sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
+  return { directory, mirror, root, list, raw, config, host, runtime, calls, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
 }
 
 if (!installed) {
@@ -139,21 +145,32 @@ test('explicit close requires original identity and confirmation, retains histor
 });
 test('modern Config consists only of current volatile fields', { skip: !installed }, () => {
   const value = configModule.Config({});
-  assert.deepEqual(Object.keys(value).sort(), ['preventHostSleep', 'profiles', 'schemaVersion', 'workspacesV3']);
+  assert.deepEqual(Object.keys(value).sort(), ['kerberosAutoRefresh', 'preventHostSleep', 'profiles', 'schemaVersion', 'workspacesV3']);
   for (const reference of Object.values(value)) assert.equal(typeof reference.get, 'function');
   assert.equal(value.schemaVersion.get(), 3); assert.deepEqual(value.workspacesV3.get(), []); assert.equal(value.preventHostSleep.get(), true);
+  assert.equal(value.kerberosAutoRefresh.get(), false);
 });
-test('Host sleep preference defaults on and persists through the public settings API', { skip: !installed }, async () => {
+test('Host preferences persist independently and synchronize the Kerberos manager', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    assert.equal((await f.host.api.getHostPreferences({})).preventHostSleep, true);
+    const initial = await f.host.api.getHostPreferences({});
+    assert.equal(initial.preventHostSleep, true); assert.equal(initial.kerberosAutoRefresh, false); assert.equal(initial.kerberos.phase, 'disabled');
     assert.equal(f.sleepCalls[0], true);
     assert.equal((await f.host.api.saveHostPreferences({ preventHostSleep: false })).preventHostSleep, false);
-    assert.equal(f.sleepCalls.at(-1), false);
-    assert.equal(f.raw.preventHostSleep, false);
-    assert.equal((await f.host.api.getHostPreferences({})).preventHostSleep, false);
-    await assert.rejects(f.host.api.saveHostPreferences({ preventHostSleep: 'no' }), { code: 'invalid_preference' });
+    assert.equal(f.sleepCalls.at(-1), false); assert.equal(f.raw.preventHostSleep, false); assert.equal(f.raw.kerberosAutoRefresh, false);
+    const enabled = await f.host.api.saveHostPreferences({ kerberosAutoRefresh: true });
+    assert.equal(enabled.ok, true); assert.equal(enabled.preventHostSleep, false); assert.equal(enabled.kerberosAutoRefresh, true);
+    assert.equal(enabled.kerberos.enabled, true); assert.equal(enabled.kerberos.managed, false);
+    assert.equal(f.raw.preventHostSleep, false); assert.equal(f.raw.kerberosAutoRefresh, true);
+    const sleep = await f.host.api.saveHostPreferences({ preventHostSleep: true });
+    assert.equal(sleep.kerberosAutoRefresh, true); assert.equal(f.raw.kerberosAutoRefresh, true);
+    for (const value of [{}, { unknown: true }, { preventHostSleep: 'no' }, { kerberosAutoRefresh: 1 }]) await assert.rejects(f.host.api.saveHostPreferences(value), { code: 'invalid_preference' });
+    await f.host.api.saveProfile({ ...profile, authMethod: 'kerberos' });
+    assert.deepEqual(f.kerberosCalls.at(-1), { enabled: true, managed: true });
+    await f.host.api.saveHostPreferences({ kerberosAutoRefresh: false });
+    await f.host.api.deleteProfile({ id: 'p1' }).catch(() => {});
   } finally { await f.close(); }
+  assert.equal(f.kerberosCalls.at(-1), 'disposed');
 });
 test('existing connection targets are immutable and deleted ids cannot be reused', { skip: !installed }, async () => {
   const f = await fixture();
@@ -265,14 +282,17 @@ test('selection validates explicit fields, confirmation, Session state and racin
   try {
     const native = f.root.sessions.create('selection-validation', { meta: { cwd: f.mirror } });
     const choose = backend => f.host.api.selectSessionBackend({ sessionId: native.id, backend });
-    for (const backend of [undefined, null, {}, { type: 'dsh', permission: 'plan' }, { type: 'claude' }, { permission: 'plan' }, { type: 'claude', permission: 'no' }, { type: 'codex', permission: 'plan', model: 'injected' }]) {
+    for (const backend of [undefined, null, {}, { type: 'dsh', permission: 'plan' }, { type: 'claude' }, { permission: 'plan' }, { type: 'claude', permission: 'no' }, { type: 'claude', permission: 'default' }, { type: 'pi', permission: 'acceptEdits' }, { type: 'codex', permission: 'plan', model: 'injected' }]) {
       await assert.rejects(async () => choose(backend), { code: 'invalid_remote_backend' });
     }
+    await assert.rejects(readFile(join(f.host.stateDir, 'bindings.json')), { code: 'ENOENT' });
+    const pi = f.root.sessions.create('selection-pi-default', { meta: { cwd: f.mirror } });
+    const piSelected = await f.host.api.selectSessionBackend({ sessionId: pi.id, backend: { type: 'pi', permission: 'default' } });
+    assert.equal(piSelected.backend.type, 'pi'); assert.equal(piSelected.backend.permission, 'default');
     await assert.rejects(async () => choose({ type: 'claude', permission: 'bypass' }), { code: 'confirmation_required' });
     f.root.workspaceRegistry.archivedSessionIds.push(native.id);
     await assert.rejects(choose({ type: 'claude', permission: 'plan' }), { code: 'session_archived' });
     f.root.workspaceRegistry.archivedSessionIds.length = 0;
-    await assert.rejects(readFile(join(f.host.stateDir, 'bindings.json')), { code: 'ENOENT' });
     const results = await Promise.allSettled([choose({ type: 'claude', permission: 'plan' }), choose({ type: 'codex', permission: 'plan' })]);
     assert.equal(results[0].status, 'fulfilled'); assert.equal(results[1].status, 'rejected'); assert.equal(results[1].reason.code, 'binding_conflict');
     assert.equal((await choose({ type: 'claude', permission: 'plan' })).backend.type, 'claude');

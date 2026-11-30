@@ -107,6 +107,19 @@ test('remote probe and prepare report structured outcomes using injected SSH pro
   await assert.rejects(probeRemoteAcp({profile,spawn:failing}),{code:'remote_prepare_required',prepareRequired:true})
 })
 
+test('remote actions await Kerberos maintenance without replacing SSH authority', async () => {
+  let release,calls=0
+  const gate=new Promise(resolve=>{release=resolve})
+  const spawn=()=>{calls++;const child=fakeProcess();queueMicrotask(()=>{child.stdout.write(JSON.stringify({ok:true,cwd:'/remote/work'})+'\n');child.emit('close',0)});return child}
+  const pending=probeRemoteAcp({profile,spawn,beforeSsh:async()=>gate})
+  await tick();assert.equal(calls,0);release();assert.equal((await pending).cwd,'/remote/work');assert.equal(calls,1)
+  assert.equal((await probeRemoteAcp({profile,spawn,beforeSsh:async()=>{throw Object.assign(Error('helper'),{code:'kerberos_refresh_failed'})}})).ok,true)
+  assert.equal((await probeRemoteAcp({profile:{...profile,authMethod:'key'},spawn,beforeSsh:async()=>{throw Error('key profile must not run')}})).ok,true)
+  const controller=new AbortController()
+  const cancelled=probeRemoteAcp({profile,spawn,signal:controller.signal,beforeSsh:async(_profile,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{code:'ssh_cancelled'})),{once:true}))})
+  controller.abort();await assert.rejects(cancelled,{code:'remote_cancelled'});assert.equal(calls,3)
+})
+
 test('AbortSignal and runtime shutdown terminate outstanding remote preparation', async t => {
   const children=[],spawn=()=>{const child=fakeProcess();children.push(child);return child}
   const abort=new AbortController(),probe=probeRemoteAcp({profile,spawn,signal:abort.signal})
@@ -120,7 +133,7 @@ test('AbortSignal and runtime shutdown terminate outstanding remote preparation'
 
 test('real SDK 2.9.1 carries remote cwd, permissions, child updates and serialized prompts over fake SSH', async t => {
   const sdk=await import('@agentclientprotocol/sdk')
-  const calls=[],rpc=[],connections=[];let promptCount=0
+  const calls=[],rpc=[],connections=[];let promptCount=0,maintenance=0
   const spawn=(command,args,opts)=>{
     calls.push({command,args,opts});const child=fakeProcess()
     const server=sdk.agent().onRequest('initialize',()=>({protocolVersion:1,agentCapabilities:{promptCapabilities:{image:true}},_meta:{steering:{supported:false}}}))
@@ -140,9 +153,9 @@ test('real SDK 2.9.1 carries remote cwd, permissions, child updates and serializ
     return child
   }
   t.after(()=>connections.forEach(connection=>connection.close()))
-  const s=new AcpSession({profile,agent:'claude',remotePath:'~/project',cwd:'/does-not-exist-on-host',sdk,spawn,startTimeoutMs:1000,permission:'acceptEdits'})
+  const s=new AcpSession({profile,agent:'claude',remotePath:'~/project',cwd:'/does-not-exist-on-host',sdk,spawn,startTimeoutMs:1000,permission:'acceptEdits',beforeSsh:async value=>{assert.equal(value,profile);maintenance++}})
   await s.start()
-  assert.equal(calls[0].command,'ssh');assert.equal(calls[0].opts.cwd,undefined)
+  assert.equal(maintenance,1);assert.equal(calls[0].command,'ssh');assert.equal(calls[0].opts.cwd,undefined)
   assert.equal(rpc[0].params.cwd,'/canonical/remote/project');assert.deepEqual(rpc[0].params.mcpServers,[])
   assert.equal(s.state().executionBoundary,'remote-adapter-and-agent');assert.equal(s.remotePath,'/canonical/remote/project')
   s.subscribe(event=>{

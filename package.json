@@ -1,6 +1,6 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.63",
+  "version": "3.0.0-rc.66",
   "description": "Remote-only Claude Code and Codex sessions over SSH, with Host-owned workspaces, durable lifecycle, human input and session-scoped files.",
   "keywords": [
     "dsh",
@@ -81,6 +81,7 @@
     "docs/NATIVE_UI.md",
     "docs/DURABLE_EXECUTION.md",
     "docs/MESSAGE_DELIVERY.md",
+    "docs/KERBEROS.md",
     "CHANGELOG.md"
   ],
   "publishConfig": {

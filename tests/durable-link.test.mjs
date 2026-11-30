@@ -52,6 +52,24 @@ test('every reconnect has a handshake timeout and stream errors detach only the 
   assert.ok(children.length>=3);assert.equal(children[1].killed,true);
 });
 
+test('durable initial attach and every reconnect await Kerberos maintenance',{timeout:5000},async t=>{
+  const first=gate(),respawned=gate();let calls=0,failNext=false;
+  const {link,children}=harness(t,{profile:{authMethod:'kerberos'},
+    beforeSsh:async(_profile,signal)=>{calls++;assert.equal(signal.aborted,false);if(calls===1)await first.promise;if(failNext)throw Object.assign(Error('KDC unavailable'),{code:'kerberos_refresh_failed'});},
+    onSpawn(_child,index){if(index===1)respawned.resolve();}});
+  const starting=link.start();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,1);assert.equal(children.length,0);first.resolve();await starting;assert.equal(children.length,1);
+  failNext=true;children[0].stdout.emit('error',Error('network reset'));await respawned.promise;
+  assert.equal(calls,2);assert.equal(children.length,2);
+});
+
+test('closing durable link during credential maintenance cancels without spawning SSH',async t=>{
+  const {link,children}=harness(t,{profile:{authMethod:'kerberos'},startTimeoutMs:1000,
+    beforeSsh:async(_profile,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{code:'ssh_cancelled'})),{once:true}))});
+  const starting=link.start();await new Promise(resolve=>setImmediate(resolve));await link.close();
+  await assert.rejects(starting,{code:'remote_detached'});assert.equal(children.length,0);
+});
+
 test('operation input is immutable and a result for another payload never settles it as success',async t=>{
   const sent=gate();
   const {link}=harness(t,{onFrame(frame,child){if(frame.type==='call'){sent.resolve(frame);child.send({type:'result',opId:frame.opId,digest:'not-the-same-arguments',ok:true,value:'wrong task'});}}});

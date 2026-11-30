@@ -43,11 +43,14 @@ test('copied controls and styles are wired once, without Harness Client runtime 
   assert.doesNotMatch(read('tool-stream.css').match(/\.rssh-flow-active-mark \{[^}]+\}/)?.[0]||'',/background:|border-radius:|width:|height:/);
 });
 
-test('all configuration selects use the copied Input shell and workspace flex tracks the wrapper',()=>{
-  for(const file of ['workspaces.js','session-setup.js','settings.js','cards.js']){
+test('configuration selects use native shells; new-session Agent choices reuse the native Menu chip',()=>{
+  for(const file of ['workspaces.js','settings.js','cards.js']){
     assert.match(read(file),/h\(ui\.SelectField,/);
     assert.doesNotMatch(read(file),/h\(['"]select['"]/);
   }
+  const setup=read('session-setup.js');
+  assert.match(setup,/h\(Select,/);assert.match(setup,/h\(ui\.Modal,/);assert.doesNotMatch(setup,/ui\.SelectField|h\(['"]select['"]/);
+  assert.match(read('shared.js'),/h\(ui\.Menu,/);
   const controls=read('native-controls.js');
   assert.match(controls,/const SelectField = React\.forwardRef/);
   assert.match(controls,/h\('select', \{\.\.\.props, ref,/);
