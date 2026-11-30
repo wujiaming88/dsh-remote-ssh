@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
+import { EventEmitter } from 'node:events';
 import { HTTP_BASE } from '../lib/protocol.js';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (installed) registerHooks({ resolve(specifier, context, next) {
@@ -33,7 +34,7 @@ const local = async () => mkdtemp(join(tmpdir(), 'modern-remote-host-'));
 const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
 
 function runtimeFixture() {
-  const live = new Map(), saved = new Map(); const calls = { create: 0, shutdown: 0, probe: 0, prepare: 0, list: 0 };
+  const live = new Map(), saved = new Map(); const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0 };
   const runtime = {
     store: { get: id => saved.get(id) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
     list: args => { calls.list++; return [...saved.values()].filter(s => !args?.dshSessionId || s.dshSessionId === args.dshSessionId); },
@@ -45,6 +46,13 @@ function runtimeFixture() {
       const controller = { ready: Promise.resolve({ sessionId: 'remote-' + calls.create, protocolCwd: '/remote/repo', initialize: { agentCapabilities: {} }, sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] } } }), setMode: async () => ({}), prompt: async () => ({ stopReason: 'end_turn' }), cancel: async () => true, dispose: async () => {}, close: async () => {} };
       const session = new acpModule.AcpSession({ ...options, id: 'a' + calls.create, connectImpl: () => controller });
       await session.start(); live.set(session.id, session); saved.set(session.id, session.state()); return session;
+    },
+    resume: async id => {
+      calls.resume++;
+      const session = live.get(id);
+      if (!session) throw Error('Fixture session is missing');
+      session.status = 'ready';
+      return session;
     },
     close: async (id, args = {}) => {
       const session = live.get(id); if (session) await session.close();
@@ -323,6 +331,37 @@ test('canonical ACP-only history never blocks Host startup with a native project
     assert.equal(started.session.nativeRecordingError, null);
     assert.equal(native.seq, 0, 'the derived native projection must not invent historical content');
     assert.equal(f.calls.create, 1, 'startup succeeds without a retry or a second remote execution');
+  } finally { await f.close(); }
+});
+test('attach ensures the same durable owner after a post-resume disconnect', { skip: !installed }, async () => {
+  const f = await fixture();
+  try {
+    const native = f.root.sessions.create('attach-after-disconnect', { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    await f.host.api.acpResume({ id: started.session.id, dshSessionId: native.id });
+    f.runtime.get(started.session.id).status = 'detached';
+    const req = Object.assign(new EventEmitter(), { aborted: false }), frames = [];
+    const res = Object.assign(new EventEmitter(), {
+      destroyed: false, closed: false, writableEnded: false, writableFinished: false, writable: true, writableLength: 0, writableNeedDrain: false,
+      writeHead() { this.headersSent = true; },
+      write(line) { frames.push(JSON.parse(line)); return true; },
+      end() { this.writableEnded = true; },
+      destroy() { this.destroyed = true; },
+    });
+    const args = { id: started.session.id, dshSessionId: native.id, cursor: started.session.cursor };
+    await assert.rejects(f.host.stream(args, req, res, false, () => false), { code: 'remote_access_denied' });
+    assert.equal(f.calls.resume, 0, 'revocation is checked before recovery side effects');
+    const close = await f.host.stream(args, req, res, false, () => true);
+    close();
+    assert.equal(f.calls.create, 1, 'attach must not create another remote execution');
+    assert.equal(f.calls.resume, 1, 'attach reacquires the existing durable owner');
+    assert.equal(f.runtime.get(started.session.id).status, 'ready');
+    assert.ok(frames.some(frame => frame.type === 'replay'));
+    f.root.workspaceRegistry.archivedSessionIds.push(native.id);
+    await assert.rejects(f.host.api.acpResume(args), { code: 'session_archived' });
+    await assert.rejects(f.host.stream(args, req, res, false, () => true), { code: 'session_archived' });
+    assert.equal(f.calls.resume, 1, 'an archived live facade cannot bypass the existing archive guard');
   } finally { await f.close(); }
 });
 test('unknown existing nonblank native Session remains DSH', { skip: !installed }, async () => {

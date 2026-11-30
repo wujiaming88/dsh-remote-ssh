@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.62 — attach owns durable-session recovery
+
+- Makes `acpAttach` ensure the recorded session is running through the same implementation as `acpResume`. A facade that disconnects after a successful resume is reattached to its existing durable owner instead of failing the subscription with `acp_not_running`.
+- Returns the acquired session capability directly instead of performing a second live lookup that recreates the race. Runtime binding locks and durable identity prevent duplicate remote executions; no new Agent is created by attach recovery.
+- Checks subscription permission before recovery side effects and again before streaming. Archived and closed sessions retain their terminal behavior.
+- Real devbox2 Host/SSH/Claude E2E: recovery replaced only the local facade in **774 ms**, preserved the remote session, owner id and epoch, delivered replay, then completed a real prompt with `end_turn`; the test session was closed.
+- Plugin tests: **1127/1127**; hand-written changed executable-line coverage: **53/53 (100%)**. Host/DSH integration is not browser visual acceptance.
+
 ## 3.0.0-rc.61 — canonical history without native-projection popups
 
 - Treats the ACP journal as the authoritative remote history and the native recorder as a derived projection. A historical turn without durable prompt admission stays ACP-only instead of failing `acpStart` / `acpResume` with `native_turn_history_gap`.
