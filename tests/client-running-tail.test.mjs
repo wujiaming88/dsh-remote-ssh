@@ -155,13 +155,13 @@ test('hidden mount does not tick and cleanup makes queued old callbacks harmless
   f.visibility(true);const late=[...f.timers.values()][0],visibility=[...f.listeners][0],ticks=f.ticks;
   f.cleanup();late();visibility();f.visibility(true);assert.equal(f.ticks,ticks);assert.equal(f.timers.size,0);assert.equal(f.listeners.size,0);
 });
-test('running UI keeps elapsed outside live announcements and confines motion to dots',()=>{
+test('running UI keeps elapsed outside live announcements and uses native motion primitives',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
   const tail=source.slice(source.indexOf('export function RunningTail'));
   assert.match(tail,/role:'status','aria-live':'polite'/);assert.match(tail,/role:'timer','aria-live':'off'/);
   assert.match(tail,/presentation\?\.clock\?subscribeRunningClock/);assert.match(tail,/presentation\?\.scope,presentation\?\.startedAt/);
   assert.match(tail,/if\(!presentation\)return null/);assert.doesNotMatch(tail,/ui\.StateDot|setInterval|new SessionClient/);
-  assert.match(tail,/presentation.animate\?h\('span',\{className:'rssh-running-dots','aria-hidden':true\}/);
+  assert.match(tail,/presentation.animate\?h\(RunningDots\)/);
   assert.match(tail,/formatTurnElapsed\(presentation.seconds,t\)/);
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
   const block=css.slice(css.indexOf('.rssh-running-tail {'),css.indexOf('.rssh-jump-latest {'));
@@ -170,4 +170,14 @@ test('running UI keeps elapsed outside live announcements and confines motion to
   assert.match(block,/\.rssh-running-activity > \.rssh-flow-icon \{[^}]*margin-right: 0/);
   assert.match(block,/@media \(prefers-reduced-motion: reduce\).*animation: none/);
   assert.doesNotMatch(block,/#[\da-f]{3,8}\b|rgb\(|shimmer|position: fixed|background-image/i);
+});
+test('remote restoration uses the native spinner and quiet dots without invented progress',()=>{
+  const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
+  const glyphs=source.slice(source.indexOf('function RunningDots'),source.indexOf('export function RunningTail'));
+  const tail=source.slice(source.indexOf('export function RunningTail'));
+  assert.match(glyphs,/\['connecting','reconnecting'\]\.includes\(kind\)\)return h\(ui\.StateDot,\{state:'ongoing',size:16,className:'rssh-running-glyph'\}\)/);
+  assert.match(tail,/connection\?h\(RunningDots\):null/);
+  assert.doesNotMatch(glyphs+tail,/progress|percentage|setInterval/);
+  const native=readFileSync(new URL('../src/client/native-controls.css',import.meta.url),'utf8');
+  assert.match(native,/@keyframes rssh-native-state-dot-spin/);assert.match(native,/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.rssh-native-spinner-motion/);
 });

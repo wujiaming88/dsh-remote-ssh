@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-rc.70 — animated remote restoration feedback
+
+- Replaced the static clock for `connecting`/`reconnecting` RunningTail states with the existing copied native DSH indeterminate spinner. **正在恢复远端会话** now has quiet pulsing dots while the factual state remains owned by `resuming`/connection presentation.
+- Motion uses the existing native 16px geometry and animation primitives, adds no polling/timer or fake percentage, and leaves tool, thought, reply and intervention glyphs unchanged. The dots are aria-hidden and do not create extra live-region announcements.
+- Both spinner and dots retain `prefers-reduced-motion` static fallbacks. Independent UX/accessibility review found no blockers.
+- Plugin tests: **1165/1165**; changed executable-line coverage: **11/11 (100%)**. Browser visual and assistive-technology acceptance remain unavailable.
+
 ## 3.0.0-rc.69 — show the selected Agent on blank Sessions
 
 - Native DSH 0.2.2 mounts `sidebar.session.row.leading` and `trailing` only for nonblank rows, so a newly selected remote Agent could not display its icon until the first prompt changed the Session to nonblank. Backend selection and activity already contained the authoritative `agent`; no ACP start or user message is required.

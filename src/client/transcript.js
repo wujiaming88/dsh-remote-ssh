@@ -194,7 +194,12 @@ function sameTranscript(previous,next) {
 // a new items array and render normally.
 export const Transcript=React.memo(TranscriptView,sameTranscript);
 
-function RunningGlyph({kind}) { const name=kind==='mark'?'running':['permission','question'].includes(kind)?'pause':kind==='activity'?'tool':kind==='replying'?'message':kind==='thinking'?'thought':'clock'; return h(NativeIcon,{name,size:16,className:'rssh-running-glyph'}); }
+function RunningDots() { return h('span',{className:'rssh-running-dots','aria-hidden':true},...[0,1,2].map(key=>h('span',{key},'·'))); }
+function RunningGlyph({kind}) {
+  if(['connecting','reconnecting'].includes(kind))return h(ui.StateDot,{state:'ongoing',size:16,className:'rssh-running-glyph'});
+  const name=kind==='mark'?'running':['permission','question'].includes(kind)?'pause':kind==='activity'?'tool':kind==='replying'?'message':kind==='thinking'?'thought':'clock';
+  return h(NativeIcon,{name,size:16,className:'rssh-running-glyph'});
+}
 
 export function RunningTail({state,t}) {
   const activity=conversationActivity(state);
@@ -204,10 +209,11 @@ export function RunningTail({state,t}) {
   if(!presentation)return null;
   const keys={connecting:'flow.connecting',reconnecting:'flow.connection',permission:'flow.waitingPermission',question:'flow.waitingQuestion',replying:'flow.replying',thinking:'flow.thinking',working:'flow.working'};
   const label=activity.kind==='activity'?[actionLabel(activity.item,t),activity.count>1?`${activity.count} ${t('flow.runningCount')}`:null].filter(Boolean).join(' · '):t(connectionLabelKey(state)||keys[activity.kind]);
+  const connection=['connecting','reconnecting'].includes(activity.kind);
   const elapsed=formatTurnElapsed(presentation.seconds,t);
   return h('div',{className:'rssh-running-tail',role:'group','aria-label':t('flow.runStatus'),'data-phase':presentation.phase},
     presentation.showActivity?h('div',{className:'rssh-running-activity',role:'status','aria-live':'polite','aria-atomic':true},
-      h(RunningGlyph,{kind:activity.kind}),h('span',{className:'rssh-running-activity-text',title:label},label)):null,
+      h(RunningGlyph,{kind:activity.kind}),h('span',{className:'rssh-running-activity-text',title:label},label,connection?h(RunningDots):null)):null,
     presentation.footer?h('div',{className:'rssh-running-footer','aria-live':'off'},
       h(RunningGlyph,{kind:presentation.phase==='waiting'?activity.kind:'mark'}),
       h('div',{className:'rssh-running-caption'},
@@ -216,5 +222,5 @@ export function RunningTail({state,t}) {
           presentation.activeCount!==null?` · ${presentation.activeCount} ${t('flow.runningCount')}`:null),
         elapsed!==null?h('span',{className:'rssh-running-elapsed',role:'timer','aria-live':'off',title:t('flow.elapsedHint')},
           ' · ',t('flow.turnElapsed'),' ',h('time',{dateTime:`PT${presentation.seconds}S`},elapsed)):null,
-        presentation.animate?h('span',{className:'rssh-running-dots','aria-hidden':true},...[0,1,2].map(key=>h('span',{key},'·'))):null)):null);
+        presentation.animate?h(RunningDots):null)):null);
 }
