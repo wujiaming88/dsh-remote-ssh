@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-rc.77 — remove duplicate live reasoning placeholder
+
+- Suppress only the **global streaming tail Thought row with no completed-paragraph preview**. RunningTail already communicates live progress, so the label-only “思考中 / Thinking” row no longer duplicates it directly above the tail.
+- Preserve reasoning as soon as a preview exists, and retain settled, inherited/forked, non-tail and nested historical rows. Completion restores the normal historical Thought row without deleting or rewriting any journal event. Nested filtering evaluates tail identity against the full transcript, not the child subset.
+- Keep RunningTail, elapsed time, process activity and reasoning disclosure behavior unchanged. Root and nested projections share the same predicate; no empty process row is created for the suppressed placeholder.
+- Full suite: **1220/1220**. Changed executable JavaScript-line coverage: **52/54 (96.30%)**, with no new CSS; the two remaining lines are component assembly wiring. Authenticated browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.76 — native folded-reply presentation
 
 - Honor the Host **收起后显示的回复 / Replies After Collapse** preference instead of leaving `responseHidden()` permanently false. **全部回复 / All replies** retains the existing behavior: folding hides tools and reasoning while intermediate assistant messages remain visible in canonical positions.

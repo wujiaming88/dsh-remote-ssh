@@ -7,7 +7,7 @@ import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,proc
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
 import {AcpThought} from './thought.js';
-import {thoughtIsStreaming} from './thought-model.js';
+import {thoughtIsStreaming,visibleThoughtItems} from './thought-model.js';
 import {historyAnchorAttributes} from './history-anchor.js';
 import {SentAttachments} from './sent-attachments.js';
 import {NativeUserMessage,NativeAssistantMessage,NativeMessageActions,NativeMessageCopy,NativeMessageUsage,NativeMessageTime} from './native-message-view.js';
@@ -85,16 +85,22 @@ function SearchableHidden({hidden,onReveal,...props}) {
   return h('div',{...props,ref});
 }
 
+function useTranscriptRoots(items,running,turns) {
+  const visibleItems=React.useMemo(()=>visibleThoughtItems(items,running),[items,running]);
+  const built=React.useMemo(()=>acpBuildChildMap(visibleItems),[visibleItems]);
+  const top=React.useMemo(()=>visibleItems.filter(item=>!built.parents[acpItemId(item)]||acpRootReply(item)),[visibleItems,built]);
+  const finalResponses=React.useMemo(()=>completedResponseFinals(items,turns),[items,turns]);
+  const copyableResponses=React.useMemo(()=>new Set([...finalResponses.values()].map(item=>item.key)),[finalResponses]);
+  const entries=useTranscriptEntries(top,turns,finalResponses);
+  return {entries,built,finalResponses,copyableResponses};
+}
+
 function TranscriptView({items,running,turns={},preferences,t,labels,openFile,renderFactorySlot,rootSessionId,attachmentContext}) {
   const [manual,setManual]=React.useState({});
   const [turnOpen,setTurnOpen]=React.useState({});
   const focusedProcess=React.useRef(null),turnRegionPrefix=React.useId();
   const policy=transcriptPolicy(preferences,'standard');
-  const built=React.useMemo(()=>acpBuildChildMap(items),[items]);
-  const top=React.useMemo(()=>items.filter(item=>!built.parents[acpItemId(item)]||acpRootReply(item)),[items,built]);
-  const finalResponses=React.useMemo(()=>completedResponseFinals(items,turns),[items,turns]);
-  const copyableResponses=React.useMemo(()=>new Set([...finalResponses.values()].map(item=>item.key)),[finalResponses]);
-  const entries=useTranscriptEntries(top,turns,finalResponses);
+  const {entries,built,finalResponses,copyableResponses}=useTranscriptRoots(items,running,turns);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
   const turnSummaries=settledTurnSummaries(entries,turns,rootSessionId);
   const focused=focusedProcess.current;
@@ -140,7 +146,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
   // Child conversations reuse the same filtering, message roles and copy rules.
   // The parent already supplies a disclosure; do not add another process shell.
   function renderNested(children,ancestors) {
-    return h(NestedTranscriptEntries,{children:children.filter(item=>!acpRootReply(item)),turns,ancestors,finalResponses,renderEntry(entry,ancestors){
+    return h(NestedTranscriptEntries,{children:visibleThoughtItems(children,running,items).filter(item=>!acpRootReply(item)),turns,ancestors,finalResponses,renderEntry(entry,ancestors){
       return entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors);
     }});
   }

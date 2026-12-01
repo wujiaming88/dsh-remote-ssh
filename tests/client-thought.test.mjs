@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
-import {thoughtSummary,thoughtIsStreaming} from '../src/client/thought-model.js';
+import {thoughtSummary,thoughtIsStreaming,isRedundantThoughtTail,visibleThoughtItems} from '../src/client/thought-model.js';
 import {initialState,reduceEvent} from '../src/client/events.js';
 
 test('settled reasoning previews only its first line, without bold delimiters',()=>{
@@ -29,6 +29,17 @@ test('only the live reasoning tail is active; history, forks and a following ans
   assert.equal(thoughtIsStreaming(thought,[thought,{type:'assistant',key:'g:2'}],true),false);
   const inherited={...thought,inherited:true};assert.equal(thoughtIsStreaming(inherited,[inherited],true),false);
   assert.equal(thoughtIsStreaming(undefined,[],true),false);
+});
+test('label-only live tail is suppressed without deleting content or settled reasoning',()=>{
+  const previous={type:'assistant',key:'g:1',text:'Working'},tail={type:'thought',key:'g:2',text:'正在构思',streaming:true};
+  assert.equal(isRedundantThoughtTail(tail,[previous,tail],true),true);
+  assert.deepEqual(visibleThoughtItems([previous,tail],true),[previous]);
+  assert.deepEqual(visibleThoughtItems([previous,tail],false),[previous,tail]);
+  assert.deepEqual(visibleThoughtItems([previous,{...tail,streaming:false}],true),[previous,{...tail,streaming:false}]);
+  const withSummary={...tail,text:'已确定方向\n继续细化'};assert.equal(isRedundantThoughtTail(withSummary,[previous,withSummary],true),false);
+  const after={type:'assistant',key:'g:3',text:'Later root reply'};
+  assert.deepEqual(visibleThoughtItems([tail],true,[previous,tail,after]),[tail]);
+  const inherited={...tail,inherited:true};assert.equal(isRedundantThoughtTail(inherited,[inherited],true),false);
 });
 test('child completion settles its own thought without idling the root or another turn',()=>{
   let state={...initialState(),running:true};
@@ -61,6 +72,9 @@ test('reasoning uses a lightweight disclosure rather than a framed UI button',()
   assert.match(source,/renderFactorySlot\('conversation.chat.reasoning.content',\{text:item.text,running\}\)/);
   assert.doesNotMatch(source,/ui.MarkdownText/);
   assert.match(chat,/running:thoughtIsStreaming\(item,items,running\)/);
+  assert.match(chat,/visibleThoughtItems\(items,running\)/);
+  assert.match(chat,/acpBuildChildMap\(visibleItems\)/);
+  assert.match(chat,/visibleThoughtItems\(children,running,items\)/);
 });
 test('secondary typography, non-shrinking rows and reduced-motion are explicitly styled',()=>{
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');

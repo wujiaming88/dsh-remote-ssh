@@ -18,3 +18,11 @@ export function thoughtSummary(rawText, running = false) {
 export function thoughtIsStreaming(item, items, running) {
   return !!running && item?.type === 'thought' && item.streaming !== false && item.inherited !== true && items.at(-1)?.key === item.key;
 }
+// RunningTail already owns the live activity state. Suppress only a label-only
+// streaming tail; a completed-paragraph preview is content, not a duplicate.
+export function isRedundantThoughtTail(item, items, running) {
+  return thoughtIsStreaming(item, items, running) && thoughtSummary(item?.text, true) === '';
+}
+export function visibleThoughtItems(items, running, allItems = items) {
+  return items.filter(item => !isRedundantThoughtTail(item, allItems, running));
+}
