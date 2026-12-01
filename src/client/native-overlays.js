@@ -52,6 +52,7 @@ export function createNativeOverlays(React, {Button, Icon}) {
     h('div', {className: 'rssh-native-modal-content'},
       h('div', {className: 'rssh-native-modal-header'},
         h('h2', {className: 'rssh-native-modal-title', id: uid + '-title'}, props.title),
+        props.actions ? h('div', {className: 'rssh-native-modal-actions'}, props.actions) : null,
         // COPY: db uses a plain 28px close button, not the shared Button primitive.
         // Keep Button in the injection API for compatibility; no Host import needed.
         h('button', {type: 'button', className: 'rssh-native-modal-close',

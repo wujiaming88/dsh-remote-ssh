@@ -42,8 +42,15 @@ export function settledTurnSummaries(entries,turns,rootSessionId) {
     if(!turn||!SETTLED_STATUSES.has(turn.status))continue;
     const owner=group.entries.find(entry=>entry.kind!=='item'||entry.item?.type!=='user');
     const fallback=group.entries.at(-1);
+    let seenProcess=false,interleaved=false;
+    for(const entry of group.entries){
+      if(entry.kind==='process'){seenProcess=true;continue;}
+      // Only a later visible input is native interleaving evidence. Replies and
+      // notices keep their own positions without disabling Turn disclosure.
+      if(seenProcess&&entry.item?.type==='user')interleaved=true;
+    }
     summaries.set(scope,{scope,ownerKey:(owner||fallback).key,afterOwner:!owner,
-      processKeys:group.entries.filter(entry=>entry.kind==='process').map(entry=>entry.key),
+      processKeys:group.entries.filter(entry=>entry.kind==='process').map(entry=>entry.key),interleaved,
       status:turn.status,seconds:completedSeconds(turn)});
   }
   return summaries;
@@ -76,12 +83,20 @@ export function processFocusProtection(entries,policy,manual,focus) {
   return {key:entry.key,scope:entry.scope,open:true,readingFlat:true};
 }
 
+// When prepend reveals interleaving, an outer summary can no longer be the one
+// folding control. Carry its explicit open choice into each newly independent
+// run as a default, until that run receives its own explicit disclosure choice.
+export function processRunOpen(summary,turnChoice,manual,fallback) {
+  return summary?.interleaved&&turnChoice===true&&manual===undefined?true:fallback;
+}
+
 // Coordinate the Turn summary with its process disclosure. Entry construction
 // owns prose placement; flat policy wins and only actual reading/focus pins open.
 export function settledTurnPresentation(summary,entries,policy,manual,choice,focused=false) {
   const keys=new Set(summary.processKeys);
   const groups=entries.filter(entry=>entry.kind==='process'&&entry.scope===summary.scope&&keys.has(entry.key));
   if(!groups.length)return {open:false,collapsible:false,pin:false};
+  if(summary.interleaved)return {open:true,collapsible:false,pin:false};
   const saved=key=>manual instanceof Map?manual.get(key):manual?.[key];
   const flat=groups.some(entry=>processGroupPresentation(entry,policy,saved(entry.key)).flat);
   const reading=focused||groups.some(entry=>{

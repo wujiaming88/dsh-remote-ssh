@@ -90,10 +90,12 @@ test('process groups use the copied native step list rather than a hash or compl
   assert.ok(icon[2].every(node => node[1].stroke === 'currentColor'));
 });
 
-test('process header keeps its checklist while tool rows use native sparkle', () => {
+test('process header uses native activity icons with a compact checklist fallback', () => {
   const transcript = readFileSync(new URL('../src/client/transcript.js', import.meta.url), 'utf8');
   const disclosure = readFileSync(new URL('../src/client/disclosure.js', import.meta.url), 'utf8');
-  assert.match(transcript, /icon:h\(FlowIcon,\{kind:'process'\}\),\.\.\.presentation/);
+  assert.match(transcript, /icon:h\(FlowIcon,\{kind:policy\.showProcessSummary\?PROCESS_ACTIVITY_ICONS\[iconActivity\]\|\|'tool':'process'\}\),\.\.\.presentation/);
+  assert.match(transcript, /read:'read'.*search:'search'.*edit:'edit'/);
+  assert.match(transcript, /commands:'terminal'.*subagents:'agent'.*plan:'plan'/);
   assert.match(disclosure, /name:'chevron-down',size:14,className:'rssh-disclosure-chevron'/);
   assert.equal(sources.tool.key, 'sparkle');
   assert.equal(sources.thought.key, 'think-outline');

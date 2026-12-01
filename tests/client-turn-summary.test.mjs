@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {transcriptEntries,transcriptPolicy,processGroupPresentation} from '../src/client/transcript-model.js';
-import {settledTurnSummaries,settledTurnPresentation,turnSummaryText,processFocusProtection} from '../src/client/turn-summary-model.js';
+import {settledTurnSummaries,settledTurnPresentation,turnSummaryText,processFocusProtection,processRunOpen} from '../src/client/turn-summary-model.js';
 
 const scope=(session='root',turn='turn')=>JSON.stringify([session,turn]);
-const processKey=(session='root',turn='turn')=>`process:${scope(session,turn)}`;
+const processKey=(session='root',turn='turn',first='first')=>`process:${scope(session,turn)}:item:${first}`;
 const item=(type,key,patch={})=>({type,key,sessionId:'root',turnId:'turn',text:key,seq:1,...patch});
 const completed={status:'completed',startedAt:1000,endedAt:493999,endSeq:7};
 const turns={[scope()]:completed};
@@ -28,65 +28,100 @@ function freeze(value) {
   return value;
 }
 
-test('one completed turn has one summary and process containing all intermediate prose, with only its final outside',()=>{
+test('one completed turn has one summary, consecutive process runs, and every assistant row in canonical order',()=>{
   const items=sampleItems(),originalItems=structuredClone(items);
   freeze(items);
   const entries=transcriptEntries(items,{turns}),before=structuredClone(entries);
   freeze(entries);
-  const result=settledTurnSummaries(entries,turns,'root');
+  const result=settledTurnSummaries(entries,turns,'root'),second=processKey('root','turn','second');
   assert.equal(result.size,1);
-  assert.deepEqual(result.get(scope()),{scope:scope(),ownerKey:processKey(),afterOwner:false,
-    processKeys:[processKey()],status:'completed',seconds:492});
-  assert.deepEqual(entries.map(entry=>entry.key),['user',processKey(),'answer']);
+  assert.deepEqual(result.get(scope()),{scope:scope(),ownerKey:'opening',afterOwner:false,interleaved:false,
+    processKeys:[processKey(),second],status:'completed',seconds:492});
+  assert.deepEqual(entries.map(entry=>entry.key),['user','opening',processKey(),'middle',second,'answer']);
   const processes=entries.filter(entry=>entry.kind==='process');
-  assert.equal(processes.length,1);
-  assert.deepEqual(processes[0].items.map(entry=>entry.key),['opening','first','middle','second']);
-  assert.deepEqual(entries.filter(entry=>entry.item?.type==='assistant').map(entry=>entry.key),['answer']);
+  assert.deepEqual(processes.map(entry=>entry.items.map(item=>item.key)),[['first'],['second']]);
+  assert.deepEqual(entries.filter(entry=>entry.item?.type==='assistant').map(entry=>entry.key),['opening','middle','answer']);
   assert.deepEqual(entries,before);
   assert.deepEqual(items,originalItems);
 });
 
-test('one scope keeps its process key through intermediate prose, completion, and history prepends',()=>{
-  const items=sampleItems(),running={[scope()]:{...completed,status:'running'}};
-  for(const subset of [items.slice(0,3),items.slice(0,5),items]){
-    const processes=transcriptEntries(subset,{turns:running}).filter(entry=>entry.kind==='process');
-    assert.equal(processes.length,1);
-    assert.equal(processes[0].key,processKey());
-  }
-  const tail=transcriptEntries(items.slice(3),{turns});
-  assert.equal(tail.find(entry=>entry.kind==='process').key,processKey());
-  assert.equal(sample().find(entry=>entry.kind==='process').key,processKey());
+test('complete contiguous runs retain identity through streaming, completion, and history prepends',()=>{
+  const before=item('thought','before'),after=item('thought','after'),running={[scope()]:{...completed,status:'running'}};
+  const tail=transcriptEntries([after],{turns:running}),tailKey=tail[0].key;
+  const prepended=transcriptEntries([before,after],{turns:running,previousEntries:tail});
+  assert.equal(prepended.length,1);assert.equal(prepended[0].key,tailKey);
+  const completedEntries=transcriptEntries([before,after],{turns,previousEntries:prepended});
+  assert.equal(completedEntries[0].key,tailKey);
+  assert.deepEqual(completedEntries[0].items.map(entry=>entry.key),['before','after']);
 });
 
-test('running and cancelled turns keep every assistant segment inside the process without a fabricated final',()=>{
+test('only interleaved input keeps the outer summary open with independent run controls',()=>{
+  const noticeEntries=transcriptEntries([item('thought','first'),item('notice','notice'),item('thought','second')],{turns});
+  const noticeSummary=settledTurnSummaries(noticeEntries,turns,'root').get(scope());
+  assert.equal(noticeSummary.interleaved,false);
+  assert.deepEqual(settledTurnPresentation(noticeSummary,noticeEntries,policy,{},undefined),{open:false,collapsible:true,pin:false});
+  const steeringEntries=transcriptEntries([item('thought','first'),item('user','appended'),item('thought','second')],{turns});
+  const steeringSummary=settledTurnSummaries(steeringEntries,turns,'root').get(scope());
+  assert.equal(steeringSummary.interleaved,true);
+  assert.deepEqual(steeringSummary.processKeys,[processKey(),processKey('root','turn','second')]);
+  assert.deepEqual(settledTurnPresentation(steeringSummary,steeringEntries,policy,{},false,true),{open:true,collapsible:false,pin:false});
+});
+
+test('an opened summary survives a prepend that reveals steering and independent run controls',()=>{
+  const tail=transcriptEntries([
+    item('assistant','g5',{seq:5}),
+    item('tool','g6',{seq:6,tool:{sessionId:'root',turnId:'turn',status:'completed'}}),
+  ],{turns});
+  const tailSummary=settledTurnSummaries(tail,turns,'root').get(scope());
+  const tailPresentation=settledTurnPresentation(tailSummary,tail,policy,{},true);
+  assert.equal(tailSummary.interleaved,false);assert.equal(tailPresentation.open,true);
+  const tailProcess=tail.find(entry=>entry.kind==='process');
+  assert.equal(tailPresentation.collapsible?tailPresentation.open:processRunOpen(tailSummary,true,undefined,false),true);
+
+  const expanded=transcriptEntries([
+    item('user','g2',{seq:2}),item('thought','g3',{seq:3}),item('user','g4',{seq:4}),
+    ...tail.map(entry=>entry.kind==='process'?entry.items:entry.item).flat(),
+  ],{turns,previousEntries:tail});
+  const summary=settledTurnSummaries(expanded,turns,'root').get(scope());
+  const outer=settledTurnPresentation(summary,expanded,policy,{},true);
+  const retained=expanded.find(entry=>entry.kind==='process'&&entry.items[0].key==='g6');
+  assert.equal(summary.interleaved,true);assert.deepEqual(outer,{open:true,collapsible:false,pin:false});
+  assert.equal(retained.key,tailProcess.key);
+  const fallback=processGroupPresentation(retained,policy,undefined).open;
+  assert.equal(fallback,false);
+  assert.equal(processRunOpen(summary,true,undefined,fallback),true);
+  assert.equal(processRunOpen(summary,true,{open:false},fallback),false);
+  assert.equal(processRunOpen(summary,true,{open:true},processGroupPresentation(retained,policy,{open:true}).open),true);
+  assert.equal(processRunOpen(summary,false,undefined,fallback),false);
+});
+
+test('running and cancelled turns never absorb assistant rows or fabricate a final response',()=>{
   for(const status of ['running','cancelled']){
     const records={[scope()]:{...completed,status}};
     const entries=transcriptEntries(sampleItems(),{turns:records});
-    assert.deepEqual(entries.map(entry=>entry.key),['user',processKey()]);
-    assert.deepEqual(entries[1].items.map(entry=>entry.key),['opening','first','middle','second','answer']);
-    assert.equal(entries.some(entry=>entry.item?.type==='assistant'),false);
+    assert.deepEqual(entries.filter(entry=>entry.item?.type==='assistant').map(entry=>entry.key),['opening','middle','answer']);
+    assert.deepEqual(entries.filter(entry=>entry.kind==='process').map(entry=>entry.key),[processKey(),processKey('root','turn','second')]);
     const summaries=settledTurnSummaries(entries,records,'root');
     assert.equal(summaries.size,status==='running'?0:1);
     if(status==='cancelled')assert.deepEqual(summaries.get(scope()),{
-      scope:scope(),ownerKey:processKey(),afterOwner:false,processKeys:[processKey()],status,seconds:null,
+      scope:scope(),ownerKey:'opening',afterOwner:false,interleaved:false,processKeys:[processKey(),processKey('root','turn','second')],status,seconds:null,
     });
   }
 });
 
-test('completed summaries require valid pre-end sequence evidence before placing an assistant reply outside',()=>{
+test('completion evidence controls copy metadata, never assistant row position or summary fabrication',()=>{
   for(const seq of [undefined,null,0,-1,7,8,NaN,Infinity,'6',1.5]){
     const entries=transcriptEntries([item('assistant','unproven',{seq})],{turns});
     assert.equal(entries.length,1);
-    assert.equal(entries[0].kind,'process');
-    assert.deepEqual(entries[0].items.map(entry=>entry.key),['unproven']);
+    assert.equal(entries[0].kind,'item');assert.equal(entries[0].item.key,'unproven');
     const summary=settledTurnSummaries(entries,turns).get(scope());
-    assert.equal(summary.status,'completed');
-    assert.deepEqual(summary.processKeys,[processKey()]);
+    assert.equal(summary.status,'completed');assert.equal(summary.afterOwner,false);
+    assert.deepEqual(summary.processKeys,[]);
   }
   const records={[scope()]:{...completed,endSeq:undefined}};
   const entries=transcriptEntries([item('assistant','unproven',{seq:6})],{turns:records});
-  assert.equal(entries[0].kind,'process');
-  assert.deepEqual(settledTurnSummaries(entries,records).get(scope()).processKeys,[processKey()]);
+  assert.equal(entries[0].kind,'item');
+  assert.deepEqual(settledTurnSummaries(entries,records).get(scope()).processKeys,[]);
 });
 
 test('answer-only turns own a static summary and user-only turns place it after their last user',()=>{
@@ -117,7 +152,7 @@ test('same turn id across sessions and different turns remain separate, explicit
   const all=settledTurnSummaries(entries,records);
   assert.deepEqual([...all.keys()],[scope(),scope('other'),scope('root','next')]);
   for(const [session,turn,work] of [['root','turn','root-work'],['other','turn','other-work'],['root','next','next-work']]){
-    const key=processKey(session,turn),summary=all.get(scope(session,turn));
+    const key=processKey(session,turn,work),summary=all.get(scope(session,turn));
     assert.equal(summary.ownerKey,key);
     assert.deepEqual(summary.processKeys,[key]);
     assert.deepEqual(entries.find(entry=>entry.key===key).items.map(entry=>entry.key),[work]);

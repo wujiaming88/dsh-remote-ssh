@@ -93,6 +93,19 @@ test('inherited requests retain display identity without becoming live queued wo
  assert.equal(state.items.find(item=>item.text==='cancelled'&&item.type==='user').delivery,'cancelled');
  assert.equal(state.running,false);
 });
+test('inherited terminal turns remain display-only and cannot control a live child submission',()=>{
+ const inherited=(seq,patch)=>event(seq,{inherited:true,sessionId:'fork:inherited:root',turnId:'old-turn',...patch});
+ let state=reduceEvent(initialState(),inherited(1,{type:'turn_start',displayRequestId:'old'}));
+ assert.equal(state.running,false,'an inherited execution start must not make the new Session busy');
+ state=reduceEvent(state,inherited(2,{type:'error',message:'source model unavailable',code:'model_unavailable',fatal:true}));
+ assert.equal(state.running,false);assert.equal(state.error,'');assert.equal(state.binding,null);
+ state={...state,running:true,binding:{id:'child',status:'ready'}};
+ state=reduceEvent(state,inherited(3,{type:'stop',stopReason:'cancelled',busy:false,pendingTurns:0}));
+ assert.equal(state.running,true,'an inherited stop must not finish a newer live turn');assert.equal(state.binding.status,'ready');
+ state=reduceEvent(state,inherited(4,{type:'state',state:'idle'}));assert.equal(state.running,true);
+ assert.equal(state.turns[JSON.stringify(['fork:inherited:root','old-turn'])].status,'cancelled');
+ assert.ok(state.items.some(item=>item.type==='system'&&item.stopReason==='cancelled'),'the historical stopped marker remains visible');
+});
 test('request matching is scoped and missing IDs cannot match every user message',()=>{
  let state=reduceEvent(initialState(),event(1,{type:'user_message',requestId:'same',text:'root'}));
  state=reduceEvent(state,event(2,{type:'user_message',requestId:'same',sessionId:'child',text:'child'}));assert.equal(state.items.length,2);

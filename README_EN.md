@@ -2,7 +2,7 @@
 
 English | [中文](./README.md)
 
-Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.70** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
+Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.73** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
 
 > Offline tests are not GUI acceptance; dark/light theme, focus and pixel-level appearance still need manual verification in a browser.
 
@@ -16,7 +16,7 @@ Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH work
 - **Opt-in Kerberos maintenance**: an independent Host runtime switch, off by default, checks the local default cache at startup, periodically and before every Kerberos SSH launch. macOS system Heimdal prefers noninteractive renewal and can use an existing Keychain entry; the plugin never reads or stores passwords. Valid, authentication-required, failed and unsupported states remain distinct. See [mechanism, bootstrap and platform boundaries](docs/KERBEROS.md).
 - **Factual status**: turn status and elapsed time, context occupancy and unread-completion indicators, without inventing statistics absent from the protocol.
 
-Version **3.0.0-rc.70** passes **1165 automated tests**, the **94-module client build** and the **11-module remote worker build**. Hand-written changed executable-line coverage is **11/11 (100%)**. Real GUI visual and interaction acceptance remains pending.
+Version **3.0.0-rc.73** passes **1195 automated tests**, the **95-module client build** and the **11-module remote worker build**. Hand-written changed executable JavaScript-line coverage is **912/956 (95.40%)**, including untracked new source and test files. When the current audit script also counts 72 changed CSS lines in its execution-coverage denominator, the raw aggregate is **912/1028 (88.72%)**; no browser execution coverage exists for CSS, and those lines are neither hidden nor marked as covered. Real GUI visual and interaction acceptance remains pending.
 
 [Changelog](./CHANGELOG.md) · [Native UI sources and adaptation boundaries](./docs/NATIVE_UI.md)
 
@@ -68,7 +68,7 @@ Local directories use native DSH and its native directory picker. Remote workspa
 
 ### Native stream and composer
 
-- Each turn has one process group containing reasoning, tools and intermediate assistant updates. Only its final reply after authoritative completion is shown separately; cancelled/interrupted turns do not fabricate a final answer. User messages and warnings remain visible, and process content is retained. Streaming follows the transcript tail, scrolling up pauses following, and history prepend keeps position via a stable anchor. Expanded process history uses a bounded scroll area to keep long outputs from filling the page.
+- Visible rows retain canonical event order. Only consecutive reasoning, tool, plan and related records from the same Session/Turn form a process run; assistant prose (including intermediate updates), inputs and notices remain standalone. Steering separates pre-input and post-input runs instead of moving earlier work across the new input. Each Turn still has one completion summary controlling all of its runs. Run headers derive native-style activity titles such as “Read files, searched code, edited files, etc.” from actual tool records, without a redundant “Ended” status on success. Only the authoritative final reply offers whole-turn copy, and cancelled/interrupted Turns do not fabricate one. Streaming follows the tail, scrolling up pauses following, and history prepends retain identity for complete contiguous runs and preserve the reading position. Expanded runs use bounded scrolling.
 - Compact tool rows place the native action icon and name next to the path/summary without repeating the path. Assistant text keeps only the icon that copies the current segment.
 - Thinking renders as a "think icon + single-line summary + chevron" with a soft shimmer while streaming; expanding shows the full content without resetting on stream updates.
 - Below the composer, a native ContextMeter-style context ring (click-open: percent, `~used / capacity` and a bar) plus a session-statistics pill (turn count, elapsed time); no hover icon and no session path/ID.

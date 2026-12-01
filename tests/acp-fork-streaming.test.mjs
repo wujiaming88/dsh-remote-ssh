@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AcpStore, createAcpRuntime } from '../lib/acp.js'
+import { initialState, reduceEvent } from '../src/client/events.js'
 
 const profile = { id:'p', host:'example.invalid', user:'alice', authMethod:'kerberos' }
 const configOptions = () => [
@@ -165,6 +166,39 @@ test('large fork scans once, appends async batches, awaits ordered progress, pre
   assert.equal(bufferExceeded,false)
   assert.deepEqual(copyBuffer,expected.slice(-1000))
   assert.equal(f.runtime.forkOperation('stream-large').outcome,'completed')
+})
+
+test('cancelled and model-failed source turns stay historical and a fork accepts a fresh prompt',async t=>{
+  for(const terminal of ['cancelled','model-error']) {
+    const f=await fixture(t)
+    if(terminal==='cancelled') {
+      const waiting=deferred()
+      f.source.controller.prompt=()=>waiting.promise
+      f.source.controller.cancel=async()=>{waiting.resolve({stopReason:'cancelled'});return true}
+      const stopped=f.source.prompt('stop the source');await Promise.resolve();await f.source.cancel();assert.equal((await stopped).stopReason,'cancelled')
+    } else {
+      // The failed turn is historical; the source has since recovered to ready.
+      f.source._emit({type:'user_message',text:'fail the source',turnId:'model-turn',delivery:'accepted'})
+      f.source._emit({type:'turn_start',turnId:'model-turn',submitted:true})
+      f.source._emit({type:'error',turnId:'model-turn',code:'model_unavailable',message:'source model unavailable',fatal:false})
+      f.source._emit({type:'stop',turnId:'model-turn',stopReason:'error',busy:false,pendingTurns:0,submitted:true})
+    }
+    const child=await f.runtime.fork('source',{id:'terminal-child-'+terminal,operationId:'terminal-'+terminal,dshSessionId:'dsh-terminal-'+terminal})
+    const events=readAll(f.store.readEvents.bind(f.store),child.id),inherited=events.filter(event=>event.inherited)
+    assert.equal(inherited.at(-1).type,'stop');assert.equal(inherited.at(-1).stopReason,terminal==='cancelled'?'cancelled':'error')
+    let projected=initialState()
+    for(const event of inherited) {
+      projected=reduceEvent(projected,event)
+      assert.equal(projected.running,false,terminal+' inherited '+event.type+' must not control the child')
+      assert.equal(projected.error,'');assert.equal(projected.binding,null)
+    }
+    assert.equal(Object.values(projected.turns).at(-1).status,terminal==='cancelled'?'cancelled':'interrupted')
+    child.controller.prompt=async()=>({stopReason:'end_turn'})
+    const fresh=await child.prompt('fresh child prompt');assert.equal(fresh.stopReason,'end_turn')
+    for(const event of readAll(f.store.readEvents.bind(f.store),child.id).filter(event=>!event.inherited))projected=reduceEvent(projected,event)
+    assert.equal(projected.running,false);assert.equal(projected.error,'')
+    assert.equal(events.filter(event=>event.inherited).length,inherited.length,'the source prefix remains intact')
+  }
 })
 
 test('external abort stops streaming before remote submission, fails durably and releases the reservation',async t=>{

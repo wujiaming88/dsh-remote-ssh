@@ -2,11 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
+import {runInThisContext} from 'node:vm';
 import {menuPosition, text} from '../src/client/ui-pure.js';
 
 const source = readFileSync(new URL('../src/client/native-overlays.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/client/native-overlays.css', import.meta.url), 'utf8');
 const ast = parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
+Object.assign(globalThis, {text, menuPosition});
+const nativeExecutable = source.replace(/^import .*;$/gm, row => ' '.repeat(row.length)).replace(/^export /gm, '       ') + '\ncreateNativeOverlays;';
+const createOverlays = runInThisContext(nativeExecutable, {filename: new URL('../src/client/native-overlays.js', import.meta.url).href});
 function collect(node, predicate, result = []) {
   if (!node || typeof node !== 'object') return result;
   if (predicate(node)) result.push(node);
@@ -61,6 +65,8 @@ test('copied DOM keeps native visual hierarchy and icon sizes', () => {
   for (const part of ['content', 'header', 'title', 'close', 'description', 'body', 'footer']) assert.ok(modal.includes('rssh-native-modal-' + part));
   assert.ok(modal.indexOf('rssh-native-modal-content') < modal.indexOf('rssh-native-modal-header'));
   assert.ok(modal.indexOf('rssh-native-modal-body') < modal.indexOf('rssh-native-modal-footer'));
+  assert.match(modal, /props\.actions \? h\('div', \{className: 'rssh-native-modal-actions'\}, props\.actions\) : null/);
+  assert.ok(modal.indexOf('rssh-native-modal-actions') < modal.indexOf('rssh-native-modal-close'));
   assert.match(modal, /h\('button', \{type: 'button', className: 'rssh-native-modal-close'/);
   assert.match(modal, /name: 'close', size: 14/);
   for (const part of ['material', 'viewport', 'item-wrap', 'item-icon', 'item-label', 'check']) assert.ok(source.includes('rssh-native-menu-' + part));
@@ -68,6 +74,32 @@ test('copied DOM keeps native visual hierarchy and icon sizes', () => {
   assert.match(source, /role: selectable \? 'menuitemradio' : 'menuitem'/);
   assert.match(source, /'aria-checked': selectable \? selected : undefined/);
   assert.match(source, /item\.description \|\| item\.detail/);
+});
+
+test('Modal executes header actions and its native dialog focus lifecycle', () => {
+  const refs=[];let refIndex=0,layoutEffect,shows=0,closes=0,restored=0,preferredFocus=0,closeCalls=0;
+  const previous={isConnected:true,focus(options){assert.deepEqual(options,{preventScroll:true});restored++;}};
+  const preferred={focus(){preferredFocus++;}};
+  const dialog={open:false,ownerDocument:{activeElement:previous},showModal(){this.open=true;shows++;},close(){this.open=false;closes++;},
+    querySelector(selector){assert.match(selector,/data-modal-autofocus/);return preferred;},getBoundingClientRect(){return {left:0,right:100,top:0,bottom:100};}};
+  const React={Fragment:'Fragment',useId:()=> 'modal-id',useRef(initial){const index=refIndex++;if(!(index in refs))refs[index]={current:initial};return refs[index];},
+    useLayoutEffect(effect){layoutEffect=effect;},createElement(type,props,...children){if(props?.ref)props.ref.current=dialog;
+      return {type,props:{...props,...(children.length?{children:children.length===1?children[0]:children}:{})}};}};
+  const {Modal}=createOverlays(React,{Button:'Button',Icon:'Icon'});
+  const render=props=>{refIndex=0;layoutEffect=null;return Modal(props);};
+  const action={type:'button',props:{className:'toolbar-action',children:[]}};
+  const tree=render({open:true,title:'Preview',description:'Description',closeLabel:'Close',actions:action,
+    onClose(){closeCalls++;},children:{type:'div',props:{children:[]}},footer:{type:'div',props:{children:[]}}});
+  const find=(root,className)=>{if(!root||typeof root!=='object')return null;if(Array.isArray(root)){for(const value of root){const found=find(value,className);if(found)return found;}return null;}
+    if(root.props?.className?.split(' ').includes(className))return root;return find(root.props?.children,className);};
+  const header=find(tree,'rssh-native-modal-header'),parts=header.props.children;
+  assert.equal(parts[1].props.className,'rssh-native-modal-actions');assert.equal(parts[1].props.children,action);
+  assert.equal(parts[2].props.className,'rssh-native-modal-close');assert.equal(find(tree,'rssh-native-modal-body').type,'div');
+  const cleanup=layoutEffect();assert.equal(shows,1);assert.equal(preferredFocus,1);
+  const cancel=key('Escape');find(tree,'rssh-native-modal').props.onCancel(cancel);assert.equal(cancel.prevented,true);assert.equal(closeCalls,1);
+  parts[2].props.onClick();assert.equal(closeCalls,2);cleanup();assert.equal(closes,1);assert.equal(restored,1);
+  const withoutActions=render({open:true,closeLabel:'Close',onClose(){}});assert.equal(find(withoutActions,'rssh-native-modal-actions'),null);
+  assert.equal(render({open:false,onClose(){}}),null);assert.equal(layoutEffect(),undefined);
 });
 
 test('CSS uses scoped native classes, native theme tokens and release values', () => {

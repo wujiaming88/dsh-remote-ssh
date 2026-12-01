@@ -45,7 +45,8 @@
 .rssh-output-image-thumb:focus-visible,
 .rssh-output-image-stage-error:focus-visible,
 .rssh-output-image-zoom:focus-visible,
-.rssh-output-image-reset:focus-visible {
+.rssh-output-image-reset:focus-visible,
+.rssh-output-image-download:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
@@ -68,23 +69,53 @@
 }
 
 .rssh-output-image-modal {
-  width: min(960px, calc(100vw - 48px));
+  box-sizing: border-box;
+  width: min(1440px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  height: min(900px, calc(100dvh - 48px));
+  padding-bottom: 0;
 }
 
+.rssh-output-image-modal .rssh-native-modal-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.rssh-output-image-modal .rssh-native-modal-header {
+  flex: none;
+  gap: 12px;
+  padding: 14px 14px 12px 20px;
+}
 .rssh-output-image-modal .rssh-native-modal-title {
-  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rssh-output-image-modal .rssh-native-modal-actions {
+  flex: none;
+  min-width: 0;
+}
+.rssh-output-image-modal .rssh-native-modal-body {
+  flex: 1;
+  min-height: 0;
+  margin-top: 0;
+  padding: 0 16px 16px;
+  overflow: hidden;
 }
 
 .rssh-output-image-toolbar {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
-  padding: 0 24px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .rssh-output-image-zoom,
-.rssh-output-image-reset {
+.rssh-output-image-reset,
+.rssh-output-image-download {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -100,15 +131,26 @@
   line-height: 20px;
 }
 
+.rssh-output-image-download {
+  gap: 6px;
+  padding: 0 9px;
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.rssh-output-image-download[data-state='error'] { color: var(--dsw-alias-state-error-primary); }
+
 .rssh-output-image-zoom:disabled,
-.rssh-output-image-reset:disabled {
+.rssh-output-image-reset:disabled,
+.rssh-output-image-download:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
 @media (hover: hover) {
   .rssh-output-image-zoom:hover:not(:disabled),
-  .rssh-output-image-reset:hover:not(:disabled) {
+  .rssh-output-image-reset:hover:not(:disabled),
+  .rssh-output-image-download:hover:not(:disabled) {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
@@ -124,19 +166,24 @@
 .rssh-output-image-stage {
   position: relative;
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  min-height: 120px;
+  min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   border-radius: var(--dsw-radius-lg, 8px);
   background: var(--dsw-alias-markdown-code-block);
+}
+.rssh-output-image-stage[data-zoomed='true'] {
+  display: block;
 }
 
 .rssh-output-image-stage-img {
   display: block;
   max-width: 100%;
-  max-height: min(720px, 70dvh);
+  max-height: 100%;
   object-fit: contain;
   transform-origin: center center;
   opacity: 0;
@@ -149,11 +196,13 @@
 
 .rssh-output-image-stage-error {
   display: flex;
+  flex: 1;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  min-width: 240px;
-  min-height: 120px;
+  min-width: 0;
+  min-height: 0;
   padding: 16px;
   border: 0.5px solid var(--dsw-alias-border-l2-darkmode-thin);
   border-radius: var(--dsw-radius-lg);
@@ -171,6 +220,30 @@
   font-size: 12px;
   line-height: 18px;
   pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .rssh-output-image-modal {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+  .rssh-output-image-modal .rssh-native-modal-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 10px 10px 14px;
+  }
+  .rssh-output-image-modal .rssh-native-modal-title { min-width: 120px; }
+  .rssh-output-image-modal .rssh-native-modal-actions {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .rssh-output-image-toolbar {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .rssh-output-image-modal .rssh-native-modal-body { padding: 0 10px 10px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

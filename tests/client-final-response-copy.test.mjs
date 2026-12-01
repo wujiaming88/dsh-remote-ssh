@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {completedResponseCopyKeys,responseCopyParts} from '../src/client/stream-view-model.js';
 import {initialState,reduceEvent,replay} from '../src/client/events.js';
-import {transcriptScope,transcriptEntries,completedResponseCopyKeys as modelCopyKeys} from '../src/client/transcript-model.js';
+import {transcriptScope,transcriptEntries,visibleTranscriptItem,completedResponseCopyKeys as modelCopyKeys} from '../src/client/transcript-model.js';
 const scope=(session='s',turn='one')=>JSON.stringify([session,turn]);
 const event=(seq,type,extra={})=>({generation:'g',seq,type,sessionId:'s',turnId:'one',...extra});
 const events=[event(1,'turn_start'),event(2,'text',{text:'Let me check.'}),event(3,'tool_call',{toolCallId:'tool',kind:'read',status:'completed'}),event(4,'text',{text:'Final '}),event(5,'text',{text:'answer.'}),event(6,'stop',{stopReason:'end_turn'})];
@@ -47,29 +47,63 @@ test('selection is global per session/turn, not per nested disclosure, and respe
   assert.deepEqual([...completedResponseCopyKeys(items.toReversed(),turns)].sort(),['child-final','final']);
 });
 
-test('grouping and final copy share exactly the same authoritative selector across streaming and replay',()=>{
+test('all visible assistant prose keeps its canonical row while final copy uses the authoritative selector',()=>{
   assert.equal(modelCopyKeys,completedResponseCopyKeys);
+  const processTypes=new Set(['thought','tool','plan','subagent','terminal_event']);
   for(let count=1;count<=events.length;count++){
     const prefix=events.slice(0,count),live=prefix.reduce(reduceEvent,initialState()),history=replay(prefix);
     for(const state of [live,history]){
       const entries=transcriptEntries(state.items,{turns:state.turns});
-      assert.deepEqual(entries.filter(entry=>entry.item?.type==='assistant').map(entry=>entry.key),keys(state));
-      assert.ok(entries.filter(entry=>entry.kind==='process').length<=1);
+      assert.deepEqual(entries.filter(entry=>entry.kind==='item'&&entry.item?.type==='assistant').map(entry=>entry.key),
+        state.items.filter(item=>item.type==='assistant'&&visibleTranscriptItem(item)).map(item=>item.key));
+      assert.deepEqual(keys(state),count===events.length?['g:4']:[]);
+      assert.deepEqual(entries.flatMap(entry=>entry.items||[entry.item]),state.items.filter(visibleTranscriptItem));
+      for(const entry of entries.filter(entry=>entry.kind==='process')){
+        assert.ok(entry.items.length>0);
+        assert.ok(entry.items.every(item=>processTypes.has(item.type)));
+        assert.deepEqual([...new Set(entry.items.map(transcriptScope))],[entry.scope]);
+      }
     }
     assert.deepEqual(transcriptEntries(live.items,{turns:live.turns}),transcriptEntries(history.items,{turns:history.turns}));
   }
 });
 
-test('invalid end and assistant sequences, late text and empty messages cannot become final replies',()=>{
+test('completion changes final-copy metadata without moving assistant or process rows',()=>{
+  const running=events.slice(0,-1).reduce(reduceEvent,initialState()),completed=reduceEvent(running,events.at(-1));
+  const layout=state=>transcriptEntries(state.items,{turns:state.turns}).map(entry=>({
+    kind:entry.kind,key:entry.key,itemKeys:(entry.items||[entry.item]).map(item=>item.key)}));
+  assert.deepEqual(keys(running),[]);
+  assert.deepEqual(layout(completed),layout(running));
+  assert.deepEqual(keys(completed),['g:4']);
+  assert.deepEqual(layout(completed).filter(entry=>entry.kind==='item').map(entry=>entry.key),['g:2','g:4']);
+});
+
+test('process groups contain only contiguous process items from one scope',()=>{
+  const thought=(key,seq,sessionId='s',turnId='one')=>({type:'thought',key,seq,sessionId,turnId,text:key});
+  const tool=(key,seq,sessionId='s',turnId='one')=>({type:'tool',key,seq,tool:{sessionId,turnId}});
+  const plan={type:'plan',key:'plan',seq:5,sessionId:'s',turnId:'one',entries:[]};
+  const items=[thought('thought-a',2),tool('tool-a',3),message('intermediate',4),plan,
+    thought('thought-b',6,'s','two'),tool('tool-b',7,'s','two'),message('final',8,{turnId:'two'})];
+  const entries=transcriptEntries(items,{turns:{}});
+  assert.deepEqual(entries.map(entry=>entry.kind==='process'?entry.items.map(item=>item.key):entry.key),
+    [['thought-a','tool-a'],'intermediate',['plan'],['thought-b','tool-b'],'final']);
+  assert.deepEqual(entries.flatMap(entry=>entry.items||[entry.item]),items);
+  assert.ok(entries.filter(entry=>entry.kind==='process').every(entry=>entry.items.every(item=>item.type!=='assistant')));
+});
+
+test('invalid end and assistant sequences affect copy eligibility, not visible row placement',()=>{
   const final=message('final',5),items=[final,message('at-end',6),message('after-end',7),message('blank',5,{text:' \n'}),
     ...[undefined,null,0,-1,1.5,'4',NaN,Infinity].map((seq,index)=>message('invalid-'+index,seq))];
   const turns={[scope()]:{status:'completed',endSeq:6}};
   assert.deepEqual([...modelCopyKeys(items,turns)],['final']);
-  assert.deepEqual(transcriptEntries(items,{turns}).filter(entry=>entry.item?.type==='assistant').map(entry=>entry.key),['final']);
+  const entries=transcriptEntries(items,{turns});
+  assert.deepEqual(entries.filter(entry=>entry.kind==='item'&&entry.item?.type==='assistant').map(entry=>entry.key),
+    items.filter(item=>visibleTranscriptItem(item)).map(item=>item.key));
+  assert.ok(entries.every(entry=>entry.kind==='item'));
   for(const endSeq of [undefined,null,0,-1,1.5,'6',NaN,Infinity]){
     const invalidTurns={[scope()]:{status:'completed',endSeq}};
     assert.deepEqual([...modelCopyKeys([final],invalidTurns)],[]);
-    assert.equal(transcriptEntries([final],{turns:invalidTurns})[0].kind,'process');
+    assert.equal(transcriptEntries([final],{turns:invalidTurns})[0].kind,'item');
   }
 });
 

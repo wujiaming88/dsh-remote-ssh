@@ -3,9 +3,21 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transcriptPolicy,processGroupPresentation,processGroupSummary,transcriptEntries} from '../src/client/transcript-model.js';
 import {toolFlowModel,toolRowStatus,toolBodyParts,processRowSummary} from '../src/client/tool-model.js';
-import {processCategorySummary,actionLabel} from '../src/client/stream-view-model.js';
+import {processCategorySummary,processCategoryPresentation,processActivityCounts,processItemActivity,actionLabel} from '../src/client/stream-view-model.js';
+import {acpItemId,acpBuildChildMap} from '../src/client/presentation.js';
+import {mapToolCall,mapSessionUpdate} from '../lib/acp-events.js';
+import {initialState,reduceEvent} from '../src/client/events.js';
 const policy=(mode,timing='completion')=>transcriptPolicy({transcriptView:mode,collapseTiming:timing});
 const live={settled:false,laterInput:false},ended={settled:true,laterInput:false};
+const dictionaries={
+  zh:{'flow.processDone.thinking':'已完成分析','flow.processDone.read':'已读取文件','flow.processDone.readImage':'已读取图片','flow.processDone.write':'已写入文件','flow.processDone.search':'已搜索代码','flow.processDone.edit':'修改了文件','flow.processDone.commands':'执行了命令','flow.processDone.webSearch':'已搜索网页','flow.processDone.subagents':'已协调子智能体','flow.processDone.plan':'更新了计划','flow.processDone.tools':'已调用工具',
+    'flow.processJoinTwo':'{first}并{second}','flow.processComma':'，','flow.processSharedPrefix':'已','flow.processMore':'{title}等'},
+  en:{'flow.processDone.thinking':'Analysis completed','flow.processDone.read':'Read files','flow.processDone.search':'Searched code','flow.processDone.edit':'Edited files','flow.processDone.commands':'Ran commands',
+    'flow.processJoinTwo':'{first} and {second}','flow.processComma':', ','flow.processSharedPrefix':'','flow.processMore':'{title}, etc.'},
+};
+const translateWith=dictionary=>(key,params={})=>Object.entries(params).reduce((text,[name,value])=>text.replaceAll(`{${name}}`,String(value)),dictionary[key]??key);
+const translator=language=>translateWith(dictionaries[language]);
+const zhT=translator('zh'),enT=translator('en');
 
 test('standard and compact groups start collapsed during execution and history',()=>{
   for(const mode of ['standard','compact'])for(const entry of [live,ended,{...ended,interrupted:true}]){
@@ -62,12 +74,12 @@ test('success is quiet but running, pending and failures remain explicit',()=>{
   assert.equal(toolRowStatus(failed,{status:'completed'}),'acp.toolFailed');
   assert.equal(processRowSummary('',false,failed.failed,failed.error),'real failure');
 });
-test('history summaries count supplied categories, not shell-command semantics or just the last step',()=>{
-  const items=[{type:'thought'},...Array.from({length:12},()=>({type:'tool',tool:{kind:'execute',title:'Read file',rawInput:'grep RoleName'}}))];
-  const text=processCategorySummary({items},key=>key);
-  assert.equal(text,'flow.categoryThought × 1 · flow.categoryExecute × 12');
-  assert.doesNotMatch(text,/categoryRead/);
-  assert.equal(processCategorySummary({items:[{type:'tool',tool:{kind:'constructor'}}]},key=>key),'flow.categoryTool × 1');
+test('history summaries use supplied categories, never title or shell-command semantics',()=>{
+  const items=[{type:'thought'},...Array.from({length:12},()=>({type:'tool',tool:{kind:'execute',name:'Read',title:'Read file',rawInput:'grep RoleName'}}))];
+  assert.equal(processCategorySummary({items},zhT),'执行了命令');
+  assert.equal(processCategorySummary({items:[{type:'tool',tool:{kind:'constructor',name:'Read'}}]},zhT),'已调用工具');
+  assert.equal(processCategorySummary({items:[{type:'tool',tool:{kind:'other',name:'custom',title:'Read file',rawInput:{command:'cat a.js'}}}]},zhT),'已调用工具');
+  assert.equal(processCategorySummary({items:[{type:'thought'}]},zhT),'已完成分析');
 });
 test('the assistant tail supplies live replying activity without promoting inherited or settled prose',()=>{
   const assistant={type:'assistant',key:'reply',text:'Writing',seq:4};
@@ -78,22 +90,107 @@ test('the assistant tail supplies live replying activity without promoting inher
     assert.equal(processGroupSummary(entry).runningItem,null);
   }
 });
-test('category summary bounds labels only; full ordered records are never trimmed to latest N',()=>{
-  const types=['thought','tool','plan','subagent','terminal_event'];
-  const items=Array.from({length:25},(_,i)=>({type:types[i%5],key:String(i),sessionId:'s',turnId:'t',text:'Thought',tool:{sessionId:'s',turnId:'t'},subagent:{sessionId:'s',turnId:'t'}}));
-  const entries=transcriptEntries(items);assert.equal(entries.length,1);assert.equal(entries[0].items.length,25);
-  assert.match(processCategorySummary(entries[0],key=>key),/\+2 flow.categoryOther/);
+test('native category ranking takes three labels, marks more, and never trims ordered records',()=>{
+  const items=['read','search','edit','execute','execute','edit','execute'].map((kind,index)=>({type:'tool',key:String(index),tool:{toolCallId:String(index),kind,sessionId:'s',turnId:'t'}}));
+  const entries=transcriptEntries(items);assert.equal(entries.length,1);assert.equal(entries[0].items.length,7);
+  const result=processCategoryPresentation(entries[0],zhT);
+  assert.equal(result.title,'执行了命令，修改了文件，已读取文件等');assert.equal(result.activity,'commands');
+  assert.deepEqual(processActivityCounts(entries[0]),[{kind:'commands',count:3},{kind:'edit',count:2},{kind:'read',count:1},{kind:'search',count:1}]);
+  const pair=['read','search'].map(kind=>({type:'tool',tool:{kind}}));
+  assert.equal(processCategorySummary({items:pair},zhT),'已读取文件并搜索代码');
+  assert.equal(processCategorySummary({items:pair},enT),'Read files and searched code');
 });
-test('process header omits category counts without hiding live activity or failures',()=>{
+
+test('Claude Code, Codex and Pi share exact structured-name fallbacks when ACP kind is other',()=>{
+  const cases=[
+    ['Claude Code',{name:'Read'},'已读取文件'],['Claude Code',{name:'TodoWrite'},'更新了计划'],
+    ['Claude Code metadata',{nativeMeta:{claudeCode:{toolName:'MultiEdit'}}},'修改了文件'],
+    ['Codex',{name:'exec_command'},'执行了命令'],['Codex',{name:'apply_patch'},'修改了文件'],['Codex',{name:'grep'},'已搜索代码'],
+    ['Pi',{name:'read'},'已读取文件'],['Pi',{name:'write'},'已写入文件'],['Pi',{name:'bash'},'执行了命令'],
+    ['Native structured image name',{name:'read_image'},'已读取图片'],
+  ];
+  for(const [agent,tool,expected] of cases)assert.equal(processCategorySummary({items:[{type:'tool',tool:{kind:'other',...tool}}]},zhT),expected,agent);
+});
+
+test('ACP normalization preserves Claude, Codex and Pi activity evidence through to the title',()=>{
+  const cases=[
+    [{toolCallId:'claude',kind:'other',title:'Read',_meta:{claudeCode:{toolName:'Read'}}},'已读取文件'],
+    [{toolCallId:'codex',kind:'execute',name:'shell',title:'Free-form command title'},'执行了命令'],
+    [{toolCallId:'pi',kind:'other',name:'write',title:'write'},'已写入文件'],
+    [{toolCallId:'pi-web',kind:'fetch',name:'web_search',title:'Search the web'},'已搜索网页'],
+  ];
+  for(const [raw,expected] of cases){
+    const tool=mapToolCall(raw,'tool_call');
+    assert.equal(processCategorySummary({items:[{type:'tool',tool}]},zhT),expected);
+  }
+});
+
+test('a Claude Task and its task-notification count once through the real event projection',()=>{
+  const updates=[
+    {sessionUpdate:'tool_call',turnId:'turn',toolCallId:'read-1',kind:'read',status:'completed'},
+    {sessionUpdate:'tool_call',turnId:'turn',toolCallId:'tool-use-1',kind:'other',name:'Task',title:'Task',status:'completed',rawInput:{description:'Inspect',prompt:'Inspect'}},
+    {sessionUpdate:'user_message_chunk',turnId:'turn',content:{type:'text',text:'<task-notification><task-id>task-1</task-id><tool-use-id>tool-use-1</tool-use-id><status>completed</status><summary>Done</summary></task-notification>'}},
+  ];
+  let state=initialState();
+  for(const [index,update] of updates.entries()){
+    const event=mapSessionUpdate(update,{sessionId:'root'});
+    state=reduceEvent(state,{...event,generation:'g',seq:index+1,sessionId:'root',turnId:'turn'});
+  }
+  const built=acpBuildChildMap(state.items),top=state.items.filter(item=>!built.parents[acpItemId(item)]);
+  assert.deepEqual(state.items.map(item=>item.type),['tool','tool','subagent']);
+  assert.deepEqual(processActivityCounts({items:top},built.map),[{kind:'read',count:1},{kind:'subagents',count:1}]);
+  assert.equal(processCategorySummary({items:top},zhT,built.map),'已读取文件并协调子智能体');
+});
+
+test('deep and cyclic child maps use bounded call-stack traversal without losing activities',()=>{
+  const childMap={},items=[];
+  for(let index=0;index<5000;index++)items.push({type:'tool',tool:{toolCallId:`call-${index}`,kind:'read',sessionId:'root'}});
+  for(let index=0;index<items.length-1;index++)childMap[acpItemId(items[index])]=[items[index+1]];
+  childMap[acpItemId(items.at(-1))]=[items[0]];
+  assert.deepEqual(processActivityCounts({items:[items[0]]},childMap),[{kind:'read',count:5000}]);
+});
+
+test('nested and repeated references count each logical activity once in canonical tie order',()=>{
+  const parent={type:'subagent',key:'parent',sessionId:'s',turnId:'t',subagent:{sessionId:'s',turnId:'t',taskId:'task'}};
+  const child={type:'tool',key:'first-event',tool:{toolCallId:'call',kind:'read',sessionId:'s'}};
+  const duplicate={...child,key:'later-event'},childMap={[acpItemId(parent)]:[child]};
+  const entry={items:[parent,child,duplicate]};
+  assert.deepEqual(processActivityCounts(entry,childMap),[{kind:'subagents',count:1},{kind:'read',count:1}]);
+  assert.equal(processCategorySummary(entry,zhT,childMap),'已协调子智能体并读取文件');
+});
+test('production locale dictionaries compose the same three-activity titles as native DSH',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  const expression=source.split('return entries.map(entry=>{')[1].match(/const summary=([\s\S]*?);\n    const presentation/)?.[1];assert.ok(expression);
-  // Evaluate the production summary expression, not a React/DOM renderer.
-  const summary=new Function('policy','live','current','facts','t','actionLabel',`return ${expression};`);
-  const render=(live,failedCount=0,showProcessSummary=true)=>summary({showProcessSummary},live,{title:'Current operation'},{failedCount},key=>key,item=>item.title);
-  assert.equal(render(false),'');assert.equal(render(false,0,false),'');
-  assert.equal(render(true),'Current operation');assert.equal(render(true,0,false),'');
-  assert.equal(render(false,2),'flow.hadFailures 2');assert.equal(render(true,2),'Current operation · flow.hadFailures 2');
-  assert.match(source,/title:t\('flow.process'\),summary/);
+  const literal=source.match(/export const messages=(\{[\s\S]*?\n\});/)?.[1];assert.ok(literal);
+  const messages=new Function(`return ${literal};`)();
+  const items=['read','search','edit'].map(kind=>({type:'tool',tool:{kind}}));
+  assert.equal(processCategorySummary({items},translateWith(messages.zh)),'已读取文件，已搜索代码，修改了文件');
+  assert.equal(processCategorySummary({items},translateWith(messages.en)),'Read files, searched code, edited files');
+});
+
+test('process headers use native activity titles and icons with quiet completed status',()=>{
+  const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8'),t=key=>key;
+  const titleExpression=source.split('return entries.map(entry=>{')[1].match(/const title=([\s\S]*?);\n    const summary/)?.[1];assert.ok(titleExpression);
+  const title=new Function('policy','live','current','entry','activity','t','actionLabel',`return ${titleExpression};`);
+  const renderTitle=(live,entry,activity={title:'Activity summary'},showProcessSummary=true)=>title({showProcessSummary},live,{title:'Current operation'},entry,activity,t,item=>item.title);
+  assert.equal(renderTitle(false,{settled:true}),'Activity summary');
+  assert.equal(renderTitle(true,{settled:false}),'Current operation');
+  assert.equal(renderTitle(false,{settled:false}),'flow.thinking');
+  assert.equal(renderTitle(false,{settled:true},undefined,false),'flow.process');
+  const summaryExpression=source.split('return entries.map(entry=>{')[1].match(/const summary=([\s\S]*?);\n    const iconActivity/)?.[1];assert.ok(summaryExpression);
+  const summary=new Function('facts','t',`return ${summaryExpression};`);
+  assert.equal(summary({failedCount:0},t),'');assert.equal(summary({failedCount:2},t),'flow.hadFailures 2');
+  const iconExpression=source.match(/const iconActivity=([^;]+);/)?.[1];assert.ok(iconExpression);
+  const iconActivity=new Function('live','current','activity','processItemActivity',`return ${iconExpression};`);
+  assert.equal(iconActivity(true,{type:'tool',tool:{kind:'execute'}},{activity:'read'},processItemActivity),'commands');
+  assert.equal(iconActivity(true,{type:'thought'},{activity:'read'},processItemActivity),'thinking');
+  assert.equal(iconActivity(false,null,{activity:'read'},processItemActivity),'read');
+  const statusExpression=source.match(/running:live,status:([^,]+),/)?.[1];assert.ok(statusExpression);
+  const status=new Function('entry','live','t',`return ${statusExpression};`);
+  assert.equal(status({settled:true,interrupted:false},false,t),undefined);
+  assert.equal(status({settled:true,interrupted:true},false,t),'flow.interrupted');
+  assert.equal(status({settled:false},true,t),'acp.running');
+  assert.match(source,/className:'rssh-process-disclosure',title,summary/);
+  assert.match(source,/PROCESS_ACTIVITY_ICONS\[iconActivity\]\|\|'tool'/);
   assert.match(source,/children:\(\)=>entry.items.map\(item=>render\(item,entry.responses.get\(item.key\)\)\)/);
 });
 
@@ -104,8 +201,8 @@ test('rendering connects mode policy, quiet status, full command details and rea
   assert.match(transcript,/processGroupPresentation\(entry,policy,readingManual\[entry.key\]\)/);
   assert.match(transcript,/\.\.\.presentation/);assert.match(transcript,/readingFlat/);
   assert.doesNotMatch(transcript,/runningItem\|\|entry.items.at\(-1\)/);
-  assert.doesNotMatch(transcript,/processCategorySummary/);
-  assert.match(transcript,/policy.showProcessSummary&&live\?actionLabel\(current,t\):null/);
+  assert.match(transcript,/processCategoryPresentation\(entry,t,built.map\)/);
+  assert.doesNotMatch(transcript,/policy\.showProcessSummary&&live\?actionLabel\(current,t\):null/);
   assert.match(cards,/toolRowStatus\(model,tool\)/);
   assert.match(cards,/className:'rssh-flow-command'/);
   assert.match(cards,/text:model.command,labels:/);

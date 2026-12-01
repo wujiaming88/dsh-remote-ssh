@@ -1,7 +1,7 @@
 import {transcriptScope,processGroupSummary,completedResponseCopyKeys} from './transcript-model.js';
 export {completedResponseCopyKeys};
 import {toolFlowModel} from './tool-model.js';
-import {acpNativeState,acpItemId} from './presentation.js';
+import {acpNativeState,acpItemId,acpItemParent} from './presentation.js';
 
 const payload=item=>item?.type==='tool'?item.tool:item?.type==='subagent'?item.subagent:item;
 const sequence=item=>Number(item?.lastSeq??payload(item)?.seq??item?.seq??0);
@@ -18,30 +18,96 @@ export function actionLabel(item,t,active=true) {
   if(item?.type==='assistant')return t(active?'flow.replying':'flow.agent');
   return t(item?.type==='thought'?(active?'flow.thinking':'acp.thought'):(active?'flow.working':'flow.process'));
 }
-// Aggregate supplied event/tool categories, never infer intent from shell strings.
-export function processCategorySummary(entry,t) {
-  const counts=new Map();
-  const tools={read:'Read',edit:'Edit',execute:'Execute',search:'Search'};
-  const types={thought:'Thought',plan:'Plan',subagent:'Agent',terminal_event:'Execute'};
-  for(const item of entry.items||[]){
-    const kind=String(item.tool?.kind||'').toLowerCase();
-    const category=item.type==='tool'?(Object.hasOwn(tools,kind)?tools[kind]:'Tool'):
-      Object.hasOwn(types,item.type)?types[item.type]:'Tool';
-    counts.set(category,(counts.get(category)||0)+1);
+// Native-style activity categories use protocol data only. ACP kind wins; an
+// absent/other kind may fall back to an exact structured tool name, never a
+// free-form title, command, path or output string.
+const ACP_ACTIVITIES={
+  read:'read',read_image:'readImage',search:'search',write:'write',edit:'edit',delete:'edit',move:'edit',
+  execute:'commands',code:'code',run_code:'code',fetch:'webFetch',web_fetch:'webFetch',web_search:'webSearch',
+  think:'thinking',plan:'plan',subagent:'subagents',questions:'questions',
+};
+function namedActivity(value) {
+  const name=String(value||'').trim().toLowerCase();if(!name)return null;
+  if(name==='read_image')return 'readImage';
+  if(['read','read_file'].includes(name))return 'read';
+  if(['write','write_file'].includes(name))return 'write';
+  if(['edit','multiedit','notebookedit','edit_file','apply_patch'].includes(name))return 'edit';
+  if(['grep','glob','find','search','search_code'].includes(name)||name.endsWith('_inspect'))return 'search';
+  if(['bash','pwsh','shell','exec_command','write_stdin'].includes(name)||name.startsWith('terminal_'))return 'commands';
+  if(name==='run_code')return 'code';
+  if(['websearch','web_search'].includes(name))return 'webSearch';
+  if(['webfetch','web_fetch'].includes(name))return 'webFetch';
+  if(['task','agent','spawn_agent','subagent'].includes(name)||name.startsWith('subagent_')||/^agent[:\-]/.test(name))return 'subagents';
+  if(['todowrite','todo_write','update_plan','create_goal','update_goal','get_goal'].includes(name))return 'plan';
+  if(['askuserquestion','ask_user_question','request_user_input'].includes(name))return 'questions';
+  return null;
+}
+export function processItemActivity(item) {
+  if(item?.type==='tool'){
+    const tool=item.tool||{},kind=String(tool.kind||'').toLowerCase();
+    const named=namedActivity(tool.name)||namedActivity(tool.nativeMeta?.claudeCode?.toolName);
+    // Pi can report web_search under the broader ACP fetch kind. An exact
+    // structured name may refine that one broad category, never arbitrary kinds.
+    if(kind==='fetch'&&named==='webSearch')return 'webSearch';
+    if(kind&&kind!=='other')return Object.hasOwn(ACP_ACTIVITIES,kind)?ACP_ACTIVITIES[kind]:'tools';
+    return named||'tools';
   }
-  const labels=[...counts].slice(0,3).map(([category,count])=>`${t('flow.category'+category)} × ${count}`);
-  if(counts.size>3)labels.push(`+${counts.size-3} ${t('flow.categoryOther')}`);
-  return labels.join(' · ');
+  return {plan:'plan',subagent:'subagents',terminal_event:'commands'}[item?.type]||null;
+}
+function processTreeItems(entry,childMap) {
+  const seen=new Set(),items=[],stack=[...(entry.items||[])].reverse();
+  while(stack.length){
+    const item=stack.pop();if(!item)continue;
+    const identity=acpItemId(item)||item;if(seen.has(identity))continue;
+    seen.add(identity);items.push(item);
+    const children=childMap[acpItemId(item)]||[];
+    for(let index=children.length-1;index>=0;index--)stack.push(children[index]);
+  }
+  return items;
+}
+function subagentActivityKeys(item) {
+  const keys=new Set([acpItemId(item)||item]),parent=acpItemParent(item);if(parent)keys.add(parent);
+  const data=item.type==='tool'?item.tool?.subagent:item.subagent;
+  const taskId=data?.taskId||data?.toolUseId||data?.agentId||item.identity;
+  if(taskId){
+    const session=item.rootSessionId||item.parentSessionId||item.tool?.rootSessionId||item.subagent?.rootSessionId||item.sessionId||item.tool?.sessionId||item.subagent?.parentSessionId||'';
+    keys.add(JSON.stringify(['subagent',String(session),String(taskId)]));
+  }
+  return keys;
+}
+// Match native DSH: rank distinct calls by count, breaking ties by first appearance.
+export function processActivityCounts(entry,childMap={}) {
+  const counts=new Map(),agentKeys=new Set();
+  for(const item of processTreeItems(entry,childMap)){
+    const kind=processItemActivity(item);if(!kind)continue;
+    if(kind==='subagents'){
+      const keys=subagentActivityKeys(item);let duplicate=false;
+      for(const key of keys)if(agentKeys.has(key)){duplicate=true;break;}
+      if(duplicate)continue;
+      for(const key of keys)agentKeys.add(key);
+    }
+    counts.set(kind,(counts.get(kind)||0)+1);
+  }
+  return [...counts].map(([kind,count])=>({kind,count})).sort((a,b)=>b.count-a.count);
+}
+export function processCategoryPresentation(entry,t,childMap={}) {
+  const counts=processActivityCounts(entry,childMap),labels=counts.slice(0,3).map(({kind})=>t(`flow.processDone.${kind}`));
+  const first=labels[0],activity=counts[0]?.kind||'thinking';
+  if(first===undefined)return {title:t('flow.processDone.thinking'),activity};
+  const continuation=label=>label.charAt(0).toLowerCase()+label.slice(1),second=labels[1];
+  if(second===undefined)return {title:first,activity};
+  if(labels.length===2){
+    const prefix=t('flow.processSharedPrefix'),shared=prefix!==''&&first.startsWith(prefix)&&second.startsWith(prefix);
+    return {title:t('flow.processJoinTwo',{first,second:continuation(shared?second.slice(prefix.length):second)}),activity};
+  }
+  const joined=[first,...labels.slice(1).map(continuation)].join(t('flow.processComma'));
+  return {title:counts.length>3?t('flow.processMore',{title:joined}):joined,activity};
+}
+export function processCategorySummary(entry,t,childMap={}) {
+  return processCategoryPresentation(entry,t,childMap).title;
 }
 export function processTreeSummary(entry,childMap={}) {
-  const seen=new Set(),items=[],stack=[...(entry.items||[])];
-  while(stack.length){
-    const item=stack.pop(),identity=item.key||acpItemId(item);
-    if(seen.has(identity))continue;
-    seen.add(identity);items.push(item);
-    for(const child of childMap[acpItemId(item)]||[])stack.push(child);
-  }
-  const own=processGroupSummary(entry),all=processGroupSummary({...entry,items});
+  const items=processTreeItems(entry,childMap),own=processGroupSummary(entry),all=processGroupSummary({...entry,items});
   return {...own,failedCount:all.failedCount};
 }
 // Connection state is not evidence of model progress. Never infer authorization

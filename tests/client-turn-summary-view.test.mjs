@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
+import {turnSummaryText} from '../src/client/turn-summary-model.js';
 const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
 const adapter=read('transcript.js'),view=read('turn-summary-view.js'),css=read('turn-summary-view.css');
 // Static source contracts and the real CSS compiler, not simulated browser acceptance.
@@ -15,7 +16,24 @@ test('settled turn view has factual duration, no false arrow, and accessible who
   assert.match(view,/failedCount\?` · \$\{t\('flow.hadFailures'\)\} \$\{failedCount\}`/);
   assert.doesNotMatch(view,/Date\.now|setInterval|aria-live|useSessions|useChat/);
 });
-test('each turn summary controls its one process while final reply stays outside',()=>{
+test('ordinary settled summaries actually render activity text in coordinated and flat modes',()=>{
+  assert.match(adapter,/const activityTitle=policy.showProcessSummary&&!summary.interleaved&&processKeys.size\?processCategoryPresentation\(\{items:processItems\},t,built.map\).title:''/);
+  assert.match(adapter,/summary,t,\.\.\.presentation,activityTitle/);
+  const executable=view.replace(/^import .*;\n/gm,'').replace('export function NativeTurnSummary','function NativeTurnSummary');
+  const NativeTurnSummary=new Function('h','NativeIcon','turnSummaryText',`${executable};return NativeTurnSummary;`)(
+    (type,props,...children)=>({type,props:{...props,children}}),()=>null,turnSummaryText);
+  const t=key=>({'flow.turnCompleted':'已完成','flow.hadFailures':'含失败记录','flow.turnProcessToggle':'展开或收起本轮执行过程','flow.elapsedHint':'实际用时'}[key]||key);
+  for(const collapsible of [true,false]){
+    const tree=NativeTurnSummary({summary:{status:'completed',seconds:null},t,collapsible,open:false,controls:'process',failedCount:1,activityTitle:'已读取文件'});
+    assert.equal(tree.type,collapsible?'button':'div');
+    const serialized=JSON.stringify(tree);
+    assert.match(serialized,/已读取文件/);assert.match(serialized,/含失败记录/);
+    assert.match(tree.props.title,/已读取文件/);
+    if(collapsible)assert.match(tree.props['aria-label'],/已读取文件/);
+  }
+});
+
+test('each settled turn summary controls its owned processes while final reply stays outside',()=>{
   assert.match(adapter,/summary.ownerKey!==entry.key/);
   assert.match(adapter,/controls:summary.processKeys.map\(processRegionId\).join\(' '\)/);
   assert.match(adapter,/const processRegionId=key=>`\$\{turnRegionPrefix\}-\$\{encodeURIComponent\(key\)\}`/);
@@ -29,14 +47,18 @@ test('each turn summary controls its one process while final reply stays outside
   assert.match(render,/h\(Disclosure,\{className:'rssh-process-disclosure'/);
   assert.doesNotMatch(render,/!turnHidden\s*&&|turnHidden\?null/);
 });
-test('grouped assistant prose keeps metadata and a settled turn has only one disclosure control',()=>{
+test('standalone assistant prose keeps metadata and settled turns coordinate disclosure controls',()=>{
   const disclosure=read('disclosure.js');
   parse(disclosure,{sourceType:'module',ecmaVersion:'latest'});
-  assert.match(adapter,/transcriptEntries\(top,\{turns,allItems:items\}\)/);
-  assert.match(adapter,/transcriptEntries\(children,\{turns,allItems:items\}\)/);
+  assert.match(adapter,/const entries=useTranscriptEntries\(top,turns\)/);
+  const nested=adapter.split('function NestedTranscriptEntries')[1].split('\n}')[0];
+  assert.match(nested,/const entries=useTranscriptEntries\(children,turns\)/);
+  assert.doesNotMatch(adapter,/allItems|transcriptEntries\(top|transcriptEntries\(children/);
+  assert.match(adapter,/render\(entry.item,entry,ancestors\)/);
   assert.match(adapter,/render\(item,entry.responses.get\(item.key\),ancestors\)/);
   assert.match(adapter,/children:\(\)=>entry.items.map\(item=>render\(item,entry.responses.get\(item.key\)\)\)/);
-  assert.match(adapter,/hideTrigger:!!turnData,open:turnData\?turnPresentations.get\(entry.scope\).open:presentation.open/);
+  assert.match(adapter,/const coordinated=turnPresentation\?\.collapsible===true/);
+  assert.match(adapter,/hideTrigger:coordinated,open:coordinated\?turnPresentation.open:processRunOpen\(turnData,turnOpen\[entry.scope\],readingManual\[entry.key\],presentation.open\)/);
   assert.match(disclosure,/hideTrigger=false/);
   assert.match(disclosure,/hidden:flat\|\|hideTrigger/);
   assert.match(disclosure,/open\|\|mounted\?/);

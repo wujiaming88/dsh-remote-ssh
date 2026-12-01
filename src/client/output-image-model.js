@@ -23,6 +23,23 @@ export function markdownImageAlt(token) {
   return out;
 }
 
+function safeImageFilename(value) {
+  const name=text(value).trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,160).replace(/[. ]+$/,'');
+  return name&&!/^\.+$/.test(name)?name:'';
+}
+
+/** Preserve the original basename without carrying signed URL query data. */
+export function outputImageFilename(href,fallback='') {
+  const value=text(href).trim(),remote=/^https?:/i.test(value);let path=value;
+  // URL query/fragment/percent-encoding rules do not apply to POSIX paths:
+  // '?', '#' and '%20' can be literal filename characters.
+  try { path=remote?new URL(value).pathname:value; }
+  catch { path=''; }
+  const basename=path.split('/').pop()||'';let decoded=basename;
+  if(remote)try { decoded=decodeURIComponent(basename); } catch { /* Keep the encoded basename. */ }
+  return safeImageFilename(decoded)||safeImageFilename(fallback)||'image';
+}
+
 /**
  * Classify an image href into {kind:'local'|'remote'|null, src}.
  * - remote: only plain https?: accepted verbatim by safeHref.

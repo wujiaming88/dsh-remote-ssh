@@ -3,7 +3,7 @@ import {h,ui,NativeIcon} from './shared.js';
 import {acpBuildChildMap,acpItemId} from './presentation.js';
 import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation} from './transcript-model.js';
 import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent} from './disclosure.js';
-import {settledTurnSummaries,settledTurnPresentation,processFocusProtection} from './turn-summary-model.js';
+import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
 import {AcpThought} from './thought.js';
@@ -15,11 +15,17 @@ import {turnMessageMeta} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {OutputImage} from './output-image.js';
 import {markdownImageAlt} from './output-image-model.js';
-import {activeRootScope,actionLabel,conversationActivity,completedResponseCopyKeys,responseCopyParts,processTreeSummary,connectionLabelKey} from './stream-view-model.js';
+import {activeRootScope,actionLabel,conversationActivity,completedResponseCopyKeys,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionLabelKey} from './stream-view-model.js';
+
+const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
+  commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
 
 export const messages={
   zh:{'flow.you':'你的消息','flow.agent':'Agent 回复','flow.copy':'复制','flow.copied':'已复制','flow.copyFailed':'复制失败，请选中文字手动复制。',
-    'flow.copyCommand':'复制命令','flow.categoryTool':'工具','flow.categoryRead':'读取','flow.categoryEdit':'编辑','flow.categoryExecute':'命令','flow.categorySearch':'搜索','flow.categoryThought':'思考','flow.categoryPlan':'计划','flow.categoryAgent':'子任务','flow.categoryOther':'其他类型','flow.copyPart':'复制这段回复','flow.copyTurn':'复制本轮回复','flow.process':'执行过程','flow.processCount':'项记录','flow.stopped':'已停止','flow.interrupted':'已中断',
+    'flow.copyCommand':'复制命令','flow.copyPart':'复制这段回复','flow.copyTurn':'复制本轮回复','flow.process':'执行过程','flow.processCount':'项记录','flow.stopped':'已停止','flow.interrupted':'已中断',
+    'flow.processDone.thinking':'已完成分析','flow.processDone.read':'已读取文件','flow.processDone.readImage':'已读取图片','flow.processDone.write':'已写入文件','flow.processDone.search':'已搜索代码','flow.processDone.edit':'修改了文件','flow.processDone.commands':'执行了命令',
+    'flow.processDone.code':'运行了代码','flow.processDone.webSearch':'已搜索网页','flow.processDone.webFetch':'已访问网页','flow.processDone.subagents':'已协调子智能体','flow.processDone.plan':'更新了计划','flow.processDone.questions':'向用户提出了问题','flow.processDone.tools':'已调用工具',
+    'flow.processJoinTwo':'{first}并{second}','flow.processComma':'，','flow.processSharedPrefix':'已','flow.processMore':'{title}等',
     'flow.toolRead':'读取','flow.toolEdit':'编辑','flow.toolSearch':'搜索','flow.toolExecute':'运行命令','flow.toolFetch':'获取内容','flow.toolDelete':'删除','flow.toolMove':'移动','flow.toolThink':'思考','flow.toolOther':'工具','flow.toolInput':'输入','flow.toolOutput':'输出',
     'flow.remoteOffline':'远端连接已中断，最新任务状态待确认。本机断线不会取消远端任务；重连后将补取进展，需要审批时仍会等待你的决定。','flow.closedReadOnly':'远端会话已结束，历史记录为只读。',
     'flow.turnCompleted':'已完成','flow.turnTook':'已完成，用时 ','flow.turnFailed':'已失败','flow.durationGap':'','flow.turnProcessToggle':'展开或收起本轮执行过程',
@@ -31,7 +37,10 @@ export const messages={
     'flow.latest':'回到最新消息','flow.replying':'正在生成回复','flow.waitingPermission':'等待权限确认','flow.waitingQuestion':'等待你的回答',
     'flow.working':'等待 Agent 进展','flow.connecting':'正在连接','flow.connection':'正在恢复连接','flow.remoteConnecting':'正在建立远端 SSH 连接','flow.remoteResuming':'正在恢复远端会话','flow.remoteReconnecting':'正在恢复远端 SSH 连接','flow.syncConnecting':'正在连接会话消息流','flow.syncResuming':'正在续接会话消息流','flow.syncReconnecting':'正在恢复会话消息同步','flow.source':'来源未关联'},
   en:{'flow.you':'Your message','flow.agent':'Agent response','flow.copy':'Copy','flow.copied':'Copied','flow.copyFailed':'Copy failed. Select the text and copy manually.',
-    'flow.copyCommand':'Copy command','flow.categoryTool':'Tools','flow.categoryRead':'Reads','flow.categoryEdit':'Edits','flow.categoryExecute':'Commands','flow.categorySearch':'Searches','flow.categoryThought':'Reasoning','flow.categoryPlan':'Plans','flow.categoryAgent':'Agents','flow.categoryOther':'other types','flow.copyPart':'Copy this response','flow.copyTurn':'Copy turn responses','flow.process':'Activity','flow.processCount':'records','flow.stopped':'Stopped','flow.interrupted':'Interrupted',
+    'flow.copyCommand':'Copy command','flow.copyPart':'Copy this response','flow.copyTurn':'Copy turn responses','flow.process':'Activity','flow.processCount':'records','flow.stopped':'Stopped','flow.interrupted':'Interrupted',
+    'flow.processDone.thinking':'Analysis completed','flow.processDone.read':'Read files','flow.processDone.readImage':'Read images','flow.processDone.write':'Wrote files','flow.processDone.search':'Searched code','flow.processDone.edit':'Edited files','flow.processDone.commands':'Ran commands',
+    'flow.processDone.code':'Ran code','flow.processDone.webSearch':'Searched the web','flow.processDone.webFetch':'Visited web pages','flow.processDone.subagents':'Coordinated subagents','flow.processDone.plan':'Updated the plan','flow.processDone.questions':'Asked questions','flow.processDone.tools':'Called tools',
+    'flow.processJoinTwo':'{first} and {second}','flow.processComma':', ','flow.processSharedPrefix':'','flow.processMore':'{title}, etc.',
     'flow.toolRead':'Read','flow.toolEdit':'Edit','flow.toolSearch':'Search','flow.toolExecute':'Run command','flow.toolFetch':'Fetch','flow.toolDelete':'Delete','flow.toolMove':'Move','flow.toolThink':'Reasoning','flow.toolOther':'Tool','flow.toolInput':'Input','flow.toolOutput':'Output',
     'flow.remoteOffline':'Remote connection lost; the latest task state is unconfirmed. Disconnecting locally does not cancel the remote task. Reconnection retrieves progress; approvals still wait for your decision.','flow.closedReadOnly':'This remote session has ended. Its history is read-only.',
     'flow.turnCompleted':'Completed','flow.turnTook':'Completed in ','flow.turnFailed':'Failed','flow.durationGap':' ','flow.turnProcessToggle':'Expand or collapse this turn’s activity',
@@ -44,14 +53,28 @@ export const messages={
     'flow.working':'Waiting for Agent progress','flow.connecting':'Connecting','flow.connection':'Reconnecting','flow.remoteConnecting':'Connecting to remote SSH','flow.remoteResuming':'Restoring remote session','flow.remoteReconnecting':'Restoring remote SSH connection','flow.syncConnecting':'Connecting to session message stream','flow.syncResuming':'Reattaching session message stream','flow.syncReconnecting':'Restoring session message sync','flow.source':'Unlinked source'},
 };
 
+function useTranscriptEntries(items,turns) {
+  const previous=React.useRef([]);
+  const entries=React.useMemo(()=>transcriptEntries(items,{turns,previousEntries:previous.current}),[items,turns]);
+  // Commit retained run identities only after a successful render. An aborted
+  // concurrent render must not become the identity source for the next page.
+  React.useLayoutEffect(()=>{previous.current=entries;},[entries]);
+  return entries;
+}
+
+function NestedTranscriptEntries({children,turns,ancestors,renderEntry}) {
+  const entries=useTranscriptEntries(children,turns);
+  return h('div',{className:'rssh-flow-children'},entries.map(entry=>renderEntry(entry,ancestors)));
+}
+
 function TranscriptView({items,running,turns={},preferences,t,labels,openFile,renderFactorySlot,rootSessionId,attachmentContext}) {
   const [manual,setManual]=React.useState({});
   const [turnOpen,setTurnOpen]=React.useState({});
   const focusedProcess=React.useRef(null),turnRegionPrefix=React.useId();
   const policy=transcriptPolicy(preferences,'standard');
-  const built=acpBuildChildMap(items);
-  const top=items.filter(item=>!built.parents[acpItemId(item)]);
-  const entries=transcriptEntries(top,{turns,allItems:items});
+  const built=React.useMemo(()=>acpBuildChildMap(items),[items]);
+  const top=React.useMemo(()=>items.filter(item=>!built.parents[acpItemId(item)]),[items,built]);
+  const entries=useTranscriptEntries(top,turns);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
   const turnSummaries=settledTurnSummaries(entries,turns,rootSessionId);
   const copyableResponses=completedResponseCopyKeys(items,turns);
@@ -79,9 +102,10 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
     const summary=turnSummaries.get(entry.scope);
     if(!summary||summary.ownerKey!==entry.key)return null;
     const presentation=turnPresentations.get(entry.scope);
-    const processKeys=new Set(summary.processKeys);
-    const facts=processTreeSummary({settled:true,items:entries.filter(value=>processKeys.has(value.key)).flatMap(value=>value.items)},built.map);
-    return h(NativeTurnSummary,{key:`turn-summary:${entry.scope}`,summary,t,...presentation,
+    const processKeys=new Set(summary.processKeys),processItems=entries.filter(value=>processKeys.has(value.key)).flatMap(value=>value.items);
+    const facts=processTreeSummary({settled:true,items:processItems},built.map);
+    const activityTitle=policy.showProcessSummary&&!summary.interleaved&&processKeys.size?processCategoryPresentation({items:processItems},t,built.map).title:'';
+    return h(NativeTurnSummary,{key:`turn-summary:${entry.scope}`,summary,t,...presentation,activityTitle,
       failedCount:facts.failedCount,controls:summary.processKeys.map(processRegionId).join(' '),
       onToggle:event=>{
         // Explicit focus also covers browsers that do not focus on pointer click.
@@ -95,8 +119,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
   // Child conversations reuse the same filtering, message roles and copy rules.
   // The parent already supplies a disclosure; do not add another process shell.
   function renderNested(children,ancestors) {
-    return h('div',{className:'rssh-flow-children'},transcriptEntries(children,{turns,allItems:items}).map(entry=>
-      entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors)));
+    return h(NestedTranscriptEntries,{children,turns,ancestors,renderEntry(entry,ancestors){
+      return entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors);
+    }});
   }
   function render(item,entry={},ancestors=[]) {
     const id=acpItemId(item),fallback=built.fallbacks[id];
@@ -156,28 +181,33 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
     const current=facts.runningItem;
     const live=!!(running&&entry.scope===activeScope&&!entry.settled&&current&&
       (current.type!=='thought'||thoughtIsStreaming(current,items,running)));
-    const summary=[policy.showProcessSummary&&live?actionLabel(current,t):null,
-      facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:null].filter(Boolean).join(' · ');
+    const activity=processCategoryPresentation(entry,t,built.map);
+    const title=policy.showProcessSummary?(live?actionLabel(current,t):entry.settled?activity.title:t('flow.thinking')):t('flow.process');
+    const summary=facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:'';
+    const iconActivity=live?(current?.type==='thought'?'thinking':processItemActivity(current)||activity.activity):activity.activity;
     const presentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
     // Keep this same parent type throughout streaming and completion. Explicit
     // reading pins the group open, so finishing never removes the focused child.
-    const turnHidden=!!turnData&&!turnPresentations.get(entry.scope).open;
+    const turnPresentation=turnData?turnPresentations.get(entry.scope):null;
+    const coordinated=turnPresentation?.collapsible===true;
+    const turnHidden=!!turnPresentation&&!turnPresentation.open;
     return h('div',{key:entry.key,className:'rssh-process-group',hidden:turnHidden&&!turnSummary,'data-transcript-anchor':entry.key,...historyAnchorAttributes(entry),'data-flow-kind':'process'},
       turnSummary,
       h('div',{key:'process-part',id:processRegionId(entry.key),className:'rssh-turn-process-part',hidden:turnHidden,
         onFocusCapture:()=>{focusedProcess.current={scope:entry.scope,key:entry.key,wasFlat:presentation.flat};},
         onBlurCapture:event=>{if(!event.currentTarget.contains(event.relatedTarget)&&focusedProcess.current?.key===entry.key)focusedProcess.current=null;}},
-      h(Disclosure,{className:'rssh-process-disclosure',title:t('flow.process'),summary,
-        icon:h(FlowIcon,{kind:'process'}),...presentation,
-        // A settled turn uses its summary as the sole disclosure control.
-        hideTrigger:!!turnData,open:turnData?turnPresentations.get(entry.scope).open:presentation.open,
+      h(Disclosure,{className:'rssh-process-disclosure',title,summary,
+        icon:h(FlowIcon,{kind:policy.showProcessSummary?PROCESS_ACTIVITY_ICONS[iconActivity]||'tool':'process'}),...presentation,
+        // An uninterrupted settled Turn has one summary control. Interleaved
+        // steering keeps independent disclosures for its separate process runs.
+        hideTrigger:coordinated,open:coordinated?turnPresentation.open:processRunOpen(turnData,turnOpen[entry.scope],readingManual[entry.key],presentation.open),
         onOpenChange:open=>setManual(previous=>({...previous,[entry.key]:{open}})),
         onRead:()=>setManual(previous=>{
           const saved=previous[entry.key],readingFlat=!!(saved?.readingFlat||presentation.flat);
           return saved?.open&&saved.readingFlat===readingFlat?previous:{...previous,[entry.key]:{open:true,readingFlat}};
         }),
         scrollRunning:!!(running&&entry.scope===activeScope&&!entry.settled),
-        running:live,status:entry.settled?t(entry.interrupted?'flow.interrupted':'flow.ended'):live?t('acp.running'):undefined,
+        running:live,status:entry.settled?(entry.interrupted?t('flow.interrupted'):undefined):live?t('acp.running'):undefined,
         children:()=>entry.items.map(item=>render(item,entry.responses.get(item.key)))})));
   });
 }

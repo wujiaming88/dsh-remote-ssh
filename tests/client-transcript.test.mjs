@@ -9,6 +9,8 @@ import {transcriptScope,transcriptPolicy,transcriptEntries,visibleTranscriptItem
 const item=(type,key,patch={})=>({type,key,sessionId:'root',turnId:'turn',...patch});
 const scope=transcriptScope(item('assistant','a'));
 const closed={ [scope]:{status:'completed',startSeq:1,endSeq:10,startedAt:100,endedAt:200} };
+const entryShape=entries=>entries.map(entry=>entry.kind==='process'?`process:[${entry.items.map(item=>item.key).join(',')}]`:entry.key);
+const flattened=entries=>entries.flatMap(entry=>entry.kind==='process'?entry.items:[entry.item]);
 
 test('empty text and transient idle state do not create visible message shells',()=>{
   assert.equal(visibleTranscriptItem(item('assistant','a',{text:' \n'})),false);
@@ -63,73 +65,213 @@ test('root copying and order never absorb child replies or same-name tool calls'
     item('assistant','root',{text:'Root'}),item('assistant','child',{sessionId:'child',rootSessionId:'root',parentToolCallId:'call',text:'Child'})];
   const tree=acpBuildChildMap(items),top=items.filter(value=>!tree.parents[acpItemId(value)]);
   assert.deepEqual(top.map(value=>value.key),['parent','root']);
-  const group=transcriptEntries(top)[0];
-  assert.equal(group.responses.get('root').responseText,'Root');assert.equal(tree.map[acpItemId(items[0])][0],items[2]);
-  assert.deepEqual(responseEntry(items[1],{},items),group.responses.get('root'));
-  assert.deepEqual(group.items,top);
+  const entries=transcriptEntries(top),group=entries[0],root=entries[1];
+  assert.equal(root.responseText,'Root');assert.equal(tree.map[acpItemId(items[0])][0],items[2]);
+  assert.deepEqual(responseEntry(items[1],{},items),root);
+  assert.deepEqual(group.items,[top[0]]);assert.equal(root.item,top[1]);
 });
 test('process identity stays stable as real streaming content updates',()=>{
   const before=transcriptEntries([item('thought','g:1',{text:'a'})]);
   const after=transcriptEntries([item('thought','g:1',{text:'a b'}),item('tool','g:3',{tool:{toolCallId:'t',sessionId:'root',turnId:'turn'}})]);
   assert.equal(before[0].key,after[0].key);
 });
-test('one scoped process keeps interleaved prose and records in source order without moving notices into it',()=>{
+test('visible replies retain canonical positions and split process runs without absorbing notices',()=>{
   const items=[item('user','input',{text:'Please work'}),item('assistant','intro',{text:'Checking',seq:2}),
     item('thought','thought',{text:'Reasoning'}),item('notice','notice',{text:'Notice'}),
     item('tool','tool',{tool:{sessionId:'root',turnId:'turn'}}),item('assistant','progress',{text:'Still checking',seq:4}),
     item('system','system',{text:'System'}),item('plan','plan'),item('error','error',{text:'Error'}),
     item('subagent','agent',{subagent:{sessionId:'root',turnId:'turn'}}),item('terminal_event','terminal'),
     item('user','next',{turnId:'next',text:'Next input'}),item('assistant','final',{text:'Done',seq:9})];
-  const entries=transcriptEntries(items,{turns:closed}),group=entries[1];
-  assert.deepEqual(entries.map(entry=>entry.key),['input',`process:${scope}`,'notice','system','error','next','final']);
-  assert.deepEqual(group.items.map(value=>value.key),['intro','thought','tool','progress','plan','agent','terminal']);
-  assert.equal(group.items[0],items[1]);assert.equal(group.items[3],items[5]);assert.equal(group.laterInput,true);
-  assert.equal(group.responses.get('progress').responseTail,false);
-  assert.equal(group.responses.get('progress').responseText,'Checking\n\nStill checking\n\nDone');
-  const flattened=entries.flatMap(entry=>entry.items||[entry.item]);
-  assert.equal(new Set(flattened).size,items.length);assert.equal(flattened.length,items.length);
+  const entries=transcriptEntries(items,{turns:closed});
+  assert.deepEqual(entryShape(entries),['input','intro','process:[thought]','notice','process:[tool]','progress','system','process:[plan]','error','process:[agent,terminal]','next','final']);
+  assert.equal(entries[2].laterInput,true);
+  assert.deepEqual(flattened(entries),items.filter(visibleTranscriptItem));
+  const reply=entries.find(entry=>entry.key==='progress');
+  assert.equal(reply.responseTail,false);
+  assert.equal(reply.responseText,'Checking\n\nStill checking\n\nDone');
+});
+test('steered input splits execution into canonical runs in both running and completed turns',()=>{
+ const initial=item('user','input',{text:'Start'}),first=item('thought','first',{text:'Thinking'}),
+   appended=item('user','appended',{text:'Also do this',delivery:'steered'}),later=item('tool','later',{tool:{sessionId:'root',turnId:'turn'}}),reply=item('assistant','reply',{text:'Done',seq:9});
+ const source=[initial,first,appended,later,reply];
+ for(const turns of [{[scope]:{status:'running'}},closed]){
+   const entries=transcriptEntries(source,{turns});
+   assert.deepEqual(entryShape(entries),['input','process:[first]','appended','process:[later]','reply']);
+   assert.deepEqual(flattened(entries),source);
+ }
+ const next=item('user','next',{turnId:'next',text:'Next turn'});
+ assert.deepEqual(entryShape(transcriptEntries([initial,first,next],{turns:closed})),['input','process:[first]','next']);
+});
+test('steering, completion and history prepends preserve canonical rows and retained run identity',()=>{
+  const event=(seq,patch)=>({generation:'g',seq,sessionId:'root',turnId:'turn',...patch});
+  const events=[
+    event(1,{type:'turn_start',requestId:'initial'}),
+    event(2,{type:'user_message',requestId:'initial',delivery:'accepted',text:'Start'}),
+    event(3,{type:'thought',text:'Thinking'}),
+    event(4,{type:'text',text:'Done'}),
+    event(5,{type:'user_message',requestId:'steer',delivery:'steered',text:'Also do this'}),
+    event(6,{type:'tool_call',toolCallId:'call',title:'Read'}),
+    event(7,{type:'stop',stopReason:'end_turn',busy:false,pendingTurns:0}),
+  ];
+  let state=initialState();
+  for(const value of events.slice(0,-1))state=reduceEvent(state,value);
+  const running=transcriptEntries(state.items,{turns:state.turns});
+  assert.deepEqual(entryShape(running),['g:2','process:[g:3]','g:4','g:5','process:[g:6]']);
+  state=reduceEvent(state,events.at(-1));
+  const entries=transcriptEntries(state.items,{turns:state.turns,previousEntries:running});
+  assert.deepEqual(entryShape(entries),entryShape(running));
+  assert.deepEqual(flattened(entries),state.items);
+  const tail=transcriptEntries(state.items.filter(value=>['g:4','g:5','g:6'].includes(value.key)),{turns:state.turns});
+  const thought=state.items.find(value=>value.key==='g:3'),notice=item('system','notice',{text:'Notice'});
+  const base=state.items.filter(value=>['g:4','g:5','g:6'].includes(value.key)),noticed=[base[0],base[1],notice,base[2]];
+  for(const page of [base,[thought,...base],noticed,[thought,...noticed]]){
+    const paged=transcriptEntries(page,{turns:state.turns});
+    assert.deepEqual(flattened(paged),page);
+    assert.deepEqual(entryShape(paged),page.map(value=>['g:3','g:6'].includes(value.key)?`process:[${value.key}]`:value.key));
+  }
+  const expanded=transcriptEntries([thought,...base],{turns:state.turns,previousEntries:tail});
+  assert.equal(expanded.at(-1).key,tail.at(-1).key);
+});
+test('steered completion keeps cross-scope notice order when an earlier process is prepended',()=>{
+  const event=(seq,patch)=>({generation:'g',seq,sessionId:'root',turnId:'turn',...patch});
+  let state=initialState();
+  for(const value of [
+    event(1,{type:'turn_start',requestId:'initial'}),event(2,{type:'user_message',requestId:'initial',delivery:'accepted',text:'Start'}),
+    event(3,{type:'thought',text:'Thinking'}),event(4,{type:'text',text:'Done'}),
+    event(5,{type:'user_message',requestId:'steer',delivery:'steered',text:'Also do this'}),
+    event(6,{type:'notice',sessionId:'child',turnId:'child',text:'Other Agent'}),
+    event(7,{type:'tool_call',toolCallId:'call',title:'Read'}),event(8,{type:'stop',stopReason:'end_turn',busy:false,pendingTurns:0}),
+  ])state=reduceEvent(state,value);
+  const byKey=new Map(state.items.map(value=>[value.key,value]));
+  const tail=['g:4','g:5','g:6','g:7'].map(key=>byKey.get(key));
+  for(const page of [tail,[byKey.get('g:3'),...tail],[byKey.get('g:2'),byKey.get('g:3'),...tail]]){
+    const entries=transcriptEntries(page,{turns:state.turns});
+    assert.deepEqual(flattened(entries),page);
+    assert.deepEqual(entryShape(entries),page.map(value=>['g:3','g:7'].includes(value.key)?`process:[${value.key}]`:value.key));
+  }
+});
+test('ordinary turn pagination keeps the same reply, process and notice order without a loaded input',()=>{
+  const event=(seq,patch)=>({generation:'g',seq,sessionId:'root',turnId:'turn',...patch});
+  let state=initialState();
+  for(const value of [
+    event(1,{type:'turn_start',requestId:'initial'}),event(2,{type:'user_message',requestId:'initial',delivery:'accepted',text:'Start'}),
+    event(3,{type:'text',text:'Done'}),event(4,{type:'tool_call',toolCallId:'call',title:'Read'}),
+    event(5,{type:'stop',stopReason:'end_turn',busy:false,pendingTurns:0}),
+  ])state=reduceEvent(state,value);
+  const input=state.items.find(value=>value.key==='g:2'),reply=state.items.find(value=>value.key==='g:3'),tool=state.items.find(value=>value.key==='g:4');
+  const notice=item('system','notice',{text:'Notice'});
+  for(const [page,expected] of [
+    [[reply,tool],['g:3','process:[g:4]']],[[input,reply,tool],['g:2','g:3','process:[g:4]']],
+    [[reply,notice,tool],['g:3','notice','process:[g:4]']],[[input,reply,notice,tool],['g:2','g:3','notice','process:[g:4]']],
+    [[notice,tool],['notice','process:[g:4]']],[[input,notice,tool],['g:2','notice','process:[g:4]']],
+  ]){
+    const entries=transcriptEntries(page,{turns:state.turns});assert.deepEqual(entryShape(entries),expected);
+    assert.deepEqual(flattened(entries),page);
+  }
+});
+test('ordinary pagination never moves a process across another scope notice',()=>{
+  const event=(seq,patch)=>({generation:'g',seq,sessionId:'root',turnId:'turn',...patch});
+  let state=initialState();
+  for(const value of [
+    event(1,{type:'turn_start',requestId:'initial'}),event(2,{type:'user_message',requestId:'initial',delivery:'accepted',text:'Start'}),
+    event(3,{type:'notice',sessionId:'child',turnId:'child',text:'Other Agent'}),event(4,{type:'tool_call',toolCallId:'call',title:'Read'}),
+    event(5,{type:'stop',stopReason:'end_turn',busy:false,pendingTurns:0}),
+  ])state=reduceEvent(state,value);
+  const input=state.items.find(value=>value.key==='g:2'),notice=state.items.find(value=>value.key==='g:3'),tool=state.items.find(value=>value.key==='g:4');
+  for(const page of [[notice,tool],[input,notice,tool]]){
+    const entries=transcriptEntries(page,{turns:state.turns});
+    assert.deepEqual(entryShape(entries),[...(page.includes(input)?['g:2']:[]),'g:3','process:[g:4]']);
+    const visible=entries.flatMap(entry=>entry.items||[entry.item]);assert.equal(new Set(visible).size,page.length);assert.equal(visible.length,page.length);
+  }
 });
 test('queued and cancelled inputs stay excluded while accepted user input remains standalone',()=>{
   const accepted=item('user','accepted',{delivery:'accepted',text:'Accepted'}),reply=item('assistant','reply',{text:'Working'});
   const items=[item('user','queued',{delivery:'queued',text:'Queued'}),item('user','cancelled',{delivery:'cancelled',text:'Cancelled'}),
     item('system','cancelled-notice',{submitted:false,stopReason:'cancelled'}),accepted,reply];
   const entries=transcriptEntries(items);
-  assert.deepEqual(entries.map(entry=>entry.kind),['item','process']);
-  assert.equal(entries[0].item,accepted);assert.deepEqual(entries[1].items,[reply]);
+  assert.deepEqual(entries.map(entry=>entry.kind),['item','item']);
+  assert.equal(entries[0].item,accepted);assert.equal(entries[1].item,reply);
 });
-test('assistant-only running turns have one process; completed response-only turns have no empty process',()=>{
+test('assistant-only turns keep one standalone reply throughout their lifecycle',()=>{
   const reply=item('assistant','reply',{text:'Answer',seq:9});
-  const running=transcriptEntries([reply],{turns:{[scope]:{status:'running'}}});
-  assert.equal(running.length,1);assert.equal(running[0].kind,'process');assert.deepEqual(running[0].items,[reply]);
-  assert.equal(running[0].responses.get('reply').responseTail,true);
-  const completed=transcriptEntries([reply],{turns:closed});
-  assert.equal(completed.length,1);assert.equal(completed[0].kind,'item');assert.equal(completed[0].item,reply);
+  for(const turns of [{[scope]:{status:'running'}},closed]){
+    const entries=transcriptEntries([reply],{turns});
+    assert.equal(entries.length,1);assert.equal(entries[0].kind,'item');assert.equal(entries[0].item,reply);
+    assert.equal(entries[0].responseTail,true);
+  }
 });
-test('failed, cancelled, disconnected and incomplete turns preserve all prose inside their process',()=>{
+test('response-only running and completed pages keep input, notice and reply in canonical order',()=>{
+  const event=(seq,patch)=>({generation:'g',seq,sessionId:'root',turnId:'turn',...patch});
+  let state=initialState();
+  for(const value of [
+    event(1,{type:'turn_start',requestId:'initial'}),event(2,{type:'user_message',requestId:'initial',delivery:'accepted',text:'Start'}),
+    event(3,{type:'notice',text:'Notice'}),event(4,{type:'text',text:'Done'}),
+  ])state=reduceEvent(state,value);
+  const byKey=new Map(state.items.map(value=>[value.key,value])),input=byKey.get('g:2'),notice=byKey.get('g:3'),reply=byKey.get('g:4');
+  const runningPages=[];
+  for(const page of [[notice,reply],[input,notice,reply]]){
+    const running=transcriptEntries(page,{turns:state.turns});runningPages.push(running);
+    assert.deepEqual(entryShape(running),page.map(value=>value.key));
+    assert.deepEqual(flattened(running),page);
+  }
+  state=reduceEvent(state,event(5,{type:'stop',stopReason:'end_turn',busy:false,pendingTurns:0}));
+  for(const [index,page] of [[0,[notice,reply]],[1,[input,notice,reply]]]){
+    const completed=transcriptEntries(page,{turns:state.turns,previousEntries:runningPages[index]});
+    assert.deepEqual(entryShape(completed),entryShape(runningPages[index]));
+    assert.deepEqual(flattened(completed),page);
+  }
+});
+test('thought, notice and reply never invert when an earlier thought is prepended',()=>{
+  const thought=item('thought','g:3',{text:'Think',seq:3}),notice=item('notice','g:4',{text:'Notice',seq:4}),reply=item('assistant','g:5',{text:'Done',seq:5});
+  const tail=transcriptEntries([notice,reply],{turns:closed});
+  const full=transcriptEntries([thought,notice,reply],{turns:closed,previousEntries:tail});
+  assert.deepEqual(entryShape(tail),['g:4','g:5']);
+  assert.deepEqual(entryShape(full),['process:[g:3]','g:4','g:5']);
+  assert.deepEqual(flattened(full).slice(1),flattened(tail));
+});
+test('an input between two process records creates two runs and never moves earlier work',()=>{
+  const first=item('thought','p1',{text:'First'}),input=item('user','u',{text:'Steer',delivery:'steered'}),second=item('tool','p2',{tool:{sessionId:'root',turnId:'turn'}});
+  const entries=transcriptEntries([first,input,second],{turns:closed});
+  assert.deepEqual(entryShape(entries),['process:[p1]','u','process:[p2]']);
+});
+test('run identity survives contiguous extension but a newly loaded boundary cannot reuse one key twice',()=>{
+  const first=item('thought','p1',{text:'First'}),input=item('user','u',{text:'Steer'}),second=item('thought','p2',{text:'Second'}),third=item('thought','p3',{text:'Third'});
+  const old=transcriptEntries([first,second],{turns:closed});
+  const split=transcriptEntries([first,input,second],{turns:closed,previousEntries:old});
+  const processes=split.filter(entry=>entry.kind==='process');
+  assert.equal(processes.length,2);assert.equal(new Set(processes.map(entry=>entry.key)).size,2);
+  assert.ok(processes.every(entry=>entry.key!==old[0].key));
+  const extended=transcriptEntries([first,second,third],{turns:closed,previousEntries:old});
+  assert.deepEqual(extended[0].items.map(value=>value.key),['p1','p2','p3']);
+  assert.equal(extended[0].key,old[0].key);
+  const prepended=transcriptEntries([third,first,second],{turns:closed,previousEntries:old});
+  assert.equal(prepended[0].key,old[0].key);
+});
+test('failed, cancelled, disconnected and incomplete turns preserve prose positions without inventing a final',()=>{
   const items=[item('assistant','before',{text:'Before',seq:2}),item('thought','thought',{text:'Reasoning'}),item('assistant','after',{text:'Partial',seq:3})];
   for(const status of ['running','failed','cancelled','interrupted','disconnected',undefined]){
     const turns={[scope]:{status,endSeq:4}},entries=transcriptEntries(items,{turns});
-    assert.equal(entries.length,1);assert.deepEqual(entries[0].items,items);
-    assert.equal(entries[0].responses.get('after').responseTail,true);
-    assert.equal(entries[0].responses.get('after').turn,turns[scope]);
+    assert.deepEqual(entryShape(entries),['before','process:[thought]','after']);
+    assert.deepEqual(flattened(entries),items);
+    assert.equal(entries[2].responseTail,true);
+    assert.equal(entries[2].turn,turns[scope]);
   }
 });
 test('scope identity separates sessions, turns and unscoped records and survives earlier history prepends',()=>{
   const original=item('assistant','late',{text:'Later',seq:4}),earlier=item('thought','early',{text:'Earlier',seq:2});
   const before=transcriptEntries([original]),after=transcriptEntries([earlier,original]);
-  assert.equal(before[0].key,after[0].key);assert.equal(after[0].key,`process:${scope}`);
+  assert.deepEqual(entryShape(before),['late']);assert.deepEqual(entryShape(after),['process:[early]','late']);
   const inputs=[original,item('thought','other-session',{sessionId:'child',text:'Child'}),item('thought','other-turn',{turnId:'next',text:'Next'}),
     item('assistant','unknown-one',{turnId:undefined,text:'Unknown'}),item('thought','unknown-two',{turnId:undefined,text:'Unknown'}),
     {type:'assistant',text:'No identity'}, {type:'assistant',text:'Also no identity'}];
   const entries=transcriptEntries(inputs);
   assert.equal(entries.length,inputs.length);assert.equal(new Set(entries.map(entry=>entry.key)).size,inputs.length);
-  assert.deepEqual(entries.map(entry=>entry.items[0]),inputs);
+  assert.deepEqual(flattened(entries),inputs);
 });
-test('global final selection does not promote an earlier sibling when the final reply is nested',()=>{
+test('loaded assistant rows never absorb a nested sibling reply',()=>{
   const first=item('assistant','first',{text:'Progress',seq:2}),last=item('assistant','last',{text:'Nested final',seq:9,parentToolCallId:'call'});
-  const allItems=[first,last];
-  assert.deepEqual(transcriptEntries([first],{turns:closed,allItems})[0].items,[first]);
-  assert.equal(transcriptEntries([last],{turns:closed,allItems})[0].item,last);
+  assert.equal(transcriptEntries([first],{turns:closed})[0].item,first);
+  assert.equal(transcriptEntries([last],{turns:closed})[0].item,last);
 });
 test('actual turn lifecycle captures seq and supplied timestamps, scoped child stops preserve root busy',()=>{
   let state=initialState();

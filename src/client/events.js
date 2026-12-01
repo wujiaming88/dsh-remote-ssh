@@ -107,7 +107,7 @@ export function reduceEvent(previous, event) {
     case 'queue_snapshot': return rootEvent?{...state,...queueProjection(state,event.queuedMessages,state.cursor)}:state;
     case 'text': return { ...state, items: appendText(items, event, 'assistant') };
     case 'thought': return { ...state, items: appendText(items, event, 'thought') };
-    case 'user_message': return { ...state, running: true, items: upsert(items,
+    case 'user_message': return { ...state, running: event.inherited===true?state.running:true, items: upsert(items,
       item => item.type === 'user' && requestKey(event) && requestKey(item) === requestKey(event),
       item => ({ ...item, ...event, key: item?.key || key, type: 'user', text: String(event.text || '') })) };
     case 'turn_start': {
@@ -122,7 +122,7 @@ export function reduceEvent(previous, event) {
         else remaining.push(item);
       }
       if (accepted) remaining.push(accepted);
-      return { ...state, running: rootEvent ? true : state.running,
+      return { ...state, running: rootEvent&&event.inherited!==true ? true : state.running,
         turns: event.turnId ? {...state.turns,[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null}} : state.turns,
         items: remaining };
     }
@@ -157,12 +157,12 @@ export function reduceEvent(previous, event) {
       const status=event.stopReason==='cancelled'?'cancelled':event.stopReason==='end_turn'||event.stopReason==='completed'?'completed':'interrupted';
       const previousTurn=state.turns[scope];
       const tokens=normalizeTurnUsage(event.response,state.config?.models?.currentValue||state.config?.model);
-      return { ...state, running: rootEvent ? event.busy === true || event.pendingTurns > 0 : state.running,
+      return { ...state, running: rootEvent&&event.inherited!==true ? event.busy === true || event.pendingTurns > 0 : state.running,
         turns: event.turnId ? {...state.turns,[scope]:{...previousTurn,status,stopReason:event.stopReason,endSeq:event.seq,endedAt:Number.isFinite(event.ts)?event.ts:null,usage:previousTurn?.usage||null,tokens:tokens||previousTurn?.tokens||null}} : state.turns,
         items: event.stopReason && event.stopReason !== 'end_turn' ? [...updated, { ...event, key, type: 'system', text: event.stopReason }] : updated };
     }
-    case 'error': return { ...state, error: event.message || event.code || 'Agent error', running: event.fatal ? false : state.running,
-      binding: event.fatal ? { ...state.binding, status: 'error' } : state.binding,
+    case 'error': return { ...state, error: event.inherited===true?state.error:event.message || event.code || 'Agent error', running: event.inherited===true?state.running:event.fatal ? false : state.running,
+      binding: event.inherited!==true&&event.fatal ? { ...state.binding, status: 'error' } : state.binding,
       items: [...items, { ...event, key, type: 'error', text: event.message || event.code || '' }] };
     case 'plan': {
       const identity = planIdentity(event),turn = state.turns[JSON.stringify([event.sessionId || '',event.turnId || ''])];
@@ -192,7 +192,7 @@ export function reduceEvent(previous, event) {
     case 'state': {
       const value = typeof event.state === 'object' ? event.state?.state : event.state;
       const running = ['running', 'working', 'requires_action', 'requires-action'].includes(value) ? true : value === 'idle' ? false : state.running;
-      return { ...state, running: rootEvent ? running : state.running,
+      return { ...state, running: rootEvent&&event.inherited!==true ? running : state.running,
         items: upsert(value === 'idle' ? finishThoughts(items,event) : items, item => item.type === 'state' && item.sessionId === event.sessionId,
           item => ({ ...event, key: item?.key || key, type: 'state' })) };
     }

@@ -45,19 +45,57 @@ function responseEntries(items,turns) {
   }
   for(const [scope,parts] of responses){
     const responseText=parts.map(item=>String(item.text||'')).join('\n\n');
-    for(const item of parts)entries.set(item,{kind:'item',key:item.key,item,scope,responseText,
+    for(const [index,item] of parts.entries())entries.set(item,{kind:'item',key:item.key??`response:${scope}:${index}`,item,scope,responseText,
       responseTail:item===parts.at(-1),turn:turns[scope]||null});
   }
   return entries;
 }
-// Render assistant rows inside a process with the same metadata as standalone
-// replies. Pass the original sibling items, not only the process subset.
+// Render every assistant row with the same aggregate copy metadata. Pass the
+// original sibling items so one nested or paginated row never changes another.
 export function responseEntry(item,turns={},items=[item]) {
   return responseEntries(items,turns).get(item)||{kind:'item',key:item.key,item,scope:transcriptScope(item),turn:turns[transcriptScope(item)]||null};
 }
-export function transcriptEntries(items,{turns={},allItems=items}={}) {
-  const visible=items.filter(visibleTranscriptItem),entries=[],groups=new Map(),latestUser=new Map(),latestStart=new Map();
-  const finalKeys=completedResponseCopyKeys(allItems,turns),responses=responseEntries(visible,turns);
+function carryProcessKeys(entries,previousEntries) {
+  const owners=new Map(),tokens=new Map();
+  for(const entry of entries){
+    if(entry.kind!=='process')continue;
+    const keys=entry.items.map(item=>item.key??item);tokens.set(entry,keys);
+    for(let index=0;index<keys.length;index++){
+      const token=keys[index];if(!owners.has(token))owners.set(token,[]);
+      owners.get(token).push({entry,index});
+    }
+  }
+  const previous=previousEntries||[],used=new Set(),carried=new Set();
+  const previousKeys=new Set(previous.filter(entry=>entry?.kind==='process').map(entry=>entry.key));
+  for(const oldEntry of previous){
+    if(oldEntry?.kind!=='process'||!oldEntry.items?.length||used.has(oldEntry))continue;
+    const oldKeys=oldEntry.items.map(item=>item.key??item),candidates=owners.get(oldKeys[0])||[];
+    for(const {entry,index} of candidates){
+      if(used.has(entry)||entry.scope!==oldEntry.scope||index+oldKeys.length>entry.items.length)continue;
+      const keys=tokens.get(entry);
+      if(!oldKeys.every((key,offset)=>keys[index+offset]===key))continue;
+      // Native-style retained identity: a complete old run may gain contiguous
+      // history or live output without remounting. A newly discovered boundary
+      // splits it and therefore cannot incorrectly reuse the old key twice.
+      entry.key=oldEntry.key;used.add(entry);used.add(oldEntry);carried.add(entry);break;
+    }
+  }
+  // A fresh run can have the same first-member key as an old run that was just
+  // split by newly loaded history. Reserve all old keys, not only carried ones,
+  // so this coincidence cannot make two logical runs share a React identity.
+  const occupied=new Set(entries.filter(entry=>carried.has(entry)).map(entry=>entry.key));
+  for(const entry of entries){
+    if(entry.kind!=='process'||carried.has(entry))continue;
+    const base=entry.key;let key=base,suffix=1;
+    if(previousKeys.has(key)||occupied.has(key))key=`${base}:split`;
+    while(occupied.has(key))key=`${base}:split:${++suffix}`;
+    entry.key=key;occupied.add(key);
+  }
+  return entries;
+}
+export function transcriptEntries(items,{turns={},previousEntries=[]}={}) {
+  const visible=items.filter(visibleTranscriptItem),entries=[],latestUser=new Map(),latestStart=new Map();
+  const responses=responseEntries(visible,turns);
   for(const [scope,turn] of Object.entries(turns)){
     const sessionId=JSON.parse(scope)[0];
     if(Number.isFinite(turn.startSeq))latestStart.set(sessionId,Math.max(latestStart.get(sessionId)||0,turn.startSeq));
@@ -66,27 +104,38 @@ export function transcriptEntries(items,{turns={},allItems=items}={}) {
     const item=visible[index];
     if(item.type==='user')latestUser.set(item.sessionId||'',index);
   }
+  let pending=null,pendingScoped=false;
   for(let index=0;index<visible.length;index++){
     const item=visible[index],scope=transcriptScope(item);
-    const inProcess=PROCESS_TYPES.has(item.type)||item.type==='assistant'&&!finalKeys.has(item.key);
-    if(!inProcess){entries.push(responses.get(item)||{kind:'item',key:item.key,item,scope});continue;}
-    const source=processValue(item);
-    // Missing turn identity is not permission to coalesce unrelated history.
-    // Valid identities do not depend on the first loaded item (history prepends).
-    const scoped=!!source?.turnId;
-    const key=scoped?`process:${scope}`:`process:item:${JSON.stringify([source?.sessionId||'',item.key??index])}`;
-    let group=scoped?groups.get(scope):null;
-    if(!group){
+    // Visible assistant prose is always a reply row, including live and
+    // intermediate prose. Settlement changes copy authority, not row position.
+    const inProcess=PROCESS_TYPES.has(item.type);
+    if(!inProcess){
+      // Independent rows are semantic boundaries. Never relocate them around a
+      // process: their canonical order is also their visible relative order.
+      entries.push(responses.get(item)||{kind:'item',key:item.key??`item:${index}`,item,scope});pending=null;continue;
+    }
+    const source=processValue(item),scoped=!!source?.turnId;
+    // A Turn owns a logical summary, not one physical process group. Consecutive
+    // process records form a run; input, replies, notices, and scope changes end
+    // that run. Consequently earlier work can never cross a later steered input.
+    if(pending&&(!scoped||!pendingScoped||pending.scope!==scope))pending=null;
+    if(!pending){
+      pendingScoped=scoped;
+      const key=scoped?`process:${scope}:item:${item.key??index}`:`process:item:${JSON.stringify([source?.sessionId||'',item.key??index])}`;
       const settled=turns[scope]?.status && turns[scope].status!=='running';
-      group={kind:'process',key,items:[],responses:new Map(),scope,settled:!!settled,
+      pending={kind:'process',key,items:[],responses:new Map(),scope,settled:!!settled,
         laterInput:(latestUser.get(source?.sessionId||'')??-1)>index || Number.isFinite(turns[scope]?.endSeq)&&(latestStart.get(source?.sessionId||'')||0)>turns[scope].endSeq,
         interrupted:!!settled&&turns[scope].status!=='completed'};
-      entries.push(group);if(scoped)groups.set(scope,group);
+      entries.push(pending);
     }
-    group.items.push(item);
-    if(responses.has(item))group.responses.set(item.key,responses.get(item));
+    pending.items.push(item);
+    if(responses.has(item))pending.responses.set(item.key,responses.get(item));
   }
-  return entries;
+  // Flattening process runs must reproduce the visible canonical items exactly.
+  // This pure, order-preserving projection makes prepends and reply promotion
+  // local changes; no hidden history metadata or anchor correction is required.
+  return carryProcessKeys(entries,previousEntries);
 }
 // Facts for a group header, independent of text, React, or an inferred outcome.
 export function processGroupSummary(entry) {

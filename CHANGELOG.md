@@ -1,5 +1,30 @@
 # Changelog
 
+## 3.0.0-rc.73 — native activity titles for every ACP Agent
+
+- Replace the fixed **执行过程 / Activity** completed-group title and redundant **已结束 / Ended** status with native DSH-style past-activity titles and matching primary-category icons. Compact mode retains its quiet generic presentation; live actions, failure counts and interrupted states remain factual.
+- Match native `processActivity` / `processTitle`: rank categories by distinct logical calls, break ties by first appearance, include recursive child calls without duplicates, show at most three categories, and append **等 / etc.** when more remain. Thought-only groups fall back to completed analysis rather than inventing tool activity.
+- Use ACP structured `kind` first for Claude Code, Codex and Pi. Only missing/`other` kinds fall back to exact protocol tool names, including Claude's structured `nativeMeta.claudeCode.toolName`; titles, shell commands and outputs are never parsed for intent. Pi's exact structured `web_search` name refines a broad ACP `fetch` into web-search activity. Unknown operations honestly remain **已调用工具 / Called tools**.
+- Ordinary completed Turns include the activity title in their existing single summary control, so coordinated and flat modes do not hide it. Claude Task calls and task-notification state records count as one logical subagent; deep child maps use iterative traversal, live icons follow the current activity, and exact `read_image` names are supported.
+- Plugin tests: **1195/1195**. Changed executable JavaScript-line coverage: **912/956 (95.40%)**; including the 72 changed CSS lines, the unhidden raw aggregate is **912/1028 (88.72%)**. Independent source and generated-bundle reviews found no remaining blockers. Browser visual acceptance remains unavailable.
+
+## 3.0.0-rc.72 — active-process ordering and original-image viewer
+
+- Replace positional anchor relocation with a canonical-order transcript projection. Only consecutive process records in the same Session/Turn form an execution run; assistant prose, inputs and notices remain independent rows in event order. Steering therefore produces separate pre-input and post-input runs instead of moving earlier work across the new input, and completion changes only response-copy/disclosure metadata.
+- Follow native DSH's contiguous-run identity model across streaming and history prepends. A completely retained run keeps its React key; discovering a semantic boundary may split it into fresh keys without duplication or reuse. Top-level and nested transcripts commit their previous projections only after a successful React layout commit. Randomized checks cover **37,179** suffix/prepend projections with no canonical-order inversion.
+- Rework the Markdown image preview into a fixed-header media viewer with a wider desktop canvas, independent scrolling and a wrapping narrow-screen toolbar. The shared native Modal now accepts optional header actions without changing Escape, backdrop, focus-trap or focus-restoration ownership.
+- Add an explicit native-icon **下载图片 / Download image** action with busy and retryable-failure feedback. Local requests retain their scoped original-image URL; every save fetches the exact response bytes into a temporary Object URL instead of saving a scaled canvas. Filenames exclude signed HTTP(S) query data and preserve literal `?`/`#` in local POSIX basenames before cross-platform sanitization. Remote HTTP(S) saving respects CORS and reports a retryable failure when the bytes cannot be read; opening a new tab is never presented as downloading.
+- Fix enlarged-image navigation by switching to top-left transformed overflow above 100%, so the full enlarged image remains scrollable instead of clipping its left/top edges.
+- Plugin tests: **1188/1188**. Changed executable JavaScript-line coverage: **722/740 (97.57%)**; including the 72 changed CSS lines, the unhidden raw aggregate is **722/812 (88.92%)**. Independent review also verified summary-open state migration when prepends reveal steering. Browser visual acceptance remains unavailable.
+
+## 3.0.0-rc.71 — isolate inherited fork history from live turn state
+
+- Fixed forked terminal history leaking into the child Session's current controls. The ACP fork journal already marks copied events as `inherited`/display-only, but the browser reducer also let inherited `user_message`, `turn_start`, `stop`, `error` and `state` change `running`, the current error and `binding.status`.
+- Inherited events now update only transcript and historical turn metadata. A copied execution start cannot make an idle child busy or select queue/steer delivery, and a late copied stop/idle/error cannot terminate or fail a newer live child turn. Historical **已停止** / error records remain visible.
+- Canonical remote history, native fork seeds and submission request identity are unchanged. A real child submission with an uncertain outcome still requires the same requestId retry; the fix never clears that protection or blindly resends.
+- Real ACP runtime regressions cover cancelled and recovered model-failed source turns, event-by-event child replay and a fresh child prompt ending in `end_turn`. A focused reducer regression failed before the fix and now verifies both directions of live-state isolation.
+- Plugin tests: **1167/1167**; changed executable-line coverage: **40/40 (100%)**. Browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.70 — animated remote restoration feedback
 
 - Replaced the static clock for `connecting`/`reconnecting` RunningTail states with the existing copied native DSH indeterminate spinner. **正在恢复远端会话** now has quiet pulsing dots while the factual state remains owned by `resuming`/connection presentation.

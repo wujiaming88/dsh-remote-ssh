@@ -119,11 +119,19 @@ test('group failure summaries include nested failures once and tolerate malforme
   const summary=processTreeSummary({items:[owner],settled:true},map);
   assert.equal(summary.failedCount,1);assert.equal(summary.runningItem,null);
 });
-test('transcript keeps one process component identity, visible prose and nested rendering policy',()=>{
+test('transcript commits process identity and gives every nested list an independent projection hook',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.doesNotMatch(source,/hidden:responseHidden|policy\.stepGrouping==='history'/);
+  assert.doesNotMatch(source,/hidden:responseHidden|policy\.stepGrouping==='history'|allItems/);
   assert.match(source,/onRead:/);assert.match(source,/processTreeSummary\(entry,built\.map\)/);
-  assert.match(source,/transcriptEntries\(children,\{turns,allItems:items\}\)/);
+  const hook=source.split('function useTranscriptEntries(items,turns) {')[1].split('\n}')[0];
+  assert.match(hook,/const previous=React\.useRef\(\[\]\)/);
+  assert.match(hook,/transcriptEntries\(items,\{turns,previousEntries:previous\.current\}\)/);
+  assert.match(hook,/React\.useLayoutEffect\(\(\)=>\{previous\.current=entries;\},\[entries\]\)/);
+  const nested=source.split('function NestedTranscriptEntries')[1].split('\n}')[0];
+  assert.match(nested,/const entries=useTranscriptEntries\(children,turns\)/);
+  assert.doesNotMatch(nested,/previous|allItems/);
+  assert.equal(source.split('useTranscriptEntries(top,turns)').length-1,1);
+  assert.equal(source.split('useTranscriptEntries(children,turns)').length-1,1);
   assert.match(source,/text:copy\.part/);assert.match(source,/copyTurn/);
   const cards=readFileSync(new URL('../src/client/cards.js',import.meta.url),'utf8');
   assert.match(cards,/props\.renderNested\?props\.renderNested/);
