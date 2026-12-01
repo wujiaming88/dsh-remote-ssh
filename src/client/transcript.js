@@ -212,7 +212,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
     const summary=facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:'';
     const iconActivity=live?(current?.type==='thought'?'thinking':processItemActivity(current)||activity.activity):activity.activity;
     const basePresentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
-    const liveProcess=!!(running&&entry.scope===activeScope&&!entry.settled);
+    const liveProcess=live;
     // RunningTail owns live status and the concrete rows own live content. The
     // historical process disclosure appears only after the Turn settles.
     const presentation=liveProcess?{...basePresentation,flat:true,open:true,scrollBody:false}:basePresentation;

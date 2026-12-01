@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0-rc.80 — restore automatic folding for completed process runs
+
+- Correct rc.79's over-broad live boundary. It treated every process run in the active root Turn as live and forced all of them `flat + open`, so completed tool/Thought groups could not fold until the entire Turn ended.
+- `liveProcess` now follows the group's actual `runningItem` (`live`). Only the currently running group drops its title and renders content directly; a completed run immediately regains its factual summary and default collapsed state even while the larger Turn continues.
+- Keep rc.79's RunningTail Thinking deduplication, completed-Turn disclosure, focus protection and nested structure unchanged. The real TranscriptView regression covers both a completed run folding during an active Turn and the same Turn's genuinely running tool group staying headerless/open.
+- Full suite: **1219/1219**; changed executable JavaScript-line coverage: **14/14 (100%)**. Authenticated browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.79 — remove RunningTail's duplicate Thinking row
 
 - Reverse-trace the exact screenshot copy: `acp.thought` is **思考 / Thought**, while the boxed **思考中 / Thinking** row is `flow.thinking` inside **RunningTail itself**, immediately above its “本轮进行中 / Turn in progress” footer. This Agent-independent path affects Pi, Codex and Claude Code; filtering transcript Thought items could not remove it.

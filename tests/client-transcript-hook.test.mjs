@@ -108,16 +108,23 @@ test('process identity commits at layout time and nested lists own independent r
   assert.equal(nestedExtended.entries[0].key,tailKey);
 });
 
-test('live root content has no process title or inner viewport, while nested history projection stays intact',()=>{
-  const scope=JSON.stringify(['root','turn']);
-  const parent={type:'tool',key:'g:2',sessionId:'root',turnId:'turn',tool:{toolCallId:'parent',sessionId:'root',turnId:'turn',kind:'read',status:'completed',title:'Read'}};
+test('only the actual running group drops its title; completed runs fold while the Turn continues',()=>{
+  const turns={['["root","turn"]']:{status:'running',startSeq:1,startedAt:1000}};
+  const parent={type:'tool',key:'g:2',sessionId:'root',turnId:'turn',tool:{toolCallId:'parent',sessionId:'root',turnId:'turn',kind:'read',status:'completed',title:'Read',seq:2}};
   const child={type:'thought',key:'g:3',sessionId:'root',turnId:'turn',parentToolCallId:'parent',text:'Reasoning',streaming:false};
-  renderLiveTranscript([parent,child],{[scope]:{status:'running',startSeq:1,startedAt:1000}},tree=>{
-    assert.equal(tree.length,1);const part=tree[0].props.children[1],disclosure=part.props.children;
-    assert.equal(disclosure.props.hideTrigger,true);assert.equal(disclosure.props.open,true);
-    assert.equal(disclosure.props.flat,true);assert.equal(disclosure.props.scrollBody,false);
+  renderLiveTranscript([parent,child],turns,tree=>{
+    assert.equal(tree.length,1);const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,false);
+    assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
     assert.notEqual(disclosure.props.title,'flow.thinking');
     const [tool]=disclosure.props.children();const nested=tool.props.renderNested([child],[]);
     assert.equal(nested.type,NestedTranscriptEntries);assert.deepEqual(nested.props.children,[child]);
+  });
+  const active={type:'tool',key:'g:4',sessionId:'root',turnId:'turn',tool:{toolCallId:'active',sessionId:'root',turnId:'turn',kind:'execute',status:'in_progress',title:'Run tests',seq:4}};
+  renderLiveTranscript([parent,active,child],turns,tree=>{
+    const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(disclosure.props.hideTrigger,true);assert.equal(disclosure.props.open,true);
+    assert.equal(disclosure.props.flat,true);assert.equal(disclosure.props.scrollBody,false);
+    assert.equal(disclosure.props.title,'Run tests');
   });
 });
