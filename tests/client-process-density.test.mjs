@@ -174,7 +174,7 @@ test('process headers use native activity titles and icons with quiet completed 
   const renderTitle=(live,entry,activity={title:'Activity summary'},showProcessSummary=true)=>title({showProcessSummary},live,{title:'Current operation'},entry,activity,t,item=>item.title);
   assert.equal(renderTitle(false,{settled:true}),'Activity summary');
   assert.equal(renderTitle(true,{settled:false}),'Current operation');
-  assert.equal(renderTitle(false,{settled:false}),'flow.thinking');
+  assert.equal(renderTitle(false,{settled:false}),'Activity summary');
   assert.equal(renderTitle(false,{settled:true},undefined,false),'flow.process');
   const summaryExpression=source.split('return entries.map(entry=>{')[1].match(/const summary=([\s\S]*?);\n    const iconActivity/)?.[1];assert.ok(summaryExpression);
   const summary=new Function('facts','t',`return ${summaryExpression};`);

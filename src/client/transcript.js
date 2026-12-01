@@ -7,7 +7,7 @@ import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,proc
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
 import {AcpThought} from './thought.js';
-import {thoughtIsStreaming,visibleThoughtItems} from './thought-model.js';
+import {thoughtIsStreaming} from './thought-model.js';
 import {historyAnchorAttributes} from './history-anchor.js';
 import {SentAttachments} from './sent-attachments.js';
 import {NativeUserMessage,NativeAssistantMessage,NativeMessageActions,NativeMessageCopy,NativeMessageUsage,NativeMessageTime} from './native-message-view.js';
@@ -85,22 +85,16 @@ function SearchableHidden({hidden,onReveal,...props}) {
   return h('div',{...props,ref});
 }
 
-function useTranscriptRoots(items,running,turns) {
-  const visibleItems=React.useMemo(()=>visibleThoughtItems(items,running),[items,running]);
-  const built=React.useMemo(()=>acpBuildChildMap(visibleItems),[visibleItems]);
-  const top=React.useMemo(()=>visibleItems.filter(item=>!built.parents[acpItemId(item)]||acpRootReply(item)),[visibleItems,built]);
-  const finalResponses=React.useMemo(()=>completedResponseFinals(items,turns),[items,turns]);
-  const copyableResponses=React.useMemo(()=>new Set([...finalResponses.values()].map(item=>item.key)),[finalResponses]);
-  const entries=useTranscriptEntries(top,turns,finalResponses);
-  return {entries,built,finalResponses,copyableResponses};
-}
-
 function TranscriptView({items,running,turns={},preferences,t,labels,openFile,renderFactorySlot,rootSessionId,attachmentContext}) {
   const [manual,setManual]=React.useState({});
   const [turnOpen,setTurnOpen]=React.useState({});
   const focusedProcess=React.useRef(null),turnRegionPrefix=React.useId();
   const policy=transcriptPolicy(preferences,'standard');
-  const {entries,built,finalResponses,copyableResponses}=useTranscriptRoots(items,running,turns);
+  const built=React.useMemo(()=>acpBuildChildMap(items),[items]);
+  const top=React.useMemo(()=>items.filter(item=>!built.parents[acpItemId(item)]||acpRootReply(item)),[items,built]);
+  const finalResponses=React.useMemo(()=>completedResponseFinals(items,turns),[items,turns]);
+  const copyableResponses=React.useMemo(()=>new Set([...finalResponses.values()].map(item=>item.key)),[finalResponses]);
+  const entries=useTranscriptEntries(top,turns,finalResponses);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
   const turnSummaries=settledTurnSummaries(entries,turns,rootSessionId);
   const focused=focusedProcess.current;
@@ -146,7 +140,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
   // Child conversations reuse the same filtering, message roles and copy rules.
   // The parent already supplies a disclosure; do not add another process shell.
   function renderNested(children,ancestors) {
-    return h(NestedTranscriptEntries,{children:visibleThoughtItems(children,running,items).filter(item=>!acpRootReply(item)),turns,ancestors,finalResponses,renderEntry(entry,ancestors){
+    return h(NestedTranscriptEntries,{children:children.filter(item=>!acpRootReply(item)),turns,ancestors,finalResponses,renderEntry(entry,ancestors){
       return entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors);
     }});
   }
@@ -214,10 +208,14 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
     const live=!!(running&&entry.scope===activeScope&&!entry.settled&&current&&
       (current.type!=='thought'||thoughtIsStreaming(current,items,running)));
     const activity=processCategoryPresentation(entry,t,built.map);
-    const title=policy.showProcessSummary?(live?actionLabel(current,t):entry.settled?activity.title:t('flow.thinking')):t('flow.process');
+    const title=policy.showProcessSummary?(live?actionLabel(current,t):activity.title):t('flow.process');
     const summary=facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:'';
     const iconActivity=live?(current?.type==='thought'?'thinking':processItemActivity(current)||activity.activity):activity.activity;
-    const presentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
+    const basePresentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
+    const liveProcess=!!(running&&entry.scope===activeScope&&!entry.settled);
+    // RunningTail owns live status and the concrete rows own live content. The
+    // historical process disclosure appears only after the Turn settles.
+    const presentation=liveProcess?{...basePresentation,flat:true,open:true,scrollBody:false}:basePresentation;
     // Keep this same parent type throughout streaming and completion. Explicit
     // reading pins the group open, so finishing never removes the focused child.
     const turnPresentation=turnData?turnPresentations.get(entry.scope):null;
@@ -232,7 +230,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
         icon:h(FlowIcon,{kind:policy.showProcessSummary?PROCESS_ACTIVITY_ICONS[iconActivity]||'tool':'process'}),...presentation,
         // An uninterrupted settled Turn has one summary control. Interleaved
         // steering keeps independent disclosures for its separate process runs.
-        hideTrigger:coordinated,open:coordinated?turnPresentation.open:processRunOpen(turnData,turnOpen[entry.scope],readingManual[entry.key],presentation.open),
+        hideTrigger:coordinated||liveProcess,open:liveProcess?true:coordinated?turnPresentation.open:processRunOpen(turnData,turnOpen[entry.scope],readingManual[entry.key],presentation.open),
         onOpenChange:open=>setManual(previous=>({...previous,[entry.key]:{open}})),
         onRead:()=>setManual(previous=>{
           const saved=previous[entry.key],readingFlat=!!(saved?.readingFlat||presentation.flat);

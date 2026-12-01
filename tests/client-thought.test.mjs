@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
-import {thoughtSummary,thoughtIsStreaming,isRedundantThoughtTail,visibleThoughtItems} from '../src/client/thought-model.js';
+import {thoughtSummary,thoughtIsStreaming} from '../src/client/thought-model.js';
 import {initialState,reduceEvent} from '../src/client/events.js';
 
 test('settled reasoning previews only its first line, without bold delimiters',()=>{
@@ -26,33 +26,9 @@ test('only the live reasoning tail is active; history, forks and a following ans
   const thought={type:'thought',key:'g:1',text:'reasoning'};
   assert.equal(thoughtIsStreaming(thought,[thought],true),true);
   assert.equal(thoughtIsStreaming(thought,[thought],false),false);
-  assert.equal(thoughtIsStreaming(thought,[thought,{type:'assistant',key:'g:2',text:'answer'}],true),false);
+  assert.equal(thoughtIsStreaming(thought,[thought,{type:'assistant',key:'g:2'}],true),false);
   const inherited={...thought,inherited:true};assert.equal(thoughtIsStreaming(inherited,[inherited],true),false);
   assert.equal(thoughtIsStreaming(undefined,[],true),false);
-});
-test('label-only live tail is suppressed without deleting content or settled reasoning',()=>{
-  const previous={type:'assistant',key:'g:1',text:'Working'},tail={type:'thought',key:'g:2',text:'正在构思',streaming:true};
-  assert.equal(isRedundantThoughtTail(tail,[previous,tail],true),true);
-  assert.deepEqual(visibleThoughtItems([previous,tail],true),[previous]);
-  assert.deepEqual(visibleThoughtItems([previous,tail],false),[previous,tail]);
-  assert.deepEqual(visibleThoughtItems([previous,{...tail,streaming:false}],true),[previous,{...tail,streaming:false}]);
-  const withSummary={...tail,text:'已确定方向\n继续细化'};assert.equal(isRedundantThoughtTail(withSummary,[previous,withSummary],true),false);
-  const after={type:'assistant',key:'g:3',text:'Later root reply'};
-  assert.deepEqual(visibleThoughtItems([tail],true,[previous,tail,after]),[tail]);
-  const inherited={...tail,inherited:true};assert.equal(isRedundantThoughtTail(inherited,[inherited],true),false);
-});
-test('Pi invisible state receipts do not hide the visible Thought tail from deduplication',()=>{
-  let state={...initialState(),running:true};
-  state=reduceEvent(state,{type:'thought',seq:1,generation:'g',sessionId:'root',turnId:'turn',text:'正在推理'});
-  state=reduceEvent(state,{type:'state',seq:2,generation:'g',sessionId:'root',turnId:'turn',state:'running'});
-  const thought=state.items[0];assert.equal(state.items.at(-1).type,'state');
-  assert.equal(thoughtIsStreaming(thought,state.items,true),true);assert.equal(isRedundantThoughtTail(thought,state.items,true),true);
-  assert.deepEqual(visibleThoughtItems(state.items,true).map(item=>item.type),['state']);
-  assert.deepEqual(visibleThoughtItems(state.items,false).map(item=>item.type),['thought','state']);
-  const title={type:'native_event',key:'g:3',event:{type:'title'}};
-  assert.equal(isRedundantThoughtTail(thought,[thought,title],true),true);
-  const visibleAnswer={type:'assistant',key:'g:4',text:'Actual answer'};
-  assert.equal(isRedundantThoughtTail(thought,[thought,visibleAnswer],true),false);
 });
 test('child completion settles its own thought without idling the root or another turn',()=>{
   let state={...initialState(),running:true};
@@ -85,9 +61,6 @@ test('reasoning uses a lightweight disclosure rather than a framed UI button',()
   assert.match(source,/renderFactorySlot\('conversation.chat.reasoning.content',\{text:item.text,running\}\)/);
   assert.doesNotMatch(source,/ui.MarkdownText/);
   assert.match(chat,/running:thoughtIsStreaming\(item,items,running\)/);
-  assert.match(chat,/visibleThoughtItems\(items,running\)/);
-  assert.match(chat,/acpBuildChildMap\(visibleItems\)/);
-  assert.match(chat,/visibleThoughtItems\(children,running,items\)/);
 });
 test('secondary typography, non-shrinking rows and reduced-motion are explicitly styled',()=>{
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');

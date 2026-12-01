@@ -123,14 +123,15 @@ test('connection, intervention and unconfirmed execution feedback are not remove
   }
   assert.equal(view(state({turns:{}})).footer,false);
 });
-test('subagent titles are deduplicated without suppressing thinking or replying feedback',()=>{
+test('thinking duplicates the running footer for every Agent, while replying feedback remains useful',()=>{
   const items=[{type:'subagent',subagent:{sessionId:'root',turnId:'turn',id:'child',title:'Inspect code',status:'running',seq:2}}];
   assert.equal(conversationActivity(state({items})).kind,'activity');
   assert.equal(view(state({items})).showActivity,false);
-  for(const type of ['thought','assistant']){
-    const v=view(state({items:[{type,sessionId:'root',turnId:'turn',text:'Live',seq:2}]}));
-    assert.equal(v.showActivity,true);assert.equal(v.footer,true);
-  }
+  const thought=view(state({items:[{type:'thought',sessionId:'root',turnId:'turn',text:'Live',seq:2}]}));
+  assert.equal(conversationActivity(state({items:[{type:'thought',sessionId:'root',turnId:'turn',text:'Live',seq:2}]})).kind,'thinking');
+  assert.equal(thought.showActivity,false);assert.equal(thought.footer,true);assert.equal(thought.seconds,12);
+  const replying=view(state({items:[{type:'assistant',sessionId:'root',turnId:'turn',text:'Live',seq:2}]}));
+  assert.equal(replying.showActivity,true);assert.equal(replying.footer,true);
 });
 test('elapsed formatting supports seconds, minutes and hours without rounding early',()=>{
   const zh=key=>({'flow.hour':'小时','flow.minute':'分','flow.second':'秒'})[key];

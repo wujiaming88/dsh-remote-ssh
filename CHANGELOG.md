@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.79 — remove RunningTail's duplicate Thinking row
+
+- Reverse-trace the exact screenshot copy: `acp.thought` is **思考 / Thought**, while the boxed **思考中 / Thinking** row is `flow.thinking` inside **RunningTail itself**, immediately above its “本轮进行中 / Turn in progress” footer. This Agent-independent path affects Pi, Codex and Claude Code; filtering transcript Thought items could not remove it.
+- When a real running footer exists, suppress the additional `thinking` activity row just like duplicate tool activity and generic working progress. Keep the footer, factual elapsed time and motion. Connection, pending, intervention and reply-generation feedback remain visible, as does Thinking when no footer is available.
+- Remove the redundant live process shell as well: the active root Turn renders its concrete tool/Thought rows directly, with no generic process header or inner scroll viewport. Settled Turns regain their historical disclosure, child/non-current Turns keep their independent process structure, and focused live content receives the existing flat-to-folded protection. Non-live groups use factual activity summaries instead of inventing `flow.thinking`.
+- Revert rc.77/rc.78's ineffective transcript Thought filtering and visible-tail dependency. Normal reasoning rows, historical/forked content, nested replies and Pi state records return to rc.76 behavior; no display-only Thought content is discarded by this fix.
+- Replace the old test that required duplicate Thinking with the exact `activity.kind='thinking' + footer=true` regression, and retain replying/intervention coverage. Full suite: **1219/1219**; changed executable JavaScript-line coverage: **66/66 (100%)**, including the real TranscriptView and nested closure. Authenticated browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.78 — recognize Pi's visible Thought tail
 
 - Fix the remaining Pi duplicate “思考中 / Thinking” placeholder. Pi can append a non-rendered running `state` record after Thought; tail detection now uses the last **visible** transcript item through the shared `visibleTranscriptItem` contract rather than raw `items.at(-1)`.
