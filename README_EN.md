@@ -2,7 +2,7 @@
 
 English | [中文](./README.md)
 
-Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.77** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
+Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.78** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
 
 > Offline tests are not GUI acceptance; dark/light theme, focus and pixel-level appearance still need manual verification in a browser.
 
@@ -16,7 +16,7 @@ Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH work
 - **Opt-in Kerberos maintenance**: an independent Host runtime switch, off by default, checks the local default cache at startup, periodically and before every Kerberos SSH launch. macOS system Heimdal prefers noninteractive renewal and can use an existing Keychain entry; the plugin never reads or stores passwords. Valid, authentication-required, failed and unsupported states remain distinct. See [mechanism, bootstrap and platform boundaries](docs/KERBEROS.md).
 - **Factual status**: turn status and elapsed time, context occupancy and unread-completion indicators, without inventing statistics absent from the protocol.
 
-Version **3.0.0-rc.77** passes **1220 automated tests**, the **97-module client build** and the **11-module remote worker build**. Hand-written changed executable JavaScript-line coverage is **52/54 (96.30%)**, with no new CSS. The two uncovered lines are component assembly wiring; visibility filtering, root/nested projection and live/completion transitions are executed by tests. Real GUI visual and interaction acceptance remains pending.
+Version **3.0.0-rc.78** passes **1221 automated tests**, the **97-module client build** and the **11-module remote worker build**. Hand-written changed executable JavaScript-line coverage is **16/16 (100%)**, with no new CSS or uncovered changed lines. Pi's invisible state tail, visible-tail recognition and live/completion transitions are executed by tests. Real GUI visual and interaction acceptance remains pending.
 
 [Changelog](./CHANGELOG.md) · [Native UI sources and adaptation boundaries](./docs/NATIVE_UI.md)
 

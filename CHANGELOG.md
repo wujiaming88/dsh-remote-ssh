@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-rc.78 — recognize Pi's visible Thought tail
+
+- Fix the remaining Pi duplicate “思考中 / Thinking” placeholder. Pi can append a non-rendered running `state` record after Thought; tail detection now uses the last **visible** transcript item through the shared `visibleTranscriptItem` contract rather than raw `items.at(-1)`.
+- Invisible state/title records no longer block rc.77's RunningTail deduplication, while a later real assistant reply or other visible content still preserves the Thought row. Running=false, settled and inherited behavior remain unchanged.
+- Add a real `reduceEvent(thought → state running)` Pi regression and verify that only the redundant Thought placeholder leaves the display projection; no journal event or historical reasoning content is removed. Full suite: **1221/1221**; changed executable JavaScript-line coverage: **16/16 (100%)**. Authenticated browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.77 — remove duplicate live reasoning placeholder
 
 - Suppress only the **global streaming tail Thought row with no completed-paragraph preview**. RunningTail already communicates live progress, so the label-only “思考中 / Thinking” row no longer duplicates it directly above the tail.

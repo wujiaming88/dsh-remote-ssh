@@ -26,7 +26,7 @@ test('only the live reasoning tail is active; history, forks and a following ans
   const thought={type:'thought',key:'g:1',text:'reasoning'};
   assert.equal(thoughtIsStreaming(thought,[thought],true),true);
   assert.equal(thoughtIsStreaming(thought,[thought],false),false);
-  assert.equal(thoughtIsStreaming(thought,[thought,{type:'assistant',key:'g:2'}],true),false);
+  assert.equal(thoughtIsStreaming(thought,[thought,{type:'assistant',key:'g:2',text:'answer'}],true),false);
   const inherited={...thought,inherited:true};assert.equal(thoughtIsStreaming(inherited,[inherited],true),false);
   assert.equal(thoughtIsStreaming(undefined,[],true),false);
 });
@@ -40,6 +40,19 @@ test('label-only live tail is suppressed without deleting content or settled rea
   const after={type:'assistant',key:'g:3',text:'Later root reply'};
   assert.deepEqual(visibleThoughtItems([tail],true,[previous,tail,after]),[tail]);
   const inherited={...tail,inherited:true};assert.equal(isRedundantThoughtTail(inherited,[inherited],true),false);
+});
+test('Pi invisible state receipts do not hide the visible Thought tail from deduplication',()=>{
+  let state={...initialState(),running:true};
+  state=reduceEvent(state,{type:'thought',seq:1,generation:'g',sessionId:'root',turnId:'turn',text:'正在推理'});
+  state=reduceEvent(state,{type:'state',seq:2,generation:'g',sessionId:'root',turnId:'turn',state:'running'});
+  const thought=state.items[0];assert.equal(state.items.at(-1).type,'state');
+  assert.equal(thoughtIsStreaming(thought,state.items,true),true);assert.equal(isRedundantThoughtTail(thought,state.items,true),true);
+  assert.deepEqual(visibleThoughtItems(state.items,true).map(item=>item.type),['state']);
+  assert.deepEqual(visibleThoughtItems(state.items,false).map(item=>item.type),['thought','state']);
+  const title={type:'native_event',key:'g:3',event:{type:'title'}};
+  assert.equal(isRedundantThoughtTail(thought,[thought,title],true),true);
+  const visibleAnswer={type:'assistant',key:'g:4',text:'Actual answer'};
+  assert.equal(isRedundantThoughtTail(thought,[thought,visibleAnswer],true),false);
 });
 test('child completion settles its own thought without idling the root or another turn',()=>{
   let state={...initialState(),running:true};
