@@ -1,4 +1,4 @@
-import {text, menuPosition} from './ui-pure.js';
+import {text, menuPosition, menuInitialFocus} from './ui-pure.js';
 
 /**
  * DSH 0.2.2-rc.5 published frontend, transcribed from the formatted release:
@@ -96,10 +96,9 @@ export function createNativeOverlays(React, {Button, Icon}) {
       // controlled trigger click; containment is checked only against our refs.
       panel.ownerDocument.addEventListener('pointerdown', outside);
       position();
-      const options = candidates();
-      const selected = options.filter(function (node) { return node.getAttribute('aria-checked') === 'true'; })[0];
+      const options = candidates(), initial = menuInitialFocus(options, current.current.focusItemId);
       if (props.autoFocus !== false) {
-        if (selected || options[0]) (selected || options[0]).focus({preventScroll: true});
+        if (initial) initial.focus({preventScroll: true});
         else panel.focus({preventScroll: true});
       }
       win.addEventListener('resize', position);
@@ -114,8 +113,10 @@ export function createNativeOverlays(React, {Button, Icon}) {
         win.removeEventListener('resize', position); win.removeEventListener('scroll', position, true);
         if (observer) observer.disconnect();
       };
-    }, [!!props.open]);
+    }, [!!props.open, props.focusKey]);
     function onKeyDown(event) {
+      current.current.onKeyDown?.(event);
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return; }
       // Preserve informational cards' normal Tab/Shift+Tab and disclosure keys.
       if (current.current.role === 'dialog') return;
@@ -166,6 +167,7 @@ export function createNativeOverlays(React, {Button, Icon}) {
         return h('div', {key: item.id == null ? index : item.id, className: 'rssh-native-menu-item-wrap'},
           h('button', {type: 'button', className: classes('rssh-native-menu-item', selected ? 'rssh-native-menu-selected' : ''),
             role: selectable ? 'menuitemradio' : 'menuitem', disabled: !!item.disabled,
+            'data-menu-item-id': item.id == null ? undefined : String(item.id),
             'aria-checked': selectable ? selected : undefined,
             onClick: function (event) {
               // Native disabled button semantics plus an explicit controller guard.
@@ -178,6 +180,7 @@ export function createNativeOverlays(React, {Button, Icon}) {
             // Compatibility adaptation: old Menu supports description/detail;
             // native Zu does not, so retain it with native caption typography.
             item.description || item.detail ? h('span', {className: 'rssh-native-menu-detail'}, item.description || item.detail) : null),
+          item.trailing ? h('span', {className: 'rssh-native-menu-item-trailing'}, item.trailing) : null,
           selected ? h(Icon, {name: 'check', size: 14, className: 'rssh-native-menu-check', 'aria-hidden': true}) : null));
       }) : props.children))));
   }

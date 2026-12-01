@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
 import {composerConfiguration} from '../src/client/native-composer-model.js';
+import {normalizeSessionConfig} from '../lib/acp-config.js';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
 const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
@@ -44,16 +45,44 @@ test('scoping preserves SVG URLs, inherited Host width axes and narrow multi-sel
 });
 test('pure selector adapter preserves advertised config IDs, values and mode without defaults',()=>{
   const config={models:{configId:'model',currentValue:'m',options:[{value:'m',name:'Actual model'}]},reasoning:{configId:'thought-level',currentValue:'high',options:[{value:'high',name:'High'}]},modes:{currentModeId:'plan',availableModes:[{id:'plan',name:'Plan'},{id:'bypass',name:'Full access'}]}};
-  const {selectors,permission}=composerConfiguration(config,key=>key);
-  assert.equal(selectors.length,2);assert.equal(selectors[0].value,'m');assert.equal(selectors[0].options[0].label,'Actual model');
-  assert.equal(selectors[1].configId,'thought-level');assert.equal(permission.value,'plan');
+  const {selectors,permission,modelSelection}=composerConfiguration(config,key=>key);
+  assert.equal(selectors.length,0);assert.equal(modelSelection.value,'m');assert.equal(modelSelection.options[0].label,'Actual model');
+  assert.equal(modelSelection.reasoning.configId,'thought-level');assert.equal(permission.value,'plan');
   assert.deepEqual(permission.options.map(value=>value.id),['plan','bypass']);
-  assert.deepEqual(composerConfiguration({},key=>key),{selectors:[],permission:null});
-  assert.equal(composerConfiguration(config,key=>key,true).permission.disabled,true);
-  assert.ok(composerConfiguration(config,key=>key,true).selectors.every(value=>value.disabled));
+  assert.deepEqual(composerConfiguration({},key=>key),{selectors:[],permission:null,modelSelection:null});
+  const locked=composerConfiguration(config,key=>key,true);
+  assert.equal(locked.permission.disabled,true);assert.equal(locked.modelSelection.disabled,true);assert.equal(locked.modelSelection.reasoning.disabled,true);
+  const reasoningOnly=composerConfiguration({reasoning:config.reasoning},key=>key);
+  assert.equal(reasoningOnly.modelSelection,null);assert.equal(reasoningOnly.selectors[0].configId,'thought-level');
+  assert.match(chat,/onChange:\(configId,value\)=>action\('acpSetConfig',\{configId,value\}\)/);
   assert.match(chat,/onChange:value=>action\('acpSetConfig',\{configId,value\}\)/);
   assert.match(chat,/onChange:modeId=>action\('acpSetMode',\{modeId\}\)/);
 });
+test('Codex effort and Claude thought_level normalize into the same combined model seat',()=>{
+  const cases=[
+    {model:'kimi-k3.1-pro (Volcano Engine)',effortId:'effort',effort:'xhigh'},
+    {model:'Claude Sonnet',effortId:'thought_level',effort:'high'},
+  ];
+  for(const value of cases){
+    const config=normalizeSessionConfig({sessionId:'s',configOptions:[
+      {id:'model',category:'model',currentValue:value.model,options:[{value:value.model,name:value.model}]},
+      {id:value.effortId,category:'thought_level',currentValue:value.effort,options:[{value:value.effort,name:value.effort}]},
+    ]});
+    const view=composerConfiguration(config,key=>key);
+    assert.equal(view.selectors.length,0);assert.equal(view.modelSelection.value,value.model);
+    assert.equal(view.modelSelection.reasoning.configId,value.effortId);assert.equal(view.modelSelection.reasoning.value,value.effort);
+  }
+});
+
+test('combined model seat follows native width, effort priority and two-pane menu geometry',()=>{
+  assert.match(chat,/configs\.unshift\(h\(AcpModelSelect/);
+  assert.match(css,/\.rssh-native-composer-row \.rssh-model-select \{ gap: 4px; max-width: min\(360px, 100%\)/);
+  assert.match(css,/\.rssh-model-select-effort \{[^}]*flex-shrink: 1000/s);
+  assert.match(css,/\.rssh-model-select-menu \{ min-width: min\(240px, calc\(100vw - 24px\)\); max-width: min\(420px, calc\(100vw - 24px\)\)/);
+  assert.match(css,/\.rssh-model-select-cellValue \{[^}]*text-overflow: ellipsis/s);
+  assert.match(css,/data-model-compact.*rssh-model-select-model/s);
+});
+
 test('native plain buttons avoid generic Button padding and retain local file intake and focus',()=>{
   assert.match(controls,/h\('button',\{type:'button',className:'rssh-native-composer-add'/);
   assert.match(controls,/name:'composer-add',weight:'medium',size:14/);

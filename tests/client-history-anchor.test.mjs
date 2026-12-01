@@ -252,7 +252,7 @@ test('both real transcript wrapper props spread owned metadata without changing 
   const wrappers = [];
   const visit = node => {
     if (!node || typeof node !== 'object') return;
-    if (node.type === 'CallExpression' && node.callee.name === 'h' && node.arguments[0]?.value === 'div') {
+    if (node.type === 'CallExpression' && node.callee.name === 'h' && (node.arguments[0]?.value === 'div' || node.arguments[0]?.name === 'SearchableHidden')) {
       const props = node.arguments[1]?.properties || [];
       if (props.some(prop => prop.key?.value === 'data-transcript-anchor')) wrappers.push(props);
     }

@@ -5,20 +5,30 @@ import {NativeMessageImage,NativeSentFile} from './native-attachment-view.js';
 import {singleImageFit,attachmentFileMeta} from './native-attachment-model.js';
 import {isSentImage,sentAttachmentKey,sentImagePresentation,sentAttachmentName,shouldLoadSentAttachments} from './sent-attachments-model.js';
 
-// MessageImage's display data is adapted from the existing authorized remote
-// route. Lifecycle retries never change attachment identity or request scope.
-function SentImage({name,presentation,variant,t}) {
-  const [open,setOpen]=React.useState(false),[failed,setFailed]=React.useState(false),[ready,setReady]=React.useState(false),[attempt,setAttempt]=React.useState(0);
-  const [dimensions,setDimensions]=React.useState(null);
+// Mirror native MessageImage: the Session loader owns the durable URL and its
+// lifetime. This component owns only view state; thumbnail and Lightbox share
+// the exact same loaded src, and unmounting one view never revokes shared bytes.
+function SentImage({name,presentation,variant,t,load}) {
   const src=presentation.src;
+  const [open,setOpen]=React.useState(false),[failed,setFailed]=React.useState(false),[ready,setReady]=React.useState(false),[attempt,setAttempt]=React.useState(0);
+  const [dimensions,setDimensions]=React.useState(null),[resource,setResource]=React.useState(()=>{
+    const url=src&&load?.peek?.(src);return url?{src,attempt:0,load,url}:null;
+  });
+  React.useEffect(()=>{
+    let live=true;const cached=src?load?.peek?.(src):null;
+    setResource(cached?{src,attempt,load,url:cached}:null);setFailed(false);setReady(false);
+    if(src&&load)load(src).then(url=>{if(live)setResource({src,attempt,load,url});}).catch(()=>{if(live)setFailed(true);});
+    return ()=>{live=false;};
+  },[src,attempt,load]);
+  const previewSource=resource?.src===src&&resource.attempt===attempt&&resource.load===load?resource.url:null;
   const status=failed?'unavailable':presentation.status;
   const label=failed?t('acp.retryImagePreview'):status==='pending'?t('acp.sentImagePending'):status==='unavailable'?t('acp.sentImageUnavailable'):ready?t('acp.previewImage'):t('acp.imagePreviewLoading');
-  const retry=()=>{setFailed(false);setReady(false);setAttempt(value=>value+1);};
+  const retry=()=>{if(src)load?.invalidate(src);setResource(null);setFailed(false);setReady(false);setAttempt(value=>value+1);};
   return h(React.Fragment,null,
-    h(NativeMessageImage,{key:attempt,src,name,variant,fit:variant==='single'?singleImageFit(dimensions):undefined,failed,ready,label,
+    h(NativeMessageImage,{key:attempt,src:previewSource,name,variant,fit:variant==='single'?singleImageFit(dimensions):undefined,failed,ready,label,
       onOpen:()=>setOpen(true),onRetry:retry,onError:()=>setFailed(true),
       onLoad:event=>{setReady(true);setDimensions({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight});}}),
-    open&&src?h(ImagePreviewModal,{src,name,t,onClose:()=>setOpen(false),onError:()=>setFailed(true)}):null);
+    open&&previewSource?h(ImagePreviewModal,{src:previewSource,name,t,onClose:()=>setOpen(false),onError:()=>setFailed(true)}):null);
 }
 export function SentAttachments({item,context,phase,t}) {
   const files=item.attachments||[],hasImages=files.some(isSentImage),key=sentAttachmentKey(context,item.turnId);
@@ -44,7 +54,7 @@ export function SentAttachments({item,context,phase,t}) {
     h('div',{className:'rssh-native-sent-attachmentRow','data-message-attachments':''},files.map((file,index)=>{
       const name=sentAttachmentName(file,index,t);
       return isSentImage(file)?h('div',{key:JSON.stringify([key,index]),className:'rssh-native-image-gallery','data-align':'end'},
-        h(SentImage,{name,t,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId)})):
+        h(SentImage,{name,t,load:context?.loadImage,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId)})):
         h(NativeSentFile,{key:index,name,meta:attachmentFileMeta(name,file.size??file.bytes),
           title:typeof file.remotePath==='string'?`${name}\n${file.remotePath}`:name});
     })),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
-import {imageAttachmentModel,createAttachmentPreview,rasterHeaderMatches,removeAttachmentById,IMAGE_PREVIEW_LIMIT,safeImagePreviewURL} from '../src/client/attachments-model.js';
+import {imageAttachmentModel,createAttachmentPreview,createRemoteAttachmentPreview,rasterHeaderMatches,removeAttachmentById,IMAGE_PREVIEW_LIMIT,safeImagePreviewURL} from '../src/client/attachments-model.js';
 import {prepareSubmission,wireAttachments,acknowledgeSubmission} from '../src/client/submission.js';
 import {ComposerSession} from '../src/client/composer-session.js';
 import zh from '../src/client/zh.js';
@@ -63,6 +63,39 @@ test('resource recreation produces independent lifetimes across remount/StrictMo
   assert.notEqual(first.url,second.url);assert.deepEqual(runtime.revoked,[first.url]);
   second.dispose();assert.deepEqual(runtime.revoked,[first.url,second.url]);
 });
+test('remote sent previews fetch once with session credentials and own the validated Blob lifetime',async()=>{
+  const runtime=resourceRuntime(),calls=[],controller=new AbortController(),blob=new Blob([png],{type:'image/png'});
+  const path='/remote-ssh/v3/message-image?id=a&dshSessionId=s&turnId=t&index=0',origin='https://harness.example';
+  const resource=await createRemoteAttachmentPreview(path,{origin,signal:controller.signal,...runtime,
+    fetch:async(url,options)=>{calls.push([url,options]);return {ok:true,blob:async()=>blob};}});
+  assert.equal(resource.status,'ready');assert.equal(resource.url,'blob:owned-1');
+  assert.deepEqual(calls,[[origin+path,{credentials:'same-origin',signal:controller.signal}]]);
+  assert.equal(runtime.created[0],blob);assert.equal(safeImagePreviewURL(resource.url,origin),resource.url);
+  resource.dispose();resource.dispose();assert.deepEqual(runtime.revoked,['blob:owned-1']);
+  assert.equal(safeImagePreviewURL(resource.url,origin),null);
+});
+test('remote sent previews fail closed on authorization, type, size and byte validation',async()=>{
+  const origin='https://harness.example',path='/remote-ssh/v3/message-image?id=a&dshSessionId=s&turnId=t&index=0';
+  let calls=0;const runtime=resourceRuntime();
+  const rejected=await createRemoteAttachmentPreview('https://external.example/image.png',{origin,...runtime,fetch:async()=>{calls++;}});
+  assert.equal(rejected.status,'unavailable');assert.equal(calls,0);
+  const cases=[
+    async()=>({ok:false,blob:async()=>new Blob([png],{type:'image/png'})}),
+    async()=>({ok:true,blob:async()=>new Blob([png],{type:'text/html'})}),
+    async()=>({ok:true,blob:async()=>new Blob(['<html>'],{type:'image/png'})}),
+    async()=>({ok:true,blob:async()=>new Blob([Buffer.alloc(IMAGE_PREVIEW_LIMIT+1)],{type:'image/png'})}),
+    async()=>{throw new Error('request aborted');},
+  ];
+  for(const fetch of cases){
+    const value=await createRemoteAttachmentPreview(path,{origin,...runtime,fetch});
+    assert.equal(value.status,'unavailable');value.dispose();
+  }
+  assert.equal(runtime.created.length,0);
+  const invalidURL=await createRemoteAttachmentPreview(path,{origin,fetch:async()=>({ok:true,blob:async()=>new Blob([png],{type:'image/png'})}),
+    createURL:()=> 'https://external.example/image.png',revokeURL:url=>runtime.revoked.push(url)});
+  assert.equal(invalidURL.status,'unavailable');assert.deepEqual(runtime.revoked,['https://external.example/image.png']);
+});
+
 test('the shared viewer accepts only live owned Blobs or exact same-origin durable image routes',()=>{
   const origin='https://harness.example',path='/remote-ssh/v3/message-image?id=a&dshSessionId=s&turnId=t&index=0';
   assert.equal(safeImagePreviewURL(path,origin),origin+path);

@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {runInThisContext} from 'node:vm';
-import {menuPosition, text} from '../src/client/ui-pure.js';
+import {menuPosition, menuInitialFocus, text} from '../src/client/ui-pure.js';
 
 const source = readFileSync(new URL('../src/client/native-overlays.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/client/native-overlays.css', import.meta.url), 'utf8');
 const ast = parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
-Object.assign(globalThis, {text, menuPosition});
+Object.assign(globalThis, {text, menuPosition, menuInitialFocus});
 const nativeExecutable = source.replace(/^import .*;$/gm, row => ' '.repeat(row.length)).replace(/^export /gm, '       ') + '\ncreateNativeOverlays;';
 const createOverlays = runInThisContext(nativeExecutable, {filename: new URL('../src/client/native-overlays.js', import.meta.url).href});
 function collect(node, predicate, result = []) {
@@ -31,8 +31,8 @@ function propertyFunction(name, owner) {
   return collect(owner || ast, node => node.type === 'Property' && node.key.name === name && node.value.type === 'FunctionExpression');
 }
 function key(key, extra = {}) {
-  return {key, prevented: false, stopped: false,
-    preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, ...extra};
+  return {key, prevented: false, defaultPrevented: false, stopped: false,
+    preventDefault() { this.prevented = true; this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...extra};
 }
 // These are isolated controller inputs, not a React/DOM renderer. Tests compile
 // the actual AST functions and exercise their event/state contracts directly.
@@ -74,6 +74,9 @@ test('copied DOM keeps native visual hierarchy and icon sizes', () => {
   assert.match(source, /role: selectable \? 'menuitemradio' : 'menuitem'/);
   assert.match(source, /'aria-checked': selectable \? selected : undefined/);
   assert.match(source, /item\.description \|\| item\.detail/);
+  assert.match(source, /item\.trailing \? h\('span', \{className: 'rssh-native-menu-item-trailing'/);
+  assert.match(source, /'data-menu-item-id': item\.id == null \? undefined : String\(item\.id\)/);
+  assert.match(source, /\[\!!props\.open, props\.focusKey\]/);
 });
 
 test('Modal executes header actions and its native dialog focus lifecycle', () => {
@@ -128,6 +131,15 @@ test('keyboard navigation wraps, handles endpoints and restores focus on Escape/
   assert.equal(escape.prevented, true); assert.equal(escape.stopped, true); assert.deepEqual(k.closed, [true]);
   const tab = key('Tab'); k.run(tab); assert.equal(tab.prevented, false); assert.deepEqual(k.closed, [true, true]);
   assert.ok(k.focused.every(call => call.options.preventScroll));
+});
+
+test('a pane-specific key controller runs before native dismissal without hijacking defaults', () => {
+  const k = keyboard(); let calls = 0;
+  k.current.current.onKeyDown = event => { calls++; event.preventDefault(); };
+  const drilled = key('Escape'); k.run(drilled);
+  assert.equal(calls, 1); assert.equal(drilled.prevented, true); assert.deepEqual(k.closed, []);
+  k.current.current.onKeyDown = () => {};
+  const root = key('Escape'); k.run(root); assert.equal(calls, 1); assert.deepEqual(k.closed, [true]);
 });
 
 test('typeahead accumulates for 600ms, expires, and ignores modifier/space input', () => {
@@ -207,5 +219,5 @@ test('Modal cancellation/backdrop contracts and focus lifecycle remain controlle
   props.closeOnBackdrop = false; backdrop({target: dialog, clientX: 0, clientY: 0}); assert.equal(closes, 2);
   for (const pattern of [/dialog\.showModal\(\)/, /if \(dialog\.open\) dialog\.close\(\); restoreFocus\(previous\)/,
     /data-modal-autofocus="true"/, /if \(preferred\) preferred\.focus\(\)/, /node\.isConnected/, /'aria-labelledby'/, /'aria-describedby'/,
-    /props\.autoFocus !== false/, /selected \|\| options\[0\]/]) assert.match(source, pattern);
+    /props\.autoFocus !== false/, /menuInitialFocus\(options, current\.current\.focusItemId\)/]) assert.match(source, pattern);
 });

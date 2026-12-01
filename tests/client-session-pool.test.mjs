@@ -63,6 +63,15 @@ test('LRU keeps two live subscriptions, suspends detached readers and preserves 
   c.release();const restored=await h.acquire('a');assert.equal(restored.client,a.client);
   assert.equal(restored.client.composer.getSnapshot().draft,'unsent');assert.equal(restored.client.composer.getSnapshot().attachments[0].text,'kept');
 });
+test('the Session image loader survives suspension and is disposed only with its client binding',async t=>{
+  const h=harness(t),a=await h.acquire('a'),loader=a.client.imageLoader,dispose=loader.dispose;let calls=0;
+  loader.dispose=()=>{calls++;dispose();};
+  a.release();const b=await h.acquire('b');b.release();const c=await h.acquire('c');c.release();
+  assert.equal(a.client.suspended,true);assert.equal(calls,0);
+  const restored=await h.acquire('a');assert.equal(restored.client.imageLoader,loader);assert.equal(calls,0);
+  restored.release();h.pool.dispose();assert.equal(calls,1);
+});
+
 test('idle expiry closes only the browser subscription and return resumes the retained transcript',async t=>{
   const h=harness(t),a=await h.acquire('a');h.attached('a').emit(ev(1,{type:'text',text:'retained'}));a.release();await h.fire(600000);
   assert.equal(h.pool.peek(backend('a')),a.client);assert.equal(a.client.disposed,false);assert.equal(a.client.suspended,true);assert.equal(h.attached('a').signal.aborted,true);

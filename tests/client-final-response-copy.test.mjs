@@ -109,17 +109,20 @@ test('invalid end and assistant sequences affect copy eligibility, not visible r
 
 test('assistant renderer omits intermediate action containers and copies only final message text',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.match(source,/copyableResponses=completedResponseCopyKeys\(items,turns\)/);
+  assert.match(source,/finalResponses=React\.useMemo\(\(\)=>completedResponseFinals\(items,turns\),\[items,turns\]\)/);
+  assert.match(source,/copyableResponses=React\.useMemo\(\(\)=>new Set\(\[\.\.\.finalResponses\.values\(\)\]/);
   const assistant=source.split("case 'assistant': {")[1].split("case 'thought':")[0].replace(/}\s*$/,'');
   const h=(type,props,...children)=>({type,props:{...props,...(children.length?{children}:{})}});
   const state=events.reduce(reduceEvent,initialState()),copyableResponses=completedResponseCopyKeys(state.items,state.turns);
+  const projected=transcriptEntries(state.items,{turns:state.turns}),entries=new Map(projected.filter(entry=>entry.kind==='item').map(entry=>[entry.key,entry]));
   const dependencies={h,turns:state.turns,running:false,activeScope:null,copyableResponses,copyLabels:{},labels:{markdown:{}},fallback:null,id:'id',t:key=>key,
     ancestors:[],rootSessionId:undefined,attachmentContext:null,OutputImage:'OutputImage',markdownImageAlt:()=> '',
     turnMessageMeta: turn => ({tokens:'46.9M',time:'17:10',dateTime:'2026-11-26T09:10:00.000Z'}),
     transcriptScope,responseCopyParts,NativeAssistantMessage:'Assistant',NativeMessageActions:'Actions',NativeMessageCopy:'Copy',NativeMessageUsage:'Usage',NativeMessageTime:'Time',ui:{MarkdownText:'Markdown'}};
   const render=new Function('item','entry',...Object.keys(dependencies),assistant);
-  const draw=item=>render(item,{},...Object.values(dependencies));
-  assert.equal(draw(state.items.find(item=>item.key==='g:2')).props.actions,null);
+  const draw=item=>render(item,entries.get(item.key),...Object.values(dependencies));
+  const intermediate=draw(state.items.find(item=>item.key==='g:2'));
+  assert.equal(intermediate.props.actions,null);
   const final=draw(state.items.find(item=>item.key==='g:4'));
   assert.equal(final.props.actions.type,'Actions');
   assert.deepEqual(final.props.actions.props.children.map(child=>child.type),['Copy','Usage','Time']);

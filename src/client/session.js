@@ -1,6 +1,7 @@
 import { api, stream, responseError, uploadFileAttachment } from './api.js';
 import { initialState, applySnapshot, reduceEvent, replay } from './events.js';
 import {ComposerSession} from './composer-session.js';
+import {createSentImageLoader} from './sent-image-loader.js';
 
 let clientSequence=0;
 const ACCESS_DENIED=new Set(['unauthenticated','request_forbidden','remote_access_denied','http_401','http_403']);
@@ -42,6 +43,7 @@ export class SessionClient {
     this.retryBlocked = false;
     this.suspended = false;
     this.composer = dependencies.composer || new ComposerSession(backend.sessionId,dependencies.storage);
+    this.imageLoader = dependencies.imageLoader || createSentImageLoader();
     this.onAccessDenied = dependencies.onAccessDenied || (error=>this.invalidate(error));
     // Window timers reject a SessionClient receiver; only bind native defaults.
     this.later = dependencies.setTimeout || globalThis.setTimeout.bind(globalThis);
@@ -397,6 +399,7 @@ export class SessionClient {
   resume() { this.suspended = false; }
   dispose() {
     this.disposed = true;
+    this.imageLoader.dispose();
     this.suspended = false;
     this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);
     for (const controller of this.controllers) controller.abort();

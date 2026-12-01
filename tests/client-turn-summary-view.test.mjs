@@ -33,7 +33,7 @@ test('ordinary settled summaries actually render activity text in coordinated an
   }
 });
 
-test('each settled turn summary controls its owned processes while final reply stays outside',()=>{
+test('each settled turn summary controls processes and only evidence-backed intermediate replies fold',()=>{
   assert.match(adapter,/summary.ownerKey!==entry.key/);
   assert.match(adapter,/controls:summary.processKeys.map\(processRegionId\).join\(' '\)/);
   assert.match(adapter,/const processRegionId=key=>`\$\{turnRegionPrefix\}-\$\{encodeURIComponent\(key\)\}`/);
@@ -41,7 +41,8 @@ test('each settled turn summary controls its owned processes while final reply s
   const render=adapter.split('return entries.map(entry=>{')[1];
   const prose=render.split('const facts=processTreeSummary')[0];
   assert.match(prose,/render\(entry.item,entry\)/);
-  assert.doesNotMatch(prose,/hidden:|turnHidden/);
+  assert.match(prose,/hidden:hidden&&!turnSummary/);
+  assert.doesNotMatch(prose,/hidden:turnHidden/);
   assert.match(render,/hidden:turnHidden&&!turnSummary/);
   assert.match(render,/key:'process-part',id:processRegionId\(entry.key\),className:'rssh-turn-process-part',hidden:turnHidden/);
   assert.match(render,/h\(Disclosure,\{className:'rssh-process-disclosure'/);
@@ -50,9 +51,9 @@ test('each settled turn summary controls its owned processes while final reply s
 test('standalone assistant prose keeps metadata and settled turns coordinate disclosure controls',()=>{
   const disclosure=read('disclosure.js');
   parse(disclosure,{sourceType:'module',ecmaVersion:'latest'});
-  assert.match(adapter,/const entries=useTranscriptEntries\(top,turns\)/);
+  assert.match(adapter,/const entries=useTranscriptEntries\(top,turns,finalResponses\)/);
   const nested=adapter.split('function NestedTranscriptEntries')[1].split('\n}')[0];
-  assert.match(nested,/const entries=useTranscriptEntries\(children,turns\)/);
+  assert.match(nested,/const entries=useTranscriptEntries\(children,turns,finalResponses\)/);
   assert.doesNotMatch(adapter,/allItems|transcriptEntries\(top|transcriptEntries\(children/);
   assert.match(adapter,/render\(entry.item,entry,ancestors\)/);
   assert.match(adapter,/render\(item,entry.responses.get\(item.key\),ancestors\)/);

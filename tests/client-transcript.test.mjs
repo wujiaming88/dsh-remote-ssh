@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {transform} from 'esbuild';
 import {initialState,reduceEvent} from '../src/client/events.js';
-import {acpBuildChildMap,acpItemId} from '../src/client/presentation.js';
+import {acpBuildChildMap,acpItemId,acpRootReply} from '../src/client/presentation.js';
 import {transcriptScope,transcriptPolicy,transcriptEntries,visibleTranscriptItem,
-  processGroupOpen,responseEntry,responseHidden,followsTranscriptTail,anchoredScrollTop,mayRestoreTranscriptAnchor} from '../src/client/transcript-model.js';
+  processGroupOpen,responseEntry,responseHidden,completedResponseFinals,followsTranscriptTail,anchoredScrollTop,mayRestoreTranscriptAnchor} from '../src/client/transcript-model.js';
 const item=(type,key,patch={})=>({type,key,sessionId:'root',turnId:'turn',...patch});
 const scope=transcriptScope(item('assistant','a'));
 const closed={ [scope]:{status:'completed',startSeq:1,endSeq:10,startedAt:100,endedAt:200} };
@@ -50,26 +50,50 @@ test('interrupted process retains its interruption fact without forcing compact 
   const entries=transcriptEntries([item('thought','thought',{text:'thinking'})],{turns:{[scope]:{status:'cancelled',endSeq:3}}});
   assert.equal(entries[0].interrupted,true);assert.equal(processGroupOpen(entries[0],transcriptPolicy({transcriptView:'compact'})),false);
 });
-test('positional final-only preference never hides prose without a reliable final marker',()=>{
-  const items=[item('assistant','before',{text:'First response',seq:2}),item('thought','thought',{text:'reasoning'}),item('assistant','after',{text:'Final response',seq:9})];
+test('authoritative final-only preference folds intermediate replies and restores every row on expansion',()=>{
+  const items=[item('assistant','before',{text:'First response',seq:2}),item('thought','thought',{text:'reasoning'}),
+    item('assistant','progress',{text:'Still working',seq:4}),item('tool','tool',{tool:{sessionId:'root',turnId:'turn',seq:5}}),item('assistant','after',{text:'Final response',seq:9})];
   const entries=transcriptEntries(items,{turns:closed}),policy=transcriptPolicy({transcriptView:'standard',foldedReplies:'final'});
   const folds=new Set(entries.filter(entry=>entry.kind==='process'&&!processGroupOpen(entry,policy)).map(entry=>entry.scope));
-  assert.equal(responseHidden(entries[0],policy,folds),false);assert.equal(responseHidden(entries.at(-1),policy,folds),false);
-  assert.equal(entries.at(-1).responseText,'First response\n\nFinal response');
+  assert.equal(entries[0].hasFinalResponse,true);assert.equal(entries[0].finalResponse,false);assert.equal(entries.at(-1).finalResponse,true);
+  assert.equal(responseHidden(entries[0],policy,folds),true);assert.equal(responseHidden(entries[2],policy,folds),true);assert.equal(responseHidden(entries.at(-1),policy,folds),false);
+  assert.equal(responseHidden(entries[0],policy,new Set()),false);assert.equal(responseHidden(entries[2],policy,new Set()),false);
+  const keepAll=transcriptPolicy({transcriptView:'standard',foldedReplies:'all'});
+  assert.equal(responseHidden(entries[0],keepAll,folds),false);assert.equal(responseHidden(entries[2],keepAll,folds),false);
+  assert.equal(entries.at(-1).responseText,'First response\n\nStill working\n\nFinal response');
+  const uncertainTurns={[scope]:{...closed[scope],endSeq:null}},uncertain=transcriptEntries(items,{turns:uncertainTurns});
+  assert.equal(uncertain[0].hasFinalResponse,false);assert.equal(responseHidden(uncertain[0],policy,folds),false);assert.equal(responseHidden(uncertain[2],policy,folds),false);
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.doesNotMatch(source,/hidden:responseHidden/);
+  assert.match(source,/const hidden=responseHidden\(entry,policy,foldedScopes\)/);
+  assert.match(source,/h\(SearchableHidden/);assert.match(source,/hidden:hidden&&!turnSummary/);
+  assert.match(source,/setAttribute\('hidden','until-found'\)/);
   assert.match(source,/text:copy\.part/);assert.match(source,/copyTurn/);
 });
 test('root copying and order never absorb child replies or same-name tool calls',()=>{
   const items=[item('tool','parent',{tool:{toolCallId:'call',sessionId:'root',turnId:'turn'}}),
     item('assistant','root',{text:'Root'}),item('assistant','child',{sessionId:'child',rootSessionId:'root',parentToolCallId:'call',text:'Child'})];
-  const tree=acpBuildChildMap(items),top=items.filter(value=>!tree.parents[acpItemId(value)]);
+  const tree=acpBuildChildMap(items),top=items.filter(value=>!tree.parents[acpItemId(value)]||acpRootReply(value));
+  assert.equal(acpRootReply(items[2]),false);
   assert.deepEqual(top.map(value=>value.key),['parent','root']);
   const entries=transcriptEntries(top),group=entries[0],root=entries[1];
   assert.equal(root.responseText,'Root');assert.equal(tree.map[acpItemId(items[0])][0],items[2]);
   assert.deepEqual(responseEntry(items[1],{},items),root);
   assert.deepEqual(group.items,[top[0]]);assert.equal(root.item,top[1]);
 });
+test('root and nested projections share the full-transcript final identity across tool boundaries',()=>{
+  const working=item('assistant','g:2',{text:'Working',seq:2,lastSeq:2});
+  const tool=item('tool','g:3',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call',seq:3,status:'completed'}});
+  const actual=item('assistant','g:9',{text:'Actual final',seq:9,lastSeq:9,parentToolCallId:'call'});
+  const items=[working,tool,actual],tree=acpBuildChildMap(items),top=items.filter(value=>!tree.parents[acpItemId(value)]||acpRootReply(value));
+  assert.equal(tree.parents[acpItemId(actual)],acpItemId(tool));assert.deepEqual(top.map(value=>value.key),['g:2','g:3','g:9']);
+  assert.equal((tree.map[acpItemId(tool)]||[]).filter(value=>!acpRootReply(value)).includes(actual),false);
+  const finalResponses=completedResponseFinals(items,closed);assert.equal(finalResponses.get(scope).key,'g:9');
+  const rootEntries=transcriptEntries(top,{turns:closed,finalResponses});
+  const policy=transcriptPolicy({transcriptView:'standard',foldedReplies:'final'}),folds=new Set([scope]);
+  assert.equal(rootEntries[0].hasFinalResponse,true);assert.equal(rootEntries[0].finalResponse,false);assert.equal(responseHidden(rootEntries[0],policy,folds),true);
+  assert.equal(rootEntries.at(-1).item,actual);assert.equal(rootEntries.at(-1).finalResponse,true);assert.equal(responseHidden(rootEntries.at(-1),policy,folds),false);
+});
+
 test('process identity stays stable as real streaming content updates',()=>{
   const before=transcriptEntries([item('thought','g:1',{text:'a'})]);
   const after=transcriptEntries([item('thought','g:1',{text:'a b'}),item('tool','g:3',{tool:{toolCallId:'t',sessionId:'root',turnId:'turn'}})]);

@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.0.0-rc.76 — native folded-reply presentation
+
+- Honor the Host **收起后显示的回复 / Replies After Collapse** preference instead of leaving `responseHidden()` permanently false. **全部回复 / All replies** retains the existing behavior: folding hides tools and reasoning while intermediate assistant messages remain visible in canonical positions.
+- **仅最终回答 / Final answer only** now folds intermediate assistant messages with the completed Turn and restores the same keyed rows in place on expansion. Compute one authoritative completed-Turn/endSeq `scope → final` map over the full transcript and share it with copy, root and nested projections; positional `responseTail` alone never hides text, and missing/invalid completion evidence safely keeps every reply.
+- Derive folded scopes from the actual coordinated Turn presentation, so verbose, interleaved, explicitly opened and non-collapsible Turns do not hide replies. Root-Session assistant prose always remains in the root reply stream while actual child-Session replies stay nested, preventing a final answer from being hidden by a tool ancestor or rendered twice.
+- Add native-style searchable hidden containers: focused content reveals instead of disappearing, `hidden="until-found"` plus `beforematch` supports browser find, listener cleanup is owned by the component, and hidden rows compensate the transcript flex gap. The Turn summary remains visible when its owner is an intermediate reply.
+- Cover multiple Codex-style commentary messages, tools, final reply, all-reply mode, expansion, missing final evidence, shared root/nested final identity, effective final visibility, child-Session nesting, summary ownership, focused replies and browser-find reveal. Full suite: **1218/1218**. Changed executable JavaScript-line coverage: **543/570 (95.26%)**; including the 27 changed CSS lines, the raw aggregate is **543/597 (90.95%)**. Authenticated browser visual acceptance remains unavailable.
+
+## 3.0.0-rc.75 — unified ACP model and reasoning selection
+
+- Replace the two wide model/reasoning triggers with the native `ModelSelect` presentation for Codex and Claude Code, and for Pi when it advertises the same ACP capabilities. One trigger shows the full model identity plus a caption-tone effort value; long names retain complete tooltip/ARIA text, and effort shrinks before the model on narrow rows.
+- Open a two-pane menu whose root has **模型 / 推理强度** cells with current values and right chevrons. Each pane retains its advertised options and calls the original `acpSetConfig` with the exact `configId`; no Agent-specific mapping, option renaming or protocol change is introduced. Reasoning-only Agents retain the standalone fallback selector, and permission modes remain independent.
+- Preserve running/locked state and the fixed stop/send seat. Reuse the shared Popover focus controller, add drilled Escape/Shift+Tab return, origin root-cell focus restoration and selected-row refocus, and cover Codex `effort` plus Claude `thought_level` through the real Host normalization chain.
+- Plugin tests: **1214/1214**. Changed executable JavaScript-line coverage: **401/415 (96.63%)**; including the 25 changed CSS lines, the unhidden raw aggregate is **401/440 (91.14%)**. Authenticated browser visual acceptance remains unavailable.
+
+## 3.0.0-rc.74 — share sent-image previews across thumbnail and modal
+
+- Fix sent images opening as **无法预览** after their thumbnail had already loaded. Replace independent HTTP `<img>` loads with the native `MessageImage + HistoricalImageCache` model: the thumbnail and Lightbox consume one loaded URL, while a `SessionClient`-owned loader single-flights each exact authorized message route and exposes synchronous `peek()`. The reported Session's native image reference, exact URL and repeated service reads were verified successfully; the original second browser GET's HTTP error was not observable and is not claimed.
+- Restrict fetching to the existing exact session-scoped image route, preserve same-origin credentials, and validate response status, supported raster MIME, the 2 MiB admission limit and matching bytes before creating an Object URL. Cache entries never cross DSH Sessions or infer ownership across messages from a digest. Browser subscription suspension retains the loader; only SessionClient disposal aborts reads and releases owned URLs. Failed reads evict their entry, explicit retry invalidates only that route, and unmounted views cannot revoke shared resources.
+- Real component and loader regressions cover open/close/reopen without another read, initial failure/retry, StrictMode single-flight, source-change/unmount isolation, remounted `peek()`, Session suspension and exact disposal. Independent review verified the native lifecycle and authorization boundaries.
+- Plugin tests: **1208/1208**. Changed executable JavaScript-line coverage: **260/262 (99.24%)**; the two remaining Chat-to-component wiring lines have contract assertions but no full Chat render execution. Authenticated-browser acceptance of the reported scenario remains unavailable.
+
 ## 3.0.0-rc.73 — native activity titles for every ACP Agent
 
 - Replace the fixed **执行过程 / Activity** completed-group title and redundant **已结束 / Ended** status with native DSH-style past-activity titles and matching primary-category icons. Compact mode retains its quiet generic presentation; live actions, failure counts and interrupted states remain factual.

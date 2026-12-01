@@ -17,6 +17,14 @@ export function menuPosition(anchor, panel, viewport, align) {
   return { left: Math.max(margin, Math.min(left, viewport.width - width - margin)), top: Math.max(margin, Math.min(top, viewport.height - height - margin)) };
 }
 
+export function menuInitialFocus(options, focusItemId) {
+  var requested = focusItemId == null ? null : options.find(function (node) {
+    return node.getAttribute('data-menu-item-id') === String(focusItemId);
+  });
+  var selected = options.find(function (node) { return node.getAttribute('aria-checked') === 'true'; });
+  return requested || selected || options[0] || null;
+}
+
 export function safeHref(value) {
   var href = text(value).trim();
   if (!href || /[\u0000-\u0020\u007f\\]/.test(href)) return null;

@@ -93,6 +93,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rssh-native-menu-item-trailing {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 6px;
+  min-width: 0;
+  max-width: 60%;
+  color: var(--dsw-alias-label-tertiary);
+}
 .rssh-native-menu-check {
   flex: none;
   color: var(--dsw-alias-label-primary);

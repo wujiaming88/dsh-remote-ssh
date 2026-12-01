@@ -50,6 +50,15 @@ test('available images remain mounted through turn lifecycle changes; pending an
   assert.equal(shouldLoadSentAttachments('another',loaded,0,0),true);
   assert.equal(shouldLoadSentAttachments(null,loaded,0,0),false);
 });
+test('SessionClient owns the native-style image loader and Chat passes that exact scope',()=>{
+  const session=readFileSync(new URL('../src/client/session.js',import.meta.url),'utf8');
+  const chat=readFileSync(new URL('../src/client/chat.js',import.meta.url),'utf8');
+  assert.match(session,/this\.imageLoader = dependencies\.imageLoader \|\| createSentImageLoader\(\)/);
+  assert.match(session,/dispose\(\) \{\s*this\.disposed = true;\s*this\.imageLoader\.dispose\(\)/);
+  assert.match(chat,/loadImage:client\.imageLoader/);
+  assert.doesNotMatch(chat,/IntersectionObserver|createSentImageLoader/);
+});
+
 test('sent renderer aborts old requests, ignores token deltas and provides readonly preview with retry',async()=>{
   const source=readFileSync(new URL('../src/client/sent-attachments.js',import.meta.url),'utf8');
   const transcript=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');

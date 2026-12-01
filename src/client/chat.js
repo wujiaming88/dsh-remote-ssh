@@ -17,6 +17,7 @@ import {NativeComposerView} from './native-composer-view.js';
 import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
 import {composerConfiguration} from './native-composer-model.js';
+import {AcpModelSelect} from './acp-model-select.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 
 function useClient(backend,clients) {
@@ -40,7 +41,7 @@ export function ChatPane({backend,clients,...props}) {
 function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions }) {
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
-  const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid}),[client,sid,client.state.binding?.id]);
+  const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
   const composer=client.composer;
@@ -187,6 +188,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const configuration = composerConfiguration(state.config, t, !!busy || sending);
   const configs = configuration.selectors.map(({key,configId,...props}) =>
     h(Select, {...props,key,onChange:value=>action('acpSetConfig',{configId,value})}));
+  if(configuration.modelSelection)configs.unshift(h(AcpModelSelect,{...configuration.modelSelection,key:'model-selection',
+    onChange:(configId,value)=>action('acpSetConfig',{configId,value})}));
   const permission = configuration.permission ? h(Select, {...configuration.permission,
     className:'rssh-permission-select', align:'start', icon:h(PermissionIcon),
     onChange:modeId=>action('acpSetMode',{modeId})}) : null;

@@ -30,6 +30,9 @@ button.rssh-turn-summary { cursor: pointer; }
    the outer Turn disclosure. A collapsed empty wrapper must not leave flex gaps. */
 .rssh-turn-process-part[hidden], .rssh-process-group[hidden] { display: none; }
 .rssh-turn-summary + :not([hidden]) { margin-top: 16px; }
+/* hidden="until-found" retains a searchable zero-height box. Cancel one flex
+   gap per hidden row so N hidden replies leave only the normal visible gap. */
+.rssh-transcript-item[hidden] { margin: 0 0 -4px; }
 .rssh-transcript-item[data-flow-kind=user] > .rssh-turn-summary { margin-top: 16px; }
 @media (hover: hover) { button.rssh-turn-summary:hover { color: var(--dsw-alias-label-secondary); } }
 @media (pointer: coarse) { button.rssh-turn-summary { min-height: 40px; } }

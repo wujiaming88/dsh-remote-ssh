@@ -121,17 +121,18 @@ test('group failure summaries include nested failures once and tolerate malforme
 });
 test('transcript commits process identity and gives every nested list an independent projection hook',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.doesNotMatch(source,/hidden:responseHidden|policy\.stepGrouping==='history'|allItems/);
+  assert.match(source,/const hidden=responseHidden\(entry,policy,foldedScopes\)/);
+  assert.doesNotMatch(source,/policy\.stepGrouping==='history'|allItems/);
   assert.match(source,/onRead:/);assert.match(source,/processTreeSummary\(entry,built\.map\)/);
-  const hook=source.split('function useTranscriptEntries(items,turns) {')[1].split('\n}')[0];
+  const hook=source.split('function useTranscriptEntries(items,turns,finalResponses) {')[1].split('\n}')[0];
   assert.match(hook,/const previous=React\.useRef\(\[\]\)/);
-  assert.match(hook,/transcriptEntries\(items,\{turns,previousEntries:previous\.current\}\)/);
+  assert.match(hook,/transcriptEntries\(items,\{turns,previousEntries:previous\.current,finalResponses\}\)/);
   assert.match(hook,/React\.useLayoutEffect\(\(\)=>\{previous\.current=entries;\},\[entries\]\)/);
   const nested=source.split('function NestedTranscriptEntries')[1].split('\n}')[0];
-  assert.match(nested,/const entries=useTranscriptEntries\(children,turns\)/);
+  assert.match(nested,/const entries=useTranscriptEntries\(children,turns,finalResponses\)/);
   assert.doesNotMatch(nested,/previous|allItems/);
-  assert.equal(source.split('useTranscriptEntries(top,turns)').length-1,1);
-  assert.equal(source.split('useTranscriptEntries(children,turns)').length-1,1);
+  assert.equal(source.split('useTranscriptEntries(top,turns,finalResponses)').length-1,1);
+  assert.equal(source.split('useTranscriptEntries(children,turns,finalResponses)').length-1,1);
   assert.match(source,/text:copy\.part/);assert.match(source,/copyTurn/);
   const cards=readFileSync(new URL('../src/client/cards.js',import.meta.url),'utf8');
   assert.match(cards,/props\.renderNested\?props\.renderNested/);

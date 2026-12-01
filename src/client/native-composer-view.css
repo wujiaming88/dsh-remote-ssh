@@ -484,8 +484,8 @@
   resize: none; background: transparent; field-sizing: content; overflow: hidden;
 }
 .rssh-native-composer-dock { flex-wrap: wrap; }
-/* ACP can expose both model and reasoning selectors (native has one model
-   seat). Keep the send seat fixed while the standard seats wrap internally. */
+/* ACP exposes independent model/reasoning config IDs behind the native single
+   model seat. Keep the send seat fixed while the standard seats wrap internally. */
 .rssh-native-composer-trailing { max-width: 100%; }
 .rssh-native-composer-standardControls { flex: 1 1 auto; flex-wrap: wrap; }
 .rssh-native-composer-row .rssh-native-menu-anchor { min-width: 0; max-width: 100%; }
@@ -499,10 +499,27 @@
 }
 .rssh-native-composer-row .rssh-selector-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rssh-native-composer-row .rssh-selector > svg { flex: none; }
+.rssh-native-composer-row .rssh-model-select { gap: 4px; max-width: min(360px, 100%); font-weight: 400; }
+.rssh-native-composer-row .rssh-model-select-model { flex: 0 1 auto; }
+.rssh-model-select-effort {
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-caption);
+}
+.rssh-model-select-icon { display: var(--dsh-composer-model-icon-display, none); flex: 0 0 auto; }
+.rssh-native-composer-row[data-model-compact] .rssh-model-select-model,
+.rssh-native-composer-row[data-model-compact] .rssh-model-select-effort { display: none; }
+.rssh-model-select-menu { min-width: min(240px, calc(100vw - 24px)); max-width: min(420px, calc(100vw - 24px)); }
+.rssh-model-select-cellValue { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 460px) {
   /* ACP modes share a glyph, so never hide the actual permission identity. */
   .rssh-permission-select .rssh-selector-label { max-width: 96px; }
   .rssh-native-composer-row .rssh-selector { max-width: min(150px, 100%); }
+  .rssh-native-composer-row .rssh-model-select { max-width: min(220px, 100%); }
+  .rssh-model-select-effort { max-width: 72px; }
 }
 @media (hover: hover) {
   .rssh-native-composer-row .rssh-selector:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }

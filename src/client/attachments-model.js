@@ -18,6 +18,34 @@ export function safeImagePreviewURL(source,origin=globalThis.location?.origin) {
   } catch {return null;}
 }
 
+// A sent image is one logical resource shared by its thumbnail and modal. Fetch
+// once with the same session credentials, then own/revoke a local Blob lifetime.
+export async function createRemoteAttachmentPreview(source,{
+  fetch:fetchImpl=globalThis.fetch,origin=globalThis.location?.origin,signal,
+  createURL=blob=>globalThis.URL.createObjectURL(blob),
+  revokeURL=url=>globalThis.URL.revokeObjectURL(url),
+}={}) {
+  const unavailable=()=>({status:'unavailable',dispose(){}});
+  const safe=safeImagePreviewURL(source,origin);
+  if(!safe||!/^https?:/.test(safe)||typeof fetchImpl!=='function')return unavailable();
+  let url;
+  try {
+    const response=await fetchImpl(safe,{credentials:'same-origin',signal});
+    if(response?.ok!==true||typeof response.blob!=='function')throw new Error('Image request failed');
+    const blob=await response.blob();
+    if(!IMAGE_TYPES.has(blob.type)||!Number.isSafeInteger(blob.size)||blob.size<=0||blob.size>IMAGE_PREVIEW_LIMIT)throw new Error('Invalid image response');
+    const bytes=new Uint8Array(await blob.arrayBuffer());
+    if(bytes.byteLength!==blob.size||!rasterHeaderMatches(blob.type,bytes))throw new Error('Image type mismatch');
+    url=createURL(blob);
+    if(typeof url!=='string'||!url.startsWith('blob:'))throw new Error('Invalid local preview URL');
+    ownedPreviewURLs.add(url);let disposed=false;
+    return {status:'ready',url,dispose(){if(disposed)return;disposed=true;ownedPreviewURLs.delete(url);try{revokeURL(url);}catch{}}};
+  } catch {
+    if(url)try{revokeURL(url);}catch{}
+    return unavailable();
+  }
+}
+
 export function imageAttachmentModel(file={}) {
   if(file.type!=='image')return {kind:'file'};
   const mimeType=file.mimeType,data=file.data;

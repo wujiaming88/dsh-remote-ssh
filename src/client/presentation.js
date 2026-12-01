@@ -210,6 +210,14 @@ export function acpChildrenFor(item, childMap, ancestors) {
 
 // Pure frontend projection: never mutates events or synthesizes native log records.
 // Ambiguous/missing ownership remains visible at root with a source fallback.
+// Root assistant prose belongs to the root reply stream, even when protocol
+// metadata references a tool. Only actual child-session replies stay nested.
+export function acpRootReply(item) {
+  if (item?.type !== 'assistant') return false;
+  const data = acpItemPayload(item), session = acpItemSession(item), root = item.rootSessionId || data.rootSessionId;
+  return !root || String(root) === String(session || '');
+}
+
 export function acpBuildChildMap(items) {
   var map = Object.create(null), known = Object.create(null), parents = Object.create(null), fallbacks = Object.create(null);
   var byId = Object.create(null), sessions = Object.create(null), childSources = Object.create(null), owners = Object.create(null);

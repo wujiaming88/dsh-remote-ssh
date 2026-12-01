@@ -1,7 +1,7 @@
 import React from 'react';
 import {h,ui,NativeIcon} from './shared.js';
-import {acpBuildChildMap,acpItemId} from './presentation.js';
-import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation} from './transcript-model.js';
+import {acpBuildChildMap,acpItemId,acpRootReply} from './presentation.js';
+import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation,responseHidden,completedResponseFinals} from './transcript-model.js';
 import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent} from './disclosure.js';
 import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
@@ -15,7 +15,7 @@ import {turnMessageMeta} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {OutputImage} from './output-image.js';
 import {markdownImageAlt} from './output-image-model.js';
-import {activeRootScope,actionLabel,conversationActivity,completedResponseCopyKeys,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionLabelKey} from './stream-view-model.js';
+import {activeRootScope,actionLabel,conversationActivity,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionLabelKey} from './stream-view-model.js';
 
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
   commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
@@ -53,18 +53,36 @@ export const messages={
     'flow.working':'Waiting for Agent progress','flow.connecting':'Connecting','flow.connection':'Reconnecting','flow.remoteConnecting':'Connecting to remote SSH','flow.remoteResuming':'Restoring remote session','flow.remoteReconnecting':'Restoring remote SSH connection','flow.syncConnecting':'Connecting to session message stream','flow.syncResuming':'Reattaching session message stream','flow.syncReconnecting':'Restoring session message sync','flow.source':'Unlinked source'},
 };
 
-function useTranscriptEntries(items,turns) {
+function useTranscriptEntries(items,turns,finalResponses) {
   const previous=React.useRef([]);
-  const entries=React.useMemo(()=>transcriptEntries(items,{turns,previousEntries:previous.current}),[items,turns]);
+  const entries=React.useMemo(()=>transcriptEntries(items,{turns,previousEntries:previous.current,finalResponses}),[items,turns,finalResponses]);
   // Commit retained run identities only after a successful render. An aborted
   // concurrent render must not become the identity source for the next page.
   React.useLayoutEffect(()=>{previous.current=entries;},[entries]);
   return entries;
 }
 
-function NestedTranscriptEntries({children,turns,ancestors,renderEntry}) {
-  const entries=useTranscriptEntries(children,turns);
+function NestedTranscriptEntries({children,turns,ancestors,renderEntry,finalResponses}) {
+  const entries=useTranscriptEntries(children,turns,finalResponses);
   return h('div',{className:'rssh-flow-children'},entries.map(entry=>renderEntry(entry,ancestors)));
+}
+
+// Native useSearchableHidden adaptation: preserve a stable subtree for browser
+// find, and never hide the element that currently owns keyboard focus.
+function SearchableHidden({hidden,onReveal,...props}) {
+  const ref=React.useRef(null),revealRef=React.useRef(onReveal);revealRef.current=onReveal;
+  const reveal=React.useCallback(()=>revealRef.current(),[]);
+  React.useLayoutEffect(()=>{
+    const element=ref.current;if(!element)return;
+    if(hidden&&element.contains(element.ownerDocument.activeElement)){reveal();return;}
+    if(hidden)element.setAttribute('hidden','until-found');else element.removeAttribute('hidden');
+  },[hidden,reveal]);
+  React.useEffect(()=>{
+    const element=ref.current;if(!element)return;
+    element.addEventListener('beforematch',reveal);
+    return ()=>element.removeEventListener('beforematch',reveal);
+  },[reveal]);
+  return h('div',{...props,ref});
 }
 
 function TranscriptView({items,running,turns={},preferences,t,labels,openFile,renderFactorySlot,rootSessionId,attachmentContext}) {
@@ -73,16 +91,18 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
   const focusedProcess=React.useRef(null),turnRegionPrefix=React.useId();
   const policy=transcriptPolicy(preferences,'standard');
   const built=React.useMemo(()=>acpBuildChildMap(items),[items]);
-  const top=React.useMemo(()=>items.filter(item=>!built.parents[acpItemId(item)]),[items,built]);
-  const entries=useTranscriptEntries(top,turns);
+  const top=React.useMemo(()=>items.filter(item=>!built.parents[acpItemId(item)]||acpRootReply(item)),[items,built]);
+  const finalResponses=React.useMemo(()=>completedResponseFinals(items,turns),[items,turns]);
+  const copyableResponses=React.useMemo(()=>new Set([...finalResponses.values()].map(item=>item.key)),[finalResponses]);
+  const entries=useTranscriptEntries(top,turns,finalResponses);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
   const turnSummaries=settledTurnSummaries(entries,turns,rootSessionId);
-  const copyableResponses=completedResponseCopyKeys(items,turns);
   const focused=focusedProcess.current;
   const focusProtection=processFocusProtection(entries,policy,manual,focused);
   const readingManual=focusProtection?{...manual,[focusProtection.key]:{open:true,readingFlat:true}}:manual;
   const turnPresentations=new Map([...turnSummaries].map(([scope,summary])=>[scope,
     settledTurnPresentation(summary,entries,policy,readingManual,turnOpen[scope],focused?.scope===scope)]));
+  const foldedScopes=new Set([...turnPresentations].filter(([,value])=>value.collapsible&&!value.open).map(([scope])=>scope));
   // Completion must not hide a focused or explicitly-read process. Freeze that
   // protection before paint; merely leaving focus later is not a collapse action.
   React.useLayoutEffect(()=>{
@@ -97,6 +117,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
       return missing.length?{...previous,...Object.fromEntries(missing.map(scope=>[scope,true]))}:previous;
     });
   },[turnPresentations,focusProtection,focused]);
+  const revealTurn=React.useCallback(scope=>setTurnOpen(previous=>({...previous,[scope]:true})),[]);
   const processRegionId=key=>`${turnRegionPrefix}-${encodeURIComponent(key)}`;
   function renderTurnSummary(entry) {
     const summary=turnSummaries.get(entry.scope);
@@ -119,7 +140,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
   // Child conversations reuse the same filtering, message roles and copy rules.
   // The parent already supplies a disclosure; do not add another process shell.
   function renderNested(children,ancestors) {
-    return h(NestedTranscriptEntries,{children,turns,ancestors,renderEntry(entry,ancestors){
+    return h(NestedTranscriptEntries,{children:children.filter(item=>!acpRootReply(item)),turns,ancestors,finalResponses,renderEntry(entry,ancestors){
       return entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors);
     }});
   }
@@ -175,8 +196,13 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
   }
   return entries.map(entry=>{
     const turnSummary=renderTurnSummary(entry),turnData=turnSummaries.get(entry.scope);
-    if(entry.kind!=='process')return h('div',{key:entry.key,className:'rssh-transcript-item','data-transcript-anchor':entry.key,...historyAnchorAttributes(entry),'data-flow-kind':entry.item.type},
-      turnData?.afterOwner?null:turnSummary,render(entry.item,entry),turnData?.afterOwner?turnSummary:null);
+    if(entry.kind!=='process'){
+      const hidden=responseHidden(entry,policy,foldedScopes),onReveal=()=>revealTurn(entry.scope);
+      const content=turnSummary?h(SearchableHidden,{key:'response-content',className:'rssh-folded-response',hidden,onReveal},render(entry.item,entry)):render(entry.item,entry);
+      return h(SearchableHidden,{key:entry.key,className:'rssh-transcript-item','data-transcript-anchor':entry.key,...historyAnchorAttributes(entry),'data-flow-kind':entry.item.type,
+        hidden:hidden&&!turnSummary,onReveal},
+        turnData?.afterOwner?null:turnSummary,content,turnData?.afterOwner?turnSummary:null);
+    }
     const facts=processTreeSummary(entry,built.map);
     const current=facts.runningItem;
     const live=!!(running&&entry.scope===activeScope&&!entry.settled&&current&&

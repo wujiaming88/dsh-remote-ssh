@@ -24,7 +24,7 @@ export function visibleTranscriptItem(item) {
 }
 // Select across the full transcript using authoritative completion, never the
 // current visual tail or connection state. This is also the final-copy contract.
-export function completedResponseCopyKeys(items=[],turns={}) {
+export function completedResponseFinals(items=[],turns={}) {
   const finalByScope=new Map();
   for(const item of items){
     if(item?.type!=='assistant'||!item.key||!String(item.text||'').trim())continue;
@@ -33,10 +33,13 @@ export function completedResponseCopyKeys(items=[],turns={}) {
     const previous=finalByScope.get(scope);
     if(!previous||seq>(previous.lastSeq??previous.seq))finalByScope.set(scope,item);
   }
-  return new Set([...finalByScope.values()].map(item=>item.key));
+  return finalByScope;
 }
-function responseEntries(items,turns) {
-  const responses=new Map(),entries=new Map();
+export function completedResponseCopyKeys(items=[],turns={}) {
+  return new Set([...completedResponseFinals(items,turns).values()].map(item=>item.key));
+}
+function responseEntries(items,turns,finalResponses) {
+  const responses=new Map(),entries=new Map(),finals=finalResponses??completedResponseFinals(items,turns);
   for(const item of items){
     if(item.type!=='assistant'||!visibleTranscriptItem(item))continue;
     const scope=transcriptScope(item);
@@ -44,9 +47,9 @@ function responseEntries(items,turns) {
     responses.get(scope).push(item);
   }
   for(const [scope,parts] of responses){
-    const responseText=parts.map(item=>String(item.text||'')).join('\n\n');
+    const responseText=parts.map(item=>String(item.text||'')).join('\n\n'),finalKey=finals.get(scope)?.key;
     for(const [index,item] of parts.entries())entries.set(item,{kind:'item',key:item.key??`response:${scope}:${index}`,item,scope,responseText,
-      responseTail:item===parts.at(-1),turn:turns[scope]||null});
+      responseTail:item===parts.at(-1),finalResponse:finalKey===item.key,hasFinalResponse:finalKey!==undefined,turn:turns[scope]||null});
   }
   return entries;
 }
@@ -93,9 +96,9 @@ function carryProcessKeys(entries,previousEntries) {
   }
   return entries;
 }
-export function transcriptEntries(items,{turns={},previousEntries=[]}={}) {
+export function transcriptEntries(items,{turns={},previousEntries=[],finalResponses}={}) {
   const visible=items.filter(visibleTranscriptItem),entries=[],latestUser=new Map(),latestStart=new Map();
-  const responses=responseEntries(visible,turns);
+  const responses=responseEntries(visible,turns,finalResponses);
   for(const [scope,turn] of Object.entries(turns)){
     const sessionId=JSON.parse(scope)[0];
     if(Number.isFinite(turn.startSeq))latestStart.set(sessionId,Math.max(latestStart.get(sessionId)||0,turn.startSeq));
@@ -180,9 +183,10 @@ export function processBodyScrollTop({scrollHeight,clientHeight,scrollTop},{open
   return scrollTop;
 }
 export function responseHidden(entry,policy,foldedScopes) {
-  // responseTail is positional, not an authoritative final-answer marker.
-  // Process grouping owns folding; never independently discard assistant prose.
-  return false;
+  // Native foldedReplies=final hides earlier replies only with an authoritative
+  // completed-Turn answer. Without that evidence every reply stays visible.
+  return entry?.kind==='item'&&entry.item?.type==='assistant'&&policy.foldedReplies==='final'&&
+    entry.hasFinalResponse===true&&entry.finalResponse!==true&&foldedScopes?.has(entry.scope)===true;
 }
 export function followsTranscriptTail({scrollHeight,scrollTop,clientHeight}, threshold=32) {
   return scrollHeight-scrollTop-clientHeight <= threshold;
