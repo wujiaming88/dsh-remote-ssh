@@ -17,9 +17,14 @@ function retainKnown(previous,next) {
   return {...previous,...Object.fromEntries(Object.entries(next).filter(([,value])=>value!=null&&value!==''))};
 }
 function compatible(client,backend) {
-  if(client.disposed||sessionClientKey(client.backend)!==sessionClientKey(backend))return false;
+  if(client.disposed)return false;
   const id=client.state.binding?.id||client.backend.binding?.id;
-  if(id&&backend.binding?.id&&id!==backend.binding.id)return false;
+  // An established ACP id is the authoritative Session identity. Host path
+  // canonicalization may refine every configured path without replacing that
+  // binding; treating those refinements as a new client strands a mounted view
+  // behind its loading gate. Different ids still never share a transcript.
+  if(id&&backend.binding?.id)return id===backend.binding.id&&client.backend.sessionId===backend.sessionId;
+  if(sessionClientKey(client.backend)!==sessionClientKey(backend))return false;
   return !differs(client.backend.canonicalRemotePath,backend.canonicalRemotePath)&&!differs(client.state.binding?.remotePath,backend.binding?.remotePath);
 }
 

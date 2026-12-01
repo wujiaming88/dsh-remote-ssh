@@ -57,7 +57,7 @@ export class SessionStatusStore {
   unknown() {
     const byId=Object.fromEntries(Object.entries(this.state.byId).map(([id,entry])=>{
       const lastCompletionId=entry.status==='completed'?entry.completionId:entry.lastCompletionId;
-      return [id,{sessionId:entry.sessionId,status:'unknown',...(lastCompletionId?{lastCompletionId}:{})}];
+      return [id,{sessionId:entry.sessionId,status:'unknown',...(entry.agent?{agent:entry.agent}:{}),...(lastCompletionId?{lastCompletionId}:{})}];
     }));
     this.publish(byId,false);
   }

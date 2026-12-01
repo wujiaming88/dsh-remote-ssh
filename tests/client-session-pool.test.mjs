@@ -100,6 +100,15 @@ test('a binding change while suspended disposes stale transcript and uncertain c
   assert.notEqual(replacement.client,a.client);assert.equal(a.client.disposed,true);
   assert.equal(replacement.client.state.items.length,0);assert.equal(replacement.client.composer.getSnapshot().draft,'');
 });
+test('canonical path refinement cannot strand a connected binding behind the client loading gate',async t=>{
+  const h=harness(t),initial={...backend('a'),workspace:{...backend('a').workspace,remotePath:'~'},remoteCwd:'~',binding:{...snapshot('a'),remotePath:'~'}};
+  const first=await h.acquire(initial);first.client.composer.setDraft('retained');
+  first.client.state={...first.client.state,binding:{...first.client.state.binding,remotePath:'/remote'}};
+  const refined={...initial,workspace:{...initial.workspace,remotePath:'/remote'},remoteCwd:'/remote',canonicalRemotePath:'/remote',binding:{...initial.binding,remotePath:'/remote'}};
+  assert.equal(h.pool.peek(refined),first.client);
+  const second=h.pool.acquire(refined);assert.equal(second.client,first.client);assert.equal(second.client.composer.getSnapshot().draft,'retained');
+  assert.equal(h.pool.peek({...refined,binding:{...refined.binding,id:'replacement'}}),null);
+});
 test('mutable mode/model and null-to-created binding preserve identity; changed bindings do not',async t=>{
   const h=harness(t),a=await h.acquire('a');a.release();
   const changed={...backend('a'),backend:{type:'claude',model:'new',permission:'plan'},binding:{id:'acp:a'}};

@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.0-rc.69 — show the selected Agent on blank Sessions
+
+- Native DSH 0.2.2 mounts `sidebar.session.row.leading` and `trailing` only for nonblank rows, so a newly selected remote Agent could not display its icon until the first prompt changed the Session to nonblank. Backend selection and activity already contained the authoritative `agent`; no ACP start or user message is required.
+- Added event-driven blank-row icon reconciliation using the native `data-row-key="session:…"` identity and the existing Agent masks. Native blank state and the localized **新会话** title remain unchanged; no message, turn, timer or synthetic journal event is created.
+- Blank icons share ownership with the existing trailing marker during the nonblank transition. Reconciliation validates agent, dataset, icon position and connectivity, repairs native same-title text updates, avoids duplicates, and cleans owned icons on access reset or disposal.
+- Temporary activity transport outages now preserve the last authoritative Agent identity while only liveness becomes `unknown`.
+- Plugin tests: **1164/1164**; changed executable-line coverage: **28/28 (100%)**. Independent review found and prompted fixes for stale-agent and detached-icon fast paths; final re-review found no blockers. Browser visual acceptance remains unavailable.
+
+## 3.0.0-rc.68 — close the client loading gate after path canonicalization
+
+- Fixed a connected Session remaining on **正在读取远端会话**: `ChatPane` acquires a `SessionClient`, but its render gate also required `pool.peek(backend)` to return that same client. Host path canonicalization could change workspace/remote paths without changing the ACP binding id, making `peek()` return null with no later acquisition able to close the page.
+- Client compatibility now treats an equal non-empty ACP binding id within the same DSH Session as authoritative while path metadata is refined. Different binding ids remain incompatible; the legacy workspace/path checks still apply before an id is established. Drafts and transcript state survive canonicalization, not binding replacement.
+- Added a regression that failed with `peek() === null` while `connected === true`, then verified client/draft reuse after canonicalization and replacement-id rejection. A real Electron Host/SSH probe also passed five connected pre/post-canonical checks and cleaned up its remote Session.
+- Plugin tests: **1162/1162**; changed executable-line coverage: **8/8 (100%)**. Independent scoped review found no blockers. Browser visual acceptance remains unavailable.
+
 ## 3.0.0-rc.67 — fewer cold-start screens and reusable preflights
 
 - Existing Sessions now initialize the browser client from the authoritative Host `backend.binding`. Browser reloads and client-cache eviction restore known control state immediately instead of incorrectly showing **正在启动远端 Agent** while `acpResume`, history and attach are still in progress.

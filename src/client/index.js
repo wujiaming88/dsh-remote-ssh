@@ -8,7 +8,7 @@ import { ChatPane } from './chat.js';
 import {SessionClientPool} from './session-pool.js';
 import {SessionStatusStore} from './session-status-store.js';
 import {installSessionStatus,messages as sessionStatusMessages} from './session-status.js';
-import {installSessionAgentMark} from './session-agent.js';
+import {installSessionAgentMark,installBlankSessionAgentMarks} from './session-agent.js';
 import { SessionSetup, messages as setupMessages } from './session-setup.js';
 import { NewRemoteSession } from './new-session.js';
 import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } from './files.js';
@@ -76,6 +76,7 @@ export function apply(ctx) {
   const sessionStatuses=new SessionStatusStore();
   installSessionStatus(ctx,sessionStatuses);
   installSessionAgentMark(ctx,sessionStatuses);
+  installBlankSessionAgentMarks(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
     const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss; document.head.appendChild(style);

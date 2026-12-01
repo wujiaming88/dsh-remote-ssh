@@ -18,7 +18,7 @@ registerHooks({resolve(specifier,context,next){
   if(url==='dsh-test:agent-shared')return{format:'module',source:"export const h=globalThis.__dshClientAgentTest.shared.h,NAMESPACE=globalThis.__dshClientAgentTest.shared.NAMESPACE;",shortCircuit:true};
   return next(url,context);
 }});
-const {RemoteSessionAgentMark,installSessionAgentMark}=await import('../src/client/session-agent.js?icon-tests');
+const {RemoteSessionAgentMark,installSessionAgentMark,reconcileBlankSessionAgentMarks}=await import('../src/client/session-agent.js?icon-tests');
 
 class FakeNode {
   constructor(){this.children=[];this.parentNode=null;this.dataset={};this.style={};this.attributes={};this.className='';}
@@ -75,6 +75,23 @@ test('native text updates that remove the icon are repaired and disposal stays f
   for(const cleanup of f.cleanups.reverse())cleanup();
   assert.equal(icon.parentNode,null);assert.equal(title.dataset.rsshAgent,undefined);assert.equal(f.observers[0].disconnected,true);
   f.observers[0].trigger();assert.equal(title.children.length,0);
+});
+
+test('blank bound rows receive their agent icon before any prompt and relinquish it to the native slot',t=>{
+  const previousDocument=globalThis.document;globalThis.document={createElement:()=>new FakeNode()};t.after(()=>{globalThis.document=previousDocument;});
+  const title=new FakeNode(),row=new FakeNode();row.children=[new FakeNode(),title];row.querySelector=selector=>selector==='[class*="_title_"]'?title:null;
+  const root={querySelector:selector=>selector==='[data-row-key="session:fresh"]'?row:null};
+  const sessions={fresh:{blank:true}},entries={fresh:{agent:'codex',status:'idle'}},owned=new Map();
+  reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
+  assert.equal(title.firstChild.className,'rssh-agent-title-icon');assert.equal(title.dataset.rsshAgent,'codex');assert.match(title.firstChild.style.maskImage,/^url\(/);assert.equal(owned.size,1);
+  reconcileBlankSessionAgentMarks({root,sessions,entries,owned});assert.equal(title.children.length,1);
+  const codexMask=title.firstChild.style.maskImage;entries.fresh={agent:'claude',status:'idle'};reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
+  assert.equal(title.dataset.rsshAgent,'claude');assert.notEqual(title.firstChild.style.maskImage,codexMask);assert.equal(title.children.length,1);
+  const removed=title.firstChild;title.children=[];removed.parentNode=null;reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
+  assert.equal(title.firstChild.className,'rssh-agent-title-icon');assert.equal(title.dataset.rsshAgent,'claude');assert.equal(title.children.length,1);
+  sessions.fresh.blank=false;reconcileBlankSessionAgentMarks({root,sessions,entries,owned});assert.equal(owned.size,0);assert.equal(title.firstChild.className,'rssh-agent-title-icon');
+  sessions.fresh.blank=true;reconcileBlankSessionAgentMarks({root,sessions,entries,owned});assert.equal(owned.size,1);
+  reconcileBlankSessionAgentMarks({root,sessions,entries:{},owned});assert.equal(title.children.length,0);assert.equal(title.dataset.rsshAgent,undefined);
 });
 
 test('agent mark remains a trailing slot and never registers a leading cell',()=>{
