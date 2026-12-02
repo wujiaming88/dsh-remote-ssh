@@ -8,11 +8,13 @@ const requestKey = event => {
   return id ? JSON.stringify([id, event.sessionId || '', event.parentToolCallId || '']) : '';
 };
 const origin = event => [event.sessionId, event.turnId, event.messageId, event.parentToolCallId].map(value => value || '').join('|');
+const sameOrigin = (left,right) => (left.sessionId||'')===(right.sessionId||'')&&(left.turnId||'')===(right.turnId||'')&&
+  (left.messageId||'')===(right.messageId||'')&&(left.parentToolCallId||'')===(right.parentToolCallId||'');
 
 export function initialState() {
   return { cursor: { generation: '', seq: 0 }, items: [], permissions: [], elicitations: [], commands: [],
     config: {}, capabilities: {}, usage: null, suggestions: [], binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 },
-    running: false, loading: true, resuming: false, connected: false, everConnected: false, transportError: '', subscriptionDiagnostic: null,
+    running: false, loading: true, resuming: false, connecting: false, connected: false, everConnected: false, transportError: '', subscriptionDiagnostic: null,
     error: '', title: '', turns: {}, hasEarlier: false, oldestSeq: null };
 }
 // An HTTP receipt can race newer SSE queue events. Never resurrect a consumed
@@ -36,6 +38,24 @@ function upsert(items, match, next) {
   const index = items.findIndex(match);
   if (index < 0) return [...items, next()];
   const result = items.slice(); result[index] = next(items[index]); return result;
+}
+function upsertTool(items,event,next,context) {
+  const match=item => item.type === 'tool' && item.tool.toolCallId === event.toolCallId && item.tool.sessionId === event.sessionId;
+  if(!context)return upsert(items,match,next);
+  if(!context.toolIndices){
+    context.toolIndices=new Map();
+    for(let index=0;index<items.length;index++){
+      const item=items[index];if(item.type!=='tool')continue;
+      const identity=JSON.stringify([item.tool.sessionId||'',item.tool.toolCallId||'']);
+      if(!context.toolIndices.has(identity))context.toolIndices.set(identity,index);
+    }
+  }
+  const identity=JSON.stringify([event.sessionId||'',event.toolCallId||'']);
+  let index=context.toolIndices.get(identity);
+  if(index===undefined||!items[index]||!match(items[index]))index=items.findIndex(match);
+  if(index<0){context.toolIndices.set(identity,items.length);return [...items,next()];}
+  context.toolIndices.set(identity,index);
+  const result=items.slice();result[index]=next(items[index]);return result;
 }
 function appendText(items, event, type) {
   const last = items.at(-1), identity = origin(event);
@@ -87,16 +107,21 @@ function resolveInteraction(state, event, interaction) {
   }
   return {...state,items,[field]:pending.filter(item => !matches.includes(item))};
 }
-export function reduceEvent(previous, event) {
+export function reduceEvent(previous,event) {
+  return reduceReplayEvent(previous,event,null);
+}
+function reduceReplayEvent(previous, event, context) {
   if (!event || typeof event !== 'object') return previous;
   if (event.type === 'replay') {
     if (!event.reset) return previous;
+    if(context)context.toolIndices=null;
     return { ...initialState(), binding: previous.binding, capabilities: previous.capabilities, config: previous.config,
       loading: false, cursor: { generation: event.cursor?.generation || '', seq: 0 } };
   }
   if (!Number.isSafeInteger(event.seq) || event.seq < 1) return previous;
   let state = previous;
   if (event.generation && state.cursor.generation && state.cursor.generation !== event.generation) {
+    if(context)context.toolIndices=null;
     state = { ...initialState(), binding: state.binding, config: state.config, capabilities: state.capabilities, loading: false };
   }
   if (event.seq <= state.cursor.seq) return state;
@@ -121,14 +146,14 @@ export function reduceEvent(previous, event) {
         if (item.type === 'user' && item.delivery === 'queued' && requestKey(event) && requestKey(item) === requestKey(event)) accepted = { ...item, delivery: 'accepted' };
         else remaining.push(item);
       }
-      if (accepted) remaining.push(accepted);
+      if (accepted) {remaining.push(accepted);if(context)context.toolIndices=null;}
       return { ...state, running: rootEvent&&event.inherited!==true ? true : state.running,
         turns: event.turnId ? {...state.turns,[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null}} : state.turns,
         items: remaining };
     }
     case 'tool_call': case 'tool_call_update':
-      return { ...state, items: upsert(items, item => item.type === 'tool' && item.tool.toolCallId === event.toolCallId && item.tool.sessionId === event.sessionId,
-        item => ({ key: item?.key || key, type: 'tool', tool: defined(item?.tool, event) })) };
+      return { ...state, items: upsertTool(items,event,
+        item => ({ key: item?.key || key, type: 'tool', tool: defined(item?.tool, event) }),context) };
     case 'permission':
       return event.autoResolved ? state : { ...state, permissions: [...state.permissions.filter(value => value.requestId !== event.requestId), event] };
     case 'permission_resolved': case 'permission_cancelled': return resolveInteraction(state,event,'permission');
@@ -212,6 +237,30 @@ export function reduceEvent(previous, event) {
 export function replay(events, snapshot, previous = initialState()) {
   let state = { ...initialState(), binding: previous.binding, capabilities: previous.capabilities, config: previous.config,
     queuedMessages:previous.queuedMessages||[],queueCursor:previous.queueCursor||{generation:'',seq:0},loading: false };
-  for (const event of events.slice().sort((a, b) => a.seq - b.seq)) state = reduceEvent(state, event);
+  const ordered=events.slice().sort((a, b) => a.seq - b.seq),context={toolIndices:null};
+  for(let index=0;index<ordered.length;index++){
+    const first=ordered[index];
+    // appendText already coalesces adjacent chunks. Replay the whole run once
+    // instead of copying the growing items array for every network fragment.
+    // The first event owns identity/key/append semantics; the last owns cursor
+    // and lastSeq. Any boundary falls back to the authoritative reducer.
+    if((first?.type==='text'||first?.type==='thought')&&Number.isSafeInteger(first.seq)&&first.seq>state.cursor.seq){
+      let end=index+1,text=String(first.text||'');
+      while(end<ordered.length){
+        const next=ordered[end],previousEvent=ordered[end-1];
+        if(next?.type!==first.type||!sameOrigin(next,first)||next.generation!==first.generation||next.append===false||
+          !Number.isSafeInteger(next.seq)||next.seq<=previousEvent.seq)break;
+        text+=String(next.text||'');end++;
+      }
+      if(end>index+1){
+        state=reduceReplayEvent(state,{...first,text},context);
+        const last=ordered[end-1],items=state.items,item=items.at(-1);
+        state={...state,cursor:{generation:last.generation||state.cursor.generation,seq:last.seq},
+          items:[...items.slice(0,-1),{...item,lastSeq:last.seq}]};
+        index=end-1;continue;
+      }
+    }
+    state=reduceReplayEvent(state,first,context);
+  }
   return applySnapshot(state, snapshot || previous.binding || {});
 }

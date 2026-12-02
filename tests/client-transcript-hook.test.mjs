@@ -68,11 +68,11 @@ function createRenderer(asComponent=false){
   }};
 }
 
-function renderLiveTranscript(items,turns,read){
-  let id=0;
+function renderLiveTranscript(items,turns,read,stateSlots=[]){
+  let id=0,stateIndex=0;
   active={
     useRef:initial=>({current:initial}),useMemo:factory=>factory(),useLayoutEffect:()=>{},
-    useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],useId:()=>`view-${id++}`,useCallback:fn=>fn,
+    useState:initial=>{const index=stateIndex++;if(!stateSlots[index])stateSlots[index]={value:typeof initial==='function'?initial():initial};return [stateSlots[index].value,next=>{stateSlots[index].value=typeof next==='function'?next(stateSlots[index].value):next;}];},useId:()=>`view-${id++}`,useCallback:fn=>fn,
   };
   const dependencies={React,h,transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals,
     acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,
@@ -135,4 +135,25 @@ test('standard process headers stay visible for completed, tool-running and thin
     assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
     assert.equal(disclosure.props.title,'flow.thinking');assert.equal(disclosure.props.status,'acp.running');
   });
+});
+
+test('a running process keeps its header but honors explicit collapse and reopen',()=>{
+  const turns={['["root","turn"]']:{status:'running',startSeq:1,startedAt:1000}};
+  const active={type:'tool',key:'g:4',sessionId:'root',turnId:'turn',tool:{toolCallId:'active',sessionId:'root',turnId:'turn',kind:'execute',status:'in_progress',title:'Run tests',seq:4}};
+  const stateSlots=[];let change;
+  renderLiveTranscript([active],turns,tree=>{
+    const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(disclosure.props.open,true);assert.equal(disclosure.props.status,'acp.running');change=disclosure.props.onOpenChange;
+  },stateSlots);
+  change(false);
+  renderLiveTranscript([active],turns,tree=>{
+    const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(disclosure.props.open,false,'explicit collapse must survive the running rerender');
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.status,'acp.running');change=disclosure.props.onOpenChange;
+  },stateSlots);
+  change(true);
+  renderLiveTranscript([active],turns,tree=>{
+    const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(disclosure.props.open,true);assert.equal(disclosure.props.status,'acp.running');
+  },stateSlots);
 });

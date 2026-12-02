@@ -26,7 +26,7 @@ export function NativeAttachmentRail({items,labels,renderItem}) {
     const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(updateEdges):null;
     observer?.observe(el);
     const onWheel=event=>{
-      const left=attachmentWheelDelta(event,el.clientWidth);if(left===null)return;
+      const left=attachmentWheelDelta(event,el.clientWidth,el);if(left===null)return;
       event.preventDefault();el.scrollBy({left,behavior:'auto'});
     };
     el.addEventListener('wheel',onWheel,{passive:false});

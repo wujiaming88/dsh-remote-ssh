@@ -4,6 +4,51 @@ import { initialState, applySnapshot, reduceEvent, replay } from '../src/client/
 import { acpQuestionField, acpQuestionAnswersValid } from '../src/client/presentation.js';
 const event = (seq, patch) => ({ generation: 'g1', seq, sessionId: 'root', ...patch });
 
+function scalarReplay(events,snapshot,previous=initialState()) {
+  let state={...initialState(),binding:previous.binding,capabilities:previous.capabilities,config:previous.config,
+    queuedMessages:previous.queuedMessages||[],queueCursor:previous.queueCursor||{generation:'',seq:0},loading:false};
+  for(const value of events.slice().sort((a,b)=>a.seq-b.seq))state=reduceEvent(state,value);
+  return applySnapshot(state,snapshot||previous.binding||{});
+}
+
+test('run-coalesced replay is deeply equivalent across text resets and authoritative boundaries',()=>{
+  const values=[
+    event(1,{type:'thought',text:'base',turnId:'one'}),
+    event(2,{type:'thought',text:'ignored',turnId:'one'}),
+    event(3,{type:'thought',text:'reset',append:false,turnId:'one'}),
+    event(4,{type:'thought',text:' + tail',turnId:'one'}),
+    event(5,{type:'text',text:'reply',turnId:'one'}),
+    event(6,{type:'text',text:'!',turnId:'one'}),
+    event(7,{type:'thought',text:'other turn',turnId:'two'}),
+    event(8,{type:'thought',text:'other message',turnId:'one',messageId:'different'}),
+    event(8,{type:'thought',text:'duplicate seq must be skipped',turnId:'one',messageId:'different'}),
+    event(9,{type:'thought',text:'next generation',generation:'g2',turnId:'one'}),
+    event(10,{type:'thought',text:' continues',generation:'g2',turnId:'one'}),
+  ];
+  const previous={...initialState(),binding:{id:'binding'},capabilities:{prompt:true},config:{mode:'default'},queuedMessages:[{requestId:'q'}],queueCursor:{generation:'g1',seq:0}};
+  const snapshot={id:'binding',busy:false,queuedMessages:[],cursor:{generation:'g2',seq:10}};
+  assert.deepEqual(replay(values,snapshot,previous),scalarReplay(values,snapshot,previous));
+  const projected=replay(values,snapshot,previous),beforeReplacement=replay(values.slice(0,8),{id:'binding'},previous);
+  assert.equal(beforeReplacement.items[0].key,'g1:1');assert.equal(beforeReplacement.items[0].lastSeq,4);assert.equal(beforeReplacement.items[0].text,'reset + tail');
+  assert.equal(beforeReplacement.items[1].text,'reply!');assert.equal(projected.cursor.seq,10);assert.equal(projected.cursor.generation,'g2');
+});
+
+test('replay tool indexes invalidate on queued movement, generation and replay reset',()=>{
+  const values=[
+    event(1,{type:'tool_call',toolCallId:'a',title:'A'}),
+    event(2,{type:'user_message',requestId:'q',text:'queued',delivery:'queued'}),
+    event(3,{type:'tool_call',toolCallId:'b',title:'B'}),
+    event(4,{type:'turn_start',requestId:'q',turnId:'turn'}),
+    event(5,{type:'tool_call_update',toolCallId:'b',status:'completed'}),
+    event(6,{type:'thought',text:'new generation',generation:'g2'}),
+    event(7,{type:'tool_call',toolCallId:'b',title:'B2',generation:'g2'}),
+    event(8,{type:'replay',reset:true,generation:'g3'}),
+    event(9,{type:'tool_call_update',toolCallId:'b',title:'B3',generation:'g3'}),
+  ];
+  assert.deepEqual(replay(values,{},initialState()),scalarReplay(values,{},initialState()));
+  const final=replay(values,{},initialState());assert.equal(final.items.length,1);assert.equal(final.items[0].tool.title,'B3');
+});
+
 test('root, child, message and turn identities cannot concatenate', () => {
   let state = initialState();
   for (const value of [event(1,{type:'text',text:'a',turnId:'one'}),event(2,{type:'text',text:'b',turnId:'one'}),event(3,{type:'text',text:'child',sessionId:'child',rootSessionId:'root',turnId:'one'}),event(4,{type:'text',text:'next',turnId:'two'})]) state=reduceEvent(state,value);

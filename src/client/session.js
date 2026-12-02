@@ -2,6 +2,7 @@ import { api, stream, responseError, uploadFileAttachment } from './api.js';
 import { initialState, applySnapshot, reduceEvent, replay } from './events.js';
 import {ComposerSession} from './composer-session.js';
 import {createSentImageLoader} from './sent-image-loader.js';
+import {remoteRecoveryRequired} from './stream-view-model.js';
 
 let clientSequence=0;
 const ACCESS_DENIED=new Set(['unauthenticated','request_forbidden','remote_access_denied','http_401','http_403']);
@@ -142,9 +143,12 @@ export class SessionClient {
     this.cancelTimer(this.retryTimer);this.attachController?.abort();
     // Keep a previously loaded transcript visible while the durable owner is
     // re-attached; only a genuinely cold Session needs the full-page loader.
-    this.publish({ loading: !this.state.binding?.id, resuming: !!this.state.binding?.id, connected:false, error: '', failure: null });
+    // Owner acquisition is not synonymous with remote recovery: healthy cold
+    // mounts and Host facade reattachment use the message-stream indicator.
+    const id = this.state.binding?.id || this.backend.binding?.id;
+    const binding = this.state.binding || this.backend.binding;
+    this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false, error: '', failure: null });
     try {
-      const id = this.state.binding?.id || this.backend.binding?.id;
       const result = id
         ? await this.request('acpResume', { id, dshSessionId: this.backend.sessionId })
         : await this.request('acpStart', { dshSessionId: this.backend.sessionId });
@@ -159,6 +163,8 @@ export class SessionClient {
       this.ready=true;this.publish({resuming:false});this.attach();
     } catch (error) {
       if (!this.disposed&&!this.suspended&&epoch===this.epoch) this.publish({ loading: false, resuming:false, error: error.message, failure: error.result || { code: error.code } });
+    } finally {
+      if(!this.disposed&&!this.suspended&&epoch===this.epoch)this.publish({connecting:false});
     }
   }
   async history(beforeSeq,{beforeApply,canApply}={}) {

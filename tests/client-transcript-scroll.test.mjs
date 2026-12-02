@@ -2,33 +2,37 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
+import { runInThisContext } from 'node:vm';
 import { followsTranscriptTail,anchoredScrollTop,mayRestoreTranscriptAnchor } from '../src/client/transcript-model.js';
+import { historyAnchorAdjustment } from '../src/client/history-anchor.js';
 
-const source = readFileSync(new URL('../src/client/transcript-scroll.js', import.meta.url), 'utf8');
+const url=new URL('../src/client/transcript-scroll.js',import.meta.url),source = readFileSync(url, 'utf8');
 const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
 const hook = ast.body.find(node => node.type === 'ExportNamedDeclaration' && node.declaration?.id?.name === 'useTranscriptScroll').declaration;
 // Exercise the actual numeric scroll callbacks with a deterministic frame queue.
 // This does not mount React or emulate/render a DOM or browser.
-const names = ['setFollow', 'measureTail', 'writeScroll', 'schedule', 'onScroll', 'onWheel', 'onKeyDown', 'onPointerDown', 'latest', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'pauseReading', 'captureReading', 'restoreReadingAnchor', 'onReadingIntent', 'onReadingClick'];
+const names = ['setFollow', 'measureTail', 'writeScroll', 'schedule', 'measurements', 'restorePrepend', 'onScroll', 'onWheel', 'onKeyDown', 'onPointerDown', 'onPointerMove', 'onPointerEnd', 'latest', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'pauseReading', 'captureReading', 'restoreReadingAnchor', 'onReadingIntent', 'onReadingClick'];
 const declarations = hook.body.body.filter(node =>
   node.type === 'VariableDeclaration' && node.declarations.some(value => names.includes(value.id.name)) ||
   node.type === 'FunctionDeclaration' && names.includes(node.id.name));
 assert.equal(declarations.length, names.length);
 const restoreNode=ast.body.find(node=>node.type==='ExportNamedDeclaration'&&node.declaration?.id?.name==='readingAnchorScrollTop').declaration;
 const readingAnchorScrollTop=new Function('anchoredScrollTop','mayRestoreTranscriptAnchor',`${source.slice(restoreNode.start,restoreNode.end)};return readingAnchorScrollTop;`)(anchoredScrollTop,mayRestoreTranscriptAnchor);
-const callbacks = new Function('environment', `
-  const { follow, frame, live, viewportRef, contentRef, lifetime, readingAnchor, interaction, expectedScroll, setFollowing, setShowLatest, requestAnimationFrame, followsTranscriptTail, anchoredScrollTop, mayRestoreTranscriptAnchor, readingAnchorScrollTop, lastScrollTop, requestHistory, pagerRef, isNestedScroll, scrollIntent, touchPoint } = environment;
-  ${declarations.map(node => source.slice(node.start, node.end)).join('\n')}
-  return { ${names.join(',')} };
-`);
+const header=`(function(environment){
+  const { follow, frame, live, viewportRef, contentRef, lifetime, readingAnchor, interaction, expectedScroll, pendingRestore, setFollowing, setShowLatest, requestAnimationFrame, followsTranscriptTail, anchoredScrollTop, mayRestoreTranscriptAnchor, readingAnchorScrollTop, lastScrollTop, requestHistory, pagerRef, isNestedScroll, scrollIntent, touchPoint, pointerScroll, pointerDirection, pointerY, wheelDirection, lastWheelTime, historyAnchorAdjustment } = environment;
+`;
+let callbackSource=header;
+for(const node of declarations){if(node.start<callbackSource.length)throw Error('Scroll callback coverage offset overlap');callbackSource=callbackSource.padEnd(node.start,' ')+source.slice(node.start,node.end)+'\n';}
+callbackSource+=`return { ${names.join(',')} };\n})`;
+const callbacks=runInThisContext(callbackSource,{filename:url.href});
 function fixture(metrics = { scrollHeight: 1000, scrollTop: 600, clientHeight: 400 }) {
   const frames = [], state = { following: true, showLatest: false, measurements: 0, historyRequests: [], paused: 0 };
   const environment = {
-    touchPoint: { current: null }, scrollIntent: { current: false }, lastScrollTop: { current: metrics.scrollTop }, requestHistory: options => state.historyRequests.push(options),
+    touchPoint: { current: null }, pointerScroll:{current:false}, pointerDirection:{current:0},pointerY:{current:null}, scrollIntent: { current: false }, wheelDirection:{current:0},lastWheelTime:{current:-Infinity}, lastScrollTop: { current: metrics.scrollTop }, requestHistory: options => state.historyRequests.push(options),
     pagerRef: { current: { pause: () => state.paused++ } }, isNestedScroll: () => false,
     follow: { current: true }, frame: { current: null }, live: { current: true },
     viewportRef: { current: { ...metrics } }, contentRef: { current: Symbol('content') }, lifetime: { current: 1 }, readingAnchor: { current: null },
-    interaction: { current: 0 }, expectedScroll: { current: null },
+    interaction: { current: 0 }, expectedScroll: { current: null }, pendingRestore:{current:null}, historyAnchorAdjustment,
     setFollowing: value => { state.following = value; },
     setShowLatest: value => { state.showLatest = value; state.measurements++; },
     requestAnimationFrame: callback => { frames.push(callback); return frames.length; }, followsTranscriptTail,anchoredScrollTop,mayRestoreTranscriptAnchor,readingAnchorScrollTop,
@@ -36,6 +40,57 @@ function fixture(metrics = { scrollHeight: 1000, scrollTop: 600, clientHeight: 4
   return { ...callbacks(environment), state, environment, viewport: environment.viewportRef.current,
     flush() { for (const callback of frames.splice(0)) callback(); }, pendingFrames: () => frames.length };
 }
+
+test('history measurements stop at 12 visible candidates',()=>{
+  const f=fixture();f.viewport.getBoundingClientRect=()=>({top:100});
+  const nodes=Array.from({length:30},(_,index)=>({getClientRects:()=>[{}],getBoundingClientRect:()=>({top:50+index*10,bottom:60+index*10}),dataset:{transcriptAnchor:`anchor-${index}`,historyMembers:'[]',historyRanges:'[]',historyVersions:'{}'}}));
+  const rows=f.measurements(f.viewport,{querySelectorAll:()=>nodes});
+  assert.equal(rows.length,12);assert.equal(rows[0].key,'anchor-5');assert.equal(rows.at(-1).key,'anchor-16');
+});
+test('native history anchoring is never compensated a second time',()=>{
+  const f=fixture(),previous=globalThis.CSS;globalThis.CSS={supports:()=>true};f.setFollow(false);f.viewport.getBoundingClientRect=()=>({top:0});
+  try{
+    const content={querySelectorAll:()=>[]};f.environment.contentRef.current=content;f.viewport.scrollTop=600;
+    f.environment.pendingRestore.current={viewport:f.viewport,content,lifetime:1,interaction:0,scrollTop:100,scrollHeight:1000,anchors:[]};
+    f.restorePrepend();assert.equal(f.viewport.scrollTop,600);assert.equal(f.environment.pendingRestore.current,null);
+    assert.equal(f.environment.expectedScroll.current,600);f.onScroll();
+    assert.equal(f.state.paused,0,'native compensation must not pause a later upward gesture page budget');
+  }finally{if(previous===undefined)delete globalThis.CSS;else globalThis.CSS=previous;}
+});
+test('semantic members correct a missed native landing after process and summary rows split',()=>{
+  const f=fixture(),previous=globalThis.CSS;globalThis.CSS={supports:()=>true};f.setFollow(false);f.viewport.getBoundingClientRect=()=>({top:0});
+  const row=(key,top,members=[])=>({getClientRects:()=>[{}],getBoundingClientRect:()=>({top,bottom:top+100}),dataset:{transcriptAnchor:key,historyMembers:JSON.stringify(members),historyRanges:'[]',historyVersions:JSON.stringify(Object.fromEntries(members.map(member=>[member,1])))}});
+  const newRows=Array.from({length:13},(_,index)=>row(`new-${index}`,index*20)),stable=row('stable',600,['g:1']);
+  const content={querySelectorAll:()=>[...newRows,stable]};f.environment.contentRef.current=content;
+  const anchors=[{key:'stable',top:100,bottom:200,members:['g:1'],ranges:[],versions:{'g:1':1}}];
+  try{
+    f.viewport.scrollTop=100;f.viewport.scrollHeight=1500;f.environment.pendingRestore.current={viewport:f.viewport,content,lifetime:1,interaction:0,scrollTop:100,scrollHeight:1000,anchors};
+    f.restorePrepend();assert.equal(f.viewport.scrollTop,600,'native early return must not strand a reader when a process anchor splits');
+    stable.getBoundingClientRect=()=>({top:100,bottom:200});f.environment.pendingRestore.current={viewport:f.viewport,content,lifetime:1,interaction:0,scrollTop:100,scrollHeight:1000,anchors};
+    f.restorePrepend();assert.equal(f.viewport.scrollTop,600,'a stable semantic member proves native compensation and adds no delta');
+  }finally{if(previous===undefined)delete globalThis.CSS;else globalThis.CSS=previous;}
+});
+test('unsupported native anchoring uses the inserted-height fallback once',()=>{
+  const f=fixture(),previous=globalThis.CSS;delete globalThis.CSS;f.setFollow(false);f.viewport.getBoundingClientRect=()=>({top:0});
+  try{
+    const content={getBoundingClientRect:()=>({top:0}),querySelectorAll:()=>[]};f.environment.contentRef.current=content;f.viewport.scrollHeight=1500;f.viewport.scrollTop=0;
+    f.environment.pendingRestore.current={viewport:f.viewport,content,lifetime:1,interaction:0,scrollTop:0,scrollHeight:1000,anchors:[]};
+    f.restorePrepend();assert.equal(f.viewport.scrollTop,500);assert.equal(f.environment.pendingRestore.current,null);
+  }finally{if(previous!==undefined)globalThis.CSS=previous;}
+});
+
+test('native top-edge fallback handles missed anchors without doubling an existing correction',()=>{
+  const f=fixture(),previous=globalThis.CSS;globalThis.CSS={supports:()=>true};f.setFollow(false);f.viewport.getBoundingClientRect=()=>({top:0});
+  try{
+    const nodes=Array.from({length:13},(_,index)=>({getClientRects:()=>[{}],getBoundingClientRect:()=>({top:index*10,bottom:index*10+10}),dataset:{transcriptAnchor:`new-${index}`,historyMembers:'[]',historyRanges:'[]',historyVersions:'{}'}}));
+    const content={getBoundingClientRect:()=>({top:0}),querySelectorAll:()=>nodes};f.environment.contentRef.current=content;f.viewport.scrollHeight=1500;f.viewport.scrollTop=0;
+    const anchors=[{key:'old-visible',top:80,bottom:180,members:[],ranges:[],versions:{}}];
+    f.environment.pendingRestore.current={viewport:f.viewport,content,lifetime:1,interaction:0,scrollTop:0,scrollHeight:1000,anchors};
+    f.restorePrepend();assert.equal(f.viewport.scrollTop,500,'top prepend must not strand the reader on new history');
+    f.environment.pendingRestore.current={viewport:f.viewport,content,lifetime:1,interaction:0,scrollTop:0,scrollHeight:1000,anchors};
+    f.restorePrepend();assert.equal(f.viewport.scrollTop,500,'native movement away from zero already proves compensation');
+  }finally{if(previous===undefined)delete globalThis.CSS;else globalThis.CSS=previous;}
+});
 
 test('the shared reading-intent pause stops outer follow and pagination before later stream growth',()=>{
   const f=fixture();f.latest();f.flush();
@@ -55,11 +110,66 @@ test('pointer selection and upward wheel at the bottom pause following without s
   f.latest(); f.flush(); f.onWheel({ deltaY: -1 });
   f.schedule(); f.flush(); assert.equal(f.state.following, false); assert.equal(f.state.showLatest, false);
 });
+test('continuous upward wheel keeps history anchors and does not pull the reader back within the tail threshold',()=>{
+  const f=fixture();f.latest();f.flush();
+  f.onWheel({deltaY:-1,timeStamp:1000});const generation=f.environment.interaction.current;
+  f.onWheel({deltaY:-1,timeStamp:1100});
+  assert.equal(f.environment.interaction.current,generation);
+  assert.equal(f.state.historyRequests[0]?.gesture,true);assert.equal(f.state.historyRequests[1]?.gesture,undefined);
+  f.viewport.scrollTop=590;f.onScroll();assert.equal(f.state.following,false);
+  f.schedule();f.flush();assert.equal(f.viewport.scrollTop,590,'small upward wheel movement must not be pulled back to the floor');
+  f.onWheel({deltaY:1,timeStamp:1200});f.viewport.scrollTop=600;f.onScroll();assert.equal(f.state.following,true,'only a downward return to the tail resumes following');
+});
+test('a coalesced scroll at the floor still honors the latest downward wheel intent',()=>{
+  const f=fixture();f.onWheel({deltaY:-20,timeStamp:1000});assert.equal(f.state.following,false);
+  f.onWheel({deltaY:20,timeStamp:1010});f.onScroll();
+  assert.equal(f.state.following,true,'a zero net scroll delta must not erase the downward return intent');
+});
+test('continued upward input rearms bounded filling only while the viewport is non-scrollable',()=>{
+  const f=fixture({scrollTop:0,scrollHeight:100,clientHeight:400}),touch=y=>({touches:[{clientX:100,clientY:y}],currentTarget:f.viewport});
+  f.onWheel({deltaY:-20,timeStamp:1000});f.onWheel({deltaY:-20,timeStamp:1100});
+  f.onKeyDown({key:'PageUp',repeat:true,currentTarget:f.viewport});
+  f.onTouchStart(touch(100));f.onTouchMove(touch(150));f.onTouchMove(touch(180));
+  assert.equal(f.state.historyRequests.length,5);assert.ok(f.state.historyRequests.every(options=>options?.gesture===true));
+  f.onKeyDown({key:'PageDown',currentTarget:f.viewport});assert.equal(f.environment.wheelDirection.current,1);
+  f.onTouchStart(touch(100));f.onTouchMove(touch(50));assert.ok(f.state.paused>0);
+});
+test('layout-only downward movement cannot reclaim tail following',()=>{
+  const f=fixture({scrollTop:500,scrollHeight:1000,clientHeight:400});f.setFollow(false);
+  f.viewport.scrollTop=600;f.onScroll();assert.equal(f.state.following,false);assert.equal(f.state.paused,0);
+  f.viewport.scrollHeight=1200;f.schedule();f.flush();assert.equal(f.viewport.scrollTop,600,'layout and stream growth must not pull without downward reader input');
+});
+test('expired downward input and a stationary pointer cannot reclaim following on layout movement',()=>{
+  const f=fixture({scrollTop:500,scrollHeight:1000,clientHeight:400});f.setFollow(false);f.onWheel({deltaY:20,timeStamp:1000});
+  const paused=f.state.paused;f.viewport.scrollTop=600;f.onScroll({timeStamp:1600});assert.equal(f.state.following,false);assert.equal(f.state.paused,paused);
+  f.viewport.closest=()=>null;f.viewport.scrollTop=500;f.environment.lastScrollTop.current=500;
+  f.onPointerDown({button:0,target:f.viewport,currentTarget:f.viewport,clientY:100});f.viewport.scrollTop=600;f.onScroll();
+  assert.equal(f.state.following,false,'holding a pointer is not downward movement');
+  f.environment.lastScrollTop.current=500;f.viewport.scrollTop=500;f.onPointerMove({clientY:120});f.viewport.scrollTop=550;f.onScroll();
+  assert.equal(f.state.following,false);f.viewport.scrollTop=600;f.onScroll();assert.equal(f.state.following,false,'a consumed pointer direction cannot affect later layout');
+  f.environment.lastScrollTop.current=550;f.viewport.scrollTop=550;f.onPointerMove({clientY:130});f.viewport.scrollTop=600;f.onScroll();
+  assert.equal(f.state.following,true,'an actual downward scrollbar drag retains follow ownership');
+});
+test('explicit downward input restores following even when the tail produces no scroll event',()=>{
+  const f=fixture();f.pauseReading();f.onWheel({deltaY:20,timeStamp:1000});assert.equal(f.state.following,true);
+  f.viewport.scrollHeight=1200;f.schedule();f.flush();assert.equal(f.viewport.scrollTop,800);
+});
+test('prevented wheel gestures neither pause following nor arm history',()=>{
+  const f=fixture();f.onWheel({deltaY:-100,defaultPrevented:true,timeStamp:1000});
+  assert.equal(f.state.following,true);assert.equal(f.state.historyRequests.length,0);
+});
+test('Shift Space owns upward history and scrollbar dragging retains downward attribution',()=>{
+  const f=fixture({scrollTop:100,scrollHeight:1000,clientHeight:400});f.onKeyDown({key:' ',shiftKey:true,currentTarget:f.viewport});
+  assert.equal(f.state.historyRequests.at(-1)?.gesture,true);f.viewport.scrollTop=0;f.onScroll();assert.equal(f.state.historyRequests.length,2);
+  f.viewport.closest=()=>null;f.viewport.scrollTop=500;f.environment.lastScrollTop.current=500;
+  f.onPointerDown({button:0,target:f.viewport,currentTarget:f.viewport,clientY:100});f.onPointerMove({clientY:120});f.viewport.scrollTop=600;f.onScroll();
+  assert.equal(f.state.following,true);f.onPointerEnd();assert.equal(f.environment.pointerScroll.current,false);assert.equal(f.environment.pointerDirection.current,0);
+});
 test('only real scroll distance beyond 32px shows the button; returning to the tail hides it', () => {
-  const f = fixture();
-  for (const [scrollTop, showLatest] of [[600, false], [568, false], [567.5, true], [300, true], [590, false], [601, false]]) {
+  const f = fixture();f.environment.wheelDirection.current=1;f.environment.lastWheelTime.current=Date.now();
+  for (const [scrollTop, showLatest, following] of [[600,false,true], [568,false,false], [567.5,true,false], [300,true,false], [590,false,true], [601,false,true]]) {
     f.viewport.scrollTop = scrollTop; f.onScroll();
-    assert.equal(f.state.showLatest, showLatest); assert.equal(f.state.following, !showLatest);
+    assert.equal(f.state.showLatest, showLatest); assert.equal(f.state.following, following);
   }
 });
 test('nonoverflowing content never shows jump-to-latest after a pause', () => {
@@ -113,9 +223,12 @@ test('rendering uses measured visibility and observes resizes independent of fol
 test('outer upward scrolling and wheel-at-top arm history while downward browsing pauses it', () => {
   const f=fixture();f.onWheel({deltaY:-1});f.viewport.scrollTop=100;f.onScroll();
   assert.ok(f.state.historyRequests.some(options=>options?.gesture));
-  const count=f.state.historyRequests.length;f.viewport.scrollTop=150;f.onScroll();
+  const count=f.state.historyRequests.length;f.onWheel({deltaY:100});f.viewport.scrollTop=150;f.onScroll();
   assert.equal(f.state.historyRequests.length,count);assert.ok(f.state.paused>0);
   f.viewport.scrollTop=0;f.onWheel({deltaY:-100});
+  assert.equal(f.state.historyRequests.at(-1).gesture,true,'direction changes start a new gesture');
+  f.onWheel({deltaY:-100});assert.equal(f.state.historyRequests.at(-1).gesture,undefined,'one wheel sequence must not rearm the page budget');
+  f.onWheel({deltaY:100});f.onWheel({deltaY:-100});
   assert.equal(f.state.historyRequests.at(-1).gesture,true);
 });
 test('programmatic anchor writes and nested scroll events do not create new reader intent', () => {
@@ -132,6 +245,20 @@ test('layout-generated upward scroll without a reader gesture does not arm histo
   f.viewport.scrollTop=0;f.onScroll();assert.equal(f.state.historyRequests.length,0);
 });
 
+test('scrollbar pointer ownership arms one history request before upward dragging',()=>{
+  const f=fixture();f.viewport.closest=()=>null;
+  f.onPointerDown({button:0,target:f.viewport,currentTarget:f.viewport});
+  assert.equal(f.state.historyRequests.at(-1)?.gesture,true);
+  f.viewport.scrollTop=0;f.onScroll();assert.equal(f.state.historyRequests.at(-1)?.gesture,undefined);
+  assert.equal(f.state.historyRequests.length,2,'drag events must not rearm the page budget');
+});
+test('touch release preserves upward intent for native inertia reaching the history edge',()=>{
+  const f=fixture({scrollTop:200,scrollHeight:1000,clientHeight:400}),touch=y=>({touches:[{clientX:100,clientY:y}]});
+  f.onTouchStart(touch(100));f.onTouchMove(touch(150));f.onTouchEnd();
+  assert.equal(f.environment.scrollIntent.current,true);
+  f.viewport.scrollTop=0;f.onScroll();assert.equal(f.state.historyRequests.length,2);
+  assert.equal(f.state.historyRequests[0]?.gesture,true);assert.equal(f.state.historyRequests[1]?.gesture,undefined);
+});
 test('touch can request history without an overflow scroll event and ignores taps or horizontal gestures',()=>{
   const f=fixture({scrollTop:0,scrollHeight:100,clientHeight:400});
   const touch=(x,y)=>({touches:[{clientX:x,clientY:y}]});
@@ -194,8 +321,8 @@ test('expansion layout scroll cannot restore follow or trigger history; a new ke
   f.environment.readingAnchor.current=readingSnapshot(f);
   f.viewport.scrollTop=590;f.onScroll();
   assert.equal(f.state.following,false);assert.equal(f.state.historyRequests.length,0);
-  f.onKeyDown({key:'PageDown'});
-  assert.equal(f.environment.readingAnchor.current,null);assert.equal(f.environment.interaction.current,1);
+  f.onKeyDown({key:'PageDown',currentTarget:f.viewport});
+  assert.equal(f.environment.readingAnchor.current,null);assert.equal(f.environment.interaction.current,0,'ordinary scrolling must not invalidate an in-flight history anchor');
   f.viewport.scrollTop=595;f.onScroll();assert.equal(f.state.following,true);
 });
 test('return to latest cancels a pending reading restore instead of snapping back on the next frame',()=>{

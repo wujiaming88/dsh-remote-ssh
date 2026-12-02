@@ -2,10 +2,15 @@
 export function attachmentRailEdges({scrollLeft, scrollWidth, clientWidth}) {
   return {left: scrollLeft > 1, right: scrollLeft < scrollWidth - clientWidth - 1};
 }
-export function attachmentWheelDelta({deltaX, deltaY, deltaMode}, clientWidth) {
+export function attachmentWheelDelta({deltaX, deltaY, deltaMode}, clientWidth, metrics = null) {
   if (deltaY === 0) return null;
   const scale = deltaMode === 1 ? 16 : deltaMode === 2 ? clientWidth : 1;
-  return deltaX !== 0 ? deltaX * scale : Math.sign(deltaY) * Math.min(Math.abs(deltaY) * scale, 60);
+  const left = deltaX !== 0 ? deltaX * scale : Math.sign(deltaY) * Math.min(Math.abs(deltaY) * scale, 60);
+  if (!metrics) return left;
+  const current = Number.isFinite(metrics.scrollLeft) ? metrics.scrollLeft : 0;
+  const floor = Math.max(0, metrics.scrollWidth - clientWidth);
+  const next = Math.max(0, Math.min(floor, current + left));
+  return next === current ? null : next - current;
 }
 export function attachmentPageDelta(direction, clientWidth) {
   return direction * Math.max(clientWidth - 64, 200);

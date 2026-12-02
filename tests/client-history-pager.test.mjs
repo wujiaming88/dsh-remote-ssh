@@ -17,7 +17,8 @@ function fixture(load) {
   return {pager,page,pages,changes};
 }
 test('mount, resize and live growth alone never download old history',async()=>{
-  const f=fixture();await f.pager.check(edge);await f.pager.check({...edge,scrollHeight:1200});assert.equal(f.pages.length,0);
+  const f=fixture();await f.pager.check(edge);await f.pager.check({...edge,scrollHeight:1200});
+  await f.pager.check({scrollTop:0,scrollHeight:100,clientHeight:400});assert.equal(f.pages.length,0);
 });
 test('reader near the top loads the captured cursor; outside threshold does not',async()=>{
   const f=fixture();await f.pager.check({...edge,scrollTop:HISTORY_EDGE+1},{gesture:true});assert.equal(f.pages.length,0);
@@ -29,12 +30,19 @@ test('in-flight load is synchronously coalesced across wheel, scroll and resize 
   await tick();assert.equal(f.pages.length,1);assert.equal(f.pager.state.loading,true);
   waiting.resolve();await first;assert.equal(f.pager.state.loading,false);
 });
-test('short or invisible pages can advance on recheck, bounded to three pages per reader gesture',async()=>{
+test('reader-initiated short pages fill a non-scrollable viewport to a bounded three pages',async()=>{
   const f=fixture(),short={scrollTop:0,scrollHeight:100,clientHeight:400};
   await f.pager.check(short,{gesture:true});
   for(let index=0;index<8;index++)await f.pager.check(short);
-  assert.equal(f.pages.length,3);
+  assert.equal(f.pages.length,3,'collapsed history must eventually create a scrollable viewport without a new gesture');
   await f.pager.check(short,{gesture:true});assert.equal(f.pages.length,4);
+});
+test('scrollable pages remain one per gesture and downward pause cancels short-viewport filling',async()=>{
+  const f=fixture();await f.pager.check(edge,{gesture:true});
+  for(let index=0;index<8;index++)await f.pager.check(edge);
+  assert.equal(f.pages.length,1);
+  const short={scrollTop:0,scrollHeight:100,clientHeight:400};await f.pager.check(short,{gesture:true});
+  f.pager.pause();await f.pager.check(short);assert.equal(f.pages.length,2);
 });
 test('moving away from the top and explicit latest stop further automatic paging',async()=>{
   const f=fixture();await f.pager.check(edge,{gesture:true});
@@ -70,11 +78,11 @@ test('an empty final page is an end, not a pagination error',async()=>{
   const f=fixture(page=>{page.hasEarlier=false;page.beforeSeq=null;});await f.pager.check(edge,{gesture:true});
   assert.equal(f.pager.state.error,null);await f.pager.check(edge,{gesture:true});assert.equal(f.pages.length,1);
 });
-test('session or journal replacement cannot consume old errors or overlap an old request',async()=>{
-  const waiting=deferred(),f=fixture(()=>waiting.promise);
+test('a replaced journal starts independently and cannot consume old errors',async()=>{
+  const waiting=deferred(),f=fixture(page=>f.pages.length===1?waiting.promise:(page.beforeSeq-=250,undefined));
   const first=f.pager.check(edge,{gesture:true});await tick();
   f.pager.activate(false,f.page.identity);f.page.identity='other/generation/1';f.pager.activate(true,f.page.identity);
-  assert.equal(f.pager.check(edge,{gesture:true}),first);assert.equal(f.pages.length,1);
+  const second=f.pager.check(edge,{gesture:true});assert.notEqual(second,first);await second;assert.equal(f.pages.length,2);
   waiting.reject(new Error('old error'));await first;
   assert.equal(f.pager.state.error,null);assert.equal(f.pager.state.loading,false);
 });
@@ -108,6 +116,8 @@ test('UI replaces routine Load earlier button with feedback and an error-only re
   assert.match(chat,/onKeyDown:scroll.onKeyDown/);assert.match(chat,/load:\(page,beforeApply,canApply\)=>client.history\(page.beforeSeq,\{beforeApply,canApply\}\)/);
   assert.match(scroll,/const beforeApply=/);assert.match(scroll,/anchors:measurements\(viewport,content\)/);
   assert.match(scroll,/React.useLayoutEffect\(\(\)=>\{restorePrepend\(\);schedule\(\);\},\[items\]\)/);
+  assert.match(scroll,/pendingRestore.current=null;pendingPrepend.current=null;readingAnchor.current=null/);
+  assert.match(scroll,/lifetime.current\+\+;pendingRestore.current=null;pendingPrepend.current=null;readingAnchor.current=null/);
   assert.match(scroll,/historyAnchorAdjustment\(saved.anchors/);assert.match(scroll,/isNestedScroll\(event\)/);
   assert.match(css,/\.rssh-history-status\s*\{[^}]*height: 32px;/);
   assert.match(css,/\.ra-acp-messages:focus-visible/);
@@ -116,7 +126,11 @@ test('UI replaces routine Load earlier button with feedback and an error-only re
   assert.match(scroll,/globalThis\.setTimeout\([\s\S]*?180/);
   assert.match(scroll,/scrollHeight:viewport\.scrollHeight/);
   assert.match(scroll,/const inserted=saved\.viewport\.scrollHeight-saved\.scrollHeight/);
-  assert.match(css,/\.ra-acp-messages\s*\{[^}]*overflow-anchor: none/);
+  assert.match(css,/\.ra-acp-messages\s*\{[^}]*overflow-anchor: auto/);
+  assert.doesNotMatch(scroll,/if\(native&&saved.scrollTop>0.5\)return/);
+  assert.match(scroll,/!native\|\|saved.viewport.scrollTop===saved.scrollTop/);
+  assert.match(scroll,/measurements\(saved.viewport,saved.content,200\)/);
+  assert.match(scroll,/function measurements\(viewport,content,limit=12\)/);
   assert.match(chat,/React\.useMemo\(\(\)=>acpBlockLabels\(t\)/);
   assert.match(transcript,/React\.memo\(TranscriptView,sameTranscript\)/);
 });

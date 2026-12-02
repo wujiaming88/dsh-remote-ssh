@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,remoteRecoveryRequired} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -17,6 +17,22 @@ test('connection labels distinguish browser message subscription from remote SSH
   const detached={...binding,transportState:'detached'};
   assert.equal(connectionLabelKey(state({binding:detached,resuming:true,connected:false})),'flow.remoteResuming');
   assert.equal(conversationActivity(state({binding:detached,resuming:true,connected:false})).kind,'reconnecting');
+});
+test('healthy durable owner acquisition is message connection, not remote recovery',()=>{
+  for(const binding of [
+    {id:'a',status:'ready',transportState:'connected',remoteExecution:{taskStatus:'ready'}},
+    {id:'a',status:'detached',transportState:'detached',remoteExecution:{taskStatus:'ready'}},
+    {id:'a',status:'prompting',transportState:'reconnecting',remoteExecution:{taskStatus:'prompting'}},
+    {id:'a',status:'ready',transportState:'disconnected',remoteExecution:{taskStatus:'ready'}},
+  ])assert.equal(remoteRecoveryRequired(binding),false,JSON.stringify(binding));
+  assert.equal(remoteRecoveryRequired({id:'a',status:'error',remoteExecution:{taskStatus:'ready'}}),true);
+  assert.equal(remoteRecoveryRequired({id:'a',status:'ready',remoteExecution:{taskStatus:'error'}}),true);
+  assert.equal(remoteRecoveryRequired({id:'a',status:'detached',transportState:'detached'}),true);
+  assert.equal(remoteRecoveryRequired({id:'a',status:'ready',transportState:'connected'}),false);
+  const binding={id:'a',status:'detached',transportState:'detached',remoteExecution:{taskStatus:'ready'}};
+  assert.equal(connectionLabelKey(state({binding,connecting:true,connected:false,everConnected:false})),'flow.syncConnecting');
+  assert.equal(conversationActivity(state({binding,connecting:true,connected:false,everConnected:false})).kind,'connecting');
+  assert.equal(connectionLabelKey(state({binding,connecting:true,connected:false,everConnected:true})),'flow.syncResuming');
 });
 test('actual SSH transport recovery takes precedence over subscription state',()=>{
   for(const connected of [false,true]){

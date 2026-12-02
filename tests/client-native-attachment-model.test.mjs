@@ -15,6 +15,13 @@ test('native wheel normalization consumes vertical intent only and bounds each p
   assert.equal(attachmentWheelDelta({deltaX:2,deltaY:3,deltaMode:1},300),32);
   assert.equal(attachmentPageDelta(1,600),536);assert.equal(attachmentPageDelta(-1,180),-200);
 });
+test('attachment wheel only cancels vertical scrolling when horizontal movement remains',()=>{
+  const event={deltaX:0,deltaY:60,deltaMode:0};
+  assert.equal(attachmentWheelDelta(event,200,{scrollLeft:0,scrollWidth:200}),null,'non-overflowing rails must bubble vertical wheel');
+  assert.equal(attachmentWheelDelta(event,200,{scrollLeft:200,scrollWidth:400}),null,'right edge must bubble vertical wheel');
+  assert.equal(attachmentWheelDelta({...event,deltaY:-60},200,{scrollLeft:0,scrollWidth:400}),null,'left edge must bubble vertical wheel');
+  assert.equal(attachmentWheelDelta(event,200,{scrollLeft:170,scrollWidth:400}),30,'partial remaining distance is consumed exactly');
+});
 test('single images use the native 240px long edge, clamp crops, and never upscale',()=>{
   assert.deepEqual(singleImageFit({width:1000,height:500}),{width:240,height:120,objectPosition:'center'});
   assert.deepEqual(singleImageFit({width:500,height:1000}),{width:120,height:240,objectPosition:'center'});

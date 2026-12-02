@@ -110,6 +110,14 @@ export function processTreeSummary(entry,childMap={}) {
   const items=processTreeItems(entry,childMap),own=processGroupSummary(entry),all=processGroupSummary({...entry,items});
   return {...own,failedCount:all.failedCount};
 }
+// acpResume is an idempotent owner acquisition, not evidence that the remote
+// Agent is broken. Only an ACP lifecycle failure (or a released non-durable
+// controller) justifies the stronger "restoring remote session" presentation.
+export function remoteRecoveryRequired(binding) {
+  if(!binding?.id||binding.status==='closed')return false;
+  if(binding.remoteExecution)return binding.status==='error'||binding.remoteExecution.taskStatus==='error';
+  return binding.status==='error'||binding.status==='detached'||['error','disconnected','detached'].includes(binding.transportState);
+}
 // Connection state is not evidence of model progress. Never infer authorization
 // or task completion from assistant prose, a clicked URL, or an old turn's tail.
 export function remoteConnectionPresentation(state) {
@@ -125,6 +133,7 @@ export function connectionLabelKey(state) {
   const remote=remoteConnectionPresentation(state);
   if(remote.closed)return null;
   if(remote.resuming)return 'flow.remoteResuming';
+  if(state.connecting)return state.everConnected?'flow.syncResuming':'flow.syncConnecting';
   if(remote.offline)return remote.retryable?null:state.binding.transportState==='connecting'?'flow.remoteConnecting':'flow.remoteReconnecting';
   if(state.connected)return null;
   if(!state.everConnected)return 'flow.syncConnecting';
@@ -134,6 +143,7 @@ export function conversationActivity(state) {
   const remote=remoteConnectionPresentation(state);
   if(remote.closed)return {kind:'idle'};
   if(remote.resuming)return {kind:'reconnecting'};
+  if(state.connecting)return {kind:state.everConnected?'reconnecting':'connecting'};
   if(remote.offline)return {kind:remote.retryable?'idle':'reconnecting'};
   if(!state.connected)return {kind:state.everConnected?'reconnecting':'connecting'};
   if(state.permissions?.length)return {kind:'permission'};

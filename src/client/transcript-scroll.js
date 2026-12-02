@@ -18,7 +18,9 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
   const viewportRef=React.useRef(null),contentRef=React.useRef(null);
   const follow=React.useRef(true),frame=React.useRef(null),live=React.useRef(false);
   const interaction=React.useRef(0),expectedScroll=React.useRef(null),pendingPrepend=React.useRef(null);
-  const scrollIntent=React.useRef(false),touchPoint=React.useRef(null);
+  const scrollIntent=React.useRef(false),touchPoint=React.useRef(null),pointerScroll=React.useRef(false);
+  const pointerDirection=React.useRef(0),pointerY=React.useRef(null);
+  const wheelDirection=React.useRef(0),lastWheelTime=React.useRef(-Infinity);
   const lastScrollTop=React.useRef(0),pendingRestore=React.useRef(null),lifetime=React.useRef(0);
   const readingAnchor=React.useRef(null);
   const historyRef=React.useRef(history);historyRef.current=history;
@@ -58,7 +60,8 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     measureTail(viewport);
   };
   function pauseReading() {
-    interaction.current++;scrollIntent.current=false;pagerRef.current.pause();setFollow(false);
+    interaction.current++;scrollIntent.current=false;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;
+    wheelDirection.current=0;lastWheelTime.current=-Infinity;pagerRef.current.pause();setFollow(false);
   }
   function captureReading(anchor) {
     const viewport=viewportRef.current,content=contentRef.current;
@@ -89,6 +92,13 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     const target=event.target?.closest?.('button,summary,[role="button"]');
     if(event.isTrusted&&target)captureReading(target);
   }
+  function onPointerMove(event){
+    if(!pointerScroll.current)return;
+    const y=event.clientY,previous=pointerY.current;
+    if(Number.isFinite(y)&&Number.isFinite(previous)&&y!==previous)pointerDirection.current=Math.sign(y-previous);
+    if(Number.isFinite(y))pointerY.current=y;
+  }
+  function onPointerEnd(){pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;}
   const schedule=()=>{
     if(!live.current||frame.current!==null)return;
     frame.current=requestAnimationFrame(()=>{
@@ -99,25 +109,37 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
       else {restoreReadingAnchor();measureTail(viewport);requestHistory();}
     });
   };
-  function measurements(viewport,content) {
-    const edge=viewport.getBoundingClientRect().top;
-    return [...content.querySelectorAll('[data-transcript-anchor]')].filter(node=>node.getClientRects().length).map(node=>{
-      const bounds=node.getBoundingClientRect();
-      return {key:node.dataset.transcriptAnchor,top:bounds.top-edge,bottom:bounds.bottom-edge,
-        members:JSON.parse(node.dataset.historyMembers||'[]'),ranges:JSON.parse(node.dataset.historyRanges||'[]'),versions:JSON.parse(node.dataset.historyVersions||'{}')};
-    });
+  function measurements(viewport,content,limit=12) {
+    const edge=viewport.getBoundingClientRect().top,rows=[];
+    for(const node of content.querySelectorAll('[data-transcript-anchor]')){
+      if(!node.getClientRects().length)continue;
+      const bounds=node.getBoundingClientRect();if(bounds.bottom-edge<=0)continue;
+      rows.push({key:node.dataset.transcriptAnchor,top:bounds.top-edge,bottom:bounds.bottom-edge,
+        members:JSON.parse(node.dataset.historyMembers||'[]'),ranges:JSON.parse(node.dataset.historyRanges||'[]'),versions:JSON.parse(node.dataset.historyVersions||'{}')});
+      if(rows.length>=limit)break;
+    }
+    return rows;
   }
   function restorePrepend() {
     const saved=pendingRestore.current;if(!saved)return;
     pendingRestore.current=null;
     if(!mayRestoreTranscriptAnchor({startedAtGeneration:saved.interaction,currentGeneration:interaction.current,
       sameViewport:viewportRef.current===saved.viewport&&contentRef.current===saved.content&&lifetime.current===saved.lifetime,live:live.current})||follow.current)return;
-    const adjustment=historyAnchorAdjustment(saved.anchors,measurements(saved.viewport,saved.content));
+    const native=typeof CSS!=='undefined'&&CSS.supports?.('overflow-anchor','auto')===true;
+    // Native anchoring is a layout landing, not a downward reader gesture. Mark
+    // its actual position before the scroll event so it cannot pause a page
+    // budget armed by a later upward gesture while the request was in flight.
+    if(native){expectedScroll.current=saved.viewport.scrollTop;lastScrollTop.current=saved.viewport.scrollTop;}
+    // Native anchoring may fail when pagination splits a process run or moves
+    // a settled Turn summary owner and hides the old row. Validate the semantic
+    // member anchor after native layout: successful native compensation has
+    // delta zero; a missed/replaced native anchor gets one explicit correction.
+    const adjustment=historyAnchorAdjustment(saved.anchors,measurements(saved.viewport,saved.content,200));
     if(adjustment)writeScroll(saved.viewport,anchoredScrollTop({currentTop:saved.viewport.scrollTop,...adjustment}));
-    else if(Number.isFinite(saved.scrollTop)&&Number.isFinite(saved.scrollHeight)){
-      // Native scroll anchoring is disabled on this owned scrollport. When no
-      // stable item anchor survives a page boundary, preserve the reader's
-      // viewport by the exact inserted height instead of jumping to the new top.
+    else if(Number.isFinite(saved.scrollTop)&&Number.isFinite(saved.scrollHeight)&&
+      (!native||saved.viewport.scrollTop===saved.scrollTop)){
+      // Unchanged scrollTop proves native anchoring did not compensate. Any
+      // native movement is left untouched, preventing a second height write.
       const inserted=saved.viewport.scrollHeight-saved.scrollHeight;
       if(inserted!==0)writeScroll(saved.viewport,saved.scrollTop+inserted);
     }
@@ -125,7 +147,7 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
   React.useLayoutEffect(()=>{
     lifetime.current++;live.current=true;setFollow(true);setShowLatest(false);
     if(historyStatusTimer.current!==null){globalThis.clearTimeout(historyStatusTimer.current);historyStatusTimer.current=null;}
-    interaction.current++;expectedScroll.current=null;pendingRestore.current=null;readingAnchor.current=null;scrollIntent.current=false;touchPoint.current=null;
+    interaction.current++;expectedScroll.current=null;pendingRestore.current=null;pendingPrepend.current=null;readingAnchor.current=null;scrollIntent.current=false;touchPoint.current=null;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;wheelDirection.current=0;lastWheelTime.current=-Infinity;
     const viewport=viewportRef.current,content=contentRef.current;
     lastScrollTop.current=viewport?.scrollTop||0;
     pagerRef.current.activate(ready,identity);
@@ -133,12 +155,17 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     if(observer){observer.observe(viewport);observer.observe(content);}
     viewport?.addEventListener('rssh:reading-intent',onReadingIntent);
     viewport?.addEventListener('click',onReadingClick,true);
+    const document=viewport?.ownerDocument;
+    document?.addEventListener('pointermove',onPointerMove,true);
+    document?.addEventListener('pointerup',onPointerEnd,true);document?.addEventListener('pointercancel',onPointerEnd,true);
     schedule();
     return()=>{
-      live.current=false;lifetime.current++;pendingRestore.current=null;readingAnchor.current=null;
+      live.current=false;lifetime.current++;pendingRestore.current=null;pendingPrepend.current=null;readingAnchor.current=null;
       if(historyStatusTimer.current!==null){globalThis.clearTimeout(historyStatusTimer.current);historyStatusTimer.current=null;}
       viewport?.removeEventListener('rssh:reading-intent',onReadingIntent);
       viewport?.removeEventListener('click',onReadingClick,true);
+      document?.removeEventListener('pointermove',onPointerMove,true);
+      document?.removeEventListener('pointerup',onPointerEnd,true);document?.removeEventListener('pointercancel',onPointerEnd,true);
       pagerRef.current.activate(false,identity);observer?.disconnect();
       if(frame.current!==null)cancelAnimationFrame(frame.current);frame.current=null;
     };
@@ -166,34 +193,54 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     const downwards=viewport.scrollTop>lastScrollTop.current;
     expectedScroll.current=null;lastScrollTop.current=viewport.scrollTop;
     if(user){
-      interaction.current++;setFollow(measureTail(viewport));
-      if(upwards&&scrollIntent.current)requestHistory({gesture:true});
-      else if(downwards){scrollIntent.current=false;pagerRef.current.pause();}
+      readingAnchor.current=null;const atTail=measureTail(viewport);
+      if(upwards){setFollow(false);if(scrollIntent.current)requestHistory();}
+      else {
+        const now=Number.isFinite(event?.timeStamp)?event.timeStamp:Date.now();
+        const downwardInput=wheelDirection.current>0&&now-lastWheelTime.current<=500||pointerScroll.current&&pointerDirection.current>0&&downwards;
+        if(downwardInput&&(downwards||atTail&&!scrollIntent.current)){setFollow(atTail);scrollIntent.current=false;pagerRef.current.pause();}
+      }
     } else measureTail(viewport);
+    pointerDirection.current=0;
   };
   const onWheel=event=>{
-    if(!event.deltaY||event.ctrlKey||isNestedScroll(event,event.deltaY<0))return;
-    interaction.current++;
-    if(event.deltaY<0){scrollIntent.current=true;setFollow(false);requestHistory({gesture:true});}
-    else if(event.deltaY>0){scrollIntent.current=false;pagerRef.current.pause();}
+    if(event.defaultPrevented||!event.deltaY||event.ctrlKey||isNestedScroll(event,event.deltaY<0))return;
+    const direction=Math.sign(event.deltaY),now=Number.isFinite(event.timeStamp)?event.timeStamp:Date.now();
+    const fresh=direction!==wheelDirection.current||now-lastWheelTime.current>=180;
+    wheelDirection.current=direction;lastWheelTime.current=now;readingAnchor.current=null;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;
+    const viewport=viewportRef.current,short=viewport&&viewport.clientHeight>0&&viewport.scrollHeight<=viewport.clientHeight;
+    if(direction<0){scrollIntent.current=true;setFollow(false);requestHistory(fresh||short?{gesture:true}:{});}
+    else {scrollIntent.current=false;pagerRef.current.pause();if(viewport&&followsTranscriptTail(viewport))setFollow(true);}
   };
   const onKeyDown=event=>{
-    if(event.defaultPrevented||event.altKey||isNestedScroll(event,['ArrowUp','PageUp','Home'].includes(event.key)))return;
-    if(['ArrowUp','PageUp','Home'].includes(event.key)){
-      interaction.current++;scrollIntent.current=true;setFollow(false);requestHistory({gesture:true});
-    } else if(['ArrowDown','PageDown','End'].includes(event.key)){interaction.current++;readingAnchor.current=null;scrollIntent.current=false;pagerRef.current.pause();}
+    const upwards=['ArrowUp','PageUp','Home'].includes(event.key)||event.key===' '&&event.shiftKey;
+    const downwards=['ArrowDown','PageDown','End'].includes(event.key)||event.key===' '&&!event.shiftKey;
+    if(event.defaultPrevented||event.altKey||isNestedScroll(event,upwards))return;
+    pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;wheelDirection.current=0;
+    lastWheelTime.current=upwards||downwards?(Number.isFinite(event.timeStamp)?event.timeStamp:Date.now()):-Infinity;
+    if(event.currentTarget)lastScrollTop.current=event.currentTarget.scrollTop;
+    const viewport=viewportRef.current,short=viewport&&viewport.clientHeight>0&&viewport.scrollHeight<=viewport.clientHeight;
+    if(upwards){
+      wheelDirection.current=-1;readingAnchor.current=null;scrollIntent.current=true;setFollow(false);requestHistory(event.repeat&&!short?{}:{gesture:true});
+    } else if(downwards){
+      wheelDirection.current=1;readingAnchor.current=null;scrollIntent.current=false;pagerRef.current.pause();
+      if(event.currentTarget)setFollow(measureTail(event.currentTarget));
+    }
   };
   const onPointerDown=event=>{
     if(event.button!==0||isNestedScroll(event))return;
     const control=event.target.closest('button,summary,[role="button"]');
     if(control){captureReading(control);return;}
     if(event.target.closest('a,input,select,textarea'))return;
-    interaction.current++;readingAnchor.current=null;scrollIntent.current=event.target===event.currentTarget;setFollow(false);pagerRef.current.pause();
+    interaction.current++;readingAnchor.current=null;scrollIntent.current=event.target===event.currentTarget;
+    pointerScroll.current=scrollIntent.current;pointerDirection.current=0;pointerY.current=scrollIntent.current&&Number.isFinite(event.clientY)?event.clientY:null;
+    wheelDirection.current=0;lastWheelTime.current=-Infinity;setFollow(false);
+    if(scrollIntent.current)requestHistory({gesture:true});else pagerRef.current.pause();
   };
   const onTouchStart=event=>{
     const touch=event.touches.length===1?event.touches[0]:null;
-    touchPoint.current=touch?{x:touch.clientX,y:touch.clientY}:null;
-    if(!touch){scrollIntent.current=false;pagerRef.current.pause();}
+    touchPoint.current=touch?{x:touch.clientX,y:touch.clientY}:null;scrollIntent.current=false;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;wheelDirection.current=0;lastWheelTime.current=-Infinity;
+    if(!touch)pagerRef.current.pause();
   };
   const onTouchMove=event=>{
     const previous=touchPoint.current,touch=event.touches.length===1?event.touches[0]:null;
@@ -201,12 +248,14 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     const dx=touch.clientX-previous.x,dy=touch.clientY-previous.y;
     touchPoint.current={x:touch.clientX,y:touch.clientY};
     if(event.defaultPrevented||Math.abs(dy)<=Math.abs(dx)||isNestedScroll(event,dy>0))return;
-    interaction.current++;
-    if(dy>0){scrollIntent.current=true;setFollow(false);requestHistory({gesture:true});}
-    else {scrollIntent.current=false;pagerRef.current.pause();}
+    readingAnchor.current=null;lastWheelTime.current=Number.isFinite(event.timeStamp)?event.timeStamp:Date.now();
+    const viewport=viewportRef.current,short=viewport&&viewport.clientHeight>0&&viewport.scrollHeight<=viewport.clientHeight;
+    if(dy>0){const fresh=!scrollIntent.current;wheelDirection.current=-1;scrollIntent.current=true;setFollow(false);requestHistory(fresh||short?{gesture:true}:{});}
+    else {wheelDirection.current=1;scrollIntent.current=false;pagerRef.current.pause();if(viewport&&followsTranscriptTail(viewport))setFollow(true);}
   };
+  // Keep upward intent after release so native touch inertia can reach the edge.
   const onTouchEnd=()=>{touchPoint.current=null;};
-  const latest=()=>{interaction.current++;readingAnchor.current=null;scrollIntent.current=false;pagerRef.current.pause();setFollow(true);schedule();};
+  const latest=()=>{interaction.current++;readingAnchor.current=null;scrollIntent.current=false;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;wheelDirection.current=0;lastWheelTime.current=-Infinity;pagerRef.current.pause();setFollow(true);schedule();};
   const retryHistory=()=>{viewportRef.current?.focus({preventScroll:true});setFollow(false);requestHistory({retry:true});};
   function prepend(load) {
     if(pendingPrepend.current)return pendingPrepend.current;

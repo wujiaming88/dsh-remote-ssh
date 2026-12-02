@@ -51,7 +51,7 @@ test('reading listeners and anchors are scoped to viewport lifetime and cleaned 
   assert.match(scroll,/readingAnchor.current=null/);
   assert.match(scroll,/contentRef.current===saved.content&&lifetime.current===saved.lifetime/);
   assert.match(scroll,/!saved.anchor.isConnected\|\|!saved.content.contains\(saved.anchor\)\|\|!saved.anchor.getClientRects\(\).length/);
-  assert.match(scroll,/interaction.current\+\+;scrollIntent.current=false;pagerRef.current.pause\(\);setFollow\(false\)/);
+  assert.match(scroll,/interaction.current\+\+;scrollIntent.current=false;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;\s*wheelDirection.current=0;lastWheelTime.current=-Infinity;pagerRef.current.pause\(\);setFollow\(false\)/);
 });
 test('reading restoration uses trigger geometry and the same generation guard as history',()=>{
   assert.equal(anchoredScrollTop({currentTop:320,previousOffset:80,nextOffset:140}),380);
@@ -62,7 +62,8 @@ test('reading restoration uses trigger geometry and the same generation guard as
   assert.match(scroll,/if\(follow.current\)writeScroll\(viewport,viewport.scrollHeight\)/);
   assert.match(scroll,/readingAnchor.current\?\.interaction===interaction.current/);
   assert.match(scroll,/restorePrepend\(\);schedule\(\)/);
-  assert.match(scroll,/\['ArrowDown','PageDown','End'\].includes\(event.key\)\)\{interaction.current\+\+;readingAnchor.current=null/);
+  assert.match(scroll,/else if\(downwards\)\{\s*wheelDirection.current=1;readingAnchor.current=null/);
+  assert.match(scroll,/direction!==wheelDirection.current\|\|now-lastWheelTime.current>=180/);
   assert.match(scroll,/const latest=\(\)=>\{interaction.current\+\+;readingAnchor.current=null/);
   assert.match(scroll,/const canApply=\(\)=>live.current&&lifetime.current===epoch/);
   assert.doesNotMatch(scroll,/scrollIntoView|document\.querySelector|nextHeight|previousHeight/);
