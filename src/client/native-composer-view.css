@@ -531,9 +531,11 @@
 .rssh-quote-selection{position:fixed;z-index:80;transform:translateX(-50%);padding:5px 10px;border:1px solid var(--dsw-alias-border-l3, rgba(0,0,0,.12));border-radius:999px;background:var(--dsw-alias-button-floating-fill,#fff);box-shadow:var(--dsw-elevation-panel,0 4px 16px rgba(0,0,0,.12));color:var(--dsw-alias-label-primary,inherit);font:var(--dsw-font-xs-13,13px/1.2 sans-serif);cursor:pointer}
 .rssh-quote-selection:hover{background:var(--dsw-alias-button-floating-hover,#f5f5f5)}
 
-.rssh-native-composer-quotes{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 6px}
-.rssh-native-composer-quote{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px 7px;border-radius:8px;background:var(--dsw-alias-fill-l2,rgba(0,0,0,.05));color:var(--dsw-alias-label-secondary,inherit);font:var(--dsw-font-xs-13,13px/1.35 sans-serif)}
-.rssh-native-composer-quoteMark{color:var(--dsw-alias-label-tertiary,inherit);font-size:16px;line-height:1}
-.rssh-native-composer-quoteText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rssh-native-composer-quoteRemove{border:0;background:none;color:inherit;font:inherit;line-height:1;cursor:pointer;opacity:.55;padding:0 1px}
+/* Quotes stack vertically and show their full text across multiple lines, so a
+   quoted paragraph stays readable instead of being clipped to one truncated line. */
+.rssh-native-composer-quotes{display:flex;flex-direction:column;gap:6px;padding:0 0 6px;min-width:0;max-width:100%}
+.rssh-native-composer-quote{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;column-gap:6px;max-width:100%;padding:6px 8px;border-radius:8px;background:var(--dsw-alias-fill-l2,rgba(0,0,0,.05));color:var(--dsw-alias-label-secondary,inherit);font:var(--dsw-font-xs-13,13px/1.5 sans-serif)}
+.rssh-native-composer-quoteMark{color:var(--dsw-alias-label-tertiary,inherit);font-size:16px;line-height:1.5;user-select:none}
+.rssh-native-composer-quoteText{min-width:0;max-height:calc(6 * 1.5em);overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.rssh-native-composer-quoteRemove{border:0;background:none;color:inherit;font:inherit;line-height:1;cursor:pointer;opacity:.55;padding:2px 1px;align-self:start}
 .rssh-native-composer-quoteRemove:hover{opacity:1}

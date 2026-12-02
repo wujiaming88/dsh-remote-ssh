@@ -114,3 +114,20 @@ test('placeholder advertises only remote-supported commands and references',()=>
   assert.doesNotMatch(zh['acp.composerPlaceholder'],/创建任务|对话/);
   assert.match(css,/\.rssh-permission-select \.rssh-selector-label \{ max-width: 96px/);
 });
+
+test('composer quotes render the full quoted text across lines instead of a truncated chip',()=>{
+  // Render the full text, never the 120-character summary, so the user can read what is being quoted.
+  assert.match(chat,/className:'rssh-native-composer-quoteText'\},quote\.text\)/);
+  assert.doesNotMatch(chat,/rssh-native-composer-quoteText[^}]*quote\.summary/);
+  // Each quote is a block that wraps, so a long paragraph is readable rather than clipped to one line.
+  assert.match(chat,/h\('div',\{key:quote\.id,className:'rssh-native-composer-quote'\}/);
+  // Adapter quote rules are written compactly (no space before `{`), so extract each rule by its exact selector.
+  const quoteRule=name=>{const match=css.match(new RegExp('\\.'+name+'\\{([^}]*)\\}'));assert.ok(match,name+' rule');return match[1];};
+  assert.match(quoteRule('rssh-native-composer-quotes'),/flex-direction:\s*column/);
+  assert.match(quoteRule('rssh-native-composer-quoteText'),/white-space:\s*pre-wrap/);
+  assert.match(quoteRule('rssh-native-composer-quoteText'),/overflow-wrap:\s*anywhere/);
+  assert.doesNotMatch(quoteRule('rssh-native-composer-quoteText'),/white-space:\s*nowrap|text-overflow:\s*ellipsis/);
+  // Very long quotes stay bounded so they cannot push the editor out of the composer.
+  assert.match(quoteRule('rssh-native-composer-quoteText'),/max-height:\s*calc\(6 \* 1\.5em\)/);
+  assert.match(quoteRule('rssh-native-composer-quoteText'),/overflow-y:\s*auto/);
+});

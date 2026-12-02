@@ -258,9 +258,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       h(NativeComposerView, {
         editorRef,
         accessory: quotes.length ? h('div',{className:'rssh-native-composer-quotes'},quotes.map(quote=>
-          h('span',{key:quote.id,className:'rssh-native-composer-quote'},
+          h('div',{key:quote.id,className:'rssh-native-composer-quote'},
             h('span',{className:'rssh-native-composer-quoteMark','aria-hidden':true},'“'),
-            h('span',{className:'rssh-native-composer-quoteText',title:quote.text},quote.summary),
+            h('span',{className:'rssh-native-composer-quoteText'},quote.text),
             h('button',{type:'button',className:'rssh-native-composer-quoteRemove',
               'aria-label':t('acp.removeQuote'),title:t('acp.removeQuote'),
               onClick:()=>composer.removeQuote(quote.id)},'×')))) : null,
