@@ -65,7 +65,7 @@ async function client(t, f, attach = {}) {
         waiters.push(waiter);
       });
     },
-    call(opId, method, args = {}) { api.send({ type: 'call', opId, method, args, epoch: f.identity.epoch, fence: api.attached?.fence }); }
+    call(opId, method, args = {}, recover) { api.send({ type: 'call', opId, method, args, ...(recover ? { recover } : {}), epoch: f.identity.epoch, fence: api.attached?.fence }); }
   };
   api.send({ type: 'attach', id: f.identity.id, epoch: f.identity.epoch, token: f.identity.token, consumerId: randomUUID(), afterSeq: 0, mode: 'control', ...attach });
   api.attached = await api.next(message => ['attached', 'error'].includes(message.type));
@@ -392,6 +392,21 @@ test('oversized attached and status snapshots produce explicit diagnostics', asy
   const b = await client(t, f);
   assert.equal(b.attached.type, 'error'); assert.equal(b.attached.error.code, 'remote_frame_too_large');
   f.session.requests.clear();
+});
+
+test('conditional recovery close rejects a healthy owner and accepts exact terminal evidence', async t => {
+  const f = await fixture(t), a = await client(t, f);
+  const healthyProof = { seq: f.broker.headSeq, turnId: 'turn', requestId: 'failed', code: -32603, closeOpId: 'recovery-close-healthy' };
+  a.call(healthyProof.closeOpId, 'close', {}, healthyProof);
+  const rejected = await a.next(m => m.type === 'error' && m.opId === healthyProof.closeOpId);
+  assert.equal(rejected.error.code, 'remote_recovery_not_terminal'); assert.equal(f.session.status, 'ready'); assert.equal(f.session.closeCount, undefined);
+  f.session.permissions = []; f.session.status = 'error';
+  f.session.event('error', { turnId: 'turn', requestId: 'failed', code: -32603, fatal: false });
+  const stop = f.session.event('stop', { turnId: 'turn', requestId: 'failed', stopReason: 'error', busy: false, pendingTurns: 0, submitted: true });
+  const proof = { seq: stop.seq, turnId: 'turn', requestId: 'failed', code: -32603, closeOpId: 'recovery-close-terminal' };
+  a.call(proof.closeOpId, 'close', {}, proof);
+  const closed = await a.next(m => m.type === 'result' && m.opId === proof.closeOpId);
+  assert.equal(closed.error, undefined); assert.equal(f.session.closeCount, 1); assert.equal(f.session.status, 'closed');
 });
 
 test('rejects unsafe directories and accepts separate private socket directory', async t => {

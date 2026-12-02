@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync, readFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { EventEmitter } from 'node:events'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable, Writable } from 'node:stream'
 import { AcpSession, AcpStore, createAcpRuntime, mapSessionUpdate, mapToolCall, pickAutoPermissionOption } from '../lib/acp.js'
+import { RequestError } from '@agentclientprotocol/sdk'
 
 const defer = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b }); return {promise,resolve,reject} }
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -123,6 +124,62 @@ test('failed turn blocks queued execution with terminal error and stop for each 
   assert.deepEqual(f.calls,['first']); assert.equal(f.session.status,'error')
   assert.equal(f.session.bufferedEvents().filter(e=>e.type==='stop').length,2)
   assert.equal(f.controller.disposed,true)
+})
+
+test('a definitive Agent error response ends only the failed Turn and the next prompt sends normally', async t => {
+  const f=fixture(t); await f.session.start()
+  const first=f.session.prompt('first',{requestId:'first'}); await tick()
+  f.prompts[0].reject(new RequestError(-32603,'API Error 429: quota exceeded'))
+  await assert.rejects(first,/429/); await tick()
+  assert.equal(f.session.status,'ready'); assert.notEqual(f.controller.disposed,true)
+  assert.equal(f.session.bufferedEvents().find(event=>event.type==='stop'&&event.requestId==='first').stopReason,'error')
+  const second=f.session.prompt('second'); await tick()
+  assert.deepEqual(f.calls,['first','second']); f.prompts[1].resolve({stopReason:'end_turn'}); await second
+  assert.equal(f.session.status,'ready')
+})
+
+test('steering uncertainty still freezes recovery even after a definitive Agent error response', async t => {
+  const f=fixture(t); await f.session.start(); const active=f.session.prompt('active'); await tick()
+  f.controller.steer=async()=>{throw Error('steering transport lost')}
+  await assert.rejects(f.session.steer('maybe injected',{requestId:'steer'}),{code:'steering_unknown'})
+  assert.equal(f.session.steeringUncertain,true)
+  f.prompts[0].reject(new RequestError(-32603,'API Error 429')); await assert.rejects(active,/429/); await tick()
+  assert.equal(f.session.status,'error'); assert.equal(f.controller.disposed,true)
+  await assert.rejects(f.session.prompt('must not start'),{code:'session_error'})
+})
+
+for(const scenario of ['response','malformed']) test(`real SDK wire ${scenario} response distinguishes a failed Turn from an unknown outcome`,async t=>{
+  const sdk=await import('@agentclientprotocol/sdk'),f=fixture(t)
+  const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough()
+  const kills=[];child.kill=signal=>{kills.push(signal);return true}
+  let input='',prompts=0
+  const reply=message=>child.stdout.write(JSON.stringify(message)+'\n')
+  child.stdin.on('data',chunk=>{
+    input+=String(chunk);let end
+    while((end=input.indexOf('\n'))>=0){
+      const line=input.slice(0,end);input=input.slice(end+1);if(!line.trim())continue
+      const request=JSON.parse(line),base={jsonrpc:'2.0',id:request.id}
+      if(request.method==='initialize')reply({...base,result:{protocolVersion:1,agentCapabilities:{}}})
+      else if(request.method==='session/new')reply({...base,result:{sessionId:'remote-1',modes:{currentModeId:'acceptEdits',availableModes:[{id:'acceptEdits'}]}}})
+      else if(request.method==='session/prompt'){
+        prompts++
+        if(scenario==='response'&&prompts===1)reply({...base,error:{code:-32603,message:'API Error 429: quota exceeded'}})
+        else if(scenario==='malformed')reply({...base,result:{stopReason:'end_turn'},error:{code:-32603,message:'malformed'}})
+        else reply({...base,result:{stopReason:'end_turn'}})
+      }else reply({...base,result:{}})
+    }
+  })
+  const session=new AcpSession({...f.base,sdk,spawn:()=>{queueMicrotask(()=>child.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'ready',cwd:'/remote'})+'\n'));return child}})
+  t.after(()=>session.dispose());await session.start()
+  if(scenario==='response'){
+    await assert.rejects(session.prompt('first'),/429/);await tick()
+    assert.equal(session.status,'ready');assert.deepEqual(kills,[])
+    assert.equal((await session.prompt('second')).stopReason,'end_turn');assert.equal(prompts,2);assert.deepEqual(kills,[])
+  }else{
+    await assert.rejects(session.prompt('first'),error=>error.code===-32600);await tick()
+    assert.equal(session.status,'error');assert.equal(prompts,1);assert.ok(kills.includes('SIGTERM'))
+    await assert.rejects(session.prompt('must not start'),{code:'session_error'});assert.equal(prompts,1)
+  }
 })
 
 test('attachments and commands are capability-driven and preserve native payload', async t => {

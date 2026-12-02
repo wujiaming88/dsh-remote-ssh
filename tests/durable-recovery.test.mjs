@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, chmodSync, realpathSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, watch, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, chmodSync, realpathSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, watch, statSync, readdirSync, renameSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -98,7 +98,7 @@ async function fixture(t) {
   const directory = join(runtime, 'durable-runs', id), tracePath = join(workspace, 'adapter-trace.ndjson');
   const f = { root, runtime, workspace, marker, id, directory, locatorPath, tracePath, hosts: [], helpers: new Set() };
   t.after(async () => {
-    for (const host of f.hosts) await host.kill();
+    for (const host of f.hosts) { await Promise.race([host.detach(), new Promise(resolve => setTimeout(resolve, 5000))]); await host.kill(); }
     for (const pid of f.helpers) ownedKill(pid, marker);
     const adapterOwner = join(workspace, 'adapter-owner.json');
     if (existsSync(adapterOwner)) {
@@ -143,6 +143,51 @@ test('missing active owner without terminal evidence is never recreated', { time
   assert.equal(trace.filter(event => event.type === 'new').length, 1);
   assert.equal(trace.filter(event => event.type === 'prompt').length, 0);
 });
+
+test('a legacy terminal Agent error owner upgrades in place without replaying its failed request', { timeout: 30000 }, async t => {
+  const f=await fixture(t),currentWorker=readFileSync(workerBundle,'utf8');
+  const legacyWorker=currentWorker.replace('error instanceof RequestError && error.code !== -32600 && !this.steeringUncertain','false').replace('if (frame.method === "close" && frame.recover) {','if (false) {');
+  assert.notEqual(legacyWorker,currentWorker);assert.ok(!legacyWorker.includes('if (frame.method === "close" && frame.recover)'),'legacy fixture must retain unconditional close behavior');
+  const locator=readJson(f.locatorPath);locator.workerSource=legacyWorker;writeFileSync(f.locatorPath,JSON.stringify(locator),{mode:0o600});
+  writeFileSync(join(f.workspace,'fail-prompt'),'',{mode:0o600});
+  const first=await startHost(f),oldLaunch=readJson(join(f.directory,'launch.json'));
+  const failed=await first.request({action:'call',method:'prompt',opId:'legacy-request',args:{text:'legacy failed prompt',requestId:'legacy-request'}});
+  assert.equal(failed.error.code,'-32603');
+  const failedState=await first.next(message=>message.type==='state'&&message.state?.status==='error');
+  const events=readLines(join(f.root,'host-events.ndjson')),stop=events.at(-1),failure=events.at(-2);
+  assert.equal(stop.type,'stop');assert.equal(stop.stopReason,'error');assert.equal(failure.code,-32603);
+  const closeOpId='terminal-recovery-close:'+f.id+':'+stop.seq;
+  const recoveryProof={seq:stop.seq,turnId:stop.turnId,requestId:stop.requestId,code:-32603,closeOpId};
+  const closed=await first.request({action:'call',method:'close',opId:closeOpId,args:{},recover:recoveryProof});assert.equal(closed.error,undefined,JSON.stringify(closed));
+  await first.detach();
+  const recovered=readJson(f.locatorPath);
+  recovered.recover=recoveryProof;
+  recovered.sessionOptions={...recovered.sessionOptions,eventSeq:stop.seq,requests:failedState.requests,resumeSessionId:'same-remote-session'};
+  recovered.workerSource=currentWorker;writeFileSync(f.locatorPath,JSON.stringify(recovered),{mode:0o600});
+  writeFileSync(join(f.workspace,'allow-resume'),'',{mode:0o600});rmSync(join(f.workspace,'fail-prompt'));writeFileSync(join(f.workspace,'fast-prompt'),'',{mode:0o600});
+  recovered.recover.code=-32601;writeFileSync(f.locatorPath,JSON.stringify(recovered),{mode:0o600});
+  await assert.rejects(startHost(f),/remote_recovery_not_terminal/);
+  recovered.recover.code=-32603;writeFileSync(f.locatorPath,JSON.stringify(recovered),{mode:0o600});
+  renameSync(f.directory,f.directory+'.recovery-interrupted');mkdirSync(f.directory,{mode:0o700});
+  const staleLock=f.directory+'.recovery-lock';mkdirSync(staleLock,{mode:0o700});writeFileSync(join(staleLock,'owner.json'),JSON.stringify({pid:999999,createdAt:Date.now()}),{mode:0o600});
+  await assert.rejects(startHost(f),/remote_recovery_in_progress/);
+  rmSync(staleLock,{recursive:true}); // Explicit operator unlock after proving no recovery process is alive.
+  const attempts=await Promise.allSettled([startHost(f),startHost(f)]);
+  assert.equal(attempts.filter(attempt=>attempt.status==='fulfilled').length,1);assert.equal(attempts.filter(attempt=>attempt.status==='rejected').length,1);
+  const second=attempts.find(attempt=>attempt.status==='fulfilled').value;assert.equal(second.ready.state.status,'ready',JSON.stringify(second.ready));
+  const staleClose=await second.request({action:'call',method:'close',opId:closeOpId,args:{},recover:recoveryProof});
+  assert.equal(staleClose.error.code,'remote_recovery_not_terminal','a stale queued close must not terminate the recovered owner');
+  const newLaunch=readJson(join(f.directory,'launch.json'));assert.equal(newLaunch.epoch,oldLaunch.epoch);assert.notEqual(newLaunch.workerHash,oldLaunch.workerHash);
+  assert.equal(readdirSync(dirname(f.directory)).filter(name=>name.startsWith(f.id+'.recovery-')).length,1);
+  const replay=await second.request({action:'call',method:'prompt',opId:'legacy-request',args:{text:'legacy failed prompt',requestId:'legacy-request'}});
+  assert.equal(replay.error.code,'request_outcome_unknown');
+  const fresh=await second.request({action:'call',method:'prompt',opId:'fresh-request',args:{text:'fresh prompt',requestId:'fresh-request'}});
+  assert.equal(fresh.value.stopReason,'end_turn');
+  const trace=readLines(f.tracePath);
+  assert.equal(trace.filter(event=>event.type==='new').length,1,JSON.stringify(trace));assert.equal(trace.filter(event=>event.type==='resume').length,1);
+  assert.equal(trace.filter(event=>event.type==='prompt').length,2);assert.equal(trace.filter(event=>event.type==='initialize').length,2);
+  assert.equal(trace.filter(event=>event.type==='close').length,0,'legacy recovery must not close the upstream Claude session');
+})
 
 test('real remote owner survives killed Host, helper reconnects, permissions/forms replay without a second prompt', { timeout: 90000 }, async t => {
   const f = await fixture(t), first = await startHost(f);

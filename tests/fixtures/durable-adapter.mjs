@@ -1,5 +1,5 @@
 /** ACP peer fixture: real SDK, file gates instead of timing assumptions. */
-import { agent, ndJsonStream } from '@agentclientprotocol/sdk';
+import { agent, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { appendFileSync, writeFileSync, existsSync, watch, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,10 +24,16 @@ const app = agent()
     trace('new', { cwd: ctx.params.cwd });
     return { sessionId: 'same-remote-session', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'acceptEdits', name: 'Accept Edits' }] } };
   })
-  .onRequest('session/resume', () => { trace('resume'); throw Error('Live attach must never resume history'); })
+  .onRequest('session/resume', () => {
+    trace('resume');
+    if(!existsSync(join(workspace,'allow-resume')))throw Error('Live attach must never resume history');
+    return { sessionId: 'same-remote-session', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'acceptEdits', name: 'Accept Edits' }] } };
+  })
   .onRequest('session/set_mode', ctx => { trace('set_mode', { modeId: ctx.params.modeId }); return {}; })
   .onRequest('session/prompt', async ctx => {
     trace('prompt', { text: ctx.params.prompt[0]?.text });
+    if(existsSync(join(workspace,'fail-prompt')))throw new RequestError(-32603,'API Error 429: quota exceeded');
+    if(existsSync(join(workspace,'fast-prompt')))return { stopReason: 'end_turn' };
     await ctx.client.notify('session/update', { sessionId: 'same-remote-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'waiting for offline release' } } });
     await gate('release-permission');
     trace('offline_progress');

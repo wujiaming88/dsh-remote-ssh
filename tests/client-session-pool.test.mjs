@@ -393,6 +393,62 @@ test('explicit Retry reattaches a failed SSH owner even when its HTTP subscripti
   assert.equal(h.calls.filter(call=>call.method==='acpResume').length,1);
   assert.equal(h.calls.filter(call=>call.method==='acpStart').length,1);
 });
+test('a terminal prompt error retains the draft but releases its request; explicit send resumes with a fresh identity',async t=>{
+  const h=harness(t),a=await h.acquire('a');a.client.composer.setDraft('继续');
+  const first=a.client.composer.begin('prompt'),oldRequestId=first.request.requestId;
+  a.client.composer.finish(first.request,first.attempt,Object.assign(new Error('ack unknown'),{code:'acknowledgment_unknown'}));
+  assert.equal(a.client.composer.getSnapshot().pendingKind,'prompt');
+  h.attached('a').emit(ev(1,{type:'error',requestId:oldRequestId,turnId:'turn',code:'prompt_failed',message:'API Error 429: quota exceeded',fatal:false}));
+  h.attached('a').emit(ev(2,{type:'stop',requestId:oldRequestId,turnId:'turn',stopReason:'error',busy:false,submitted:true}));
+  assert.equal(a.client.composer.pending,null);assert.equal(a.client.composer.getSnapshot().pendingKind,null);
+  assert.equal(a.client.composer.getSnapshot().draft,'继续');assert.equal(a.client.composer.getSnapshot().sending,false);
+  assert.match(a.client.composer.getSnapshot().error,/429/);
+  h.attached('a').emit(ev(3,{type:'error',message:'runtime disposed',fatal:true}));assert.equal(a.client.state.binding.status,'error');
+  const next=a.client.sendDraft();await tick();await tick();
+  assert.equal(h.calls.filter(call=>call.method==='acpResume').length,1);
+  const prompt=h.streams.find(stream=>stream.method==='acpPrompt');assert.ok(prompt);assert.notEqual(prompt.args.requestId,oldRequestId);
+  h.attached('a').emit(ev(4,{type:'request_ack',requestId:prompt.args.requestId}));prompt.resolve();await next;
+  assert.equal(a.client.composer.getSnapshot().draft,'');
+  a.client.composer.setDraft('cancelled draft');const cancelled=a.client.composer.begin('prompt');
+  a.client.composer.finish(cancelled.request,cancelled.attempt,Object.assign(new Error('ack unknown'),{code:'acknowledgment_unknown'}));
+  h.attached('a').emit(ev(5,{type:'stop',requestId:cancelled.request.requestId,turnId:'cancelled-turn',stopReason:'cancelled',busy:false,submitted:true}));
+  assert.equal(a.client.composer.pending,null);assert.equal(a.client.composer.getSnapshot().draft,'cancelled draft');assert.equal(a.client.composer.getSnapshot().error,'');
+});
+test('a ready binding after a terminal Agent error sends directly without session restoration',async t=>{
+  const h=harness(t),a=await h.acquire('a');a.client.composer.setDraft('继续');const first=a.client.composer.begin('prompt');
+  a.client.composer.finish(first.request,first.attempt,Object.assign(new Error('ack unknown'),{code:'acknowledgment_unknown'}));
+  h.attached('a').emit(ev(1,{type:'error',requestId:first.request.requestId,turnId:'turn',message:'API 429',fatal:false}));
+  h.attached('a').emit(ev(2,{type:'stop',requestId:first.request.requestId,turnId:'turn',stopReason:'error',busy:false,submitted:true}));
+  assert.equal(a.client.state.binding.status,'ready');assert.equal(a.client.composer.pending,null);
+  const next=a.client.sendDraft();await tick();assert.equal(h.calls.filter(call=>call.method==='acpResume').length,0);
+  const prompt=h.streams.find(stream=>stream.method==='acpPrompt');assert.ok(prompt);assert.notEqual(prompt.args.requestId,first.request.requestId);
+  assert.equal(a.client.state.resuming,false);h.attached('a').emit(ev(3,{type:'request_ack',requestId:prompt.args.requestId}));prompt.resolve();await next;
+});
+test('a successful terminal stop reconciles a missing ACK without retaining the sent draft',async t=>{
+  const h=harness(t),a=await h.acquire('a');a.client.composer.setDraft('message');
+  const pending=a.client.sendDraft();await tick();const prompt=h.streams.find(stream=>stream.method==='acpPrompt');
+  h.attached('a').emit(ev(1,{type:'stop',requestId:prompt.args.requestId,turnId:'turn',stopReason:'end_turn',busy:false,submitted:true}));
+  assert.equal(a.client.composer.pending,null);assert.equal(a.client.composer.getSnapshot().draft,'');assert.equal(a.client.composer.getSnapshot().sending,false);
+  prompt.resolve();await pending;
+});
+test('history-only terminal events reconcile failed and successful submissions before the cursor advances',async t=>{
+  let events=[];
+  const h=harness(t,{api:method=>method==='acpEvents'?{ok:true,session:snapshot('a'),events,cursor:{generation:'g',seq:events.at(-1)?.seq||0},oldestSeq:0,hasEarlier:false}:undefined});
+  const a=await h.acquire('a');a.client.composer.setDraft('继续');const failed=a.client.composer.begin('prompt');
+  a.client.composer.finish(failed.request,failed.attempt,Object.assign(new Error('ack unknown'),{code:'acknowledgment_unknown'}));
+  events=[ev(1,{type:'error',requestId:failed.request.requestId,turnId:'turn',message:'API 429',fatal:false}),ev(2,{type:'stop',requestId:failed.request.requestId,turnId:'turn',stopReason:'error',busy:false,submitted:true})];
+  await a.client.history();assert.equal(a.client.state.cursor.seq,2);assert.equal(a.client.composer.pending,null);assert.equal(a.client.composer.getSnapshot().draft,'继续');
+  a.client.composer.setDraft('successful');const succeeded=a.client.composer.begin('prompt');
+  events=[ev(3,{type:'stop',requestId:succeeded.request.requestId,turnId:'next',stopReason:'end_turn',busy:false,submitted:true})];
+  await a.client.history();assert.equal(a.client.state.cursor.seq,3);assert.equal(a.client.composer.pending,null);assert.equal(a.client.composer.getSnapshot().draft,'');
+});
+test('a failed runtime recovery retains the draft and never begins or submits a new request',async t=>{
+  const h=harness(t,{api:async method=>{if(method==='acpResume')throw Object.assign(new Error('network unavailable'),{code:'network_error'});}});
+  const a=await h.acquire('a');a.client.composer.setDraft('继续');h.attached('a').emit(ev(1,{type:'error',message:'runtime failed',fatal:true}));
+  await assert.rejects(a.client.sendDraft(),{code:'network_error'});
+  assert.equal(h.streams.filter(stream=>stream.method==='acpPrompt').length,0);assert.equal(a.client.composer.pending,null);
+  assert.equal(a.client.composer.getSnapshot().draft,'继续');assert.equal(a.client.composer.getSnapshot().sending,false);
+});
 test('prompt EOF without an ACK stays explicitly uncertain and never clears the draft',async t=>{
   const h=harness(t),a=await h.acquire('a');a.client.composer.setDraft('message');
   const pending=a.client.sendDraft();await tick();const prompt=h.streams.find(s=>s.method==='acpPrompt');

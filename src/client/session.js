@@ -62,6 +62,14 @@ export class SessionClient {
     this.composer.acknowledge(requestId);
     for(const listener of this.acknowledgements)listener(requestId);
   }
+  reconcileSubmission(event) {
+    if ((event.type === 'request_ack' || event.type === 'user_message') && event.requestId) this.acknowledge(event.requestId);
+    if(event.type==='stop'&&event.requestId){
+      if(['end_turn','completed'].includes(event.stopReason))this.acknowledge(event.requestId);
+      else if(event.stopReason==='error')this.composer.fail(event.requestId,this.state.error);
+      else if(event.stopReason==='cancelled')this.composer.fail(event.requestId,'');
+    }
+  }
   markClosed(snapshot) {
     if(this.disposed||!snapshot||snapshot.id!==this.state.binding?.id)return;
     this.ready=false;this.retryBlocked=true;this.snapshotRevision++;
@@ -96,7 +104,7 @@ export class SessionClient {
     // Transport state is not journal state: replay/reset cannot disconnect a live stream.
     this.state = {...reduceEvent(this.state, event),connected:this.state.connected,everConnected:this.state.everConnected,
       transportError:this.state.transportError,subscriptionDiagnostic:this.state.subscriptionDiagnostic,replayRevision:this.replayRevision};
-    if ((event.type === 'request_ack' || event.type === 'user_message') && event.requestId) this.acknowledge(event.requestId);
+    this.reconcileSubmission(event);
     for (const listener of this.listeners) listener();
   };
   controller() {
@@ -183,7 +191,7 @@ export class SessionClient {
     if(!reset)beforeApply?.();
     this.publish({ ...next, replayRevision:this.replayRevision, connected:current.connected, everConnected:current.everConnected,
       transportError:current.transportError,subscriptionDiagnostic:current.subscriptionDiagnostic,oldestSeq: result.oldestSeq, hasEarlier: !!result.hasEarlier });
-    for (const event of result.events) if ((event.type === 'user_message' || event.type === 'request_ack') && event.requestId) this.acknowledge(event.requestId);
+    for (const event of result.events) this.reconcileSubmission(event);
   }
   attach() {
     if (this.disposed || this.suspended || this.retryBlocked || this.attaching || !this.state.binding?.id) return;
@@ -322,6 +330,15 @@ export class SessionClient {
     } finally {this.controllers.delete(controller);}
   }
   async sendDraft(mode='queue') {
+    // A failed runtime needs an explicit user send, not a separate connection
+    // chore. Resume first, then create the submission under the recovered state.
+    if(this.state.binding?.status==='error'){
+      await this.connect();
+      if(this.disposed||this.suspended||this.retryBlocked||!this.ready||this.state.failure||!this.state.binding||this.state.binding.status==='error'){
+        const code=this.state.failure?.code||'connection_recovery_failed';
+        throw Object.assign(new Error(this.state.error||'Agent connection recovery failed; draft retained'),{code});
+      }
+    }
     const pendingKind=this.composer.getSnapshot().pendingKind;
     const kind=mode==='retry'&&pendingKind?pendingKind:this.state.running?(mode==='steer'?'steer':'queue'):'prompt';
     if(!['queue','steer','retry'].includes(mode))throw Object.assign(new Error('Invalid message submission mode'),{code:'bad_request'});

@@ -8,7 +8,7 @@ export function composerControls({running,draft='',quotes=[],attachments=[],send
     primaryStops,
     independentStop:!!running&&!!sending,
     stopping:busy==='acpCancel',
-    primaryDisabled:disabled||(primaryStops?!!busy:sending||readingFiles||!!busy||empty||status==='error'),
+    primaryDisabled:disabled||(primaryStops?!!busy:sending||readingFiles||!!busy||empty),
     label:primaryStops?(busy==='acpCancel'?'acp.stopping':'acp.stop'):sending?'acp.sending':pendingKind?'acp.retrySubmission':running?(mode==='steer'?'acp.steer':'acp.queue'):'acp.send',
   };
 }

@@ -213,9 +213,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
     const iconActivity=live?(current?.type==='thought'?'thinking':processItemActivity(current)||activity.activity):activity.activity;
     const basePresentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
     const liveProcess=live;
-    // RunningTail owns live status and the concrete rows own live content. The
-    // historical process disclosure appears only after the Turn settles.
-    const presentation=liveProcess?{...basePresentation,flat:true,open:true,scrollBody:false}:basePresentation;
+    // Native standard grouping keeps ProcessGroupHeader visible while live;
+    // detailed/verbose retain their explicitly flat presentation policy.
+    const presentation=liveProcess?{...basePresentation,open:true}:basePresentation;
     // Keep this same parent type throughout streaming and completion. Explicit
     // reading pins the group open, so finishing never removes the focused child.
     const turnPresentation=turnData?turnPresentations.get(entry.scope):null;
@@ -230,7 +230,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
         icon:h(FlowIcon,{kind:policy.showProcessSummary?PROCESS_ACTIVITY_ICONS[iconActivity]||'tool':'process'}),...presentation,
         // An uninterrupted settled Turn has one summary control. Interleaved
         // steering keeps independent disclosures for its separate process runs.
-        hideTrigger:coordinated||liveProcess,open:liveProcess?true:coordinated?turnPresentation.open:processRunOpen(turnData,turnOpen[entry.scope],readingManual[entry.key],presentation.open),
+        hideTrigger:coordinated,open:liveProcess?true:coordinated?turnPresentation.open:processRunOpen(turnData,turnOpen[entry.scope],readingManual[entry.key],presentation.open),
         onOpenChange:open=>setManual(previous=>({...previous,[entry.key]:{open}})),
         onRead:()=>setManual(previous=>{
           const saved=previous[entry.key],readingFlat=!!(saved?.readingFlat||presentation.flat);

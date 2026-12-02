@@ -67,6 +67,12 @@ export class ComposerSession {
     const next=acknowledgeSubmission(this.state.draft,this.state.attachments,this.pending,this.state.quotes);
     this.pending=null;this.publish({...next,quotes:next.draft===''?[]:this.state.quotes,uploads:this.retainedUploads(next.attachments,null),sending:false,error:''});
   }
+  fail(requestId,message=this.state.error) {
+    if(this.pending?.requestId!==requestId)return;
+    // A terminal failed/cancelled Turn proves no work is still running. Keep
+    // the user's draft, but let its next explicit send use a fresh requestId.
+    this.pending=null;this.publish({sending:false,error:String(message||'')});
+  }
   finish(request,attempt,error) {
     if(this.attempt!==attempt||this.pending?.requestId!==request.requestId)return;
     // These outcomes prove the adapter never consumed this message. Keep the

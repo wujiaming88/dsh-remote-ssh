@@ -36,7 +36,8 @@ const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fix
 function runtimeFixture() {
   const live = new Map(), saved = new Map(); const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0 };
   const runtime = {
-    store: { get: id => saved.get(id) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
+    store: { get: id => saved.get(id), upsert: value => saved.set(value.id, structuredClone(value)), readEvents: () => ({ events: [] }) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
+    detach: async id => { const session=live.get(id); if(session)await session.dispose(); live.delete(id); },
     list: args => { calls.list++; return [...saved.values()].filter(s => !args?.dshSessionId || s.dshSessionId === args.dshSessionId); },
     preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.9.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
     probeRemote: async () => { calls.probe++; return { cwd: '/remote/repo', ok: true }; },
@@ -425,6 +426,29 @@ test('attach ensures the same durable owner after a post-resume disconnect', { s
     await assert.rejects(f.host.stream(args, req, res, false, () => true), { code: 'session_archived' });
     assert.equal(f.calls.resume, 1, 'an archived live facade cannot bypass the existing archive guard');
   } finally { await f.close(); }
+});
+test('acpResume passes definitive terminal evidence into durable owner recovery', { skip: !installed }, async () => {
+  const f=await fixture();
+  try{
+    const native=f.root.sessions.create('terminal-owner-recovery',{meta:{cwd:f.mirror}});
+    await f.host.api.selectSessionBackend({sessionId:native.id,backend:{type:'claude',permission:'plan'}});
+    const started=await f.host.api.acpStart({dshSessionId:native.id}),session=f.runtime.get(started.session.id);
+    session.status='error';session.lastError='API Error 429';session.eventSeq=2;session.remoteExecution={id:'owner',epoch:'epoch',taskStatus:'error',busy:false,pendingTurns:0};
+    const durableState=session.state.bind(session);session.state=()=>({...durableState(),remoteExecution:session.remoteExecution});
+    f.runtime.detach=async()=>{};const close=session.close.bind(session);let closeOptions;session.close=async options=>{closeOptions=options;return close(options)};
+    const stop={seq:2,type:'stop',turnId:'turn',requestId:'failed',stopReason:'error',busy:false,pendingTurns:0,submitted:true};
+    f.runtime.store.readEvents=()=>({events:[{seq:1,type:'error',turnId:'turn',requestId:'failed',code:-32603,fatal:false},stop]});
+    const resume=f.runtime.resume;let options;
+    f.runtime.resume=async(id,args)=>{options=args;return resume(id,args)};
+    const result=await f.host.api.acpResume({id:started.session.id,dshSessionId:native.id});
+    assert.equal(result.session.status,'ready');
+    assert.deepEqual(options.recover,{seq:2,turnId:'turn',requestId:'failed',code:-32603,closeOpId:'terminal-recovery-close:owner:2'});
+    assert.deepEqual(closeOptions,{opId:'terminal-recovery-close:owner:2',recover:options.recover});
+    session.status='ready';session.eventSeq=3;closeOptions=undefined;
+    f.runtime.get=()=>undefined;f.runtime.store.get=()=>({...session.state(),status:'error',cursor:{generation:'g',seq:2},remoteExecution:{...session.remoteExecution,taskStatus:'error'}});
+    const attached=await f.host.api.acpResume({id:started.session.id,dshSessionId:native.id});
+    assert.equal(attached.session.status,'ready');assert.equal(closeOptions,undefined,'a stale proof must not close the recovered healthy owner');
+  }finally{await f.close();}
 });
 test('unknown existing nonblank native Session remains DSH', { skip: !installed }, async () => {
   const f = await fixture({ blank: false });

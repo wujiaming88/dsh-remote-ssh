@@ -6,6 +6,7 @@ import {transcriptEntries,transcriptPolicy,processGroupPresentation,completedRes
 import {acpBuildChildMap,acpItemId,acpRootReply} from '../src/client/presentation.js';
 import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen} from '../src/client/turn-summary-model.js';
 import {activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity} from '../src/client/stream-view-model.js';
+import {thoughtIsStreaming} from '../src/client/thought-model.js';
 
 // Replace only the Host React hook boundary. The evaluated hook body is the
 // production source, including its layout-effect commit semantics.
@@ -75,7 +76,7 @@ function renderLiveTranscript(items,turns,read){
   };
   const dependencies={React,h,transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals,
     acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,
-    activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity,
+    activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity,thoughtIsStreaming,
     Disclosure:'Disclosure',FlowIcon:'FlowIcon',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({})};
   const previous=Object.fromEntries(Object.keys(dependencies).map(key=>[key,globalThis[key]]));Object.assign(globalThis,dependencies);
   try{const tree=TranscriptView({items,running:true,turns,preferences:{transcriptView:'standard'},t:key=>key,labels:{markdown:{}},
@@ -108,7 +109,7 @@ test('process identity commits at layout time and nested lists own independent r
   assert.equal(nestedExtended.entries[0].key,tailKey);
 });
 
-test('only the actual running group drops its title; completed runs fold while the Turn continues',()=>{
+test('standard process headers stay visible for completed, tool-running and thinking groups',()=>{
   const turns={['["root","turn"]']:{status:'running',startSeq:1,startedAt:1000}};
   const parent={type:'tool',key:'g:2',sessionId:'root',turnId:'turn',tool:{toolCallId:'parent',sessionId:'root',turnId:'turn',kind:'read',status:'completed',title:'Read',seq:2}};
   const child={type:'thought',key:'g:3',sessionId:'root',turnId:'turn',parentToolCallId:'parent',text:'Reasoning',streaming:false};
@@ -123,8 +124,15 @@ test('only the actual running group drops its title; completed runs fold while t
   const active={type:'tool',key:'g:4',sessionId:'root',turnId:'turn',tool:{toolCallId:'active',sessionId:'root',turnId:'turn',kind:'execute',status:'in_progress',title:'Run tests',seq:4}};
   renderLiveTranscript([parent,active,child],turns,tree=>{
     const disclosure=tree[0].props.children[1].props.children;
-    assert.equal(disclosure.props.hideTrigger,true);assert.equal(disclosure.props.open,true);
-    assert.equal(disclosure.props.flat,true);assert.equal(disclosure.props.scrollBody,false);
-    assert.equal(disclosure.props.title,'Run tests');
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,true);
+    assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
+    assert.equal(disclosure.props.title,'Run tests');assert.equal(disclosure.props.status,'acp.running');
+  });
+  const thinking={type:'thought',key:'g:5',sessionId:'root',turnId:'turn',text:'Reasoning',streaming:true,seq:5};
+  renderLiveTranscript([thinking],turns,tree=>{
+    const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,true);
+    assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
+    assert.equal(disclosure.props.title,'flow.thinking');assert.equal(disclosure.props.status,'acp.running');
   });
 });

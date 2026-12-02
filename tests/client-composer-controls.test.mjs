@@ -29,8 +29,9 @@ test('cancellation feedback disables duplicate Stop and updates its accessible l
   const value=get({running:true,busy:'acpCancel'});assert.equal(value.primaryStops,true);assert.equal(value.stopping,true);assert.equal(value.primaryDisabled,true);assert.equal(value.label,'acp.stopping');
   assert.equal(zh['acp.stopping'],'正在停止…');assert.equal(en['acp.stopping'],'Stopping…');
 });
-test('Stop is not gated on a send failure and Send waits for pending attachment reads',()=>{
+test('Stop and an explicit recovery Send are not gated on runtime error; attachment reads still wait',()=>{
   assert.equal(get({running:true,status:'error'}).primaryDisabled,false);
+  assert.equal(get({draft:'hello',status:'error'}).primaryDisabled,false);
   assert.equal(get({draft:'hello',readingFiles:true}).primaryDisabled,true);
   assert.equal(get({draft:'hello',busy:'acpSetConfig'}).primaryDisabled,true);
 });

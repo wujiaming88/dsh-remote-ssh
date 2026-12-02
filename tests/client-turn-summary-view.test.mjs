@@ -59,7 +59,7 @@ test('standalone assistant prose keeps metadata and settled turns coordinate dis
   assert.match(adapter,/render\(item,entry.responses.get\(item.key\),ancestors\)/);
   assert.match(adapter,/children:\(\)=>entry.items.map\(item=>render\(item,entry.responses.get\(item.key\)\)\)/);
   assert.match(adapter,/const coordinated=turnPresentation\?\.collapsible===true/);
-  assert.match(adapter,/hideTrigger:coordinated\|\|liveProcess,open:liveProcess\?true:coordinated\?turnPresentation.open:processRunOpen\(turnData,turnOpen\[entry.scope\],readingManual\[entry.key\],presentation.open\)/);
+  assert.match(adapter,/hideTrigger:coordinated,open:liveProcess\?true:coordinated\?turnPresentation.open:processRunOpen\(turnData,turnOpen\[entry.scope\],readingManual\[entry.key\],presentation.open\)/);
   assert.match(disclosure,/hideTrigger=false/);
   assert.match(disclosure,/hidden:flat\|\|hideTrigger/);
   assert.match(disclosure,/open\|\|mounted\?/);
