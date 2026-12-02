@@ -65,8 +65,9 @@ SSH 控制 snapshot 不递增 journal cursor；前端另用状态 revision 防�
 - 无 TCP broker 端口；Unix socket 位于短路径私有目录。会话状态、worker 制品及 socket 的私有目录仍要求当前用户所有、0700，私有数据文件要求 0600，并保留 owner、symlink、内容完整性和身份校验。这些保护不代表能防御被信任服务器上的管理员或能够替换祖先目录的用户。
 - worker 采用内容 hash 命名，完整写入/fsync 后原子发布；并发启动不能读到半个 bundle。
 - 单帧上限 16 MiB。Host 未完成 RPC 最多 1024 个、参数总量最多 64 MiB；读事件有背压。
-- 历史分页从 journal 尾部按字节倒读，并在内存缓存已读事件的字节偏移；下一次 `beforeSeq` 直接从上一页起点继续，不再从文件 0 重扫和重解析整个 journal。缓存不是协议/持久化格式，文件缩小或进程重启时安全回退；损坏尾行和跨 chunk 的 Unicode 仍按完整行处理。
-- 每个 owner 默认普通 journal/state 预算 256 MiB、pending 参数与保留结果各 64 MiB、普通 operation 10000 个。停止类操作有独立预留额度，close 另保留独立槽位。
+- 事件 journal 保留每个流式 delta，不合并事件、不改变 seq。新事件先追加到原始 NDJSON 热尾；达到 256 KiB 的旧段在下次写入前封存为独立 gzip 块，manifest 记录块级 seq/ts/字节索引。gzip 临时文件、manifest 和空热尾均按临时文件 + 原子 rename 发布；durable owner 保留逐事件 fsync 和失败关闭语义。热尾替换而非原地截断，流式 fork/attach 在首个 await 前固定原始段视图，滚动不会截断正在进行的回放。
+- 历史分页从热尾或压缩块尾部倒读，内存偏移缓存包含段身份，布局变化时失效；密封块按 seq 范围跳过无关块，原始大文件仍按 256 KiB 倒读。损坏尾行和跨 chunk 的 Unicode 按完整行处理，manifest 已引用的缺块、CRC/长度错误则显式失败。升级前的大 NDJSON 在 resume 时切换为不可变基段并后台分块压缩，新事件同时写入独立热尾；删除会话会取消尚未完成的压缩。
+- 每个 owner 默认普通 journal/state 预算 256 MiB，按实际保留的压缩块、原始热尾、operation/fork/state 字节计费，不再把已压缩历史永久按原始追加量累计；单帧和单条 canonical event 上限仍按解压前事件计算。terminal helper 按物理段总预算读取并逐块流式解压、逐事件校验，不用固定的全量解压总量拒绝合法压缩历史；零事件 terminal 保留可回放的可读空 journal。pending 参数与保留结果各 64 MiB、普通 operation 10000 个。停止类操作有独立预留额度，close 另保留独立槽位。
 - 磁盘/持久化故障或不可恢复的超限会安全终止执行并报告 **unknown**，不是成功；即使普通额度耗尽也保留显式关闭能力。无法可靠保存终态证明的异常 owner 可能继续保留诊断服务，不能伪造可跨崩溃恢复的关闭回执。
 - 无空闲 TTL 或自动永久历史清理。普通任务完成后 owner 仍可接收下一轮；不需要继续使用时应明确结束会话。终态日志及私有 socket 目录保留用于核实，不擅自删除用户数据。
 
@@ -82,6 +83,6 @@ SSH 控制 snapshot 不递增 journal cursor；前端另用状态 revision 防�
 
 [真实进程恢复测试](<../tests/durable-recovery.test.mjs>) 使用真实 SDK 2.9.1、真实 detached worker、Unix socket、独立 Host/helper 进程，以及无网络模型调用的测试 adapter。覆盖断开 helper、两轮 SIGKILL Host、离线权限/form 恢复、丢失接纳/关闭回执、HMAC 去重、writer fencing、owner 丢失不重建、关闭后终态回放及 worker 真正退出。initialize/new/prompt/close 均只执行一次。
 
-[broker 测试](<../tests/durable-broker.test.mjs>) 覆盖 fsync-before-invoke、慢订阅者、权限、额度与故障关闭；[link 测试](<../tests/durable-link.test.mjs>) 覆盖背压、握手超时和 outbox；[facade 测试](<../tests/durable-session.test.mjs>) 覆盖 Host 重启及永久断线时的本地 shutdown；[浏览器状态测试](<../tests/client-durable-state.test.mjs>) 验证不跳事件游标、区分 HTTP/SSH 状态和只读历史。
+[broker 测试](<../tests/durable-broker.test.mjs>) 覆盖 fsync-before-invoke、慢订阅者、权限、额度与故障关闭，以及跨 gzip 块回放、回放中滚动、封存 fsync 失败和终态热尾封存；[rolling journal 测试](<../tests/rolling-ndjson.test.mjs>) 与 [Host 压缩存储测试](<../tests/acp-store-compression.test.mjs>) 覆盖逐字节往返、跨块分页、旧基段压缩、崩溃中间态、删除取消及 fork 原始段视图；[link 测试](<../tests/durable-link.test.mjs>) 覆盖背压、握手超时和 outbox；[facade 测试](<../tests/durable-session.test.mjs>) 覆盖 Host 重启及永久断线时的本地 shutdown；[浏览器状态测试](<../tests/client-durable-state.test.mjs>) 验证不跳事件游标、区分 HTTP/SSH 状态和只读历史。
 
 上述自动化测试**不是目标服务器真实模型或 GUI 人工验收**。在发布/安装后，还应在目标服务器上验证断开网络与退出 DSH、审批等待、恢复后的事件顺序、远端登录策略及明确关闭后的进程回收。rc.20 开发期间另做了经授权的真实目标服务器 SSH 只读权限诊断，并用生产序列化 helper、`create:false` 和独立探测 identity 验证运行目录检查已通过；探测在找不到该虚拟 owner 时按预期退出，没有创建会话、修改远端目录权限/配置或调用真实模型。只读启动路径检查、构建、安装与 Git 版本发布仍不等于完成真实模型断网恢复验收。

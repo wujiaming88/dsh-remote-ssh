@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { RollingNdjsonJournal } from '../lib/rolling-ndjson.js';
+import { durableRemoteHelper } from '../lib/durable-launch.js';
 
 const require = createRequire(import.meta.url);
 const hostFixture = fileURLToPath(new URL('./fixtures/durable-host.mjs', import.meta.url));
@@ -17,6 +19,10 @@ const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const readLines = path => {
   try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); }
   catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+};
+const readEventJournal = directory => {
+  const journal = new RollingNdjsonJournal({ path: join(directory, 'broker-events.ndjson') });
+  return journal.segments().flatMap(segment => journal.readSegment(segment).toString('utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)));
 };
 function untilFile(directory, predicate, label) {
   return new Promise((resolve, reject) => {
@@ -94,7 +100,7 @@ async function fixture(t) {
   writeFileSync(join(adapter, 'dist', 'index.js'), readFileSync(adapterFixture), { mode: 0o600 });
   const binding = { agent: 'claude', cwd: workspace, remotePath: workspace, remoteRuntimeDir: runtime, agentPath: process.execPath, workspaceId: marker, dshSessionId: marker, generation };
   const locatorPath = join(root, 'host-locator.json');
-  writeFileSync(locatorPath, JSON.stringify({ marker, workspace, runtime, cursor: 0, events: join(root, 'host-events.ndjson'), identity: { id, token: randomBytes(32).toString('hex'), binding }, sessionOptions: { ...binding, id, permission: 'default', eventSeq: 0 } }), { mode: 0o600 });
+  writeFileSync(locatorPath, JSON.stringify({ marker, workspace, runtime, cursor: 0, eventBlockBytes: 1024, eventMaxSealBytes: 8192, events: join(root, 'host-events.ndjson'), identity: { id, token: randomBytes(32).toString('hex'), binding }, sessionOptions: { ...binding, id, permission: 'default', eventSeq: 0 } }), { mode: 0o600 });
   const directory = join(runtime, 'durable-runs', id), tracePath = join(workspace, 'adapter-trace.ndjson');
   const f = { root, runtime, workspace, marker, id, directory, locatorPath, tracePath, hosts: [], helpers: new Set() };
   t.after(async () => {
@@ -215,7 +221,7 @@ test('real remote owner survives killed Host, helper reconnects, permissions/for
 
   writeFileSync(join(f.workspace, 'release-permission'), '', { mode: 0o600 });
   await untilFile(f.workspace, () => readLines(f.tracePath).find(e => e.type === 'offline_progress'), 'remote progress after Host death');
-  await untilFile(f.directory, () => readLines(join(f.directory, 'broker-events.ndjson')).find(e => e.type === 'permission'), 'durable permission callback');
+  await untilFile(f.directory, () => readEventJournal(f.directory).find(e => e.type === 'permission'), 'durable permission callback');
   const second = await startHost(f);
   assert.equal(second.ready.state.sessionId, 'same-remote-session');
   assert.equal(second.ready.state.pendingPermissions.length, 1);
@@ -226,7 +232,7 @@ test('real remote owner survives killed Host, helper reconnects, permissions/for
   await second.kill();
 
   writeFileSync(join(f.workspace, 'release-form'), '', { mode: 0o600 });
-  await untilFile(f.directory, () => readLines(join(f.directory, 'broker-events.ndjson')).find(e => e.type === 'elicitation'), 'durable form callback while disconnected');
+  await untilFile(f.directory, () => readEventJournal(f.directory).find(e => e.type === 'elicitation'), 'durable form callback while disconnected');
   const third = await startHost(f);
   assert.equal(third.ready.state.pendingPermissions.length, 0); assert.equal(third.ready.state.pendingElicitations.length, 1);
   const elicitation = third.ready.state.pendingElicitations[0];
@@ -268,6 +274,13 @@ test('real remote owner survives killed Host, helper reconnects, permissions/for
   assert.equal(terminal.state.status, 'closed'); assert.equal(statSync(terminalPath).mode & 0o777, 0o600);
   const terminalLocator = readJson(competingPath), terminalLocatorPath = join(f.root, 'terminal-locator.json');
   terminalLocator.cursor = 0; terminalLocator.events = join(f.root, 'terminal-replay.ndjson');
+  const terminalJournal = new RollingNdjsonJournal({ path: join(f.directory, 'broker-events.ndjson') }), terminalSegments = terminalJournal.segments();
+  const uncompressedBytes = terminalSegments.reduce((sum, segment) => sum + segment.rawBytes, 0);
+  const storedBytes = terminalSegments.reduce((sum, segment) => sum + (segment.compressed ? segment.gzipBytes : segment.rawBytes), 0);
+  const readBudget = Math.max(storedBytes, statSync(join(f.directory, 'broker-operations.ndjson')).size) + 1024;
+  assert.ok(uncompressedBytes > readBudget, { uncompressedBytes, readBudget }, 'terminal replay must prove that inflated bytes are not subject to the physical read budget');
+  terminalLocator.helperSource = durableRemoteHelper.toString().replace('MAX_JOURNAL=300*1024*1024', 'MAX_JOURNAL=' + readBudget);
+  assert.notEqual(terminalLocator.helperSource, durableRemoteHelper.toString());
   writeFileSync(terminalLocatorPath, JSON.stringify(terminalLocator), { mode: 0o600 });
   const sixth = await startHost(f, terminalLocatorPath);
   assert.equal(sixth.ready.state.status, 'closed'); assert.equal(sixth.ready.terminal, true);
@@ -285,6 +298,9 @@ test('real remote owner survives killed Host, helper reconnects, permissions/for
   const oldConflict = await sixth.request({ action: 'call', method: 'prompt', opId: promptId, args: { text: 'changed task' } });
   assert.equal(oldConflict.error.code, 'operation_conflict');
   const terminalReplay = readLines(terminalLocator.events);
+  const terminalManifest = readJson(join(f.directory, 'broker-events.ndjson.segments', 'index.json'));
+  assert.ok(terminalManifest.blocks.length > 0, 'the real remote test must exercise sealed gzip blocks');
+  assert.deepEqual(readEventJournal(f.directory).map(event => event.seq), terminalReplay.map(event => event.seq));
   assert.equal(terminalReplay.at(-1).seq, terminal.headSeq);
   assert.equal(new Set(terminalReplay.map(e => e.seq)).size, terminalReplay.length);
   const ownerPid = readJson(join(f.directory, 'broker-owner.json')).pid;

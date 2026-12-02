@@ -233,6 +233,9 @@ test('durable journal exceeds memory cap and restores generation, cursor, config
   await rt.shutdown()
   const loaded=new AcpStore({storePath});assert.equal(loaded.get(s.id).config.model,'m2');assert.equal(loaded.get(s.id).config.mode,'plan')
   const offline=createAcpRuntime(options)
+  let compactionCalls=0
+  const compactBase=offline.store.compactBase.bind(offline.store)
+  offline.store.compactBase=id=>{compactionCalls++;return compactBase(id)}
   let cursor={generation:before.generation,seq:0},texts=[],pages=0,page
   do { page=offline.events(s.id,cursor,{limit:173});texts.push(...page.events.filter(e=>e.type==='text'));cursor=page.cursor;pages++ } while(page.hasMore)
   assert.equal(texts.length,1105);assert.equal(texts[1104].text,'你好🙂1104');assert.ok(pages>6)
@@ -242,6 +245,7 @@ test('durable journal exceeds memory cap and restores generation, cursor, config
   const earlier=offline.events(s.id,null,{beforeSeq:tail.oldestSeq,limit:7})
   assert.equal(earlier.events.length,7);assert.ok(earlier.events.at(-1).seq<tail.oldestSeq)
   const resumed=await offline.resume(s.id)
+  assert.equal(compactionCalls,1,'resume schedules legacy journal maintenance without blocking the session')
   assert.equal(resumed.generation,before.generation);assert.ok(resumed.eventSeq>before.seq);assert.equal(resumed.config.model,'m2');assert.equal(resumed.config.mode,'plan')
   const count=f.calls.length;assert.equal((await resumed.prompt('remember',{requestId:'remember'})).stopReason,'end_turn');assert.equal(f.calls.length,count)
   assert.ok(resumed.eventsSince(before).events.length>0)
