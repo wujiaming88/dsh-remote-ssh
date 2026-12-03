@@ -312,7 +312,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             if (gesture!==null) { event.preventDefault(); send(gesture); }
           }},
         // Disabled composer explains itself in place rather than in a second notice.
-        placeholder: t(connection&&!connection.manual&&connection.kind!=='closed'?'flow.composerOffline':'acp.composerPlaceholder'),
+        // Match the bar's own claim: a first-ever connection has nothing to
+        // "restore", so its placeholder must not promise recovery either.
+        placeholder: t(!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder'
+          :connection.titleKey==='flow.connectingTitle'?'flow.composerConnecting':'flow.composerOffline'),
         showPlaceholder: !draft && !quotes.length && !attachments.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,

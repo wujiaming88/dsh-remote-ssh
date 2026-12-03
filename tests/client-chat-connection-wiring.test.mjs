@@ -45,7 +45,10 @@ test('offline keeps transcript history and the true running state',()=>{
 });
 
 test('the disabled composer explains itself in place',()=>{
-  assert.match(body,/placeholder: t\(connection&&!connection\.manual&&connection\.kind!=='closed'\?'flow\.composerOffline':'acp\.composerPlaceholder'\)/);
+  // Three placeholders, matching the bar's own claim: nothing (no bar / manual
+  // / closed), "once connected" (first-ever connection), or "resumes when
+  // restored" (a real reconnect). A first connection must not promise recovery.
+  assert.match(body,/placeholder: t\(!connection\|\|connection\.manual\|\|connection\.kind==='closed'\?'acp\.composerPlaceholder'\s*\n?\s*:connection\.titleKey==='flow\.connectingTitle'\?'flow\.composerConnecting':'flow\.composerOffline'\)/);
   assert.match(body,/mode:primaryMode,pendingKind,disabled:inputUnavailable/,'composer stays disabled while offline');
 });
 
@@ -59,7 +62,7 @@ test('the bar, its styles and messages are registered once',()=>{
 test('both locales define every connection key the bar can render',()=>{
   const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
   const zh=source.slice(source.indexOf('zh:{'),source.indexOf('en:{')),en=source.slice(source.indexOf('en:{'));
-  const keys=['flow.reconnectingTitle','flow.resumingTitle','flow.syncingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails','flow.composerOffline'];
+  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails','flow.composerOffline','flow.composerConnecting'];
   for(const key of keys){assert.match(zh,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' zh');assert.match(en,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' en');}
   assert.doesNotMatch(source,/hideDetails/,'collapsed details use the native disclosure, no toggle label');
   assert.doesNotMatch(source,/cancel/i.test('')?/never/:/onCancel|onAbort|stop\(/,'no cancel action by design');

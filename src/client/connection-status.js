@@ -138,6 +138,7 @@ export const messages={
     'flow.transportReasonError':'SSH 传输出错',
     'flow.viewDetails':'查看详情',
     'flow.composerOffline':'连接恢复后即可发送',
+    'flow.composerConnecting':'连接后即可发送',
   },
   en:{
     'flow.reconnectingTitle':'Connection lost, reconnecting',
@@ -171,5 +172,6 @@ export const messages={
     'flow.transportReasonError':'The SSH transport failed',
     'flow.viewDetails':'View details',
     'flow.composerOffline':'Sending resumes when the connection is restored',
+    'flow.composerConnecting':'Sending is available once connected',
   },
 };
