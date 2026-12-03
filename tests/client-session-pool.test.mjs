@@ -336,7 +336,7 @@ test('pool belongs to plugin lifetime and UI detachment releases only its lease'
   assert.match(chat,/return \(\)=>lease.release\(\)/);assert.doesNotMatch(chat,/new SessionClient\(|next.dispose\(|onAcknowledged/);
   assert.match(chat,/useSyncExternalStore\(composer.subscribe,composer.getSnapshot/);
   assert.match(tail,/conversationActivity\(state\)/);
-  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
   const tailBody=tail.slice(tail.indexOf('export function RunningTail'));
   assert.doesNotMatch(tailBody,/connectionLabelKey|'flow\.connecting'|'flow\.connection'/,'connection notices live only in the status bar');
   assert.match(source('connection-status.js'),/export function ConnectionStatusBar/);
@@ -673,4 +673,36 @@ test('a mounted suspended reader is never evicted to satisfy the item budget',as
   assert.equal(held.client.disposed,false,'a reader with a lease is untouchable');
   assert.equal(lease.client,held.client);
   lease.release();
+});
+
+// The silent re-attach grace window is keyed off a timestamp the client stamps
+// when the subscription goes down. It must be stamped on every drop path, and
+// cleared on recovery, or the bar could hide a stall forever.
+test('the client stamps when the stream drops and clears it on recovery',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'hi'}));
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.disconnectedAt,null,'healthy: no stamp');
+  // The server closes the stream: a stamp appears.
+  first.resolve();await tick();
+  assert.equal(a.client.state.connected,false);
+  assert.equal(typeof a.client.state.disconnectedAt,'number','stamped on the drop');
+  const stampedAt=a.client.state.disconnectedAt;
+  // Re-attach succeeds: the stamp is cleared.
+  await h.fire(1000);
+  const second=h.attached('a');
+  second.emit(ev(2,{type:'text',text:'back'}));
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.disconnectedAt,null,'cleared on recovery');
+  // Drop again: a FRESH stamp, not the old one.
+  second.resolve();await tick();
+  assert.equal(typeof a.client.state.disconnectedAt,'number');
+  assert.ok(a.client.state.disconnectedAt>=stampedAt,'a new drop gets a new stamp');
+});
+test('suspend stamps the drop so a resumed client can be silenced while it re-attaches',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'hi'}));
+  a.client.suspend();
+  assert.equal(a.client.state.connected,false);
+  assert.equal(typeof a.client.state.disconnectedAt,'number','suspend is the commonest drop: a Session switch');
 });

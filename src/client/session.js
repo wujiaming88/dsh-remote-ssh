@@ -92,6 +92,11 @@ export class SessionClient {
   }
   publish(patch) {
     if (this.disposed) return;
+    // Stamp the moment the subscription last went down, so the presentation can
+    // tell a brief re-attach (silence it) from a stall (show it). One place,
+    // not six: every `connected:false` passes through here.
+    if(patch.connected===false&&this.state.connected!==false)patch={...patch,disconnectedAt:Date.now()};
+    if(patch.connected===true)patch={...patch,disconnectedAt:null};
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }

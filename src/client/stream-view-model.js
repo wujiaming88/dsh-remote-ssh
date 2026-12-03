@@ -193,7 +193,11 @@ export function connectionLabelKey(state) {
 // returned at a time, ordered by what the user must perceive first: a failure
 // that needs them, then recovery already in progress, then stream resync.
 // `manual` means only the user can resume; otherwise recovery is automatic.
-export function connectionPresentation(state) {
+// How long a re-attach may stay silent before it counts as a stall. Long
+// enough to cover a normal Session switch (an attach round trip plus replay),
+// short enough that a real stall is still reported promptly.
+export const SYNC_GRACE_MS = 1500;
+export function connectionPresentation(state, { now = Date.now } = {}) {
   const remote=remoteConnectionPresentation(state);
   // The browser-subscription diagnostic belongs inside the single bar, behind
   // "View details". Rendering it as a loose alert beside the bar reproduced the
@@ -229,7 +233,19 @@ export function connectionPresentation(state) {
       ?{kind:'reconnecting',labelKey:'flow.remoteConnecting',titleKey:'flow.reconnectingTitle',detail:transport?.raw||streamDetail,causeKey:transport?.causeKey||null,tone:'neutral',manual:false}
       :{kind:'reconnecting',labelKey:'flow.remoteReconnecting',titleKey:'flow.reconnectingTitle',detail:transport?.raw||streamDetail,causeKey:transport?.causeKey||null,tone:'neutral',manual:false};
   }
-  if(!state.connected)return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
+  // Re-attaching a Session whose transcript is already on screen is not an
+  // outage: the owner is reachable, the history is rendered, and a prompt opens
+  // its own stream. Showing a bar and locking the composer for the few hundred
+  // milliseconds it takes made every Session switch look like a disconnect.
+  // Stay silent for a grace window; only a re-attach that outlasts it is a stall
+  // worth telling the reader about. A first-ever connection has nothing on
+  // screen yet, so it is never silenced.
+  if(!state.connected){
+    const since=typeof state.disconnectedAt==='number'?state.disconnectedAt:null;
+    const withinGrace=state.everConnected&&since!==null&&(now()-since)<SYNC_GRACE_MS;
+    if(withinGrace)return null;
+    return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
+  }
   // A fatal Agent error can arrive over a healthy link (the remote emits a
   // fatal error event while SSH stays connected). Recovery is manual, so this
   // must stay a Retry affordance; its wording must not blame the network.

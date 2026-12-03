@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -63,7 +63,10 @@ test('actual SSH transport recovery takes precedence over subscription state',()
 });
 test('running tail defers every connection notice to the single status bar',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.match(source,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  // The tail yields whenever the bar is owed, and during the silent re-attach
+  // grace window it yields too (neither renders: nothing is wrong).
+  assert.match(source,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
+  assert.match(source,/if\(activity\.kind==='reconnecting'\|\|activity\.kind==='connecting'\)return null;/,'no spinner while the bar is deliberately silent');
   assert.doesNotMatch(source,/connectionLabelKey/,'tail never renders a connection label');
   for(const key of ['remoteConnecting','remoteResuming','remoteReconnecting','syncConnecting','syncResuming','syncReconnecting'])assert.equal(source.split(`'flow.${key}':`).length-1,2);
 });
@@ -291,4 +294,51 @@ test('both titles exist in both locales',()=>{
   for(const key of ['flow.connectingTitle','flow.reconnectingTitle'])assert.equal(source.split(`'${key}':`).length-1,2,key);
   assert.match(source,/'flow\.connectingTitle':'正在连接'/);
   assert.match(source,/'flow\.connectingTitle':'Connecting'/);
+});
+
+// Switching back to a Session re-attaches its subscription. The transcript is
+// already on screen and the owner is reachable, so a bar plus a locked composer
+// for a few hundred milliseconds made every switch look like a disconnect.
+// Re-attaches now get a grace window of silence; only a stall outlasting it is
+// shown. First-ever connections are never silenced: nothing is on screen yet.
+test('a re-attach is silent inside the grace window and shown after it',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const dropped=state({binding,connected:false,everConnected:true,disconnectedAt:1000,subscriptionDiagnostic:{reason:'eof',code:null,retryAttempt:1}});
+  // 100ms after the drop: silent — no bar at all.
+  assert.equal(connectionPresentation(dropped,{now:()=>1100}),null,'silent inside the grace window');
+  // 1ms past the window: the bar appears, with its cause intact.
+  const late=connectionPresentation(dropped,{now:()=>1000+SYNC_GRACE_MS+1});
+  assert.equal(late.kind,'syncing');
+  assert.equal(late.labelKey,'flow.syncResuming');
+  assert.equal(late.causeKey,'flow.streamReasonEof','the cause is still there once the bar is owed');
+  assert.equal(late.manual,false);
+  // Exactly at the boundary the window has lapsed.
+  assert.notEqual(connectionPresentation(dropped,{now:()=>1000+SYNC_GRACE_MS}),null);
+});
+test('a first-ever connection is never silenced',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const first=state({binding,connected:false,everConnected:false,disconnectedAt:1000});
+  assert.notEqual(connectionPresentation(first,{now:()=>1001}),null,'1ms in: already shown');
+  assert.equal(connectionPresentation(first,{now:()=>1001}).titleKey,'flow.syncingTitle');
+});
+test('without a drop timestamp the bar is shown immediately (no silent forever)',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  // A state that predates the stamp, or a snapshot path that lost it, must not
+  // be able to hide a stall by leaving disconnectedAt undefined.
+  const unstamped=state({binding,connected:false,everConnected:true});
+  assert.notEqual(connectionPresentation(unstamped,{now:()=>9e15}),null);
+  const notANumber=state({binding,connected:false,everConnected:true,disconnectedAt:'soon'});
+  assert.notEqual(connectionPresentation(notANumber,{now:()=>9e15}),null);
+});
+test('the grace window only silences the browser-stream path, never an SSH outage',()=>{
+  const binding={remoteExecution:{id:'owner'},status:'prompting',transportState:'reconnecting',lastTransportError:'ssh: refused'};
+  const ssh=state({binding,connected:false,everConnected:true,disconnectedAt:1000});
+  // An unreachable owner is a real outage from the first millisecond.
+  const p=connectionPresentation(ssh,{now:()=>1001});
+  assert.notEqual(p,null);
+  assert.equal(p.kind,'reconnecting');assert.equal(p.causeKey,'flow.transportReasonReconnecting');
+});
+test('a healthy stream is unaffected by the stamp',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  assert.equal(connectionPresentation(state({binding,connected:true,everConnected:true,disconnectedAt:null}),{now:()=>1}),null);
 });
