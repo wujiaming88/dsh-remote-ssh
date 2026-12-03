@@ -39,13 +39,18 @@ test('no effect-based handoff remains, because none can fire on recovery',()=>{
 });
 
 test('the Retry click still hands off immediately and clears the flag first',()=>{
-  const click=source.match(/onClick:\(\)=>\{holdsFocus\.current=false;returnFocusRef\.current\?\.\(\);onRetry\(\);\}\}/);
-  assert.ok(click,'click handler clears the flag, returns focus, then retries');
+  // The handler has two paths. Arming a recreate (persistence failure, first
+  // click) must NOT hand focus off: the bar stays and the reader clicks again.
+  // Every other click clears the flag, returns focus, then retries — in that order.
+  const handler=source.match(/onClick:\(\)=>\{\s*holdsFocus\.current=false;\s*if\(persistence&&!armed\)\{setArmed\(true\);return;\}\s*returnFocusRef\.current\?\.\(\);onRetry\(persistence\?'recreate':'retry'\);\s*\}\}/);
+  assert.ok(handler,'click handler clears the flag, arms on the first recreate click, otherwise returns focus then retries');
+  const body=handler[0];
   // Order matters: the flag is cleared first so the recovery render cannot hand
-  // off a second time after a click.
-  const body=click[0];
+  // off a second time after a click. Focus is returned before the retry fires.
   assert.ok(body.indexOf('holdsFocus.current=false')<body.indexOf('returnFocusRef.current'));
-  assert.ok(body.indexOf('returnFocusRef.current')<body.indexOf('onRetry()'));
+  assert.ok(body.indexOf('returnFocusRef.current')<body.indexOf('onRetry('));
+  // The arming return sits between the flag clear and the focus handoff.
+  assert.ok(body.indexOf('setArmed(true);return')<body.indexOf('returnFocusRef.current'),'arming returns before any focus handoff');
   assert.match(source,/returnFocusRef\.current=onReturnFocus/,'always uses the latest target, never a stale closure');
 });
 

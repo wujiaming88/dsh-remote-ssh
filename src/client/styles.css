@@ -599,6 +599,17 @@
   flex: none;
   min-width: 0;
 }
+/* Long histories stay cheap to scroll. Off-screen rows skip layout and paint
+   until they approach the viewport; `auto 120px` lets the browser reuse each
+   row's real measured height once it has rendered, so the scrollbar does not
+   jump as rows are first seen. Rows inside the viewport (and the few the
+   history anchor measurement reads) are laid out normally, so prepend
+   compensation is unaffected. Native DSH keeps every row mounted; this keeps
+   the DOM too, but stops paying for rows the reader cannot see. */
+.rssh-transcript-item:not([hidden]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
 .rssh-transcript-item[data-flow-kind=user] {
   margin-top: 20px;
   margin-bottom: 12px;

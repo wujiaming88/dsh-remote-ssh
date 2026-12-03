@@ -127,6 +127,24 @@ export function remoteConnectionPresentation(state) {
   const offline=!closed&&!resuming&&!!state.binding?.remoteExecution&&!!transport&&transport!=='connected';
   return {closed,...(resuming?{resuming:true}:{}),offline,retryable:offline&&['error','disconnected','detached'].includes(transport)};
 }
+// The owner reports `persistenceError` as a machine code. Each code maps to a
+// locale key so the cause reads naturally in either language; an unknown code
+// still names itself so the reader is never left with a causeless "unavailable".
+const PERSISTENCE_CAUSES={
+  journal_limit:'flow.persistenceJournalLimit',
+  ENOSPC:'flow.persistenceDiskFull',
+  EACCES:'flow.persistencePermission',
+  EROFS:'flow.persistenceReadOnly',
+  EIO:'flow.persistenceIo',
+};
+// Returns {code, causeKey, unknown} when the last owner stopped on a
+// persistence failure, else null. Presentation owns the wording.
+export function persistenceFailure(state) {
+  const remote=state.binding?.remoteExecution;
+  const code=remote?.persistenceError;
+  if(!code||typeof code!=='string')return null;
+  return {code,causeKey:PERSISTENCE_CAUSES[code]||null,unknown:remote.outcome==='unknown'};
+}
 // Browser subscription health and SSH transport health are independent. A normal
 // HTTP EOF must not tell the user that the remote SSH connection was lost.
 // Kept for non-UI callers; the UI renders `connectionPresentation` instead.
@@ -143,6 +161,13 @@ export function connectionPresentation(state) {
   // "View details". Rendering it as a loose alert beside the bar reproduced the
   // two-notice problem this model exists to prevent.
   const streamDetail=state.transportError||'';
+  // A persistence failure is neither a user close nor an Agent error: the owner
+  // stopped because it could no longer write history, and the task outcome is
+  // unknown. Name the cause instead of a generic "unavailable", and do not let
+  // an older owner that still reports `closed` (pre-fix broker) hide behind the
+  // read-only wording.
+  const persistence=persistenceFailure(state);
+  if(persistence)return {kind:'persistence',labelKey:null,titleKey:'flow.persistenceTitle',detailKey:'flow.persistenceDetail',detailKeys:[...(persistence.causeKey?[persistence.causeKey]:['flow.persistenceUnknownCode']),...(persistence.unknown?['flow.persistenceOutcomeUnknown']:[])],causeCode:persistence.code,tone:'error',manual:true};
   if(remote.closed)return {kind:'closed',labelKey:null,titleKey:'flow.closedReadOnly',tone:'neutral',manual:false};
   if(remote.resuming)return {kind:'resuming',labelKey:'flow.remoteResuming',titleKey:'flow.resumingTitle',detail:streamDetail,tone:'neutral',manual:false};
   // `connecting` means recovery is already in flight (automatic or a retry the

@@ -18,9 +18,16 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
   // The bar's focusable elements (Retry, <summary>) never coexist, so there is
   // no inner hand-off to disambiguate: onBlur simply clears the flag.
   const holdsFocus=React.useRef(false);
+  // Recreate discards remote state that cannot be verified. It is a deliberate
+  // act, so the first click only arms it and the second confirms — same
+  // interaction model as the rest of the bar, no new dialog surface. Arming is
+  // cleared by the same effect that collapses the diagnostic when the state
+  // changes, so a stale armed action can never fire against a different state.
+  // Declared before the early return: hooks must not depend on presentation.
+  const [armed,setArmed]=React.useState(false);
   React.useEffect(()=>{
     // Collapse a stale expanded diagnostic when the connection state changes.
-    if(previousKind.current!==kind){previousKind.current=kind;if(detailsRef.current)detailsRef.current.open=false;}
+    if(previousKind.current!==kind){previousKind.current=kind;if(detailsRef.current)detailsRef.current.open=false;setArmed(false);}
   },[kind]);
   // Recovery makes the bar render null (it does not unmount). This is the one
   // render that still sees the pre-removal truth in the flag: hand focus to the
@@ -30,6 +37,7 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
     return null;
   }
   const closed=presentation.kind==='closed';
+  const persistence=presentation.kind==='persistence';
   const detail=String(presentation.detail||'').trim();
   // Only registered native icons; an unknown name throws at render time.
   const icon=manual?'warning':closed?'shield':'refresh';
@@ -43,17 +51,31 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
   // The detail line is opt-in per state, not a mandatory second row. Automatic
   // recovery is self-explanatory from its title plus the rotating glyph, so it
   // carries no detail at all. Only states that tell the user what to DO keep one.
+  // A persistence failure names its concrete cause (storage limit, full disk…)
+  // as a third line, so the reader never has to guess from a generic message.
+  const cause=persistence&&Array.isArray(presentation.detailKeys)
+    ?h('p',{className:'rssh-connection-cause'},presentation.detailKeys.map(key=>t(key,presentation.causeCode&&key==='flow.persistenceUnknownCode'?{code:presentation.causeCode}:undefined)).join(' · '))
+    :null;
   const headline=h('div',{className:'rssh-connection-body'},
       h('p',{className:'rssh-connection-title'},t(presentation.titleKey)),
-      presentation.detailKey?h('p',{className:'rssh-connection-detail'},t(presentation.detailKey)):null);
+      presentation.detailKey?h('p',{className:'rssh-connection-detail'},t(presentation.detailKey)):null,
+      cause);
   const disclosure=showDetails?h('details',{className:'rssh-connection-more',ref:detailsRef},
       h('summary',null,t('flow.viewDetails')),
       h('pre',{className:'rssh-connection-raw'},detail)):null;
   // Clicking Retry moves focus while the button still exists, so the retry
   // feels immediate rather than waiting for the bar to clear. The flag is
   // cleared first so the recovery render does not hand off a second time.
+  // A persistence failure cannot be retried into health: the old owner is gone
+  // and resume refuses to recreate it. The action is the explicit recreate, so
+  // the bar exposes it as a distinct action and the caller dispatches on it.
+  const actionLabel=persistence?(armed?'flow.recreateOwnerConfirm':'flow.recreateOwner'):busy?'status.retrying':'acp.retry';
   const action=manual&&onRetry?h(ui.Button,{variant:'primary',size:'sm',disabled:!!busy,
-      onClick:()=>{holdsFocus.current=false;returnFocusRef.current?.();onRetry();}},t(busy?'status.retrying':'acp.retry')):null;
+      onClick:()=>{
+        holdsFocus.current=false;
+        if(persistence&&!armed){setArmed(true);return;}
+        returnFocusRef.current?.();onRetry(persistence?'recreate':'retry');
+      }},t(actionLabel)):null;
   // `NativeIcon` forwards extra props onto its <svg>, so the spin class lands
   // on the svg itself and `transform-origin: center` cannot drift. Only the
   // in-progress glyph animates; warning/shield are settled states.
@@ -79,6 +101,17 @@ export const messages={
     'flow.failedDetail':'远端任务可能仍在运行。请检查网络或 SSH 配置后重试。',
     'flow.agentFailedTitle':'远端 Agent 已停止',
     'flow.agentFailedDetail':'连接正常，但远端 Agent 遇到错误。重试将重新接管该会话。',
+    'flow.persistenceTitle':'远端会话已停止：历史无法继续保存',
+    'flow.persistenceDetail':'远端写入会话历史失败，系统已主动停止以避免丢失记录。对话历史仍然完整，可以重建远端执行后继续。',
+    'flow.persistenceJournalLimit':'历史日志已达到存储上限',
+    'flow.persistenceDiskFull':'远端磁盘已满',
+    'flow.persistencePermission':'远端历史目录没有写入权限',
+    'flow.persistenceReadOnly':'远端历史目录位于只读文件系统',
+    'flow.persistenceIo':'远端磁盘写入失败',
+    'flow.persistenceUnknownCode':'远端历史无法写入（{code}）',
+    'flow.persistenceOutcomeUnknown':'最后一个任务的结果未知',
+    'flow.recreateOwner':'重建远端执行并继续',
+    'flow.recreateOwnerConfirm':'确认放弃旧的远端状态并重建',
     'flow.viewDetails':'查看详情',
     'flow.composerOffline':'连接恢复后即可发送',
   },
@@ -90,6 +123,17 @@ export const messages={
     'flow.failedDetail':'The remote task may still be running. Check the network or SSH configuration, then retry.',
     'flow.agentFailedTitle':'The remote agent stopped',
     'flow.agentFailedDetail':'The connection is fine, but the remote agent hit an error. Retrying reattaches to the session.',
+    'flow.persistenceTitle':'The remote session stopped: history can no longer be saved',
+    'flow.persistenceDetail':'Writing the session history failed, so the session was stopped to protect the record. The conversation is intact and continues once the remote execution is recreated.',
+    'flow.persistenceJournalLimit':'The history journal reached its storage limit',
+    'flow.persistenceDiskFull':'The remote disk is full',
+    'flow.persistencePermission':'The remote history directory is not writable',
+    'flow.persistenceReadOnly':'The remote history directory is on a read-only filesystem',
+    'flow.persistenceIo':'The remote disk write failed',
+    'flow.persistenceUnknownCode':'The remote history could not be written ({code})',
+    'flow.persistenceOutcomeUnknown':'the last task\'s outcome is unknown',
+    'flow.recreateOwner':'Recreate the remote execution and continue',
+    'flow.recreateOwnerConfirm':'Confirm: discard the lost remote state and recreate',
     'flow.viewDetails':'View details',
     'flow.composerOffline':'Sending resumes when the connection is restored',
   },
