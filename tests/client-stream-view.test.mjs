@@ -264,3 +264,31 @@ test('a retryable SSH failure keeps its Retry and now names the transport state'
   assert.equal(presentation.causeKey,'flow.transportReasonDisconnected');
   assert.equal(presentation.detail,'ssh exited 255');
 });
+
+// Captured from the real browser: a bar titled "Connection lost, reconnecting"
+// whose presentation was {labelKey:'flow.syncConnecting', causeKey:null}. That
+// is a FIRST-EVER connection (everConnected=false), never a drop — there is no
+// diagnostic because nothing was lost. It was borrowing the reconnect title.
+test('a first-ever connection is "Connecting", not "Connection lost"',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const first=state({binding,connecting:true,connected:false,everConnected:false,subscriptionDiagnostic:null});
+  const p=connectionPresentation(first);
+  assert.equal(p.labelKey,'flow.syncConnecting');
+  assert.equal(p.titleKey,'flow.connectingTitle','never claims a loss that did not happen');
+  assert.equal(p.manual,false);
+  assert.equal(p.causeKey,null,'nothing was dropped, so there is no cause to show');
+  // The same shape through the syncing branch is already honest ("Syncing…").
+  const syncing=state({binding,connected:false,everConnected:false,subscriptionDiagnostic:null});
+  assert.equal(connectionPresentation(syncing).titleKey,'flow.syncingTitle');
+});
+test('a reconnect after a real connection still says "Connection lost"',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const again=state({binding,connecting:true,connected:false,everConnected:true});
+  assert.equal(connectionPresentation(again).titleKey,'flow.reconnectingTitle');
+});
+test('both titles exist in both locales',()=>{
+  const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  for(const key of ['flow.connectingTitle','flow.reconnectingTitle'])assert.equal(source.split(`'${key}':`).length-1,2,key);
+  assert.match(source,/'flow\.connectingTitle':'正在连接'/);
+  assert.match(source,/'flow\.connectingTitle':'Connecting'/);
+});

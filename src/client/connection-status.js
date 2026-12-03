@@ -108,6 +108,7 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
 export const messages={
   zh:{
     'flow.reconnectingTitle':'连接已断开，正在重连',
+    'flow.connectingTitle':'正在连接',
     'flow.resumingTitle':'正在恢复远端会话',
     'flow.syncingTitle':'正在同步最新消息',
     'flow.failedTitle':'无法连接到远端',
@@ -140,6 +141,7 @@ export const messages={
   },
   en:{
     'flow.reconnectingTitle':'Connection lost, reconnecting',
+    'flow.connectingTitle':'Connecting',
     'flow.resumingTitle':'Restoring the remote session',
     'flow.syncingTitle':'Syncing latest messages',
     'flow.failedTitle':'Could not reach the remote host',

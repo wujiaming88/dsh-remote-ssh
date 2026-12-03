@@ -215,7 +215,9 @@ export function connectionPresentation(state) {
   if(remote.resuming)return {kind:'resuming',labelKey:'flow.remoteResuming',titleKey:'flow.resumingTitle',detail:streamDetail,tone:'neutral',manual:false};
   // `connecting` means recovery is already in flight (automatic or a retry the
   // user just clicked). Never offer Retry on top of an in-progress attempt.
-  if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
+  // A first-ever connection has never been up, so "Connection lost" would be a
+  // false claim: it gets its own honest title.
+  if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:state.everConnected?'flow.reconnectingTitle':'flow.connectingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
   if(remote.offline){
     // The SSH side is the thing that is down, so its cause leads: transportState
     // names the state and lastTransportError carries the Host's own message.
