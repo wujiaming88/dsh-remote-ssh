@@ -345,6 +345,39 @@ test('journal byte quota preserves prefix and explicit non-durable close remains
   assert.equal(f.broker.terminalSnapshot, null); assert.equal(f.session.calls.filter(call => call.method === 'permission').length, 0);
 });
 
+// F2: a persistence failure is an error, never a user close. Before this the
+// forged snapshot said `closed` once the owner finished closing, which made the
+// Host treat the Session as permanently ended and read-only, so a full disk or
+// an exhausted journal budget locked the conversation with no way back.
+test('a persistence failure reports error with its cause, before and after the owner closes', async t => {
+  const f = await fixture(t, { maxJournalBytes: 2048 }), a = await client(t, f);
+  let error;
+  for (let i = 0; i < 30; i++) {
+    try { f.session.event('text', { text: 'x'.repeat(150) }); } catch (value) { error = value; break; }
+  }
+  assert.equal(error?.code, 'journal_limit');
+  // The diagnosis is scheduled on a setImmediate and then travels the socket.
+  // Poll the received log rather than race the waiter against the I/O turn.
+  const waitFor = async predicate => { for (let i = 0; i < 100 && !a.messages.some(predicate); i++) await new Promise(r => setTimeout(r, 20)); return a.messages.find(predicate); };
+  const failed = await waitFor(m => m.type === 'state' && m.state.persistenceError === 'journal_limit');
+  assert.ok(failed, 'the owner must publish its diagnosis before anything else');
+  assert.equal(failed.state.status, 'error', 'a persistence failure is not a close');
+  assert.equal(failed.state.outcome, 'unknown', 'the task outcome is honestly unknown');
+  assert.equal(failed.state.lastError, 'Broker persistence unavailable; task outcome is unknown');
+  // The owner still fails closed: only the reported status changes.
+  a.call('close', 'close'); const result = await a.next(m => m.type === 'result' && m.opId === 'close');
+  assert.equal(result.ok, true); assert.equal(result.value.outcome, 'unknown');
+  assert.equal(f.broker.terminalSnapshot, null, 'no terminal receipt is ever minted for a persistence failure');
+  // After the owner finished closing it is STILL not `closed`: that word is
+  // reserved for a user close with a durable terminal receipt, which a
+  // persistence failure never has. The owner publishes one more state frame as
+  // it settles; that frame is exactly what the Host reads and persists.
+  const settled = await waitFor(m => m.type === 'state' && m.state.busy === false && m.state.pendingTurns === 0 && m.state.persistenceError === 'journal_limit');
+  assert.ok(settled, 'the settled owner must publish its final state');
+  assert.equal(settled.state.status, 'error', 'closing on a persistence failure must not forge a user close');
+  assert.equal(settled.state.persistenceError, 'journal_limit'); assert.equal(settled.state.outcome, 'unknown');
+});
+
 test('fsync failure stops admitted SDK work and cannot escalate permission authority', async t => {
   let broken = false, truncateAt;
   const f = await fixture(t, { syncFile(fd) {

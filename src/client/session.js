@@ -140,16 +140,21 @@ export class SessionClient {
     } finally { this.controllers.delete(controller); }
   }
   ensureConnected() {return this.retryBlocked?Promise.resolve():this.connect();}
-  connect() {
+  // `mode` is 'retry' (the default: acquire the existing owner) or 'recreate'
+  // (the reader explicitly gave up on the lost owner after a persistence
+  // failure). Recreate is only meaningful when the binding carries a
+  // persistenceError; otherwise it degrades to an ordinary resume.
+  connect(mode) {
     if(this.disposed)return Promise.resolve();
     this.suspended=false;
     if (this.connecting) return this.connecting;
+    const recreate=mode==='recreate'&&!!this.state.binding?.remoteExecution?.persistenceError;
     if(this.ready&&!this.state.failure&&this.state.binding?.status!=='error'&&!['error','disconnected','detached'].includes(this.state.binding?.transportState)){this.attach();return Promise.resolve();}
     this.retryBlocked=false;
-    this.connecting = this.startConnection().finally(() => { this.connecting = null; });
+    this.connecting = this.startConnection({recreate}).finally(() => { this.connecting = null; });
     return this.connecting;
   }
-  async startConnection() {
+  async startConnection({recreate=false}={}) {
     const epoch=this.epoch;this.ready=false;
     this.cancelTimer(this.retryTimer);this.attachController?.abort();
     // Keep a previously loaded transcript visible while the durable owner is
@@ -160,9 +165,9 @@ export class SessionClient {
     const binding = this.state.binding || this.backend.binding;
     this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false, error: '', failure: null });
     try {
-      const result = id
-        ? await this.request('acpResume', { id, dshSessionId: this.backend.sessionId })
-        : await this.request('acpStart', { dshSessionId: this.backend.sessionId });
+      const result = !id ? await this.request('acpStart', { dshSessionId: this.backend.sessionId })
+        : recreate ? await this.request('acpRecreate', { id, dshSessionId: this.backend.sessionId, confirm: true })
+        : await this.request('acpResume', { id, dshSessionId: this.backend.sessionId });
       if(this.disposed||this.suspended||epoch!==this.epoch)return;
       if (!result.session?.id) throw new Error('Invalid ACP session response');
       this.onBinding(result.session);

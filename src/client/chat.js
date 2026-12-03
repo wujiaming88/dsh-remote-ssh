@@ -247,7 +247,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       !state.running && state.suggestions.length ? h('div', {className:'ra-acp-suggestions', 'aria-label':t('acp.suggestions')},
         state.suggestions.filter(value=>value.text && Array.isArray(value.content) && value.content.every(block=>block.type==='text')).map((value,index)=>
           h(ui.Button, {key:index,variant:'ghost',size:'sm',onClick:()=>input(value.text)}, value.text))) : null,
-      h(ConnectionStatusBar,{presentation:connection,onRetry:()=>client.connect(),busy:state.connecting,
+      h(ConnectionStatusBar,{presentation:connection,onRetry:mode=>client.connect(mode),busy:state.connecting,
         // A successful retry unmounts the bar; hand focus back to the editor
         // rather than letting it fall to <body>.
         onReturnFocus:()=>editorRef.current?.focus({preventScroll:true}),t}),
