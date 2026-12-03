@@ -92,6 +92,11 @@ export class SessionClient {
   }
   publish(patch) {
     if (this.disposed) return;
+    // Stamp the moment the subscription last went down, so the presentation can
+    // tell a brief re-attach (silence it) from a stall (show it). One place,
+    // not six: every `connected:false` passes through here.
+    if(patch.connected===false&&this.state.connected!==false)patch={...patch,disconnectedAt:Date.now()};
+    if(patch.connected===true)patch={...patch,disconnectedAt:null};
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
@@ -294,12 +299,20 @@ export class SessionClient {
       }
     };
     const startProbe=()=>{
+      // Cancel any scheduled probe first: when the timer itself calls this the
+      // slot is already empty, but a visibility-triggered call must retire the
+      // pending one or the takeover below would leave an orphan that opens a
+      // second, redundant standby later.
+      if(this.probeTimer!==null&&this.probeTimer!==undefined){this.cancelTimer(this.probeTimer);}
       this.probeTimer=null;
       const active=this.attachController;
       if(!established||this.probeController||!active||active.signal.aborted||this.disposed||this.suspended||this.retryBlocked)return;
       const candidate=this.controller();this.probeController=candidate;
       void run(candidate,true);
     };
+    // Exposed so a return to the foreground can ask for a probe without waiting
+    // for a timer that background throttling may have held back.
+    this.probeNow=startProbe;
     watch();
     void run(controller);
   }
@@ -440,6 +453,21 @@ export class SessionClient {
     if (this.state.connected) this.publish({ connected: false });
   }
   resume() { this.suspended = false; }
+  // Called when the page becomes visible again. Timers were throttled while it
+  // was hidden (background tabs get one tick a minute), so a scheduled probe or
+  // reconnect may be long overdue. Two cases, both reusing existing paths so
+  // there is one copy of each rule:
+  //  - an established stream: run the make-before-break probe. The stale stream
+  //    is kept until a fresh one proves itself, and startProbe's own guards
+  //    reject the call when a probe is already running or none is needed.
+  //  - no stream at all: a pending retry was throttled; run it now instead of
+  //    letting the reader stare at a frozen spinner. attach() re-checks every
+  //    guard itself, so this cannot double-attach.
+  onVisible() {
+    if (this.disposed||this.suspended||this.retryBlocked) return;
+    if (this.attachController) { if (typeof this.probeNow==='function') this.probeNow(); return; }
+    if (this.retryTimer!==null&&this.retryTimer!==undefined) { this.attach(); }
+  }
   dispose() {
     this.disposed = true;
     this.imageLoader.dispose();

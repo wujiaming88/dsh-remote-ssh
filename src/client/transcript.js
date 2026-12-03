@@ -266,8 +266,11 @@ export function RunningTail({state,t}) {
   const [,tick]=React.useState(0);
   React.useEffect(()=>presentation?.clock?subscribeRunningClock(()=>tick(value=>value+1)):undefined,[presentation?.clock,presentation?.scope,presentation?.startedAt]);
   // Connection health is rendered once by the status bar. Rendering it here
-  // too produced two contradictory notices at the same time.
-  if(!presentation||connectionPresentation(state))return null;
+  // too produced two contradictory notices at the same time. During the silent
+  // re-attach grace window neither renders: the transcript is on screen and
+  // nothing is wrong, so no indicator is owed.
+  if(!presentation||connectionPresentation(state,{now:Date.now}))return null;
+  if(activity.kind==='reconnecting'||activity.kind==='connecting')return null;
   const keys={permission:'flow.waitingPermission',question:'flow.waitingQuestion',replying:'flow.replying',thinking:'flow.thinking',working:'flow.working'};
   const label=activity.kind==='activity'?[actionLabel(activity.item,t),activity.count>1?`${activity.count} ${t('flow.runningCount')}`:null].filter(Boolean).join(' · '):t(keys[activity.kind]);
   const elapsed=formatTurnElapsed(presentation.seconds,t);

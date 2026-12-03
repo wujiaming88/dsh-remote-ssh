@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -63,7 +63,10 @@ test('actual SSH transport recovery takes precedence over subscription state',()
 });
 test('running tail defers every connection notice to the single status bar',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.match(source,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  // The tail yields whenever the bar is owed, and during the silent re-attach
+  // grace window it yields too (neither renders: nothing is wrong).
+  assert.match(source,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
+  assert.match(source,/if\(activity\.kind==='reconnecting'\|\|activity\.kind==='connecting'\)return null;/,'no spinner while the bar is deliberately silent');
   assert.doesNotMatch(source,/connectionLabelKey/,'tail never renders a connection label');
   for(const key of ['remoteConnecting','remoteResuming','remoteReconnecting','syncConnecting','syncResuming','syncReconnecting'])assert.equal(source.split(`'flow.${key}':`).length-1,2);
 });
@@ -173,4 +176,169 @@ test('transcript commits process identity and gives every nested list an indepen
   assert.match(cards,/props\.renderNested\?props\.renderNested/);
   assert.match(cards,/toolBodyParts\(model\)/);assert.match(cards,/maxLines:20/);
   assert.match(cards,/case 'interaction_receipt'/); // fallback renderer also supports receipts
+});
+
+// Every drop of the browser subscription must be explainable through "View
+// details". Before this, a plain EOF (the Host closing the stream, which is
+// normal and happens on every Host-side stream rotation) only populated
+// `subscriptionDiagnostic`, never `transportError`, so the bar rendered a
+// causeless spinner and the reader could not tell it apart from a timeout.
+const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+test('every stream drop reason surfaces a cause even without a transport message',()=>{
+  for(const [reason,causeKey] of [
+    ['eof','flow.streamReasonEof'],
+    ['heartbeat_timeout','flow.streamReasonHeartbeat'],
+    ['attach_timeout','flow.streamReasonAttach'],
+    ['error','flow.streamReasonError'],
+  ]){
+    const s=state({binding,connected:false,everConnected:true,transportError:'',subscriptionDiagnostic:{reason,code:null,retryAttempt:3}});
+    const presentation=connectionPresentation(s);
+    assert.equal(presentation.manual,false,reason+': automatic recovery stays automatic');
+    assert.equal(presentation.causeKey,causeKey,reason);
+    assert.equal(presentation.attempt,3,reason+': the attempt number travels with the cause');
+    assert.equal(presentation.detail,'',reason+': no raw message is invented for EOF');
+  }
+});
+test('an unknown stream reason is still surfaced, just without a cause label',()=>{
+  const s=state({binding,connected:false,everConnected:true,subscriptionDiagnostic:{reason:'something_new',code:'E_X',retryAttempt:1}});
+  const presentation=connectionPresentation(s);
+  // Forward-compatible: a reason added later must not hide the disclosure.
+  assert.equal(streamDiagnostic(s).reason,'something_new');
+  assert.equal(streamDiagnostic(s).causeKey,null);
+  assert.equal(streamDiagnostic(s).code,'E_X');
+  assert.equal(presentation.causeKey,null);
+  assert.equal(presentation.causeCode,'E_X');
+  assert.equal(presentation.attempt,1);
+});
+test('a healthy stream carries no diagnostic',()=>{
+  assert.equal(streamDiagnostic(state({binding})),null);
+  assert.equal(streamDiagnostic(state({binding,subscriptionDiagnostic:null})),null);
+  assert.equal(streamDiagnostic(state({binding,subscriptionDiagnostic:{}})),null);
+  // A healthy stream has no bar at all, so the diagnostic can never leak into
+  // a presentation the reader would see.
+  assert.equal(connectionPresentation(state({binding})),null);
+});
+test('stream diagnostic maps every reason and tolerates missing fields',()=>{
+  assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'eof'}})),{reason:'eof',causeKey:'flow.streamReasonEof',code:null,attempt:null});
+  assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'error',code:'E_FAIL',retryAttempt:7}})),{reason:'error',causeKey:'flow.streamReasonError',code:'E_FAIL',attempt:7});
+  // Non-string codes and non-integer attempts are dropped rather than rendered.
+  assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'error',code:42,retryAttempt:'x'}})),{reason:'error',causeKey:'flow.streamReasonError',code:null,attempt:null});
+});
+
+// The SSH transport is the OTHER link, and it was the one actually dropping in
+// reported use. Its reconnecting states had no cause at all, so the bar said
+// "reconnecting" with nothing to expand. The first version of this fix only
+// covered the browser-stream branches and missed these two entirely.
+test('an offline SSH transport names its state while reconnecting, with the Host message as detail',()=>{
+  for(const [transportState,causeKey,labelKey] of [
+    ['connecting','flow.transportReasonConnecting','flow.remoteConnecting'],
+    ['reconnecting','flow.transportReasonReconnecting','flow.remoteReconnecting'],
+  ]){
+    const binding={remoteExecution:{id:'owner'},status:'prompting',transportState,lastTransportError:'ssh: connect to host 10.0.0.1 port 22: Connection refused'};
+    const presentation=connectionPresentation(state({binding,connected:true}));
+    assert.equal(presentation.labelKey,labelKey,transportState);
+    assert.equal(presentation.manual,false,transportState+': automatic SSH recovery stays automatic');
+    assert.equal(presentation.causeKey,causeKey,transportState);
+    assert.equal(presentation.detail,'ssh: connect to host 10.0.0.1 port 22: Connection refused',transportState+': the Host message is the detail');
+    assert.equal(presentation.causeCode,undefined,transportState+': no internal state name leaks as a {code}');
+  }
+});
+test('an offline SSH transport without a Host message still names its state',()=>{
+  const binding={remoteExecution:{id:'owner'},status:'prompting',transportState:'reconnecting',lastTransportError:null};
+  const presentation=connectionPresentation(state({binding,connected:true}));
+  assert.equal(presentation.causeKey,'flow.transportReasonReconnecting');
+  assert.equal(presentation.detail,'');
+  // A cause label alone must be enough to offer the disclosure.
+  assert.equal(transportDiagnostic(state({binding})).raw,null);
+});
+test('transportDiagnostic maps every non-connected state and ignores a healthy link',()=>{
+  assert.equal(transportDiagnostic(state({binding:{transportState:'connected'}})),null);
+  assert.equal(transportDiagnostic(state({binding:{}})),null);
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'disconnected',lastTransportError:'boom'}})),{state:'disconnected',causeKey:'flow.transportReasonDisconnected',raw:'boom'});
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'detached'}})),{state:'detached',causeKey:'flow.transportReasonDetached',raw:null});
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'error',lastTransportError:''}})),{state:'error',causeKey:'flow.transportReasonError',raw:null},'empty string is not a message');
+  // A state added later is still surfaced, just without a label.
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'paused'}})),{state:'paused',causeKey:null,raw:null});
+});
+test('a retryable SSH failure keeps its Retry and now names the transport state',()=>{
+  const binding={remoteExecution:{id:'owner'},status:'error',transportState:'disconnected',lastTransportError:'ssh exited 255'};
+  const presentation=connectionPresentation(state({binding,connected:true}));
+  assert.equal(presentation.manual,true,'a dead transport is still a manual failure');
+  assert.equal(presentation.causeKey,'flow.transportReasonDisconnected');
+  assert.equal(presentation.detail,'ssh exited 255');
+});
+
+// Captured from the real browser: a bar titled "Connection lost, reconnecting"
+// whose presentation was {labelKey:'flow.syncConnecting', causeKey:null}. That
+// is a FIRST-EVER connection (everConnected=false), never a drop — there is no
+// diagnostic because nothing was lost. It was borrowing the reconnect title.
+test('a first-ever connection is "Connecting", not "Connection lost"',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const first=state({binding,connecting:true,connected:false,everConnected:false,subscriptionDiagnostic:null});
+  const p=connectionPresentation(first);
+  assert.equal(p.labelKey,'flow.syncConnecting');
+  assert.equal(p.titleKey,'flow.connectingTitle','never claims a loss that did not happen');
+  assert.equal(p.manual,false);
+  assert.equal(p.causeKey,null,'nothing was dropped, so there is no cause to show');
+  // The same shape through the syncing branch is already honest ("Syncing…").
+  const syncing=state({binding,connected:false,everConnected:false,subscriptionDiagnostic:null});
+  assert.equal(connectionPresentation(syncing).titleKey,'flow.syncingTitle');
+});
+test('a reconnect after a real connection still says "Connection lost"',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const again=state({binding,connecting:true,connected:false,everConnected:true});
+  assert.equal(connectionPresentation(again).titleKey,'flow.reconnectingTitle');
+});
+test('both titles exist in both locales',()=>{
+  const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  for(const key of ['flow.connectingTitle','flow.reconnectingTitle'])assert.equal(source.split(`'${key}':`).length-1,2,key);
+  assert.match(source,/'flow\.connectingTitle':'正在连接'/);
+  assert.match(source,/'flow\.connectingTitle':'Connecting'/);
+});
+
+// Switching back to a Session re-attaches its subscription. The transcript is
+// already on screen and the owner is reachable, so a bar plus a locked composer
+// for a few hundred milliseconds made every switch look like a disconnect.
+// Re-attaches now get a grace window of silence; only a stall outlasting it is
+// shown. First-ever connections are never silenced: nothing is on screen yet.
+test('a re-attach is silent inside the grace window and shown after it',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const dropped=state({binding,connected:false,everConnected:true,disconnectedAt:1000,subscriptionDiagnostic:{reason:'eof',code:null,retryAttempt:1}});
+  // 100ms after the drop: silent — no bar at all.
+  assert.equal(connectionPresentation(dropped,{now:()=>1100}),null,'silent inside the grace window');
+  // 1ms past the window: the bar appears, with its cause intact.
+  const late=connectionPresentation(dropped,{now:()=>1000+SYNC_GRACE_MS+1});
+  assert.equal(late.kind,'syncing');
+  assert.equal(late.labelKey,'flow.syncResuming');
+  assert.equal(late.causeKey,'flow.streamReasonEof','the cause is still there once the bar is owed');
+  assert.equal(late.manual,false);
+  // Exactly at the boundary the window has lapsed.
+  assert.notEqual(connectionPresentation(dropped,{now:()=>1000+SYNC_GRACE_MS}),null);
+});
+test('a first-ever connection is never silenced',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  const first=state({binding,connected:false,everConnected:false,disconnectedAt:1000});
+  assert.notEqual(connectionPresentation(first,{now:()=>1001}),null,'1ms in: already shown');
+  assert.equal(connectionPresentation(first,{now:()=>1001}).titleKey,'flow.syncingTitle');
+});
+test('without a drop timestamp the bar is shown immediately (no silent forever)',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  // A state that predates the stamp, or a snapshot path that lost it, must not
+  // be able to hide a stall by leaving disconnectedAt undefined.
+  const unstamped=state({binding,connected:false,everConnected:true});
+  assert.notEqual(connectionPresentation(unstamped,{now:()=>9e15}),null);
+  const notANumber=state({binding,connected:false,everConnected:true,disconnectedAt:'soon'});
+  assert.notEqual(connectionPresentation(notANumber,{now:()=>9e15}),null);
+});
+test('the grace window only silences the browser-stream path, never an SSH outage',()=>{
+  const binding={remoteExecution:{id:'owner'},status:'prompting',transportState:'reconnecting',lastTransportError:'ssh: refused'};
+  const ssh=state({binding,connected:false,everConnected:true,disconnectedAt:1000});
+  // An unreachable owner is a real outage from the first millisecond.
+  const p=connectionPresentation(ssh,{now:()=>1001});
+  assert.notEqual(p,null);
+  assert.equal(p.kind,'reconnecting');assert.equal(p.causeKey,'flow.transportReasonReconnecting');
+});
+test('a healthy stream is unaffected by the stamp',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+  assert.equal(connectionPresentation(state({binding,connected:true,everConnected:true,disconnectedAt:null}),{now:()=>1}),null);
 });

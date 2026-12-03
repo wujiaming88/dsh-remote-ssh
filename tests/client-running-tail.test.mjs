@@ -161,7 +161,7 @@ test('running UI keeps elapsed outside live announcements and uses native motion
   const tail=source.slice(source.indexOf('export function RunningTail'));
   assert.match(tail,/role:'status','aria-live':'polite'/);assert.match(tail,/role:'timer','aria-live':'off'/);
   assert.match(tail,/presentation\?\.clock\?subscribeRunningClock/);assert.match(tail,/presentation\?\.scope,presentation\?\.startedAt/);
-  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state\)\)return null/);assert.doesNotMatch(tail,/ui\.StateDot|setInterval|new SessionClient/);
+  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null/);assert.doesNotMatch(tail,/ui\.StateDot|setInterval|new SessionClient/);
   assert.match(tail,/presentation.animate\?h\(RunningDots\)/);
   assert.match(tail,/formatTurnElapsed\(presentation.seconds,t\)/);
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
@@ -175,7 +175,7 @@ test('running UI keeps elapsed outside live announcements and uses native motion
 test('remote restoration is rendered once by the status bar, never duplicated in the tail',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
   const tail=source.slice(source.indexOf('export function RunningTail'));
-  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
   assert.doesNotMatch(tail,/connectionLabelKey/,'tail never renders a connection label');
   assert.doesNotMatch(tail,/connection\?h\(RunningDots\)/,'no connection-scoped dots in the tail');
   assert.match(tail,/presentation\.animate\?h\(RunningDots\):null/,'in-progress motion is preserved');

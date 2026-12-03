@@ -69,6 +69,15 @@ export function apply(ctx) {
   const { slots } = ctx;
   const clients=new SessionClientPool({onTurnStart:sessionId=>refreshRemoteSessionListForTurn(ctx,sessionId)});
   ctx.effect(()=>()=>clients.dispose());
+  // Background tabs throttle timers to one tick a minute, which outlasts the
+  // subscription heartbeat. When the page is visible again, let every live
+  // client check its stream now rather than wait on a timer that was held back.
+  ctx.effect(()=>{
+    if(typeof document==='undefined'||!document.addEventListener)return;
+    const onVisible=()=>{if(document.visibilityState==='visible')clients.onVisible();};
+    document.addEventListener('visibilitychange',onVisible);
+    return()=>document.removeEventListener('visibilitychange',onVisible);
+  });
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
     zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh },
     en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en },

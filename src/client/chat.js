@@ -9,7 +9,7 @@ import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
 import {visibleTranscriptItem} from './transcript-model.js';
-import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
+import {remoteConnectionPresentation,connectionPresentation,SYNC_GRACE_MS} from './stream-view-model.js';
 import {ConnectionStatusBar} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
 import {AttachmentList} from './attachments.js';
@@ -45,7 +45,18 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
-  const connection=connectionPresentation(state);
+  // A silent re-attach must not stay silent forever: when the grace window
+  // lapses with the stream still down, the bar has to appear. State does not
+  // change on its own at that moment, so re-render once at the deadline.
+  const [graceClock,setGraceClock]=React.useState(0);
+  const graceRemaining=state.everConnected&&!state.connected&&typeof state.disconnectedAt==='number'
+    ?SYNC_GRACE_MS-(Date.now()-state.disconnectedAt):null;
+  React.useEffect(()=>{
+    if(graceRemaining===null||graceRemaining<=0)return;
+    const timer=setTimeout(()=>setGraceClock(value=>value+1),graceRemaining);
+    return()=>clearTimeout(timer);
+  },[graceRemaining,graceClock]);
+  const connection=connectionPresentation(state,{now:Date.now});
   const composer=client.composer;
   const composerState=React.useSyncExternalStore(composer.subscribe,composer.getSnapshot,composer.getSnapshot);
   const {draft,quotes,attachments,sending,readingFiles,uploads,pendingKind}=composerState;
@@ -312,7 +323,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             if (gesture!==null) { event.preventDefault(); send(gesture); }
           }},
         // Disabled composer explains itself in place rather than in a second notice.
-        placeholder: t(connection&&!connection.manual&&connection.kind!=='closed'?'flow.composerOffline':'acp.composerPlaceholder'),
+        // Match the bar's own claim: a first-ever connection has nothing to
+        // "restore", so its placeholder must not promise recovery either.
+        placeholder: t(!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder'
+          :connection.titleKey==='flow.connectingTitle'?'flow.composerConnecting':'flow.composerOffline'),
         showPlaceholder: !draft && !quotes.length && !attachments.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,
