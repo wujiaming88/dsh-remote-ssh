@@ -6,6 +6,7 @@ import { createBackendRouter, knownRemoteBlank } from './router.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
 import { ChatPane } from './chat.js';
 import {SessionClientPool} from './session-pool.js';
+import {refreshRemoteSessionList,refreshRemoteSessionListForTurn} from './session-list-refresh.js';
 import {SessionStatusStore} from './session-status-store.js';
 import {installSessionStatus,messages as sessionStatusMessages} from './session-status.js';
 import {installSessionAgentMark,installBlankSessionAgentMarks} from './session-agent.js';
@@ -64,7 +65,7 @@ function RemoteConversation(props) {
 
 export function apply(ctx) {
   const { slots } = ctx;
-  const clients=new SessionClientPool();
+  const clients=new SessionClientPool({onTurnStart:sessionId=>refreshRemoteSessionListForTurn(ctx,sessionId)});
   ctx.effect(()=>()=>clients.dispose());
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
     zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...fileMessages.zh },
@@ -74,6 +75,9 @@ export function apply(ctx) {
   locale.subscribe = listener => ctx.locale.subscribe(listener);
   locale.getSnapshot = () => ctx.locale.getSnapshot();
   installSessionActions(ctx,{onClosed:(sessionId,snapshot)=>clients.markClosed(sessionId,snapshot)});
+  // A pre-upgrade bundle may already have disposed copied native Agents. One
+  // public cold-list pull restores their persisted rows without resuming models.
+  void refreshRemoteSessionList(ctx);
   installSessionCopy(ctx);
   const sessionStatuses=new SessionStatusStore();
   installSessionStatus(ctx,sessionStatuses);

@@ -20,7 +20,7 @@ function fixture(t,overrides={}) {
     live=onEvent;
     return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'})),{once:true}));
   };
-  const client=new SessionClient(backend,{api,stream});t.after(()=>client.dispose());
+  const client=new SessionClient(backend,{api,stream,...overrides.dependencies});t.after(()=>client.dispose());
   return{client,calls,event:event=>live(event)};
 }
 test('construction is inert; connect creates one binding and follows it',async t=>{
@@ -29,6 +29,14 @@ test('construction is inert; connect creates one binding and follows it',async t
  assert.equal(calls.filter(call=>call.method==='acpStart').length,1);
  assert.equal(client.state.binding.id,'acp');assert.equal(calls.at(-1).method,'acpAttach');
 });
+test('a real remote root turn requests one list reconciliation without replay or subagent side effects',async t=>{
+  const starts=[];const {client}=fixture(t,{dependencies:{onTurnStart:()=>starts.push('turn')}});
+  client.receive(ev(1,{type:'turn_start',turnId:'root'}));
+  client.receive(ev(2,{type:'turn_start',turnId:'subagent',rootSessionId:'another-root'}));
+  client.receive(ev(3,{type:'turn_start',turnId:'historical',inherited:true}));
+  assert.deepEqual(starts,['turn']);
+});
+
 test('an existing Host binding restores immediately without a cold-start loading page',async t=>{
  const resume=deferred(),calls=[];
  const restored={...backend,binding:{...snapshot,transportState:'detached',cursor:{generation:'g',seq:0}}};

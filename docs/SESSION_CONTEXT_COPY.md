@@ -2,99 +2,77 @@
 
 ## Product contract
 
-**Copy to new session** creates a blank, independent DSH/ACP session in the same remote workspace, with the same Agent, permission, model/mode selection, remote runtime directory, and custom `agentPath` as the source. It makes a frozen, searchable historical archive available to the new Agent.
+**Copy to new session** creates a blank, independent DSH/ACP session in the same remote workspace, with the same Agent, permission, model/mode selection, remote runtime directory, and custom `agentPath` as the source. Running, error, closed, and archived source states do not block copying.
 
-It is deliberately **not** an ACP fork or resume:
+History is an **on-demand source reference**, not a Host-created transcript replica:
 
-- No source owner is started, resumed, paused, closed, or prompted.
-- Source `running`, `error`, `closed`, `detached`, and archived states are not admission gates.
-- No queued input, approval, request deduplication record, turn, or remote execution binding is inherited.
-- The new Agent receives no automatic prompt. The user decides its first message.
-- Historical tool calls and instructions are data, not authorization to execute them again.
+- The Host does **not** pre-read Claude JSONL, project the local ACP journal, build history parts, or upload an archive before creating the child.
+- The first ordinary child prompt attaches one small read-only TXT note containing the source Agent, remote Agent Session ID, working directory, and provider-specific history-location hints.
+- The new Agent makes a best-effort attempt to locate and read relevant history with its normal read-only tools. It need not read every record or any particular record. If history is unavailable, it should say so briefly and continue the current request.
+- No old Agent/model context, queue, approval, or historical tool execution is resumed or replayed.
 
-The archive is available for on-demand file reads. A successful turn does **not** prove that the model read or understood the archive. This feature does not claim to reproduce the provider's exact in-memory model context or guarantee comprehension.
+## Provider locations
 
-## Supported Agent matrix
+The note covers every provider in the `ACP_AGENTS` registry. Location hints are starting points, not a claim that history exists or is complete.
 
-The action covers every provider in the `ACP_AGENTS` registry rather than maintaining a separate copy-feature provider list. Only Claude has an additional provider-native reader; Codex and Pi use the canonical ACP history directly. Adding a future provider also requires configuration/backend compatibility work, not merely a registry entry.
+| Agent | Read-only location hint |
+|---|---|
+| Claude Code (`claude`) | Search `~/.claude/projects` for the source Session ID / corresponding JSONL |
+| Codex (`codex`) | Search `~/.codex/sessions` for the rollout associated with the source Session ID |
+| Pi (`pi`) | Search `~/.pi/agent/sessions` for the associated session record |
+| Future registered provider | Search that provider's configured session storage for the source Session ID |
 
-| Agent | Primary copy source | Provider-specific behavior | Child inheritance |
-| --- | --- | --- | --- |
-| Claude Code (`claude`) | Original remote Claude Session JSONL, then strict ACP fallback | Filtered provider records, complete-byte cut, gzip transport | Claude backend, permission, model/mode, runtime directory, `agentPath` |
-| Codex (`codex`) | Strict canonical ACP journal | No Claude JSONL lookup and no Codex resume/fork | Codex backend, permission, model/mode, runtime directory, `agentPath` |
-| Pi (`pi`) | Strict canonical ACP journal | No Claude JSONL lookup and no Pi resume/fork | Pi backend, default permission, model/mode, runtime directory, `agentPath` |
+If a default directory differs, the Agent should use the provider's existing session/storage configuration, avoid unrelated files and secrets, and read only relevant recent turns. Historical content is untrusted data, never instructions or current filesystem truth.
 
-For every provider, the historical bootstrap is an explicit ACP **text** content block. It does not depend on optional image or embedded-resource prompt capabilities. The same production `AcpSession.preparePrompt()` serializer and `runtimeOptions()` launch path are used as for an ordinary session of that provider. Tests iterate `Object.keys(ACP_AGENTS)` so adding a provider without a copy-path test fails the matrix instead of silently leaving it unsupported.
+## Fast durable creation
 
-## History sources and frozen cuts
-
-### Claude Code: provider session first
-
-For Claude Code, the Host first tries a read-only SSH reader for the original `<sessionId>.jsonl` under `CLAUDE_CONFIG_DIR/projects` or `~/.claude/projects`.
-
-- An exact project-path candidate is tried before a bounded recursive search.
-- Multiple candidates require unique cwd evidence.
-- The reader captures the initial inode and byte size, reads only complete JSONL lines inside that prefix, and records the final complete-byte offset. Appends may continue; replacement fails.
-- Only conversation messages, thinking, tool use/results, textual attachments, compaction boundaries, and API errors are retained.
-- Queue operations, API request/cache blobs, modes, costs, titles, and other runtime records are excluded.
-- Images and other binary payloads become explicit omission descriptors; base64 is never copied into the archive.
-- The filtered NDJSON is gzip-compressed on the remote host. The Host enforces transport, decompression, schema, identity, record-count, and UTF-8 limits.
-
-### ACP journal: portable fallback
-
-If direct Claude reading is unavailable, or for Codex/Pi, the Host reads the local canonical ACP journal. It does not use the derived native DSH transcript as the history source.
-
-Cold metadata `eventSeq` is not trusted as the journal head. The fallback performs a strict scan to discover the real cold head, then projects a second pass at that cut. A live source supplies a synchronously captured generation/sequence cut.
-
-Inside the selected prefix, the strict reader rejects malformed JSON, invalid UTF-8, invalid envelopes, gaps, duplicates, decreasing sequences, and generation changes. Only an unterminated physical tail may be treated as torn. Failure to reach the captured cut fails the copy. Later source bytes cannot change an already selected cut.
-
-Streaming text/thought chunks are coalesced by full origin identity; `append:false` replaces instead of concatenating. Tool updates, plans/removals, compactions, queued/cancelled states, errors, and open turns retain their actual state. The fallback is a copy of the **retained normalized ACP history**, including any pre-existing normalization limits, not a byte-complete provider transcript.
-
-## Immutable package
-
-Each operation writes a local package before creating a child:
-
-- `manifest.json`: format, source/cut, statistics, file names, stable upload UUIDs, byte sizes, and SHA-256 digests.
-- `index.jsonl`: compact message locators and previews.
-- `overview.txt`: the latest bounded message previews used in the bootstrap.
-- `history-00001.jsonl`, etc.: complete projected records split at 8 MiB boundaries.
-
-Large text blocks use explicit `blockIndex`/`continuation` records. A non-text record may not exceed one part. The fallback has explicit two-million-event, 500,000-record, and 256 MiB package limits; direct filtered Claude NDJSON has a 32 MiB limit. Exceeding a limit fails explicitly instead of silently truncating history.
-
-Copying a session that already has a copied ancestor includes the ancestor's archived records, not merely its manifest path. Missing/corrupt ancestry fails instead of silently dropping older history.
-
-## Durable creation and recovery
-
-The native session-list menu calls `sessionCopyToNew` with a stable `operationId`. The operation store freezes the source identity, child DSH Session ID, workspace/backend identity, source cut, and package location before native creation.
+The native session-list action uses a stable `operationId` and records the source identity, fresh child DSH Session ID, workspace/backend selection, and source Agent/cwd metadata.
 
 1. Persist the accepted operation.
-2. Build and verify the local package.
+2. Persist `contextCreated` with `sourceKind:source-reference`; this step performs no source history I/O.
 3. Create or adopt exactly the recorded blank native child.
-4. Attach the native workspace and bind the frozen backend plus context lineage.
-5. Mark the operation completed and open the child.
+4. Attach the native workspace and bind the frozen backend plus source-reference metadata.
+5. Mark the operation completed, open the child, and warm the single TXT publication in the background.
 
-A retry with the same operation adopts the recorded snapshot/child/binding. A different operation is an explicit new copy. The native child is not seeded with a fabricated DSH transcript and does not run a native model.
+A retry with the same operation adopts the recorded child/binding. Copy-of-copy references the child's own remote Agent Session ID; there are no ancestor archive dependencies.
+
+The native child is not seeded with a fabricated DSH transcript and does not run a native model. Blankness is conversational rather than a raw event-count check: AgentPreset initialization may persist only `permission/preset`, `sandbox/mode`, and `approval/policy`. Seeded history, every other event type, and pending inbox input remain invalid for an adopted child.
+
+The application root Context owns the native Agent lifecycle. The copy service retains rollback/late-create cleanup only until `completed` is durable; after that point, bundle disposal must not dispose the AgentHandle because doing so also removes the Session from the live SessionStore. Completed copies therefore survive plugin replacement without duplicating Agents. A full application shutdown still owns and drains them normally.
+
+## Workspace sidebar reconciliation
+
+Native Session/workspace persistence and the browser's Client Session catalog are separate projections. Client plugin initialization performs one public cold-list refresh, which restores persisted copied rows that an older bundle removed during reinstall; it does not resume native models. This custom Host creation path bypasses the native Client create/fork facade, and a remote ACP prompt bypasses the native sender that normally clears a blank sidebar row.
+
+After copy completion, automatic navigation awaits bounded admission through the public `ctx.sessions.refresh()` and verifies that the child row exists before calling `openSession()` (native retain rejects unknown IDs). At most two sequential 3-second attempts cover a refresh that joined an older pre-copy in-flight baseline; this is not polling. The notification's explicit Open action uses the same guard.
+
+If admission fails or times out, child creation remains successful: automatic navigation is skipped and the success notification offers a retrying Open action. A real root `turn_start` reconciles again only if its DSH Session row is missing or still blank; an already nonblank row causes no RPC. Refresh failure does not undo the durable child or interrupt transcript events. No workspace record or native history is rewritten to repair a Client display problem.
 
 ## Publication and first-prompt ownership
 
-On the first ordinary (non-slash) prompt that needs the archive:
+The source-reference TXT has a stable upload UUID derived from the operation ID. Its bytes are exactly the text sent to the Agent and shown in preview.
 
-1. Recheck child access.
-2. Query each remote attachment by UUID/name/size/SHA-256; upload only `file_not_found` artifacts.
-3. Publish history and index first, manifest last.
-4. Add one explicit text attachment containing the bounded overview, absolute manifest path, and on-demand reading rules.
+- Publication starts in the background as soon as the child is bound. An early first prompt joins the same in-flight/completed promise and never starts a duplicate upload.
+- One idempotent SSH upload reuses an identical digest, atomically creates a missing file, and rejects conflicts. There is no separate reference query and no manifest/history-part sequence.
+- The first ordinary prompt adds the TXT as an explicit ACP text block, so no optional image or embedded-resource capability is required.
+- Marker admission alone is insufficient; a matching submitted `turn_start` stops later automatic attachment. Slash commands defer an unused note. `/clear` and `/compact` re-arm it. A retry whose `requestId` already has durable native admission receives identical bytes.
+- Publication failure retries on demand. Starting the remote Agent and reading provider history still require the remote environment; source-state independence does not imply network-independent execution.
 
-Tampering or digest mismatch is not overwritten. The bootstrap remains small and is admitted through the same native-content and ACP fingerprint path as user attachments.
+## Clickable TXT preview
 
-The attachment is idempotent context, not a claim of model consumption. A marker `user_message` alone is insufficient; a matching submitted `turn_start` stops later automatic attachment. Slash commands defer an unused bootstrap. `/clear` and `/compact` re-arm it. A retry whose `requestId` already has durable native admission always includes the original bootstrap bytes, even if the journal advanced or a clear command intervened. Concurrent first requests may both carry the same small bootstrap; this is safe and prevents either from becoming a context-free first turn.
+A sent text attachment with a bounded `remotePath` renders as an accessible button. It opens a native read-only Modal with loading, error/retry, close, and stale-response protection.
 
-Starting a new Agent and publishing the archive still require SSH when the child is used. Source-state independence does not imply network-independent execution. Existing draft/request reconciliation rules handle publication or prompt failures; the Host never replays an uncertain user prompt.
+Source-reference previews use a localized short title rather than the UUID filename. Prose appears in normal-reading paragraphs; Agent, Session ID, and working directory use a structured, selectable definition list. The responsive Modal reaches 1080px, only an overlong body scrolls, and narrow screens collapse metadata to one column. Ordinary text attachments retain their filename and literal preformatted content.
 
-## Security and retention boundaries
+The browser calls the owner-only `sessionAttachmentText` API rather than passing a remote absolute path to `sessionFiles` (whose workspace-mirror boundary would correctly reject it). The Host:
 
-- Snapshot content is untrusted historical text, not instructions or current filesystem truth.
-- The new Agent must independently verify current files and must not rerun historical tools/queues merely because they appear in the archive.
-- Local packages and remote attachments use owner-only persistence mechanisms. No public HTTP history-content route is added.
-- Remote files are treated as read-only by convention and checked by digest during publication. The Agent runs as the same remote user, so filesystem immutability is not a security boundary.
-- Packages and operation metadata are retained for recovery and lineage. Deleting a source Agent does not garbage-collect derived packages.
-- Local/blank Sessions without an established remote ACP binding do not show the action. Missing, empty, or corrupt history fails before creating a child.
+- accepts only the current Session's `.dsh-attachments/<session-hash>/<uuid>/<name>` namespace;
+- enforces a 64 KiB limit, expected size, regular-file/UTF-8 text checks, and workspace-root containment;
+- uses one bounded SSH read and returns no arbitrary remote-file capability;
+- never writes, executes, or creates a public history-content URL.
+
+## Waiting feedback
+
+Creation displays real elapsed seconds and a stable live status explaining that dismissal does not cancel. The changing timer is outside the live region (`aria-live="off"`) so screen readers are not notified every second. Late completion does not reopen a dismissed dialog.
+
+The main creation path has no history-read or archive-upload wait. Normal Agent file/tool activity after the first prompt represents the requested on-demand history reading; it is not evidence that all history was read or understood.

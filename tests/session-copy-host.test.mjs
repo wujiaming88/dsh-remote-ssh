@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {pathToFileURL,fileURLToPath} from 'node:url';
-import {mkdtemp,mkdir,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,stat,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
@@ -16,10 +16,10 @@ if(!installed){
   });
 }else{
   registerHooks({resolve(specifier,context,next){return next(specifier,specifier.startsWith('@deepseek-ai/')||specifier==='zod'?{...context,parentURL:pathToFileURL(process.env.DSH_INSTALL_DIR+'/package.json').href}:context);}});
-  const [{Context},{SessionStore},{SessionProjectionRegistry},{SessionQueryEngine},{AgentRegistry},{AgentLoop},storage,storageJson,storageDomain,persistence,{WorkspaceRegistry},{AcpStore},{ACP_AGENTS},{AcpSession},{runtimeOptions},{SessionActionStore},{BackendBindings},{createSessionCopyActions},{contextAttachmentName,readContextSnapshot}]=await Promise.all([
-    import('@deepseek-ai/cordis'),import('@deepseek-ai/dsh-session'),import('@deepseek-ai/dsh-session-projection'),import('@deepseek-ai/dsh-session-query'),import('@deepseek-ai/dsh-agent'),import('@deepseek-ai/dsh-agent-loop'),import('@deepseek-ai/dsh-storage'),import('@deepseek-ai/dsh-storage-json'),import('@deepseek-ai/dsh-storage-domain'),import('@deepseek-ai/dsh-session-persistence-jsonl'),import('@deepseek-ai/dsh-workspace'),import('../lib/acp-store.js'),import('../lib/acp-core.js'),import('../lib/acp.js'),import('../lib/workspace-backend.js'),import('../lib/session-action-store.js'),import('../lib/bindings.js'),import('../lib/session-copy.js'),import('../lib/session-context.js')
+  const [{Context},{SessionStore},{SessionProjectionRegistry},{SessionQueryEngine},{AgentRegistry},{AgentLoop},storage,storageJson,storageDomain,persistence,{WorkspaceRegistry},{AcpStore},{ACP_AGENTS},{AcpSession},{runtimeOptions},{SessionActionStore},{BackendBindings},{createSessionCopyActions,contextAttachmentName}]=await Promise.all([
+    import('@deepseek-ai/cordis'),import('@deepseek-ai/dsh-session'),import('@deepseek-ai/dsh-session-projection'),import('@deepseek-ai/dsh-session-query'),import('@deepseek-ai/dsh-agent'),import('@deepseek-ai/dsh-agent-loop'),import('@deepseek-ai/dsh-storage'),import('@deepseek-ai/dsh-storage-json'),import('@deepseek-ai/dsh-storage-domain'),import('@deepseek-ai/dsh-session-persistence-jsonl'),import('@deepseek-ai/dsh-workspace'),import('../lib/acp-store.js'),import('../lib/acp-core.js'),import('../lib/acp.js'),import('../lib/workspace-backend.js'),import('../lib/session-action-store.js'),import('../lib/bindings.js'),import('../lib/session-copy.js')
   ]);
-  async function fixture(t,{agent='claude'}={}){
+  async function fixture(t,{agent='claude',preload=false}={}){
     const directory=await mkdtemp(join(tmpdir(),'rssh-copy-host-')),cwd=join(directory,'workspace');await mkdir(cwd);
     const root=new Context();await root.plugin(SessionStore);await root.plugin(SessionProjectionRegistry);
     await root.plugin(persistence,{root:join(directory,'native-logs'),compression:'none'});
@@ -35,58 +35,74 @@ if(!installed){
     const state={id:'source-acp',sessionId:'remote-source',agent,remotePath:'/remote',configuredRemotePath:'/remote',agentPath,status:'error',closedAt:1};
     const append=(id,seq,type,data={})=>store.appendEvent(id,{eventVersion:1,generation:'g',sessionId:'remote-'+id,seq,type,...data});
     append('source-acp',1,'user_message',{text:'remember the frozen source',turnId:'t1',requestId:'r1',delivery:'accepted'});
-    append('source-acp',2,'turn_start',{turnId:'t1',requestId:'r1',submitted:true});append('source-acp',3,'text',{text:'source answer',turnId:'t1',append:true});
-    append('source-acp',4,'stop',{turnId:'t1',requestId:'r1',submitted:true,stopReason:'error',busy:false,pendingTurns:0});
     const sourceHandle=await root.agents.create({sessionId:'source-native',meta:{cwd,agentPreset:'fixture'}}),native=sourceHandle.agent.session;
     const resolved={sessionId:native.id,remote:true,archived:true,workspace,backend,binding:state,cwd,remoteCwd:'/remote',agentPath};
     const sessionBackend=async id=>{if(id===native.id)return resolved;const selected=await bindings.get(id);if(!selected)throw Error('unknown child');return{sessionId:id,remote:true,workspace,backend:selected.backend,binding:{id:'child-acp',sessionId:'remote-child',agent,remotePath:'/remote',configuredRemotePath:'/remote',status:'ready'},cwd,remoteCwd:'/remote',agentPath:selected.agentPath,contextCopy:selected.contextCopy};};
-    const calls={create:0,uploads:[],verifies:0,directReads:0};let permit=true,missing=true,direct=null,stopped=false;
+    const calls={uploads:[],verifies:0,directReads:0};let permit=true,missing=true,direct=null,stopped=false;
     const files={
-      verifyAttachment:async input=>{calls.verifies++;if(missing)throw Object.assign(Error('missing'),{code:'file_not_found'});return{attachment:{...input,remotePath:'/remote/.dsh-attachments/'+input.uploadId+'/'+input.name}};},
+      verifyAttachment:async()=>{calls.verifies++;throw Object.assign(Error('legacy pre-query must not run'),{code:'file_not_found'});},
       uploadAttachment:async(input,bytes,{beforeWrite})=>{await beforeWrite();if(!permit)throw Object.assign(Error('revoked'),{code:'remote_access_denied'});calls.uploads.push({input,bytes});return{attachment:{type:'remote_file',uploadId:input.uploadId,name:input.name,version:'sha256:'+(await import('node:crypto')).createHash('sha256').update(bytes).digest('hex'),size:bytes.length,remotePath:'/remote/.dsh-attachments/'+input.uploadId+'/'+input.name}};}
     };
     const ssh={run:async()=>{calls.directReads++;if(direct)return{stdout:JSON.stringify(direct)};throw Object.assign(Error('offline'),{code:'ssh_connection_failed'});}};
-    const options={ctx:root,stateDir:directory,store:actions,runtime:{store,get:()=>undefined},bindings,configuration,workspaces:{assertAvailable(){}},sessionBackend,files,ssh,active(){if(stopped)throw Object.assign(Error('stopped'),{code:'host_stopped'});},track:task=>task};
+    const createPluginContext=async()=>{let child;await root.plugin({inject:['sessions','sessionQuery','sessionPersistence','workspaceRegistry','agents'],apply:ctx=>{child=ctx;}});return child;},pluginCtx=await createPluginContext();
+    const options={ctx:pluginCtx,stateDir:directory,store:actions,runtime:{store,get:()=>undefined},bindings,configuration,workspaces:{assertAvailable(){}},sessionBackend,files,ssh,preload,active(){if(stopped)throw Object.assign(Error('stopped'),{code:'host_stopped'});},track:task=>task};
     let service=createSessionCopyActions(options);
-    t.after(async()=>{await service.dispose();await sourceHandle.dispose();await root.fiber.dispose();await rm(directory,{recursive:true,force:true});});
-    return{directory,root,store,actions,bindings,native,resolved,backend,calls,options,append,get service(){return service},set service(value){service=value},setMissing(value){missing=value},setPermit(value){permit=value},createService:()=>createSessionCopyActions(options),setDirect(value){direct=value},setStopped(value){stopped=value},sourceHandle};
+    t.after(async()=>{await service.dispose();await options.ctx.fiber.dispose();await sourceHandle.dispose();await root.fiber.dispose();await rm(directory,{recursive:true,force:true});});
+    return{directory,root,store,actions,bindings,native,resolved,backend,calls,options,append,get service(){return service},set service(value){service=value},setPermit(value){permit=value},createService:()=>createSessionCopyActions(options),createPluginContext,setDirect(value){direct=value},setStopped(value){stopped=value},sourceHandle};
   }
-  test('cold failed archived source creates one blank child with frozen backend and idempotent recovery',async t=>{
-    const f=await fixture(t),first=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-one'});
-    assert.equal(first.ok,true);assert.equal(first.context.sourceKind,'acp-journal');assert.equal(first.context.records,3);
+  test('cold failed archived source creates one blank child with zero history pre-read or snapshot',async t=>{
+    const f=await fixture(t);f.setDirect({ok:true,sourceKind:'claude-session',ndjson:'must not be read'});await rm(f.store.historyPath('source-acp'),{force:true});
+    const first=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-one'});
+    assert.equal(first.ok,true);assert.equal(first.context.sourceKind,'source-reference');assert.equal(first.context.records,0);assert.equal(f.calls.directReads,0);assert.equal(f.calls.uploads.length,0);
+    await assert.rejects(stat(join(f.directory,'context-copies')),{code:'ENOENT'});
     const child=f.root.sessions.get(first.sessionId);assert.ok(child);assert.equal(child.header.isSeeded,false);assert.equal(child.snapshotEvents().length,0);
     const selected=await f.bindings.get(child.id);assert.equal(selected.backend.permission,'plan');assert.equal(selected.agentPath,'/custom/claude');assert.equal(selected.contextCopy.operationId,'copy-one');
     assert.equal((await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-one'})).sessionId,child.id);
-    const restarted=f.createService();assert.equal((await restarted.copyToNew({sessionId:f.native.id,operationId:'copy-one'})).sessionId,child.id);await restarted.dispose();
+    const actionPath=join(f.directory,'session-actions.json'),raw=JSON.parse(await readFile(actionPath,'utf8'));
+    raw.copies.legacy={operationId:'legacy',phase:'snapshotCreated',sourceDshSessionId:'old',childDshSessionId:'old-child',createdAt:1};await writeFile(actionPath,JSON.stringify(raw));
+    const diskActions=new SessionActionStore(actionPath);await diskActions.load();assert.equal(diskActions.copy('copy-one').phase,'completed');assert.equal(diskActions.copy('legacy'),null,'legacy snapshot metadata is ignored, not recovered');
+    const restarted=createSessionCopyActions({...f.options,store:diskActions});assert.equal((await restarted.copyToNew({sessionId:f.native.id,operationId:'copy-one'})).sessionId,child.id);await restarted.dispose();
     await assert.rejects(f.service.copyToNew({sessionId:'another',operationId:'copy-one'}),{code:'copy_operation_conflict'});
   });
-  for(const agent of Object.keys(ACP_AGENTS))test(`every registered remote Agent copies history and preserves its launch/prompt contract: ${agent}`,async t=>{
+  for(const agent of Object.keys(ACP_AGENTS))test(`every registered remote Agent gets an on-demand source reference without Host pre-read: ${agent}`,async t=>{
     const f=await fixture(t,{agent}),created=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-'+agent});
-    assert.equal(created.context.sourceKind,'acp-journal');assert.equal(created.context.records,3);assert.equal(f.calls.directReads,agent==='claude'?1:0,'only Claude attempts provider-native JSONL');
+    assert.equal(created.context.sourceKind,'source-reference');assert.equal(f.calls.directReads,0);
     const child=f.root.sessions.get(created.sessionId),selected=await f.bindings.get(child.id),resolved=await f.options.sessionBackend(child.id);
     assert.equal(child.snapshotEvents().length,0);assert.deepEqual(selected.backend,f.backend);assert.equal(selected.agentPath,'/custom/'+agent);
     const launch=runtimeOptions(resolved,f.options.configuration.profile());assert.equal(launch.agent,agent);assert.equal(launch.permission,f.backend.permission);assert.equal(launch.model,f.backend.model);assert.equal(launch.modeId,f.backend.modeId);assert.equal(launch.remoteRuntimeDir,f.backend.remoteRuntimeDir);assert.equal(launch.agentPath,'/custom/'+agent);
     const attachments=await f.service.promptAttachments({session:{generation:'g'},resolved,args:{requestId:'prompt-'+agent,text:'continue'},attachments:[],permitted:()=>true});
+    assert.equal(attachments.length,1);assert.match(attachments[0].text,/remote-source/);assert.match(attachments[0].text,new RegExp(agent==='claude'?'\\.claude':agent==='codex'?'\\.codex':'\\.pi'));
+    assert.equal(attachments[0].remotePath.endsWith(contextAttachmentName('copy-'+agent)),true);assert.equal(attachments[0].size,Buffer.byteLength(attachments[0].text));
     const prepared=AcpSession.prototype.preparePrompt.call({capabilities:{agentCapabilities:{promptCapabilities:{image:false,embeddedContext:false}}}},'continue',{attachments});
-    assert.equal(prepared.prompt.length,2);assert.equal(prepared.prompt[1].type,'text');assert.match(prepared.prompt[1].text,/remember the frozen source/);assert.equal(prepared.attachments[0].name,contextAttachmentName('copy-'+agent));
-    const directory=join(f.directory,'context-copies','copy-'+agent),before=await readContextSnapshot(directory);
-    await f.actions.saveCopy({...f.actions.copy('copy-'+agent),phase:'accepted'});await rm(f.store.historyPath('source-acp'),{force:true});f.setDirect(null);
-    const restarted=f.createService(),recovered=await restarted.copyToNew({sessionId:f.native.id,operationId:'copy-'+agent});await restarted.dispose();
-    assert.equal(recovered.sessionId,child.id);assert.deepEqual((await readContextSnapshot(directory)).manifest,before.manifest,'every provider adopts its completed snapshot without the source journal');
+    assert.equal(prepared.prompt.length,2);assert.equal(prepared.prompt[1].type,'text');assert.equal(prepared.attachments[0].remotePath,attachments[0].remotePath);assert.equal(f.calls.uploads.length,1);assert.equal(f.calls.verifies,0);
   });
-  test('native publication failure recovers the same child and immutable snapshot',async t=>{
+  test('native publication failure recovers the same child without source reads',async t=>{
     const f=await fixture(t),original=f.bindings.bindCopy.bind(f.bindings);let fail=true;
     f.bindings.bindCopy=async record=>{if(fail)throw Object.assign(Error('injected'),{code:'binding_failed'});return original(record);};
     await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-recover'}),{code:'binding_failed'});
     const op=f.actions.copy('copy-recover');assert.equal(op.phase,'nativeCreated');const childId=op.childDshSessionId;fail=false;
-    const result=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-recover'});assert.equal(result.sessionId,childId);assert.equal(f.root.sessions.get(childId).snapshotEvents().length,0);
+    const result=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-recover'});assert.equal(result.sessionId,childId);assert.equal(f.calls.directReads,0);
   });
-  test('recovery rejects an adopted child that acquired native events before binding',async t=>{
+  test('AgentPreset policy metadata does not make a fresh native child conversational',async t=>{
+    const f=await fixture(t),original=f.bindings.bindCopy.bind(f.bindings);f.bindings.bindCopy=async()=>{throw Object.assign(Error('injected'),{code:'binding_failed'});};
+    await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-preset-metadata'}),{code:'binding_failed'});
+    const op=f.actions.copy('copy-preset-metadata'),child=f.root.sessions.get(op.childDshSessionId);
+    child.append('permission/preset',{preset:'fixture'});child.append('sandbox/mode',{mode:'workspace'});child.append('approval/policy',{policy:'default'});
+    f.bindings.bindCopy=original;const recovered=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-preset-metadata'});
+    assert.equal(recovered.sessionId,child.id);assert.deepEqual(child.snapshotEvents().map(event=>event.type),['permission/preset','sandbox/mode','approval/policy']);
+  });
+  test('recovery rejects an orphan developer message even without a Turn',async t=>{
+    const f=await fixture(t),original=f.bindings.bindCopy.bind(f.bindings);f.bindings.bindCopy=async()=>{throw Object.assign(Error('injected'),{code:'binding_failed'});};
+    await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-orphan-message'}),{code:'binding_failed'});
+    const op=f.actions.copy('copy-orphan-message'),child=f.root.sessions.get(op.childDshSessionId);
+    child.append('developer/message',{turn:1,step:1,message:{id:'orphan',role:'developer',source:{kind:'fixture'},content:[{type:'text',text:'orphan model-visible history'}]}},{surfaceOp:'append'});
+    f.bindings.bindCopy=original;await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-orphan-message'}),{code:'context_native_mismatch'});
+  });
+  test('recovery rejects an adopted child that acquired native Turn events before binding',async t=>{
     const f=await fixture(t),original=f.bindings.bindCopy.bind(f.bindings);f.bindings.bindCopy=async()=>{throw Object.assign(Error('injected'),{code:'binding_failed'});};
     await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-not-blank'}),{code:'binding_failed'});
     const op=f.actions.copy('copy-not-blank'),child=f.root.sessions.get(op.childDshSessionId);child.append('turn/start',{turn:1});
-    f.bindings.bindCopy=original;await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-not-blank'}),{code:'context_native_mismatch'});
-    assert.equal(await f.bindings.get(child.id),null);
+    f.bindings.bindCopy=original;await assert.rejects(f.service.copyToNew({sessionId:f.native.id,operationId:'copy-not-blank'}),{code:'context_native_mismatch'});assert.equal(await f.bindings.get(child.id),null);
   });
   test('a late native create is disposed after service teardown',async t=>{
     const f=await fixture(t),gate=deferred(),started=deferred(),create=f.root.agents.create.bind(f.root.agents);
@@ -95,12 +111,31 @@ if(!installed){
     const childId=f.actions.copy('copy-late-create').childDshSessionId;f.setStopped(true);await f.service.dispose();gate.resolve();
     await assert.rejects(task,{code:'host_stopped'});assert.equal(f.root.sessions.get(childId),undefined);
   });
-  test('first ordinary prompt publishes manifest last, started marker stops duplication, retries preserve bytes, clear rearms',async t=>{
+  test('completed copied Agents survive copy-service disposal and plugin-fiber reinstall',async t=>{
+    const f=await fixture(t),controlCtx=await f.createPluginContext();await controlCtx.agents.create({sessionId:'plugin-owned-control',meta:{cwd:f.native.header.cwd}});await controlCtx.fiber.dispose();
+    assert.equal(f.root.sessions.get('plugin-owned-control'),undefined,'control proves ordinary plugin-owned Agents are structurally removed');
+    const first=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-reinstall-one'}),second=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-reinstall-two'});
+    const agentCount=f.root.agents.list().length;await f.service.dispose();await f.options.ctx.fiber.dispose();
+    for(const id of [first.sessionId,second.sessionId]){assert.ok(f.root.sessions.get(id),'native Session remains listed after bundle reinstall');assert.ok(f.root.agents.get(id),'root retains the independent native Agent');}
+    assert.equal(f.root.agents.list().length,agentCount);
+    f.options.ctx=await f.createPluginContext();f.service=createSessionCopyActions(f.options);
+    assert.equal((await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-reinstall-one'})).recovered,true);
+    assert.equal((await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-reinstall-two'})).recovered,true);assert.equal(f.root.agents.list().length,agentCount,'completed recovery never duplicates native Agents');
+  });
+  test('creation warms one TXT upload and an early first prompt joins it without duplication',async t=>{
+    const f=await fixture(t,{preload:true}),original=f.options.files.uploadAttachment,entered=deferred();let release;
+    const gate=new Promise(resolve=>{release=resolve;});f.options.files.uploadAttachment=async(...args)=>{entered.resolve();await gate;return original(...args);};
+    const created=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-preload'});await entered.promise;
+    const resolved=await f.options.sessionBackend(created.sessionId),prompt=f.service.promptAttachments({session:{generation:'g'},resolved,args:{requestId:'r',text:'continue'},attachments:[],permitted:()=>true});
+    await new Promise(resolve=>setImmediate(resolve));assert.equal(f.calls.uploads.length,0,'first prompt waits on the warm upload');
+    release();const attachments=await prompt;assert.equal(attachments.length,1);assert.equal(f.calls.uploads.length,1);assert.equal(f.calls.uploads[0].input.name,contextAttachmentName('copy-preload'));assert.equal(f.calls.verifies,0);
+    assert.match(attachments[0].remotePath,/session-context-copy-preload\.txt$/);assert.equal(attachments[0].text,f.calls.uploads[0].bytes.toString('utf8'),'preview file and Agent text are identical');
+  });
+  test('first prompt marker dedupes, retries preserve bytes, clear rearms and restart remains idempotent',async t=>{
     const f=await fixture(t),created=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-prompt'}),resolved=await f.options.sessionBackend(created.sessionId);
-    const session={generation:'g',nativeContentFor:()=>undefined},args={requestId:'request-one',text:'continue'};
-    const attachments=await f.service.promptAttachments({session,resolved,args,attachments:[],permitted:()=>true});
-    assert.equal(attachments.length,1);assert.equal(attachments[0].type,'text');assert.match(attachments[0].text,/remember the frozen source/);assert.match(attachments[0].text,/manifest\.json/);
-    assert.equal(f.calls.uploads.at(-1).input.name,'manifest.json');const marker=contextAttachmentName('copy-prompt'),text=attachments[0].text;
+    const session={generation:'g',nativeContentFor:()=>undefined},args={requestId:'request-one',text:'continue'},attachments=await f.service.promptAttachments({session,resolved,args,attachments:[],permitted:()=>true});
+    assert.equal(attachments.length,1);assert.match(attachments[0].text,/remote-source/);assert.equal(attachments[0].mimeType,'text/plain');assert.equal(f.calls.uploads.length,1);
+    const marker=contextAttachmentName('copy-prompt'),text=attachments[0].text;
     assert.equal((await f.service.promptAttachments({session,resolved,args:{requestId:'slash',text:'/status'},attachments:[],permitted:()=>true})).length,0);
     f.append('child-acp',1,'user_message',{text:'continue',requestId:'request-one',turnId:'t1',attachments:[{name:marker}]});
     assert.equal((await f.service.promptAttachments({session,resolved,args:{requestId:'second',text:'next'},attachments:[],permitted:()=>true})).length,1,'admission alone does not prove submission');
@@ -108,46 +143,26 @@ if(!installed){
     assert.equal((await f.service.promptAttachments({session,resolved,args:{requestId:'second',text:'next'},attachments:[],permitted:()=>true})).length,0);
     const admitted={...session,nativeContentFor:({requestId})=>requestId==='request-one'?[{type:'text',text:'admitted'}]:undefined};
     const retry=await f.service.promptAttachments({session:admitted,resolved,args,attachments:[],permitted:()=>true});assert.equal(retry[0].text,text);
-    f.append('child-acp',3,'user_message',{text:'/clear',requestId:'clear',turnId:'clear'});f.setMissing(false);
-    assert.equal((await f.service.promptAttachments({session,resolved,args:{requestId:'after-clear',text:'new question'},attachments:[],permitted:()=>true})).length,1);
-    const uploads=f.calls.uploads.length,restarted=f.createService();
-    await restarted.promptAttachments({session,resolved,args:{requestId:'after-clear-2',text:'again'},attachments:[],permitted:()=>true});
-    assert.equal(f.calls.uploads.length,uploads,'query-first restart verifies instead of reuploading');await restarted.dispose();
+    f.append('child-acp',3,'user_message',{text:'/clear',requestId:'clear',turnId:'clear'});assert.equal((await f.service.promptAttachments({session,resolved,args:{requestId:'after-clear',text:'new question'},attachments:[],permitted:()=>true})).length,1);
+    const uploads=f.calls.uploads.length,restarted=f.createService();await restarted.promptAttachments({session,resolved,args:{requestId:'after-clear-2',text:'again'},attachments:[],permitted:()=>true});
+    assert.equal(f.calls.uploads.length,uploads+1);assert.equal(f.calls.verifies,0);await restarted.dispose();
   });
   test('cold native source metadata is read through SessionQuery without restoring its Agent',async t=>{
     const f=await fixture(t),sourceId=f.native.id;await f.root.sessions.flush(f.native);await f.sourceHandle.dispose();assert.equal(f.root.sessions.get(sourceId),undefined);
-    const result=await f.service.copyToNew({sessionId:sourceId,operationId:'copy-cold-header'});
-    assert.ok(f.root.sessions.get(result.sessionId));assert.equal(f.root.sessions.get(sourceId),undefined,'copying must not mount the old native Agent');
+    const result=await f.service.copyToNew({sessionId:sourceId,operationId:'copy-cold-header'});assert.ok(f.root.sessions.get(result.sessionId));assert.equal(f.root.sessions.get(sourceId),undefined);
   });
-  test('direct Claude session records are preferred and copy-of-copy includes ancestor history',async t=>{
-    const f=await fixture(t),ndjson=JSON.stringify({version:1,id:'claude-u',role:'user',uuid:'claude-u',timestamp:'2026-01-01T00:00:00Z',blocks:[{type:'text',text:'provider-only fact'}]})+'\n';
-    f.setDirect({ok:true,sourceKind:'claude-session',sourceSessionId:'remote-source',cut:{path:'/remote/source.jsonl',offset:100},ndjson,stats:{sourceLines:1,records:1}});
-    // A valid remote provider history does not depend on a local ACP fallback.
-    await rm(f.store.historyPath('source-acp'),{force:true});
-    const first=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-direct'});assert.equal(first.context.sourceKind,'claude-session');
-    f.setDirect(null);await f.actions.saveCopy({...f.actions.copy('copy-direct'),phase:'accepted'});
-    const adopted=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-direct'});assert.equal(adopted.context.sourceKind,'claude-session','crash-after-rename adopts the manifest without rereading the missing source');
-    let snapshot=await readContextSnapshot(join(f.directory,'context-copies','copy-direct'));
-    assert.match((await f.options.sessionBackend(first.sessionId)).contextCopy.operationId,/copy-direct/);
-    assert.match(await readFile(join(snapshot.directory,'overview.txt'),'utf8'),/provider-only fact/);
-    f.setDirect(null);f.append('child-acp',1,'user_message',{text:'second-generation question',requestId:'r2',turnId:'t2'});
-    const second=await f.service.copyToNew({sessionId:first.sessionId,operationId:'copy-grandchild'});
-    snapshot=await readContextSnapshot(join(f.directory,'context-copies','copy-grandchild'));
-    const history=await readFile(join(snapshot.directory,'history-00001.jsonl'),'utf8');
-    assert.match(history,/provider-only fact/);assert.match(history,/second-generation question/);assert.deepEqual(second.context.ancestors,['copy-direct']);
-    await f.actions.saveCopy({...f.actions.copy('copy-grandchild'),phase:'accepted'});await rm(join(f.directory,'context-copies','copy-direct'),{recursive:true,force:true});
-    const lineageRecovered=await f.service.copyToNew({sessionId:first.sessionId,operationId:'copy-grandchild'});
-    assert.equal(lineageRecovered.context.sourceKind,'acp-journal','an already complete lineage package does not reread an unavailable ancestor');
+  test('copy-of-copy references the child remote Session and has no ancestor package dependency',async t=>{
+    const f=await fixture(t),first=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-parent'}),second=await f.service.copyToNew({sessionId:first.sessionId,operationId:'copy-child'});
+    assert.deepEqual(second.context.ancestors,[]);const resolved=await f.options.sessionBackend(second.sessionId),attachments=await f.service.promptAttachments({session:{generation:'g'},resolved,args:{requestId:'r',text:'continue'},attachments:[],permitted:()=>true});
+    assert.match(attachments[0].text,/remote-child/);assert.equal(f.calls.directReads,0);assert.equal(f.calls.uploads.length,1);
   });
-  test('the historical bootstrap has explicit attachment count and text-byte boundaries',async t=>{
+  test('the source-reference bootstrap has explicit attachment count and text-byte boundaries',async t=>{
     const f=await fixture(t),created=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-limits'}),resolved=await f.options.sessionBackend(created.sessionId),session={generation:'g'};
-    await assert.rejects(f.service.promptAttachments({session,resolved,args:{requestId:'r',text:'go'},attachments:Array.from({length:16},()=>({type:'text',text:'x'})),permitted:()=>true}),{code:'attachment_limit_with_context'});
-    assert.equal(f.calls.uploads.length,0);
+    await assert.rejects(f.service.promptAttachments({session,resolved,args:{requestId:'r',text:'go'},attachments:Array.from({length:16},()=>({type:'text',text:'x'})),permitted:()=>true}),{code:'attachment_limit_with_context'});assert.equal(f.calls.uploads.length,0);
     await assert.rejects(f.service.promptAttachments({session,resolved,args:{requestId:'r2',text:'go'},attachments:[{type:'text',text:'x'.repeat(1024*1024)}],permitted:()=>true}),{code:'attachment_text_limit_with_context'});
   });
-  test('revocation before a missing artifact write fails without publication',async t=>{
-    const f=await fixture(t),created=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-access'}),resolved=await f.options.sessionBackend(created.sessionId);
-    await assert.rejects(f.service.promptAttachments({session:{generation:'g'},resolved,args:{requestId:'r',text:'go'},attachments:[],permitted:()=>false}),{code:'remote_access_denied'});
-    assert.equal(f.calls.uploads.length,0);
+  test('revocation before the source-reference write fails without publication',async t=>{
+    const f=await fixture(t),created=await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-access'}),resolved=await f.options.sessionBackend(created.sessionId);f.setPermit(false);
+    await assert.rejects(f.service.promptAttachments({session:{generation:'g'},resolved,args:{requestId:'r',text:'go'},attachments:[],permitted:()=>false}),{code:'remote_access_denied'});assert.equal(f.calls.uploads.length,0);
   });
 }

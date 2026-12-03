@@ -41,6 +41,7 @@ export class SessionClient {
     this.attachController = null;
     this.onAuthorized = dependencies.onAuthorized || (()=>{});
     this.onBinding = dependencies.onBinding || (()=>{});
+    this.onTurnStart = dependencies.onTurnStart || (()=>{});
     this.retryBlocked = false;
     this.suspended = false;
     this.composer = dependencies.composer || new ComposerSession(backend.sessionId,dependencies.storage);
@@ -106,6 +107,11 @@ export class SessionClient {
     this.state = {...reduceEvent(this.state, event),connected:this.state.connected,everConnected:this.state.everConnected,
       transportError:this.state.transportError,subscriptionDiagnostic:this.state.subscriptionDiagnostic,replayRevision:this.replayRevision};
     this.reconcileSubmission(event);
+    if(event.type==='turn_start'&&event.inherited!==true&&(!event.rootSessionId||event.rootSessionId===event.sessionId)){
+      // Remote ACP prompts bypass the native sender's local blank-to-engaged
+      // transition. A list-refresh side effect must never break transcript projection.
+      try{this.onTurnStart();}catch{}
+    }
     for (const listener of this.listeners) listener();
   };
   controller() {

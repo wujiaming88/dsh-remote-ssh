@@ -1,5 +1,55 @@
 # Changelog
 
+## 3.0.0-rc.100 — preserve copied native Agents across bundle reinstall
+
+- Fix the actual reinstall-specific disappearance: the copy service previously disposed every tracked `AgentHandle` on shutdown. Handle disposal unregisters the Agent **and removes its Session from the live SessionStore**, so only copied Sessions vanished while durable logs, bindings, and workspace membership stayed valid. Caller-fiber ownership would also dispose them structurally even without the explicit loop.
+- Create copied native Agents through the application root Context. Until the completed operation is durable, the copy service still owns rollback and late-create cleanup. After `completed` commits, it removes the handle only from its cleanup registry; the root fiber retains the independent native Agent across bundle replacement.
+- Existing late-creation teardown remains covered. A real installed-DSH test now unloads an independent plugin fiber after creating two copied Sessions, proves both native Sessions and Agents survive with a stable Agent count, and verifies completed-operation recovery creates no duplicates.
+- On Client plugin initialization, perform one public Session-list refresh so persisted copies already removed by an older bundle can re-enter the catalog without resuming a native model or rewriting any Session/workspace data.
+
+- Verification: real installed-DSH copy/reinstall subtests **16/16**, full suite **1280/1280**, incremental changed executable lines **373/390 (95.64%)**. Independent lifecycle review found no blocker for the completed-copy reinstall bug and confirmed root ownership preserves required unfinished/late rollback semantics.
+
+## 3.0.0-rc.99 — keep copied Sessions visible in the Workspace sidebar
+
+- Fix the stale Client catalog/blank state that could hide a successfully copied Session after navigating away. Host-owned `AgentFactory.create()` and custom remote ACP prompts do not pass through the native Client create/fork facade or native sender engagement transition.
+- Reconcile through the public `ctx.sessions.refresh()` after copy completion. Automatic and explicit navigation await bounded catalog admission and verify the child row before `openSession()`, because native retain rejects unknown IDs. At most two sequential 3-second refresh attempts cover a refresh that joined an older pre-copy in-flight baseline; there is no polling.
+- A real root `turn_start` triggers one additional refresh only when the DSH Session row is missing or still marked blank; nonblank rows cause no RPC.
+- Refresh rejection or timeout cannot fail the already-created child. It preserves a success notification with an explicit Open action that retries the same bounded admission; auto-navigation is skipped until listed. Catalog errors cannot break transcript projection. Subagent and inherited/replayed Turn events do not trigger reconciliation.
+- Regression coverage executes missing/blank/nonblank list policy, contained refresh failures, root-only Turn notification, durable DSH Session ID forwarding through the pool, and successful copy/open despite list refresh failure.
+
+- Verification: focused lifecycle tests **105/105**, full suite **1279/1279**, incremental changed executable lines **353/369 (95.66%)**. Independent review's unknown-catalog/single-flight blocker was fixed and final re-review found no concrete blocker.
+
+## 3.0.0-rc.98 — readable source-history preview instead of a raw log wall
+
+- Replace the full `session-context-<uuid>.txt` Modal title with localized **Source session history / 源会话历史说明**. The filename remains on the attachment card and tooltip, not as the dominant preview heading.
+- Widen the text preview to a responsive maximum of 1080px and cap only the scrolling body at 62dvh/620px. Narrow screens use a 24px viewport gutter and single-column metadata.
+- Render source-reference prose as normal-reading paragraphs rather than a monospaced code wall. Source Agent, Session ID, and working directory become a structured definition list with localized labels, subtle grouping, wrapping, and selectable values. Ordinary text files retain their literal `<pre>` presentation and filename title.
+- Shorten the actual source-reference TXT sent to the Agent, removing repeated rationale while preserving on-demand relevant reading, provider location hints, unavailable-history fallback, untrusted-data handling, and prohibition on historical tool/queue/approval execution.
+- Component tests execute the short title, paragraph/metadata hierarchy, localized labels, selectable values, ordinary-text fallback, loading/error/retry, and close behavior.
+
+- Verification: preview/component tests **5/5**, full suite **1272/1272**, incremental changed executable lines **280/294 (95.24%)**; all 14 unexecuted lines are CSS. Independent UX review found no concrete blocker. Authenticated browser visual verification remains outstanding.
+
+## 3.0.0-rc.97 — on-demand source history and clickable TXT previews
+
+- Remove all source-history I/O from copy creation. The Host no longer pre-reads Claude JSONL, projects a local ACP journal, creates `context-copies` snapshots, uploads history/index/manifest parts, or resolves ancestor packages. Creation persists only a `source-reference` and the fresh child/backend identity. Legacy in-flight snapshot compatibility is intentionally not retained, per product direction.
+- The first ordinary child prompt now attaches one small read-only TXT note containing the source Agent, remote Agent Session ID, cwd, and provider-specific location hints. Claude, Codex, and Pi make a best-effort on-demand attempt to locate relevant history; no complete or specific read is required. No historical messages, tools, queues, or approvals are replayed.
+- Warm only that single TXT after binding using a stable operation-derived UUID and one idempotent SSH upload. Opening/composing overlaps with upload; an early prompt joins the same promise without duplicate work. The uploaded bytes, Agent-facing text, and preview content are identical.
+- Make waiting legible without assistive-technology spam: the dialog reports real elapsed seconds outside the live region (`aria-live="off"`), while the stable busy explanation retains `role="status"`. Dismissal does not cancel and late completion cannot reopen the dialog.
+- Fix noninteractive sent text files. `NativeSentFile` was always a `<span>` with no action. Bounded text attachments with `remotePath` now render as accessible buttons and open a native read-only Modal with loading, error/retry, close, and stale-response invalidation.
+- Add the owner-only `sessionAttachmentText` Host API instead of incorrectly sending an absolute remote path to workspace-mirror-bound `sessionFiles`. It accepts only the current Session's attachment namespace and performs one bounded 64 KiB SSH read with path, size, regular-file, and UTF-8 checks. Cross-session, arbitrary-path, binary, oversized, and conflict cases fail closed; no public content route is added.
+
+- Verification: full suite **1270/1270**, incremental changed executable lines **252/259 (97.3%)**; the seven unexecuted lines are four CSS rules and three attachment-renderer wiring lines. Real installed-DSH copy tests cover all registered Agents, zero pre-read, one-TXT warm/dedupe, disk reload, and native recovery. Real file tests cover canonical `~/…` preview, cross-session symlink rejection, path/size/binary/limit failures. Final independent Host and UI/UX reviews report no blockers. Browser visual verification remains unavailable.
+
+## 3.0.0-rc.96 — best-effort history and AgentPreset-safe child recovery
+
+- Fix `context_native_mismatch` on an otherwise fresh copied Session created with an AgentPreset. Read-only inspection of the actual failed child showed `isSeeded:false` and exactly three events: `permission/preset`, `sandbox/mode`, and `approval/policy`. There was no Turn, message, execution step, or copy binding. These events are durable policy initialization, not conversation history.
+- Replace the incorrect raw event-count requirement with a conservative initialization allowlist: only the three observed policy events may exist in an adopted fresh child. Seeded history, pending inbox input, identity mismatch, and **every other event type** remain invalid. In addition to the existing Turn regression, an orphan `developer/message` without any Turn is explicitly rejected, closing the model-visible-history gap in a denylist approach.
+- Add a real installed-DSH regression that writes the exact three observed AgentPreset events into an interrupted copy child and verifies same-operation recovery adopts that child and completes its binding. Users can retry the failed operation without deleting the snapshot or creating a duplicate child.
+- Make source history explicitly **best-effort and optional**. If direct/fallback history is missing, empty, corrupt, or cannot produce a verified package, still create the independent child with `sourceKind:none, records:0`, skip archive publication/bootstrap, and notify the user that no readable history was available. Do not represent partial or failed reading as complete. Empty ancestors add no package dependency, so later copies can use the child's own newly persisted history.
+- Shorten the dialog to the core action and best-effort semantics; detailed format and safety boundaries remain in `docs/SESSION_CONTEXT_COPY.md`.
+
+- Verification: real installed-DSH copy recovery **15/15**, client dialog/best-effort tests **11/11**, full suite **1278/1278**, incremental changed executable lines **58/58 (100%)**. Independent final review found no blockers. The user's failed operation can be retried with the same operation id after installation.
+
 ## 3.0.0-rc.95 — wire copy-dialog controls to their native injected props
 
 - Fix the copy-history modal's nonfunctional **X**, **Close**, and **Create session** controls. The native slot injection provides `dismissCopy` and `submitCopy`, but the component read unrelated `dismiss` and `submit` props, leaving all three handlers undefined.

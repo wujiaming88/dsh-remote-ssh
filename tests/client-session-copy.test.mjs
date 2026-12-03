@@ -22,13 +22,13 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
 function findNodes(node,type,found=[]){if(!node||typeof node!=='object')return found;if(node.type===type)found.push(node);for(const child of node.children||[])findNodes(child,type,found);for(const value of Object.values(node.props||{}))if(value&&typeof value==='object')findNodes(value,type,found);return found;}
 function fixture(handle,{selected='source',activePanelId=null}={}){
-  const registrations=[],overlays=[],cleanups=[],calls=[],opened=[],notices=[];let selectedId=selected,panelId=activePanelId,openError=null;
+  const registrations=[],overlays=[],cleanups=[],calls=[],opened=[],notices=[],refreshes=[],catalogRows={};let selectedId=selected,panelId=activePanelId,openError=null;
   apiImpl=async(method,args,signal)=>{calls.push({method,args,signal});return handle(method,args);};
-  const ctx={locale:{bind:()=>key=>key},sessions:{list:{}},workspaces:{list:{}},layout:{panelInfo:{getSnapshot:()=>({activePanelId:panelId})}},uiSession:{adapter:{current:{getSnapshot:()=>({key:selectedId})}}},uiWorkspace:{openSession:async id=>{opened.push(id);if(openError)throw openError;}},
+  const ctx={locale:{bind:()=>key=>key},sessions:{list:{getSnapshot:()=>({byId:catalogRows})},refresh:async()=>{refreshes.push('sessions');catalogRows.child={blank:true};}},workspaces:{list:{}},layout:{panelInfo:{getSnapshot:()=>({activePanelId:panelId})}},uiSession:{adapter:{current:{getSnapshot:()=>({key:selectedId})}}},uiWorkspace:{openSession:async id=>{if(!catalogRows[id])throw Error('sessions.retain: unknown session '+id);opened.push(id);if(openError)throw openError;}},
     contextMenus:{register:value=>{registrations.push(value);return()=>{};},notify:(...args)=>notices.push(args)},
     slots:{inject:(_name,factory)=>factory(),register:(value,component)=>{overlays.push({...value,component});return()=>{};}},effect:fn=>{const cleanup=fn();if(typeof cleanup==='function')cleanups.push(cleanup);}};
   installSessionCopy(ctx);const registration=registrations[0],overlay=overlays[0],injected=overlay.inject();
-  return{ctx,registration,overlay,injected,calls,opened,notices,cleanups,setSelected:id=>{selectedId=id;},setPanel:id=>{panelId=id;},setOpenError:error=>{openError=error;},snapshot:()=>injected.hooks.copyDialog.getSnapshot()};
+  return{ctx,registration,overlay,injected,calls,opened,notices,cleanups,refreshes,catalogRows,setSelected:id=>{selectedId=id;},setPanel:id=>{panelId=id;},setOpenError:error=>{openError=error;},snapshot:()=>injected.hooks.copyDialog.getSnapshot()};
 }
 
 test('native session menu appears for durable remote history regardless of source state',async()=>{
@@ -89,6 +89,7 @@ test('copy dialog renders accessible busy/error feedback and working controls',a
   const tree=f.overlay.component({useCopyDialog:read=>read(dialog),dismissCopy:()=>calls.push('dismiss'),submitCopy:()=>calls.push('submit')});
   const buttons=findNodes(tree,'Button');assert.equal(buttons.length,2);assert.equal(buttons[1].props.disabled,true);assert.equal(buttons[1].props.loading,true);
   assert.equal(findNodes(tree,'p').filter(node=>node.props.role==='alert').length,1);assert.equal(findNodes(tree,'p').filter(node=>node.props.role==='status').length,1);
+  const elapsed=findNodes(tree,'p').find(node=>node.props.className==='rssh-session-copy-elapsed');assert.equal(elapsed.props['aria-live'],'off');assert.equal(elapsed.props.role,undefined);
   tree.props.onClose();assert.deepEqual(calls,['dismiss']);
   assert.equal(f.overlay.component({useCopyDialog:read=>read(null),dismissCopy(){},submitCopy(){}}),null);
 });
@@ -102,6 +103,32 @@ test('real injected overlay props wire the X, footer Close and Create controls',
   await action.run();tree=render();await findNodes(tree,'Button')[1].props.onClick();assert.deepEqual(f.opened,['child'],'Create uses the injected submitCopy');assert.equal(f.snapshot(),null);
 });
 
+test('busy progress reports elapsed time and closing clears its timer without cancelling completion',async()=>{
+  let finish,tick,cleared=false,now=1000;const gate=new Promise(resolve=>{finish=resolve;}),originalSet=global.setInterval,originalClear=global.clearInterval,originalNow=Date.now;
+  global.setInterval=fn=>{tick=fn;return 17;};global.clearInterval=id=>{if(id===17)cleared=true;};Date.now=()=>now;
+  try{
+    const f=fixture(async method=>{if(method==='sessionActions')return{ok:true,remote:true,canCopy:true,title:'Source'};await gate;return{ok:true,sessionId:'child',context:{records:1}};});
+    const [action]=await f.registration.resolve({sessionId:'source',displayTitle:'Source'});await action.run();const pending=f.injected.submitCopy();
+    assert.equal(f.snapshot().busy,true);assert.equal(f.snapshot().elapsedSeconds,0);now=6100;tick();assert.equal(f.snapshot().elapsedSeconds,5);
+    f.injected.dismissCopy();assert.equal(f.snapshot(),null);assert.equal(cleared,true);finish();await pending;assert.equal(f.snapshot(),null,'late completion does not reopen the dismissed dialog');
+  }finally{global.setInterval=originalSet;global.clearInterval=originalClear;Date.now=originalNow;}
+});
+
+test('copy performs one sequential follow-up when a pre-copy list baseline omitted the child',async()=>{
+  const f=fixture(async method=>method==='sessionActions'?{ok:true,remote:true,canCopy:true,title:'Source'}:{ok:true,sessionId:'child'});let attempt=0;
+  f.ctx.sessions.refresh=async()=>{f.refreshes.push('sessions');if(++attempt===2)f.catalogRows.child={blank:true};};
+  const [action]=await f.registration.resolve({sessionId:'source',displayTitle:'Source'});await action.run();await f.injected.submitCopy();
+  assert.equal(attempt,2);assert.deepEqual(f.opened,['child']);assert.equal(f.notices.at(-1)[0],'session.copyCreated');
+});
+
+test('source-reference creation stays successful when catalog refresh fails and explicit open retries',async()=>{
+  const f=fixture(async method=>method==='sessionActions'?{ok:true,remote:true,canCopy:true,title:'Source'}:{ok:true,sessionId:'child',context:{records:0,sourceKind:'source-reference'}});
+  f.ctx.sessions.refresh=async()=>{f.refreshes.push('sessions');throw Error('list offline');};
+  const [action]=await f.registration.resolve({sessionId:'source',displayTitle:'Source'});await action.run();await f.injected.submitCopy();
+  assert.deepEqual(f.refreshes,['sessions']);assert.deepEqual(f.opened,[]);assert.equal(f.notices.at(-1)[0],'session.copyCreatedListPending');assert.equal(f.notices.at(-1)[1],true);
+  f.ctx.sessions.refresh=async()=>{f.refreshes.push('sessions');f.catalogRows.child={blank:false};};await f.notices.at(-1)[2].run();assert.deepEqual(f.opened,['child']);
+});
+
 test('copy dialog describes the closed flow in both locales',()=>{
-  for(const key of ['session.copyToNew','session.copyDescription','session.copyCreate','session.copyCreating','session.copyCreated','session.copyOpenFailed','session.copyBackground','session.copyRetry','session.copyViewRetry','session.copySource','session.copyUntitled']){assert.equal(typeof messages.zh[key],'string',key);assert.equal(typeof messages.en[key],'string',key);}
+  for(const key of ['session.copyToNew','session.copyDescription','session.copyCreate','session.copyCreating','session.copyCreated','session.copyCreatedListPending','session.copyListUnavailable','session.copyOpenFailed','session.copyBackground','session.copyElapsed','session.copyRetry','session.copyViewRetry','session.copySource','session.copyUntitled']){assert.equal(typeof messages.zh[key],'string',key);assert.equal(typeof messages.en[key],'string',key);}
 });
