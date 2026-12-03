@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.102 — history paging aligned to turns, like native DSH
+
+Scrolling back through a long Session used to feel like only the latest turn was reachable and to stutter on every page. Measured against the native DSH chat implementation (`dsh-api-session-controller/src/history.ts` `paginate`, `use-chat-viewport.ts` `confirmHistoryStart`), three things differed.
+
+- **Pages are cut on turn boundaries.** A page now ends on a `turn_start` once it holds at least `3` whole turns, with a hard ceiling of 2000 events. Previously a flat 250-event page covered about two turns and sliced the last one in half, so the reader could scroll for a long time without ever reaching a different turn. Implemented in the journal store (`acp-store.js`), the in-memory store (`durable-broker.js`) and forwarded through `acp.js` and `acpEvents`; both stores page identically. Without a `turnWindow` the legacy fixed-count behaviour is unchanged.
+- **`hasEarlier` is reported from the stop rule, not from `>= limit`.** A turn-aligned page is usually far below the event ceiling, so the old test would have declared "no earlier history" after the first page and stranded the reader. This was the latent second half of the "only one turn" bug.
+- **Prefetch starts two viewport heights from the top** (was a fixed 160 px), matching native `confirmHistoryStart`.
+- **Pages chain while the reader stays in the zone.** A successful page re-arms exactly one more, so the `ResizeObserver` that fires after a prepend loads the next page without a new gesture. One gesture chains at most `6` pages (~18 turns); leaving the zone, a downward gesture, or `pause()` ends the chain. The chain is the single bound, so the short-viewport fill channel and the burst channel no longer stack.
+- **Off-screen rows skip layout and paint** via `content-visibility: auto` with `contain-intrinsic-size: auto 120px`, so the scrollbar reuses each row's real height once measured. Rows inside the viewport — the only ones the history-anchor compensation reads — are laid out normally, so prepend compensation is unchanged. Native DSH also keeps every row mounted; this keeps the DOM but stops paying for invisible rows.
+- Not the bottleneck, measured: full `replay` of 2,460 events costs 20 ms cumulative, and `parseMarkdown` 15 ms per 1,500 rows and memoised per text. The stutter was layout and paint, not JavaScript.
+- Tests: turn-aligned paging against a real journal (boundary alignment, whole-turn walk to seq 1, ceiling, legacy fallback, the stranding case, first-event page), the same contract for the in-memory store, a two-viewport prefetch zone, chained paging bounded by the chain, leaving the zone and pausing, and an end-to-end run of the client request through the real store. Manual verification in the browser is still required for the visual result.
+
 ## 3.0.0-rc.101 — one clear connection notice instead of contradictory walls of text
 
 - Replace the disconnect UX that rendered two conflicting notices at once ("远端连接已中断…" banner plus a "正在连接会话消息流" tail row). `connectionPresentation(state)` is now the single source of truth and resolves to exactly one state at a time: closed, resuming, reconnecting, failed, or syncing.

@@ -5,6 +5,11 @@ import {createSentImageLoader} from './sent-image-loader.js';
 import {remoteRecoveryRequired} from './stream-view-model.js';
 
 let clientSequence=0;
+// History paging window, mirroring the native DSH history page. A page ends on
+// a turn boundary once it holds HISTORY_MIN_TURNS whole turns; HISTORY_PAGE_LIMIT
+// is only the hard ceiling for pathologically large turns.
+export const HISTORY_MIN_TURNS=3;
+export const HISTORY_PAGE_LIMIT=2000;
 const ACCESS_DENIED=new Set(['unauthenticated','request_forbidden','remote_access_denied','http_401','http_403']);
 const TERMINAL_ATTACH=new Set(['acp_not_found','acp_not_running','binding_mismatch','session_archived','session_not_found']);
 // Diagnostics are bounded protocol identifiers, never remote error text or payloads.
@@ -178,7 +183,11 @@ export class SessionClient {
     const id = this.state.binding?.id;
     if (!id) return;
     const startingCursor = this.state.cursor;
-    const result = await this.request('acpEvents', { id, limit: 250,
+    // Page on turn boundaries like native DSH (minMessages + minTurns): a page
+    // holds at least HISTORY_MIN_TURNS whole turns and never splits one. The
+    // event ceiling is only a safety cap; previously a flat 250-event page
+    // covered ~2 turns and cut the last one in half.
+    const result = await this.request('acpEvents', { id, limit: HISTORY_PAGE_LIMIT, turnWindow: { minTurns: HISTORY_MIN_TURNS },
       ...(beforeSeq == null ? { tail: true } : { beforeSeq }) });
     if(this.disposed||this.suspended||epoch!==this.epoch||revision!==this.replayRevision||canApply?.()===false)return;
     const current = this.state;

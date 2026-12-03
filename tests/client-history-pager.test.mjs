@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {HistoryPager,HISTORY_EDGE,scrollBoxConsumesUpward} from '../src/client/history-pager.js';
+import {HistoryPager,HISTORY_EDGE,HISTORY_VIEWPORTS,historyEdge,scrollBoxConsumesUpward} from '../src/client/history-pager.js';
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const edge={scrollTop:0,scrollHeight:1000,clientHeight:400};
-function fixture(load) {
+function fixture(load,start=1000) {
   const pages=[],changes=[];
-  const page={identity:'session/generation/0',ready:true,hasEarlier:true,beforeSeq:1000};
+  const page={identity:'session/generation/0',ready:true,hasEarlier:true,beforeSeq:start};
   const pager=new HistoryPager({getPage:()=>page,load:async captured=>{
     pages.push({...captured});
     if(load)return load(page,captured);
@@ -21,8 +21,10 @@ test('mount, resize and live growth alone never download old history',async()=>{
   await f.pager.check({scrollTop:0,scrollHeight:100,clientHeight:400});assert.equal(f.pages.length,0);
 });
 test('reader near the top loads the captured cursor; outside threshold does not',async()=>{
-  const f=fixture();await f.pager.check({...edge,scrollTop:HISTORY_EDGE+1},{gesture:true});assert.equal(f.pages.length,0);
-  await f.pager.check({...edge,scrollTop:HISTORY_EDGE},{gesture:true});assert.equal(f.pages.length,1);assert.equal(f.pages[0].beforeSeq,1000);
+  const f=fixture(),zone=historyEdge(edge);
+  assert.equal(zone,edge.clientHeight*HISTORY_VIEWPORTS,'prefetch zone is two viewport heights, like native DSH');
+  await f.pager.check({...edge,scrollTop:zone+1},{gesture:true});assert.equal(f.pages.length,0);
+  await f.pager.check({...edge,scrollTop:zone},{gesture:true});assert.equal(f.pages.length,1);assert.equal(f.pages[0].beforeSeq,1000);
 });
 test('in-flight load is synchronously coalesced across wheel, scroll and resize events',async()=>{
   const waiting=deferred(),f=fixture(async page=>{await waiting.promise;page.beforeSeq=750;});
@@ -30,24 +32,24 @@ test('in-flight load is synchronously coalesced across wheel, scroll and resize 
   await tick();assert.equal(f.pages.length,1);assert.equal(f.pager.state.loading,true);
   waiting.resolve();await first;assert.equal(f.pager.state.loading,false);
 });
-test('reader-initiated short pages fill a non-scrollable viewport to a bounded three pages',async()=>{
-  const f=fixture(),short={scrollTop:0,scrollHeight:100,clientHeight:400};
+test('a reader gesture on a short viewport chains pages up to the bound, then needs a new gesture',async()=>{
+  const f=fixture(undefined,100000),short={scrollTop:0,scrollHeight:100,clientHeight:400};
   await f.pager.check(short,{gesture:true});
-  for(let index=0;index<8;index++)await f.pager.check(short);
-  assert.equal(f.pages.length,3,'collapsed history must eventually create a scrollable viewport without a new gesture');
-  await f.pager.check(short,{gesture:true});assert.equal(f.pages.length,4);
+  for(let index=0;index<12;index++)await f.pager.check(short);
+  assert.equal(f.pages.length,f.pager.maxChain,'a gesture chains at most maxChain pages without a new gesture');
+  await f.pager.check(short);assert.equal(f.pages.length,f.pager.maxChain,'the chain is exhausted');
+  await f.pager.check(short,{gesture:true});assert.equal(f.pages.length,f.pager.maxChain+1,'a new gesture starts a new chain');
 });
-test('scrollable pages remain one per gesture and downward pause cancels short-viewport filling',async()=>{
-  const f=fixture();await f.pager.check(edge,{gesture:true});
+test('pages chain while the reader stays in the prefetch zone, and a downward pause ends the chain',async()=>{
+  const f=fixture(undefined,100000);await f.pager.check(edge,{gesture:true});
   for(let index=0;index<8;index++)await f.pager.check(edge);
-  assert.equal(f.pages.length,1);
-  const short={scrollTop:0,scrollHeight:100,clientHeight:400};await f.pager.check(short,{gesture:true});
-  f.pager.pause();await f.pager.check(short);assert.equal(f.pages.length,2);
+  assert.equal(f.pages.length,f.pager.maxChain,'staying at the top keeps paging until the chain bound');
+  f.pager.pause();await f.pager.check(edge);assert.equal(f.pages.length,f.pager.maxChain,'pause (reader scrolled down) stops further pages');
 });
-test('moving away from the top and explicit latest stop further automatic paging',async()=>{
-  const f=fixture();await f.pager.check(edge,{gesture:true});
-  await f.pager.check({...edge,scrollTop:500});assert.equal(f.pages.length,1);
-  f.pager.pause();await f.pager.check(edge);assert.equal(f.pages.length,1);
+test('moving outside the two-viewport prefetch zone and explicit latest stop further automatic paging',async()=>{
+  const f=fixture(),zone=historyEdge(edge);await f.pager.check(edge,{gesture:true});
+  await f.pager.check({...edge,scrollTop:zone+1});assert.equal(f.pages.length,1,'beyond the zone nothing more loads');
+  f.pager.pause();await f.pager.check(edge);assert.equal(f.pages.length,1,'pause then re-entering the zone does not resume');
 });
 test('end of history, hidden viewport and unavailable session never fetch',async()=>{
   const f=fixture();f.page.hasEarlier=false;await f.pager.check(edge,{gesture:true});

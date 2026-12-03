@@ -517,3 +517,42 @@ test('rolling gzip blocks preserve exact replay, physical space accounting, and 
   const terminal = await client(t, f, { afterSeq: 0, mode: 'observe' });
   assert.deepEqual(terminal.messages.filter(message => message.type === 'event').map(message => message.event), expected);
 });
+
+test('the in-memory event store pages on turn boundaries exactly like the journal store', async t => {
+  const f = await fixture(t);
+  await client(t, f);
+  // 6 turns x 5 events; each turn opens with a turn_start, then 4 deltas.
+  const expected = [{ eventVersion: 1, generation: 'generation', seq: 1, type: 'session' }];
+  let turn = 0;
+  for (let k = 0; k < 24; k++) {
+    const opens = k % 4 === 0;
+    expected.push(f.session.event(opens ? 'turn_start' : 'thought', opens ? { turn: ++turn } : { text: 'd' + k, messageId: 'm' + turn, append: !opens }));
+  }
+  await tick();
+  const store = f.session.hooks.eventStore;
+  // Legacy path is untouched when no window is requested.
+  assert.deepEqual(store.readEvents('ignored', { tail: true, limit: 3 }).events.map(e => e.seq), [23, 24, 25]);
+  // Turn-aligned: 2 whole turns => the last 8 events (turns 5 and 6), boundary-aligned.
+  const page = store.readEvents('ignored', { tail: true, limit: 1000, turnWindow: { minTurns: 2 } });
+  assert.deepEqual([page.events[0].seq, page.events.at(-1).seq], [18, 25], 'starts on a turn_start');
+  assert.equal(page.events[0].type, 'turn_start');
+  assert.equal(page.events.filter(e => e.type === 'turn_start').length, 2);
+  assert.equal(page.hasEarlier, true, 'older turns remain even though the page is far under the limit');
+  assert.equal(page.oldestSeq, 18);
+  // Walk all the way back: 2+2+2 turns, each page boundary-aligned, no gaps.
+  let before = null, all = [], pages = 0;
+  for (;;) {
+    const p = store.readEvents('ignored', { tail: true, beforeSeq: before, limit: 1000, turnWindow: { minTurns: 2 } });
+    if (p.events[0]?.type === 'turn_start' || p.events[0]?.seq === 1) assert.ok(true); else assert.fail('page not boundary-aligned: ' + p.events[0]?.seq);
+    all = [...p.events.map(e => e.seq), ...all]; pages++;
+    if (!p.hasEarlier) break;
+    before = p.oldestSeq;
+  }
+  assert.deepEqual(all, Array.from({ length: 25 }, (_, i) => i + 1), 'every event exactly once down to the session event');
+  // 6 turns of 4 => 2+2+2 turn-aligned pages, then the lone `session` event (seq 1)
+  // which precedes the first turn_start and forms its own final page.
+  assert.equal(pages, 4);
+  // The ceiling still applies to a turn-aligned request.
+  const capped = store.readEvents('ignored', { tail: true, limit: 5, turnWindow: { minTurns: 2 } });
+  assert.equal(capped.events.length, 5); assert.equal(capped.hasEarlier, true);
+});
