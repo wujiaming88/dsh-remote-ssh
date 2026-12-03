@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -173,4 +173,51 @@ test('transcript commits process identity and gives every nested list an indepen
   assert.match(cards,/props\.renderNested\?props\.renderNested/);
   assert.match(cards,/toolBodyParts\(model\)/);assert.match(cards,/maxLines:20/);
   assert.match(cards,/case 'interaction_receipt'/); // fallback renderer also supports receipts
+});
+
+// Every drop of the browser subscription must be explainable through "View
+// details". Before this, a plain EOF (the Host closing the stream, which is
+// normal and happens on every Host-side stream rotation) only populated
+// `subscriptionDiagnostic`, never `transportError`, so the bar rendered a
+// causeless spinner and the reader could not tell it apart from a timeout.
+const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
+test('every stream drop reason surfaces a cause even without a transport message',()=>{
+  for(const [reason,causeKey] of [
+    ['eof','flow.streamReasonEof'],
+    ['heartbeat_timeout','flow.streamReasonHeartbeat'],
+    ['attach_timeout','flow.streamReasonAttach'],
+    ['error','flow.streamReasonError'],
+  ]){
+    const s=state({binding,connected:false,everConnected:true,transportError:'',subscriptionDiagnostic:{reason,code:null,retryAttempt:3}});
+    const presentation=connectionPresentation(s);
+    assert.equal(presentation.manual,false,reason+': automatic recovery stays automatic');
+    assert.equal(presentation.causeKey,causeKey,reason);
+    assert.equal(presentation.attempt,3,reason+': the attempt number travels with the cause');
+    assert.equal(presentation.detail,'',reason+': no raw message is invented for EOF');
+  }
+});
+test('an unknown stream reason is still surfaced, just without a cause label',()=>{
+  const s=state({binding,connected:false,everConnected:true,subscriptionDiagnostic:{reason:'something_new',code:'E_X',retryAttempt:1}});
+  const presentation=connectionPresentation(s);
+  // Forward-compatible: a reason added later must not hide the disclosure.
+  assert.equal(streamDiagnostic(s).reason,'something_new');
+  assert.equal(streamDiagnostic(s).causeKey,null);
+  assert.equal(streamDiagnostic(s).code,'E_X');
+  assert.equal(presentation.causeKey,null);
+  assert.equal(presentation.causeCode,'E_X');
+  assert.equal(presentation.attempt,1);
+});
+test('a healthy stream carries no diagnostic',()=>{
+  assert.equal(streamDiagnostic(state({binding})),null);
+  assert.equal(streamDiagnostic(state({binding,subscriptionDiagnostic:null})),null);
+  assert.equal(streamDiagnostic(state({binding,subscriptionDiagnostic:{}})),null);
+  // A healthy stream has no bar at all, so the diagnostic can never leak into
+  // a presentation the reader would see.
+  assert.equal(connectionPresentation(state({binding})),null);
+});
+test('stream diagnostic maps every reason and tolerates missing fields',()=>{
+  assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'eof'}})),{reason:'eof',causeKey:'flow.streamReasonEof',code:null,attempt:null});
+  assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'error',code:'E_FAIL',retryAttempt:7}})),{reason:'error',causeKey:'flow.streamReasonError',code:'E_FAIL',attempt:7});
+  // Non-string codes and non-integer attempts are dropped rather than rendered.
+  assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'error',code:42,retryAttempt:'x'}})),{reason:'error',causeKey:'flow.streamReasonError',code:null,attempt:null});
 });

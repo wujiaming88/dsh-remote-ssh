@@ -138,6 +138,12 @@ export class SessionClientPool {
     for(const entry of this.suspended.values())entry.client.invalidate(error);
     for(const draft of this.drafts.values())draft.clear();
   }
+  // Forward a return-to-foreground to every live client. Suspended clients are
+  // skipped: they have no stream to probe and resume() will reattach them.
+  onVisible() {
+    if(this.disposed)return;
+    for(const entry of this.entries.values())entry.client.onVisible?.();
+  }
   dispose() {
     if(this.disposed)return;this.disposed=true;
     for(const id of [...this.entries.keys()])this.disposeEntry(id,this.entries.get(id));

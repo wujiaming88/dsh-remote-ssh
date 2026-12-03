@@ -529,3 +529,80 @@ test('connection failures before the first frame back off up to ten seconds',asy
   assert.deepEqual(a.client.state.subscriptionDiagnostic,{reason:'error',code:'stream_error',retryAttempt:7});
   assert.equal(h.calls.filter(c=>c.method==='acpStart').length,1);
 });
+
+// Returning to the foreground. A hidden page gets its timers throttled to one
+// tick a minute, so the 30s probe can be overdue while the stream is already
+// stale. onVisible() must not wait for that timer.
+test('onVisible probes an established stream immediately instead of waiting for the 30s timer',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));
+  assert.equal(h.streams.length,1,'one stream before the page is shown');
+  a.client.onVisible();await tick();
+  const standby=h.attached('a');
+  assert.notEqual(standby,first,'a standby was opened right away');
+  assert.equal(h.streams.length,2);
+  assert.equal(first.signal.aborted,false,'make-before-break: the old stream is kept until the standby proves itself');
+  assert.equal(a.client.state.connected,true,'the reader never sees a disconnect');
+  assert.equal(a.client.state.subscriptionDiagnostic,null);
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===1000),false,'a visibility probe is not a failure retry');
+  // The standby proves itself and takes over, exactly as a timer-driven probe would.
+  standby.emit(ev(2,{type:'text',text:'standby'}));
+  assert.equal(first.signal.aborted,true);
+  assert.equal(a.client.state.connected,true);
+});
+test('onVisible does not stack a second probe while one is already running',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));
+  a.client.onVisible();await tick();
+  const count=h.streams.length;
+  a.client.onVisible();await tick();
+  assert.equal(h.streams.length,count,'startProbe refuses while a probe is live');
+  assert.equal(a.client.state.connected,true);
+});
+test('onVisible does nothing while the stream is still opening',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a');
+  // No frame yet: `established` is false, so a probe would be meaningless.
+  a.client.onVisible();await tick();
+  assert.equal(h.streams.length,1,'no extra stream was opened');
+  assert.equal(a.client.state.connected,false);
+});
+test('onVisible runs an overdue reconnect when no stream is held',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));
+  // The server closes the stream; the client schedules a backoff retry.
+  first.resolve();await tick();
+  assert.equal(a.client.state.subscriptionDiagnostic?.reason,'eof');
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===1000),true,'a 1s retry is scheduled');
+  const before=h.streams.length;
+  a.client.onVisible();await tick();
+  assert.equal(h.streams.length,before+1,'the throttled retry ran immediately');
+  assert.equal([...h.timers.values()].some(timer=>timer.ms===1000),false,'and the timer it replaced is gone');
+});
+test('onVisible is inert when suspended, disposed, or retry-blocked',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));
+  a.client.suspend();
+  const n=h.streams.length;
+  a.client.onVisible();await tick();
+  assert.equal(h.streams.length,n,'suspended: no probe');
+  a.client.resume();
+  a.client.retryBlocked=true;
+  a.client.onVisible();await tick();
+  assert.equal(h.streams.length,n,'retry-blocked: no probe');
+  a.client.retryBlocked=false;a.client.dispose();
+  a.client.onVisible();await tick();
+  assert.equal(h.streams.length,n,'disposed: no probe');
+});
+test('a probe opened by onVisible still takes over cleanly and leaves no stale timer',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'primary'}));
+  a.client.onVisible();await tick();
+  const standby=h.attached('a');
+  standby.emit(ev(2,{type:'text',text:'standby'}));
+  // After the takeover the client must have a live heartbeat and a live probe
+  // timer again, so the normal cadence resumes without another onVisible.
+  assert.equal([...h.timers.values()].filter(timer=>timer.ms===45000).length,1,'one heartbeat watchdog');
+  assert.equal([...h.timers.values()].filter(timer=>timer.ms===30000).length,1,'one probe timer');
+  assert.equal(first.signal.aborted,true);
+  assert.equal(standby.signal.aborted,false);
+});

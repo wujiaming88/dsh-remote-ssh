@@ -43,7 +43,17 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
   const icon=manual?'warning':closed?'shield':'refresh';
   // Every raw diagnostic, including the browser-stream error, lives here
   // collapsed. It is never rendered as a loose alert elsewhere.
-  const showDetails=!!detail&&!closed;
+  // A drop must always be explainable. The raw transport message is one source;
+  // a translated stream reason (which EOF never writes into transportError on
+  // purpose) is the other. Either one is enough to offer "View details", so an
+  // automatic reconnect is no longer a silent causeless spinner.
+  const streamCause=typeof presentation.causeKey==='string'?presentation.causeKey:null;
+  const streamAttempt=Number.isSafeInteger(presentation.attempt)&&presentation.attempt>0?presentation.attempt:null;
+  const streamCode=typeof presentation.causeCode==='string'&&presentation.causeCode?presentation.causeCode:null;
+  const causeLine=streamCause
+    ?t(streamCause,streamCode?{code:streamCode}:undefined)+(streamAttempt?t('flow.streamAttempt',{count:streamAttempt}):'')
+    :null;
+  const showDetails=(!!detail||!!causeLine)&&!closed;
   // Only the short title/detail/action go inside the atomic live region, so an
   // announcement stays one short sentence. The collapsible diagnostic is a
   // SIBLING outside both regions: expanding it must not re-announce the region,
@@ -60,9 +70,12 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
       h('p',{className:'rssh-connection-title'},t(presentation.titleKey)),
       presentation.detailKey?h('p',{className:'rssh-connection-detail'},t(presentation.detailKey)):null,
       cause);
+  // Collapsed diagnostic: the human reason line first, then the raw message
+  // when there is one, so the reader sees "why" before the wire text.
   const disclosure=showDetails?h('details',{className:'rssh-connection-more',ref:detailsRef},
       h('summary',null,t('flow.viewDetails')),
-      h('pre',{className:'rssh-connection-raw'},detail)):null;
+      causeLine?h('p',{className:'rssh-connection-cause'},causeLine):null,
+      detail?h('pre',{className:'rssh-connection-raw'},detail):null):null;
   // Clicking Retry moves focus while the button still exists, so the retry
   // feels immediate rather than waiting for the bar to clear. The flag is
   // cleared first so the recovery render does not hand off a second time.
@@ -112,6 +125,11 @@ export const messages={
     'flow.persistenceOutcomeUnknown':'最后一个任务的结果未知',
     'flow.recreateOwner':'重建远端执行并继续',
     'flow.recreateOwnerConfirm':'确认放弃旧的远端状态并重建',
+    'flow.streamReasonEof':'订阅流被服务端正常关闭，正在续接',
+    'flow.streamReasonHeartbeat':'心跳超时：服务端在 45 秒内没有响应',
+    'flow.streamReasonAttach':'连接打开超时',
+    'flow.streamReasonError':'订阅流出错（{code}）',
+    'flow.streamAttempt':' · 第 {count} 次尝试',
     'flow.viewDetails':'查看详情',
     'flow.composerOffline':'连接恢复后即可发送',
   },
@@ -134,6 +152,11 @@ export const messages={
     'flow.persistenceOutcomeUnknown':'the last task\'s outcome is unknown',
     'flow.recreateOwner':'Recreate the remote execution and continue',
     'flow.recreateOwnerConfirm':'Confirm: discard the lost remote state and recreate',
+    'flow.streamReasonEof':'The stream was closed by the server; resuming',
+    'flow.streamReasonHeartbeat':'Heartbeat timed out: no response from the server within 45 seconds',
+    'flow.streamReasonAttach':'Opening the connection timed out',
+    'flow.streamReasonError':'The stream failed ({code})',
+    'flow.streamAttempt':' · attempt {count}',
     'flow.viewDetails':'View details',
     'flow.composerOffline':'Sending resumes when the connection is restored',
   },

@@ -145,6 +145,25 @@ export function persistenceFailure(state) {
   if(!code||typeof code!=='string')return null;
   return {code,causeKey:PERSISTENCE_CAUSES[code]||null,unknown:remote.outcome==='unknown'};
 }
+// Why did the subscription stream last drop? `transportError` carries the raw
+// message for timeouts and errors, but a plain HTTP EOF is deliberately not
+// written there (it is a normal Host-side close, not an SSH failure), so the
+// reader had no way to see that it was the reason. Surface the diagnostic on
+// its own terms: a locale key per reason plus the attempt number, so "View
+// details" answers "why" for every drop, not just the loud ones.
+const STREAM_REASONS={
+  eof:'flow.streamReasonEof',
+  heartbeat_timeout:'flow.streamReasonHeartbeat',
+  attach_timeout:'flow.streamReasonAttach',
+  error:'flow.streamReasonError',
+};
+export function streamDiagnostic(state) {
+  const diagnostic=state.subscriptionDiagnostic;
+  const reason=diagnostic?.reason;
+  if(!reason||typeof reason!=='string')return null;
+  return {reason,causeKey:STREAM_REASONS[reason]||null,code:typeof diagnostic.code==='string'?diagnostic.code:null,
+    attempt:Number.isSafeInteger(diagnostic.retryAttempt)?diagnostic.retryAttempt:null};
+}
 // Browser subscription health and SSH transport health are independent. A normal
 // HTTP EOF must not tell the user that the remote SSH connection was lost.
 // Kept for non-UI callers; the UI renders `connectionPresentation` instead.
@@ -160,7 +179,12 @@ export function connectionPresentation(state) {
   // The browser-subscription diagnostic belongs inside the single bar, behind
   // "View details". Rendering it as a loose alert beside the bar reproduced the
   // two-notice problem this model exists to prevent.
+  // Raw transport message first; otherwise the translated stream diagnostic, so
+  // a plain EOF (which never populates transportError on purpose) is still
+  // explained. Either way the bar can offer "View details" for every drop.
+  const streamDiagnosticInfo=streamDiagnostic(state);
   const streamDetail=state.transportError||'';
+  const streamCause=streamDiagnosticInfo?.causeKey||null,streamAttempt=streamDiagnosticInfo?.attempt??null,streamCode=streamDiagnosticInfo?.code||null;
   // A persistence failure is neither a user close nor an Agent error: the owner
   // stopped because it could no longer write history, and the task outcome is
   // unknown. Name the cause instead of a generic "unavailable", and do not let
@@ -172,14 +196,14 @@ export function connectionPresentation(state) {
   if(remote.resuming)return {kind:'resuming',labelKey:'flow.remoteResuming',titleKey:'flow.resumingTitle',detail:streamDetail,tone:'neutral',manual:false};
   // `connecting` means recovery is already in flight (automatic or a retry the
   // user just clicked). Never offer Retry on top of an in-progress attempt.
-  if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false};
+  if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
   if(remote.offline){
     if(remote.retryable)return {kind:'failed',labelKey:null,titleKey:'flow.failedTitle',detailKey:'flow.failedDetail',detail:state.binding.lastTransportError||streamDetail,tone:'error',manual:true};
     return state.binding.transportState==='connecting'
       ?{kind:'reconnecting',labelKey:'flow.remoteConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false}
       :{kind:'reconnecting',labelKey:'flow.remoteReconnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false};
   }
-  if(!state.connected)return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,tone:'neutral',manual:false};
+  if(!state.connected)return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
   // A fatal Agent error can arrive over a healthy link (the remote emits a
   // fatal error event while SSH stays connected). Recovery is manual, so this
   // must stay a Retry affordance; its wording must not blame the network.
