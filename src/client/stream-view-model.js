@@ -127,6 +127,25 @@ export function remoteConnectionPresentation(state) {
   const offline=!closed&&!resuming&&!!state.binding?.remoteExecution&&!!transport&&transport!=='connected';
   return {closed,...(resuming?{resuming:true}:{}),offline,retryable:offline&&['error','disconnected','detached'].includes(transport)};
 }
+// Why is the SSH transport not connected? `transportState` is already a
+// machine code with meaning, and the Host keeps the last transport error in
+// `binding.lastTransportError`. Neither was shown while the transport was
+// reconnecting, so the bar said "reconnecting" with nothing to expand. Mirror
+// the browser-stream treatment: a cause label plus the raw message when there
+// is one, so the reader can tell a dropped SSH link from a dropped subscription.
+const TRANSPORT_CAUSES={
+  connecting:'flow.transportReasonConnecting',
+  reconnecting:'flow.transportReasonReconnecting',
+  disconnected:'flow.transportReasonDisconnected',
+  detached:'flow.transportReasonDetached',
+  error:'flow.transportReasonError',
+};
+export function transportDiagnostic(state) {
+  const transport=state.binding?.transportState;
+  if(!transport||typeof transport!=='string'||transport==='connected')return null;
+  const raw=state.binding?.lastTransportError;
+  return {state:transport,causeKey:TRANSPORT_CAUSES[transport]||null,raw:typeof raw==='string'&&raw?raw:null};
+}
 // The owner reports `persistenceError` as a machine code. Each code maps to a
 // locale key so the cause reads naturally in either language; an unknown code
 // still names itself so the reader is never left with a causeless "unavailable".
@@ -198,10 +217,15 @@ export function connectionPresentation(state) {
   // user just clicked). Never offer Retry on top of an in-progress attempt.
   if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
   if(remote.offline){
-    if(remote.retryable)return {kind:'failed',labelKey:null,titleKey:'flow.failedTitle',detailKey:'flow.failedDetail',detail:state.binding.lastTransportError||streamDetail,tone:'error',manual:true};
+    // The SSH side is the thing that is down, so its cause leads: transportState
+    // names the state and lastTransportError carries the Host's own message.
+    // No causeCode here: the state name is already the label, and passing it as
+    // a `{code}` would leak an internal word if a future string used one.
+    const transport=transportDiagnostic(state);
+    if(remote.retryable)return {kind:'failed',labelKey:null,titleKey:'flow.failedTitle',detailKey:'flow.failedDetail',detail:state.binding.lastTransportError||streamDetail,causeKey:transport?.causeKey||null,tone:'error',manual:true};
     return state.binding.transportState==='connecting'
-      ?{kind:'reconnecting',labelKey:'flow.remoteConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false}
-      :{kind:'reconnecting',labelKey:'flow.remoteReconnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false};
+      ?{kind:'reconnecting',labelKey:'flow.remoteConnecting',titleKey:'flow.reconnectingTitle',detail:transport?.raw||streamDetail,causeKey:transport?.causeKey||null,tone:'neutral',manual:false}
+      :{kind:'reconnecting',labelKey:'flow.remoteReconnecting',titleKey:'flow.reconnectingTitle',detail:transport?.raw||streamDetail,causeKey:transport?.causeKey||null,tone:'neutral',manual:false};
   }
   if(!state.connected)return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
   // A fatal Agent error can arrive over a healthy link (the remote emits a

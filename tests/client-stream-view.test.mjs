@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -220,4 +220,47 @@ test('stream diagnostic maps every reason and tolerates missing fields',()=>{
   assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'error',code:'E_FAIL',retryAttempt:7}})),{reason:'error',causeKey:'flow.streamReasonError',code:'E_FAIL',attempt:7});
   // Non-string codes and non-integer attempts are dropped rather than rendered.
   assert.deepEqual(streamDiagnostic(state({subscriptionDiagnostic:{reason:'error',code:42,retryAttempt:'x'}})),{reason:'error',causeKey:'flow.streamReasonError',code:null,attempt:null});
+});
+
+// The SSH transport is the OTHER link, and it was the one actually dropping in
+// reported use. Its reconnecting states had no cause at all, so the bar said
+// "reconnecting" with nothing to expand. The first version of this fix only
+// covered the browser-stream branches and missed these two entirely.
+test('an offline SSH transport names its state while reconnecting, with the Host message as detail',()=>{
+  for(const [transportState,causeKey,labelKey] of [
+    ['connecting','flow.transportReasonConnecting','flow.remoteConnecting'],
+    ['reconnecting','flow.transportReasonReconnecting','flow.remoteReconnecting'],
+  ]){
+    const binding={remoteExecution:{id:'owner'},status:'prompting',transportState,lastTransportError:'ssh: connect to host 10.0.0.1 port 22: Connection refused'};
+    const presentation=connectionPresentation(state({binding,connected:true}));
+    assert.equal(presentation.labelKey,labelKey,transportState);
+    assert.equal(presentation.manual,false,transportState+': automatic SSH recovery stays automatic');
+    assert.equal(presentation.causeKey,causeKey,transportState);
+    assert.equal(presentation.detail,'ssh: connect to host 10.0.0.1 port 22: Connection refused',transportState+': the Host message is the detail');
+    assert.equal(presentation.causeCode,undefined,transportState+': no internal state name leaks as a {code}');
+  }
+});
+test('an offline SSH transport without a Host message still names its state',()=>{
+  const binding={remoteExecution:{id:'owner'},status:'prompting',transportState:'reconnecting',lastTransportError:null};
+  const presentation=connectionPresentation(state({binding,connected:true}));
+  assert.equal(presentation.causeKey,'flow.transportReasonReconnecting');
+  assert.equal(presentation.detail,'');
+  // A cause label alone must be enough to offer the disclosure.
+  assert.equal(transportDiagnostic(state({binding})).raw,null);
+});
+test('transportDiagnostic maps every non-connected state and ignores a healthy link',()=>{
+  assert.equal(transportDiagnostic(state({binding:{transportState:'connected'}})),null);
+  assert.equal(transportDiagnostic(state({binding:{}})),null);
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'disconnected',lastTransportError:'boom'}})),{state:'disconnected',causeKey:'flow.transportReasonDisconnected',raw:'boom'});
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'detached'}})),{state:'detached',causeKey:'flow.transportReasonDetached',raw:null});
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'error',lastTransportError:''}})),{state:'error',causeKey:'flow.transportReasonError',raw:null},'empty string is not a message');
+  // A state added later is still surfaced, just without a label.
+  assert.deepEqual(transportDiagnostic(state({binding:{transportState:'paused'}})),{state:'paused',causeKey:null,raw:null});
+});
+test('a retryable SSH failure keeps its Retry and now names the transport state',()=>{
+  const binding={remoteExecution:{id:'owner'},status:'error',transportState:'disconnected',lastTransportError:'ssh exited 255'};
+  const presentation=connectionPresentation(state({binding,connected:true}));
+  assert.equal(presentation.manual,true,'a dead transport is still a manual failure');
+  assert.equal(presentation.causeKey,'flow.transportReasonDisconnected');
+  assert.equal(presentation.detail,'ssh exited 255');
 });
