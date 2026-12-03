@@ -112,8 +112,16 @@ test('references reject forged paths, hashes, sizes, names, UUIDs and cross-sess
   const f = await fixture(t), a = await f.upload();
   for (const patch of [{ remotePath: '/etc/passwd' }, { version: hash('wrong') }, { size: a.size + 1 }]) await assert.rejects(f.reference({ ...a, ...patch }), { code: 'file_conflict' });
   for (const patch of [{ name: '../document.zip' }, { uploadId: '../escape' }, { version: 'bad' }, { size: -1 }, { size: TRANSFER_LIMIT + 1 }]) await assert.rejects(f.reference({ ...a, ...patch }), { code: 'bad_attachment' });
-  await assert.rejects(f.files.referenceAttachment({ ...a, sessionId: 'B' }), { code: 'attachment_io_error' });
+  await assert.rejects(f.files.referenceAttachment({ ...a, sessionId: 'B' }), { code: 'file_not_found' });
   await writeFile(a.remotePath, 'tampered'); await assert.rejects(f.reference(a), { code: 'file_conflict' });
+});
+
+test('query-first verification distinguishes missing artifacts from valid and tampered files', async t => {
+  const f = await fixture(t), bytes = Buffer.from('snapshot'), request = f.args('manifest.json'), input = { ...request, type: 'remote_file', version: hash(bytes), size: bytes.length };
+  await assert.rejects(f.files.verifyAttachment(input), { code: 'file_not_found' });
+  const uploaded = await f.upload(bytes, request); const verified = await f.files.verifyAttachment(input);
+  assert.deepEqual(verified.attachment, uploaded); await writeFile(uploaded.remotePath, 'tampered');
+  await assert.rejects(f.files.verifyAttachment(input), { code: 'file_conflict' });
 });
 
 test('real Python refuses symlink directories, symlink files and non-regular files', async t => {

@@ -15,6 +15,7 @@ import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } 
 import filesCss from './files.css';
 import { SettingsSection, messages as settingsMessages } from './settings.js';
 import {installSessionActions, messages as sessionActionMessages} from './session-actions.js';
+import {installSessionCopy, messages as sessionCopyMessages} from './session-copy.js';
 import {messages as usageMessages} from './usage.js';
 import {messages as flowMessages} from './transcript.js';
 import {ConversationStatus, messages as statusMessages} from './status.js';
@@ -66,13 +67,14 @@ export function apply(ctx) {
   const clients=new SessionClientPool();
   ctx.effect(()=>()=>clients.dispose());
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
-    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...fileMessages.zh },
-    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...fileMessages.en },
+    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...fileMessages.zh },
+    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...fileMessages.en },
   }));
   locale.t = ctx.locale.bind(NAMESPACE);
   locale.subscribe = listener => ctx.locale.subscribe(listener);
   locale.getSnapshot = () => ctx.locale.getSnapshot();
   installSessionActions(ctx,{onClosed:(sessionId,snapshot)=>clients.markClosed(sessionId,snapshot)});
+  installSessionCopy(ctx);
   const sessionStatuses=new SessionStatusStore();
   installSessionStatus(ctx,sessionStatuses);
   installSessionAgentMark(ctx,sessionStatuses);
