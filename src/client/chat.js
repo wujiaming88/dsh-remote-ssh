@@ -9,7 +9,8 @@ import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
 import {visibleTranscriptItem} from './transcript-model.js';
-import {remoteConnectionPresentation} from './stream-view-model.js';
+import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
+import {ConnectionStatusBar} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
 import {AttachmentList} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
@@ -44,6 +45,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
+  const connection=connectionPresentation(state);
   const composer=client.composer;
   const composerState=React.useSyncExternalStore(composer.subscribe,composer.getSnapshot,composer.getSnapshot);
   const {draft,quotes,attachments,sending,readingFiles,uploads,pendingKind}=composerState;
@@ -220,13 +222,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       onPrepare: () => prepare(false),
       busy: !!busy })
     : h('div', { className: 'ra-acp' },
+      // `error` here is an action/composer failure (mode change, attachment
+      // validation, directory drop), never the connection state. It must stay
+      // visible while offline; suppressing it hid unrelated feedback.
       error ? h('p', { role: 'alert', className: 'ra-acp-error rssh-output-alert' }, error) : null,
-      !state.connected&&state.transportError?h('p',{role:'alert',className:'ra-acp-error rssh-output-alert'},state.transportError):null,
-      remoteStatus.offline?h('div',{role:'status',className:'rssh-output-alert'},
-        h('p',null,t('flow.remoteOffline')),
-        state.binding.lastTransportError?h('p',null,state.binding.lastTransportError):null,
-        remoteStatus.retryable?h(ui.Button,{onClick:()=>client.connect()},t('acp.retry')):null):null,
-      state.binding.status === 'error' ? h(ui.Button, {className:'rssh-output-retry', onClick: () => client.connect() }, t('acp.retry')) : null,
       h('div',{className:'rssh-transcript-frame'},
         h('div', {className:'ra-acp-messages',ref:scroll.viewportRef,tabIndex:0,role:'region','aria-label':t('acp.messageHistory'),onScroll:scroll.onScroll,onWheel:scroll.onWheel,onKeyDown:scroll.onKeyDown,onPointerDown:scroll.onPointerDown,onTouchStart:scroll.onTouchStart,onTouchMove:scroll.onTouchMove,onTouchEnd:scroll.onTouchEnd,onTouchCancel:scroll.onTouchEnd},
           h('div',{className:'rssh-transcript-column',ref:scroll.contentRef},
@@ -235,7 +234,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 scroll.history.error?t(scroll.history.error.code==='history_no_progress'?'acp.historyNoProgress':'acp.historyFailed'):
                 scroll.history.loading?t('acp.historyLoading'):state.hasEarlier?t('acp.historyScrollHint'):hasVisibleContent?t('acp.historyStart'):''),
               scroll.history.error?h(ui.Button,{variant:'ghost',size:'sm',onClick:scroll.retryHistory},t('acp.historyRetry')):null),
-            hasVisibleContent?h(Transcript,{items:state.items,running:state.running&&!remoteStatus.offline,turns:state.turns,preferences,t,labels,openFile,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            hasVisibleContent?h(Transcript,{items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
             h(RunningTail,{state,t}))),
         scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
@@ -248,7 +247,11 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       !state.running && state.suggestions.length ? h('div', {className:'ra-acp-suggestions', 'aria-label':t('acp.suggestions')},
         state.suggestions.filter(value=>value.text && Array.isArray(value.content) && value.content.every(block=>block.type==='text')).map((value,index)=>
           h(ui.Button, {key:index,variant:'ghost',size:'sm',onClick:()=>input(value.text)}, value.text))) : null,
-      remoteStatus.closed?h('p',{className:'rssh-output-alert',role:'status'},t('flow.closedReadOnly')):h('div',{className:'rssh-native-composer-stack'},
+      h(ConnectionStatusBar,{presentation:connection,onRetry:()=>client.connect(),busy:state.connecting,
+        // A successful retry unmounts the bar; hand focus back to the editor
+        // rather than letting it fall to <body>.
+        onReturnFocus:()=>editorRef.current?.focus({preventScroll:true}),t}),
+      remoteStatus.closed?null:h('div',{className:'rssh-native-composer-stack'},
       h(NativeQueueView,{items:state.queuedMessages,disabled:inputUnavailable,canSendNow:state.running===true&&state.capabilities?.steering?.supported===true,sendNowReason:state.running===true?'':'acp.queueSendNowNoTurn',
         onRemove:targetRequestId=>client.action('acpRemoveQueued',{targetRequestId}),
         onEdit:(targetRequestId,text)=>client.action('acpUpdateQueued',{targetRequestId,text}),
@@ -308,7 +311,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             }
             if (gesture!==null) { event.preventDefault(); send(gesture); }
           }},
-        placeholder: t('acp.composerPlaceholder'), showPlaceholder: !draft && !quotes.length && !attachments.length,
+        // Disabled composer explains itself in place rather than in a second notice.
+        placeholder: t(connection&&!connection.manual&&connection.kind!=='closed'?'flow.composerOffline':'acp.composerPlaceholder'),
+        showPlaceholder: !draft && !quotes.length && !attachments.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,
         primary: h(ComposerControls, {running:state.running,draft,quotes,attachments,sending,readingFiles,busy,status:state.binding.status,

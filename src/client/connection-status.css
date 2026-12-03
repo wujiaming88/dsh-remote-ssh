@@ -1,0 +1,85 @@
+/* Single compact connection notice above the composer. */
+.rssh-connection-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: calc(100% - 32px);
+  max-width: calc(var(--dsh-chat-content-width, 748px) + 16px);
+  margin: 8px auto 0;
+  padding: 10px 14px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+  flex: none;
+}
+.rssh-connection-bar[data-tone="error"] {
+  border-color: var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-bg-layer-1);
+}
+/* The icon sits inside the live row so it aligns with the headline it belongs to. */
+.rssh-connection-live {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rssh-connection-live:empty { display: none; }
+.rssh-connection-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: calc(22px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-secondary);
+}
+.rssh-connection-bar[data-tone="error"] .rssh-connection-icon { color: var(--dsw-alias-state-error-primary); }
+/* Only the in-progress glyph turns. `warning` (needs the user) and `shield`
+   (closed, read-only) are settled states and must stay still. */
+.rssh-connection-icon-spin { transform-origin: center; animation: rssh-connection-spin 1.1s linear infinite; }
+@keyframes rssh-connection-spin { to { transform: rotate(360deg); } }
+.rssh-connection-body { flex: 1 1 auto; min-width: 0; }
+.rssh-connection-title {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.rssh-connection-detail {
+  margin: 2px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  overflow-wrap: anywhere;
+}
+.rssh-connection-live > button { flex: none; align-self: center; }
+.rssh-connection-more { font-size: var(--dsh-content-font-size-secondary, 13px); }
+.rssh-connection-more > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+  user-select: none;
+}
+.rssh-connection-more > summary:hover { color: var(--dsw-alias-label-primary); }
+.rssh-connection-more > summary:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 2px; border-radius: 4px; }
+.rssh-connection-raw {
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg, 8px);
+  background: var(--dsw-alias-markdown-code-block);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--ds-font-family-code, monospace);
+  font-size: var(--dsh-code-font-size, 11px);
+  line-height: calc(16px + var(--dsh-code-font-delta, 0px));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rssh-connection-bar * { transition: none; }
+  .rssh-connection-icon-spin { animation: none; }
+}

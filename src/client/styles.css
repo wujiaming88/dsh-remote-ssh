@@ -717,8 +717,7 @@
   outline: 2px solid var(--dsw-alias-border-l2);
   outline-offset: -2px;
 }
-.rssh-output-alert,
-.rssh-output-retry {
+.rssh-output-alert {
   width: calc(100% - 32px);
   max-width: var(--dsh-chat-content-width, 748px);
   margin: 8px auto;

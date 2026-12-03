@@ -44,7 +44,7 @@ Host facade、网络连接和远端执行进程分别位于：
 
 ### 消息同步与 SSH 连接
 
-浏览器到 Host 的 HTTP 订阅与 Host 到远端 owner 的 SSH 连接是两层独立状态。正常 HTTP EOF 显示“正在续接会话消息流”，订阅错误/心跳超时显示“正在恢复会话消息同步”；只有远端 transport 投影处于 connecting/reconnecting 时显示 SSH 连接提示。恢复消息订阅不等于远端任务停止，也不会调用取消或重复提交。
+浏览器到 Host 的 HTTP 订阅与 Host 到远端 owner 的 SSH 连接是两层独立状态。连接提示由 [connectionPresentation](../src/client/stream-view-model.js) 统一裁决，任何时刻只渲染一个 [ConnectionStatusBar](../src/client/connection-status.js)，位于输入区上方，不再同时在消息流尾部重复一行：自动重连/恢复中（含用户刚点击的重试）显示中性“连接已断开，正在重连”或“正在同步最新消息”，**不提供重试与取消按钮**；只有远端 transport 真正失败才显示“无法连接到远端”并提供唯一一个“重试连接”，原始 SSH 错误默认折叠在“查看详情”中，状态变化时自动收起；会话结束显示只读提示。恢复消息订阅不等于远端任务停止，也不会调用取消或重复提交。断线期间历史消息与真实 running 状态保留，输入框置灰禁用并以占位符说明“连接恢复后即可发送”。
 
 订阅首帧之前使用独立的 120 秒 open timeout，不把 durable-owner 恢复时间误算成已连接心跳丢失。首帧之后，30 秒没有任何帧会从当前游标建立一个备用 `acpAttach`，同时保留 primary；只有备用订阅真正收到首帧才原子转移唯一写入权并关闭 primary，primary 恢复则取消备用订阅。备用订阅的迟到错误不能覆盖新 owner。这样可修复的单条 HTTP 流停滞采用 make-before-break，不产生可见断连；备用也无法建立或发生真实错误时，45 秒 watchdog 和既有恢复提示仍然保留。
 

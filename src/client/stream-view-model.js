@@ -129,15 +129,37 @@ export function remoteConnectionPresentation(state) {
 }
 // Browser subscription health and SSH transport health are independent. A normal
 // HTTP EOF must not tell the user that the remote SSH connection was lost.
+// Kept for non-UI callers; the UI renders `connectionPresentation` instead.
 export function connectionLabelKey(state) {
+  return connectionPresentation(state)?.labelKey??null;
+}
+// The single source of truth for every connection notice. Exactly one state is
+// returned at a time, ordered by what the user must perceive first: a failure
+// that needs them, then recovery already in progress, then stream resync.
+// `manual` means only the user can resume; otherwise recovery is automatic.
+export function connectionPresentation(state) {
   const remote=remoteConnectionPresentation(state);
-  if(remote.closed)return null;
-  if(remote.resuming)return 'flow.remoteResuming';
-  if(state.connecting)return state.everConnected?'flow.syncResuming':'flow.syncConnecting';
-  if(remote.offline)return remote.retryable?null:state.binding.transportState==='connecting'?'flow.remoteConnecting':'flow.remoteReconnecting';
-  if(state.connected)return null;
-  if(!state.everConnected)return 'flow.syncConnecting';
-  return state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting';
+  // The browser-subscription diagnostic belongs inside the single bar, behind
+  // "View details". Rendering it as a loose alert beside the bar reproduced the
+  // two-notice problem this model exists to prevent.
+  const streamDetail=state.transportError||'';
+  if(remote.closed)return {kind:'closed',labelKey:null,titleKey:'flow.closedReadOnly',tone:'neutral',manual:false};
+  if(remote.resuming)return {kind:'resuming',labelKey:'flow.remoteResuming',titleKey:'flow.resumingTitle',detail:streamDetail,tone:'neutral',manual:false};
+  // `connecting` means recovery is already in flight (automatic or a retry the
+  // user just clicked). Never offer Retry on top of an in-progress attempt.
+  if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false};
+  if(remote.offline){
+    if(remote.retryable)return {kind:'failed',labelKey:null,titleKey:'flow.failedTitle',detailKey:'flow.failedDetail',detail:state.binding.lastTransportError||streamDetail,tone:'error',manual:true};
+    return state.binding.transportState==='connecting'
+      ?{kind:'reconnecting',labelKey:'flow.remoteConnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false}
+      :{kind:'reconnecting',labelKey:'flow.remoteReconnecting',titleKey:'flow.reconnectingTitle',detail:streamDetail,tone:'neutral',manual:false};
+  }
+  if(!state.connected)return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,tone:'neutral',manual:false};
+  // A fatal Agent error can arrive over a healthy link (the remote emits a
+  // fatal error event while SSH stays connected). Recovery is manual, so this
+  // must stay a Retry affordance; its wording must not blame the network.
+  if(state.binding?.status==='error')return {kind:'failed',labelKey:null,titleKey:'flow.agentFailedTitle',detailKey:'flow.agentFailedDetail',detail:state.error||'',tone:'error',manual:true};
+  return null;
 }
 export function conversationActivity(state) {
   const remote=remoteConnectionPresentation(state);

@@ -15,8 +15,7 @@ import {turnMessageMeta} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {OutputImage} from './output-image.js';
 import {markdownImageAlt} from './output-image-model.js';
-import {activeRootScope,actionLabel,conversationActivity,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionLabelKey} from './stream-view-model.js';
-
+import {activeRootScope,actionLabel,conversationActivity,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionPresentation} from './stream-view-model.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
   commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
 
@@ -27,7 +26,7 @@ export const messages={
     'flow.processDone.code':'运行了代码','flow.processDone.webSearch':'已搜索网页','flow.processDone.webFetch':'已访问网页','flow.processDone.subagents':'已协调子智能体','flow.processDone.plan':'更新了计划','flow.processDone.questions':'向用户提出了问题','flow.processDone.tools':'已调用工具',
     'flow.processJoinTwo':'{first}并{second}','flow.processComma':'，','flow.processSharedPrefix':'已','flow.processMore':'{title}等',
     'flow.toolRead':'读取','flow.toolEdit':'编辑','flow.toolSearch':'搜索','flow.toolExecute':'运行命令','flow.toolFetch':'获取内容','flow.toolDelete':'删除','flow.toolMove':'移动','flow.toolThink':'思考','flow.toolOther':'工具','flow.toolInput':'输入','flow.toolOutput':'输出',
-    'flow.remoteOffline':'远端连接已中断，最新任务状态待确认。本机断线不会取消远端任务；重连后将补取进展，需要审批时仍会等待你的决定。','flow.closedReadOnly':'远端会话已结束，历史记录为只读。',
+    'flow.closedReadOnly':'远端会话已结束，历史记录为只读。',
     'flow.turnCompleted':'已完成','flow.turnTook':'已完成，用时 ','flow.turnFailed':'已失败','flow.durationGap':'','flow.turnProcessToggle':'展开或收起本轮执行过程',
     'flow.usage':'用量','flow.usageHint':'本轮 stop 时协议报告的 token 明细；缺失字段保持为空，不做估算。','flow.completedAt':'完成于',
     'flow.turnUsage':'本轮用量','flow.usageModel':'提供方 / 模型','flow.cacheHit':'缓存命中','flow.uncachedInput':'未缓存输入','flow.cacheRead':'缓存读取','flow.cacheWrite':'缓存写入','flow.outputTokens':'输出',
@@ -42,7 +41,7 @@ export const messages={
     'flow.processDone.code':'Ran code','flow.processDone.webSearch':'Searched the web','flow.processDone.webFetch':'Visited web pages','flow.processDone.subagents':'Coordinated subagents','flow.processDone.plan':'Updated the plan','flow.processDone.questions':'Asked questions','flow.processDone.tools':'Called tools',
     'flow.processJoinTwo':'{first} and {second}','flow.processComma':', ','flow.processSharedPrefix':'','flow.processMore':'{title}, etc.',
     'flow.toolRead':'Read','flow.toolEdit':'Edit','flow.toolSearch':'Search','flow.toolExecute':'Run command','flow.toolFetch':'Fetch','flow.toolDelete':'Delete','flow.toolMove':'Move','flow.toolThink':'Reasoning','flow.toolOther':'Tool','flow.toolInput':'Input','flow.toolOutput':'Output',
-    'flow.remoteOffline':'Remote connection lost; the latest task state is unconfirmed. Disconnecting locally does not cancel the remote task. Reconnection retrieves progress; approvals still wait for your decision.','flow.closedReadOnly':'This remote session has ended. Its history is read-only.',
+    'flow.closedReadOnly':'This remote session has ended. Its history is read-only.',
     'flow.turnCompleted':'Completed','flow.turnTook':'Completed in ','flow.turnFailed':'Failed','flow.durationGap':' ','flow.turnProcessToggle':'Expand or collapse this turn’s activity',
     'flow.usage':'Usage','flow.usageHint':'Token details reported by the protocol when this turn stopped; missing fields stay empty rather than being estimated.','flow.completedAt':'Completed at',
     'flow.turnUsage':'Turn usage','flow.usageModel':'Provider / model','flow.cacheHit':'Cache hit','flow.uncachedInput':'Uncached input','flow.cacheRead':'Cache read','flow.cacheWrite':'Cache write','flow.outputTokens':'Output',
@@ -266,14 +265,15 @@ export function RunningTail({state,t}) {
   const presentation=runningTailPresentation(state,activity);
   const [,tick]=React.useState(0);
   React.useEffect(()=>presentation?.clock?subscribeRunningClock(()=>tick(value=>value+1)):undefined,[presentation?.clock,presentation?.scope,presentation?.startedAt]);
-  if(!presentation)return null;
-  const keys={connecting:'flow.connecting',reconnecting:'flow.connection',permission:'flow.waitingPermission',question:'flow.waitingQuestion',replying:'flow.replying',thinking:'flow.thinking',working:'flow.working'};
-  const label=activity.kind==='activity'?[actionLabel(activity.item,t),activity.count>1?`${activity.count} ${t('flow.runningCount')}`:null].filter(Boolean).join(' · '):t(connectionLabelKey(state)||keys[activity.kind]);
-  const connection=['connecting','reconnecting'].includes(activity.kind);
+  // Connection health is rendered once by the status bar. Rendering it here
+  // too produced two contradictory notices at the same time.
+  if(!presentation||connectionPresentation(state))return null;
+  const keys={permission:'flow.waitingPermission',question:'flow.waitingQuestion',replying:'flow.replying',thinking:'flow.thinking',working:'flow.working'};
+  const label=activity.kind==='activity'?[actionLabel(activity.item,t),activity.count>1?`${activity.count} ${t('flow.runningCount')}`:null].filter(Boolean).join(' · '):t(keys[activity.kind]);
   const elapsed=formatTurnElapsed(presentation.seconds,t);
   return h('div',{className:'rssh-running-tail',role:'group','aria-label':t('flow.runStatus'),'data-phase':presentation.phase},
     presentation.showActivity?h('div',{className:'rssh-running-activity',role:'status','aria-live':'polite','aria-atomic':true},
-      h(RunningGlyph,{kind:activity.kind}),h('span',{className:'rssh-running-activity-text',title:label},label,connection?h(RunningDots):null)):null,
+      h(RunningGlyph,{kind:activity.kind}),h('span',{className:'rssh-running-activity-text',title:label},label)):null,
     presentation.footer?h('div',{className:'rssh-running-footer','aria-live':'off'},
       h(RunningGlyph,{kind:presentation.phase==='waiting'?activity.kind:'mark'}),
       h('div',{className:'rssh-running-caption'},

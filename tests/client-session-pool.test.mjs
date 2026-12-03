@@ -336,7 +336,11 @@ test('pool belongs to plugin lifetime and UI detachment releases only its lease'
   assert.match(chat,/return \(\)=>lease.release\(\)/);assert.doesNotMatch(chat,/new SessionClient\(|next.dispose\(|onAcknowledged/);
   assert.match(chat,/useSyncExternalStore\(composer.subscribe,composer.getSnapshot/);
   assert.match(tail,/conversationActivity\(state\)/);
-  assert.match(tail,/connecting:'flow.connecting',reconnecting:'flow.connection'/);
+  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  const tailBody=tail.slice(tail.indexOf('export function RunningTail'));
+  assert.doesNotMatch(tailBody,/connectionLabelKey|'flow\.connecting'|'flow\.connection'/,'connection notices live only in the status bar');
+  assert.match(source('connection-status.js'),/export function ConnectionStatusBar/);
+  assert.match(source('chat.js'),/h\(ConnectionStatusBar,\{presentation:connection,onRetry:\(\)=>client\.connect\(\)/);
   assert.match(source('stream-view-model.js'),/state.everConnected\?'reconnecting':'connecting'/);
 });
 
