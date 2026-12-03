@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.95 — wire copy-dialog controls to their native injected props
+
+- Fix the copy-history modal's nonfunctional **X**, **Close**, and **Create session** controls. The native slot injection provides `dismissCopy` and `submitCopy`, but the component read unrelated `dismiss` and `submit` props, leaving all three handlers undefined.
+- Rename the component parameters and every Modal/Button handler to the actual injected contract. No Host operation, history format, or copy semantics change.
+- Replace the false-confidence test setup with a regression that renders through the same `dismissCopy`/`submitCopy` names returned by `overlay.inject()`. It clicks the X, footer Close, and Create controls and verifies dismissal, child creation, and navigation. The previous test failed before the fix with `tree.props.onClose is not a function`; all focused dialog tests now pass.
+
+- Verification: focused dialog tests **9/9**, full suite **1277/1277**, incremental changed executable lines **13/13 (100%)**. The production `lib/client.js` bundle was rebuilt after the source fix and explicitly checked for all three injected handlers; independent source review found no remaining close/busy/dispose blocker.
+
 ## 3.0.0-rc.94 — close an idle orphan before bounded native-turn replay
 
 - Fix `native_turn_conflict` when reopening an existing remote Session whose native log has an open Turn but whose canonical ACP history advanced while the recorder was detached. A bounded resume page may contain a later admitted `turn_start` while the old Turn's stop is outside the page. Previously the recorder replayed that later start before closing the known idle orphan, so opening an existing Session failed even though the remote owner was ready and idle.

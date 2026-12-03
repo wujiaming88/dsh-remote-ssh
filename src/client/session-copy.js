@@ -17,11 +17,11 @@ export const messages={
     'session.copySource':'Source: {title}','session.copyUntitled':'Untitled session',
   },
 };
-function CopyDialog({useCopyDialog,dismiss,submit}) {
+function CopyDialog({useCopyDialog,dismissCopy,submitCopy}) {
   const t=useT(),dialog=useCopyDialog(value=>value);if(!dialog)return null;
-  return h(ui.Modal,{open:true,title:t('session.copyTitle'),closeLabel:t('session.copyClose'),onClose:dismiss,
-    footer:h(React.Fragment,null,h(ui.Button,{variant:'outline',onClick:dismiss},t('session.copyClose')),
-      h(ui.Button,{variant:'primary',disabled:dialog.busy||!dialog.metadata.canCopy,loading:dialog.busy,onClick:submit},t(dialog.busy?'session.copyCreating':dialog.error?'session.copyRetry':'session.copyCreate')))},
+  return h(ui.Modal,{open:true,title:t('session.copyTitle'),closeLabel:t('session.copyClose'),onClose:dismissCopy,
+    footer:h(React.Fragment,null,h(ui.Button,{variant:'outline',onClick:dismissCopy},t('session.copyClose')),
+      h(ui.Button,{variant:'primary',disabled:dialog.busy||!dialog.metadata.canCopy,loading:dialog.busy,onClick:submitCopy},t(dialog.busy?'session.copyCreating':dialog.error?'session.copyRetry':'session.copyCreate')))},
     h('div',{className:'rssh-session-action-dialog'},h('strong',null,t('session.copySource',{title:dialog.title})),h('p',null,t('session.copyDescription')),
       dialog.busy?h('p',{role:'status'},t('session.copyBackground')):null,
       dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null));

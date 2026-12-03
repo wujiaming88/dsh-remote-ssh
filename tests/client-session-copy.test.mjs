@@ -86,11 +86,20 @@ test('late failure cannot replace another session dialog and disposal prevents l
 test('copy dialog renders accessible busy/error feedback and working controls',async()=>{
   const f=fixture(async()=>({ok:true,remote:true,canCopy:true})),calls=[];
   const dialog={title:'Source',busy:true,error:'failed',metadata:{canCopy:true}};
-  const tree=f.overlay.component({useCopyDialog:read=>read(dialog),dismiss:()=>calls.push('dismiss'),submit:()=>calls.push('submit')});
+  const tree=f.overlay.component({useCopyDialog:read=>read(dialog),dismissCopy:()=>calls.push('dismiss'),submitCopy:()=>calls.push('submit')});
   const buttons=findNodes(tree,'Button');assert.equal(buttons.length,2);assert.equal(buttons[1].props.disabled,true);assert.equal(buttons[1].props.loading,true);
   assert.equal(findNodes(tree,'p').filter(node=>node.props.role==='alert').length,1);assert.equal(findNodes(tree,'p').filter(node=>node.props.role==='status').length,1);
   tree.props.onClose();assert.deepEqual(calls,['dismiss']);
-  assert.equal(f.overlay.component({useCopyDialog:read=>read(null),dismiss(){},submit(){}}),null);
+  assert.equal(f.overlay.component({useCopyDialog:read=>read(null),dismissCopy(){},submitCopy(){}}),null);
+});
+
+test('real injected overlay props wire the X, footer Close and Create controls',async()=>{
+  const f=fixture(async method=>method==='sessionActions'?{ok:true,remote:true,canCopy:true,title:'Source'}:{ok:true,sessionId:'child'});
+  const [action]=await f.registration.resolve({sessionId:'source',displayTitle:'Source'});
+  const render=()=>f.overlay.component({useCopyDialog:read=>read(f.snapshot()),dismissCopy:f.injected.dismissCopy,submitCopy:f.injected.submitCopy});
+  await action.run();let tree=render();tree.props.onClose();assert.equal(f.snapshot(),null,'Modal X uses the injected dismissCopy');
+  await action.run();tree=render();findNodes(tree,'Button')[0].props.onClick();assert.equal(f.snapshot(),null,'footer Close uses the same injected dismissal');
+  await action.run();tree=render();await findNodes(tree,'Button')[1].props.onClick();assert.deepEqual(f.opened,['child'],'Create uses the injected submitCopy');assert.equal(f.snapshot(),null);
 });
 
 test('copy dialog describes the closed flow in both locales',()=>{
