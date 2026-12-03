@@ -48,6 +48,11 @@ test('A → B → A reuses a healthy client, transcript and one attach without r
   assert.equal(h.calls.filter(c=>c.method==='acpStart'&&c.args.dshSessionId==='a').length,1);
   assert.equal(h.streams.filter(s=>s.method==='acpAttach'&&s.args.id==='acp:a').length,1);
 });
+test('pool forwards the durable DSH Session id when its remote root turn starts',async t=>{
+  const starts=[],h=harness(t,{onTurnStart:id=>starts.push(id)}),a=await h.acquire('a');h.attached('a').emit(ev(1,{type:'turn_start',turnId:'t'}));
+  assert.deepEqual(starts,['a']);a.release();
+});
+
 test('StrictMode release/reacquire cancels idle disposal and retains one subscription',async t=>{
   const h=harness(t),first=await h.acquire('a');first.release();first.release();
   const second=await h.acquire('a');assert.equal(second.client,first.client);
@@ -326,7 +331,7 @@ test('missing remote runtime is explicit, not an endless attach retry or an auto
 test('pool belongs to plugin lifetime and UI detachment releases only its lease',()=>{
   const source=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
   const index=source('index.js'),chat=source('chat.js'),tail=source('transcript.js');
-  assert.ok(index.indexOf('const clients=new SessionClientPool()')<index.indexOf("slots.inject('main.conversation'"));
+  assert.ok(index.indexOf('const clients=new SessionClientPool({onTurnStart:')<index.indexOf("slots.inject('main.conversation'"));
   assert.match(index,/ctx.effect\(\(\)=>\(\)=>clients.dispose\(\)\)/);
   assert.match(chat,/return \(\)=>lease.release\(\)/);assert.doesNotMatch(chat,/new SessionClient\(|next.dispose\(|onAcknowledged/);
   assert.match(chat,/useSyncExternalStore\(composer.subscribe,composer.getSnapshot/);

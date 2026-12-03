@@ -56,7 +56,7 @@ if (!process.versions.electron) {
       const detach = ctx.sessions.enter(session); ctx.sessions.announce(session); detachments.push(detach);
       return { session, detach };
     }
-    async function acp(id, dshSessionId) {
+    async function acp(id, dshSessionId, agent = 'claude') {
       const pending = [], calls = [];
       const controller = {
         ready: Promise.resolve({ sessionId: 'remote-' + id, protocolCwd: '/remote/work', initialize: { agentCapabilities: { promptCapabilities: { image: true } }, _meta: { steering: { supported: true } } }, sessionResponse: { sessionId: 'remote-' + id, modes: { currentModeId: 'default', availableModes: [{ id: 'acceptEdits' }] } } }),
@@ -67,7 +67,7 @@ if (!process.versions.electron) {
         async cancel() { this.cancelCalls++; pending.at(-1)?.resolve({ stopReason: 'cancelled' }); return true; },
         async dispose() {}, async close() {},
       };
-      const session = new AcpSession({ id, dshSessionId, agent: 'claude', profile: { id: 'fixture', host: 'unused.invalid', user: 'fixture', authMethod: 'key' }, remotePath: '/remote/work', connectImpl: () => controller });
+      const session = new AcpSession({ id, dshSessionId, agent, profile: { id: 'fixture', host: 'unused.invalid', user: 'fixture', authMethod: 'key' }, remotePath: '/remote/work', connectImpl: () => controller });
       await session.start(); acps.push(session);
       return { session, controller, pending, calls };
     }
@@ -311,6 +311,48 @@ if (!process.versions.electron) {
     for (const observer of remote.session.turnLifecycleSubscribers) observer(event);
     await assert.rejects(recorder.flush(), { code: 'native_turn_history_gap' });
     assert.equal(native.session.seq, 0);
+  });
+
+  test('detached steering and its genuine stop replay before any orphan reconciliation', async t => {
+    const f = await fixture(t), native = f.native('detached-steer-replay'), remote = await f.acp('acp-detached-steer-replay', native.session.id), recorder = await f.recorder();
+    const detach = recorder.attach(remote.session, native.session);
+    const pending = remote.session.prompt('base before detach'); await recorder.flush(); await detach();
+    const steered = remote.session.steer('steered while detached', { requestId: 'detached-steer' });
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await Promise.all([pending, steered]);
+    const reopened = await f.recorder(); reopened.attach(remote.session, native.session); await reopened.flush();
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['base before detach', 'steered while detached']);
+    assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/end').map(event => event.data.reason.kind), ['completed']);
+  });
+
+  test('a retained genuine stop wins over idle orphan cleanup', async t => {
+    const f = await fixture(t), native = f.native('detached-stop-replay'), remote = await f.acp('acp-detached-stop-replay', native.session.id), recorder = await f.recorder();
+    const detach = recorder.attach(remote.session, native.session);
+    const pending = remote.session.prompt('completed while detached'); await recorder.flush(); await detach();
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
+    const reopened = await f.recorder(); reopened.attach(remote.session, native.session); await reopened.flush();
+    assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/end').map(event => event.data.reason.kind), ['completed']);
+    assert.equal(reopened.stateOf(native.session).open, null);
+  });
+
+  for (const agent of ['claude', 'codex', 'pi']) test(`bounded replay closes a known idle orphan before admitting later completed turns: ${agent}`, async t => {
+    const f = await fixture(t), native = f.native('orphan-before-replay-'+agent), remote = await f.acp('acp-orphan-before-replay-'+agent, native.session.id, agent), recorder = await f.recorder();
+    const detach = recorder.attach(remote.session, native.session);
+    const first = remote.session.prompt('native turn left open by Host restart'); await recorder.flush();
+    await detach(); remote.pending[0].resolve({ stopReason: 'end_turn' }); await first;
+    const second = remote.session.prompt('later ACP turn completed while recorder was detached');
+    remote.pending[1].resolve({ stopReason: 'end_turn' }); await second;
+    assert.equal(recorder.stateOf(native.session).open.turn, 1);
+    // The bounded resume page contains only the later turn_start/stop. The old
+    // orphan must be closed before this page, not after its conflicting start.
+    remote.session.maxEvents = 2;
+    assert.deepEqual(remote.session.eventsSince(null, { tail: true, limit: 2 }).events.map(event => event.type), ['turn_start', 'stop']);
+    const laterStart = remote.session.events.filter(event => event.type === 'turn_start').at(-1);
+    remote.session.nativeContentFor = event => event.requestId === laterStart.requestId ? [{ type: 'text', text: 'later ACP turn completed while recorder was detached' }] : undefined;
+    const reopened = await f.recorder(); reopened.attach(remote.session, native.session); await reopened.flush();
+    const events = native.session.snapshotEvents();
+    assert.deepEqual(events.filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2]);
+    assert.deepEqual(events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind), ['interrupted', 'completed']);
+    assert.equal(reopened.stateOf(native.session).open, null);
   });
 
   test('a resumed idle adapter closes only its known orphan and continues at the next counter', async t => {

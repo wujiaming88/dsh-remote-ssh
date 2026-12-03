@@ -9,3 +9,18 @@
 .rssh-native-image-frame[data-variant='single'] img { min-width: 0; min-height: 0; }
 .rssh-native-image-gallery, .rssh-native-sent-attachmentRow { min-width: 0; max-width: 100%; }
 .rssh-native-sent-fileCard { min-width: 0; max-width: 100%; flex-basis: min(240px, 100%); }
+button.rssh-native-sent-filePreview { appearance: none; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.rssh-native-sent-filePreview:hover { border-color: var(--dsw-alias-border-l1-darkmode-thin); background: var(--dsw-alias-interactive-bg-hover); }
+button.rssh-native-sent-filePreview:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 2px; }
+.rssh-sent-text-modal { width: min(1080px, calc(100vw - 48px)); max-width: calc(100vw - 48px); }
+.rssh-sent-text-preview { box-sizing: border-box; width: 100%; max-height: min(62dvh, 640px); margin: 0; padding: 16px 20px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-markdown-code-block); border-radius: var(--dsw-radius-lg, 8px); font-family: var(--ds-font-family-code); font-size: var(--dsh-code-font-size, 12px); line-height: 1.65; }
+.rssh-source-context-preview { display: grid; gap: 16px; max-height: min(62dvh, 620px); padding: 2px 4px 2px 0; overflow: auto; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.75; }
+.rssh-source-context-paragraph { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rssh-source-context-meta { display: grid; gap: 12px; margin: 0; padding: 16px 18px; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2-darkmode-thin); border-radius: var(--dsw-radius-lg, 8px); }
+.rssh-source-context-metaRow { display: grid; grid-template-columns: minmax(120px, 160px) minmax(0, 1fr); gap: 16px; }
+.rssh-source-context-meta dt { color: var(--dsw-alias-label-secondary); }
+.rssh-source-context-meta dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-family: var(--ds-font-family-code); font-size: var(--dsh-code-font-size, 12px); user-select: text; }
+@media (max-width: 640px) {
+  .rssh-sent-text-modal { width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
+  .rssh-source-context-metaRow { grid-template-columns: 1fr; gap: 4px; }
+}

@@ -37,8 +37,8 @@ function compatible(client,backend) {
 // Bind Window timer defaults before storing them as pool instance methods.
 export class SessionClientPool {
   constructor({maxClients=2,idleMs=10*60*1000,maxSuspended=12,createClient=(backend,deps)=>new SessionClient(backend,deps),
-    storage,setTimeout:later=globalThis.setTimeout.bind(globalThis),clearTimeout:cancel=globalThis.clearTimeout.bind(globalThis)}={}) {
-    this.maxClients=maxClients;this.idleMs=idleMs;this.maxSuspended=maxSuspended;this.createClient=createClient;this.storage=storage;
+    onTurnStart=()=>{},storage,setTimeout:later=globalThis.setTimeout.bind(globalThis),clearTimeout:cancel=globalThis.clearTimeout.bind(globalThis)}={}) {
+    this.maxClients=maxClients;this.idleMs=idleMs;this.maxSuspended=maxSuspended;this.createClient=createClient;this.onTurnStart=onTurnStart;this.storage=storage;
     this.later=later;this.cancel=cancel;this.entries=new Map();this.suspended=new Map();this.drafts=new Map();this.identities=new Map();this.clock=0;this.disposed=false;this.denied=null;
   }
   peek(backend) {
@@ -78,6 +78,7 @@ export class SessionClientPool {
       let composer=this.drafts.get(key);
       if(!composer){composer=new ComposerSession(backend.sessionId,this.storage);this.drafts.set(key,composer);}
       const client=this.createClient(backend,{composer,onAccessDenied:error=>this.invalidate(error),onAuthorized:()=>{this.denied=null;},
+        onTurnStart:()=>this.onTurnStart(backend.sessionId),
         onBinding:snapshot=>{
           const previous=this.identities.get(backend.sessionId),next=bindingIdentity(backend,key,snapshot);
           const changed=previous&&changedIdentity(previous,next);

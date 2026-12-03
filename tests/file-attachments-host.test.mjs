@@ -112,8 +112,36 @@ test('references reject forged paths, hashes, sizes, names, UUIDs and cross-sess
   const f = await fixture(t), a = await f.upload();
   for (const patch of [{ remotePath: '/etc/passwd' }, { version: hash('wrong') }, { size: a.size + 1 }]) await assert.rejects(f.reference({ ...a, ...patch }), { code: 'file_conflict' });
   for (const patch of [{ name: '../document.zip' }, { uploadId: '../escape' }, { version: 'bad' }, { size: -1 }, { size: TRANSFER_LIMIT + 1 }]) await assert.rejects(f.reference({ ...a, ...patch }), { code: 'bad_attachment' });
-  await assert.rejects(f.files.referenceAttachment({ ...a, sessionId: 'B' }), { code: 'attachment_io_error' });
+  await assert.rejects(f.files.referenceAttachment({ ...a, sessionId: 'B' }), { code: 'file_not_found' });
   await writeFile(a.remotePath, 'tampered'); await assert.rejects(f.reference(a), { code: 'file_conflict' });
+});
+
+test('query-first verification distinguishes missing artifacts from valid and tampered files', async t => {
+  const f = await fixture(t), bytes = Buffer.from('snapshot'), request = f.args('manifest.json'), input = { ...request, type: 'remote_file', version: hash(bytes), size: bytes.length };
+  await assert.rejects(f.files.verifyAttachment(input), { code: 'file_not_found' });
+  const uploaded = await f.upload(bytes, request); const verified = await f.files.verifyAttachment(input);
+  assert.deepEqual(verified.attachment, uploaded); await writeFile(uploaded.remotePath, 'tampered');
+  await assert.rejects(f.files.verifyAttachment(input), { code: 'file_conflict' });
+});
+
+test('attachment text preview uses one bounded SSH read and rejects paths outside the Session namespace', async t => {
+  const f = await fixture(t), bytes = Buffer.from('read-only history instructions', 'utf8'), a = await f.upload(bytes, f.args('session-context.txt'));
+  const before = f.calls.length, preview = await f.files.readAttachmentText({ sessionId: 'A', remotePath: a.remotePath, size: a.size });
+  assert.equal(preview.content, bytes.toString('utf8')); assert.equal(preview.name, 'session-context.txt'); assert.equal(preview.version, a.version); assert.equal(f.calls.length, before + 1);
+  await assert.rejects(f.files.readAttachmentText({ sessionId: 'A', remotePath: '/etc/passwd', size: 1 }), { code: 'path_outside_workspace' });
+  await assert.rejects(f.files.readAttachmentText({ sessionId: 'B', remotePath: a.remotePath, size: a.size }), { code: 'path_outside_workspace' });
+  await assert.rejects(f.files.readAttachmentText({ sessionId: 'A', remotePath: a.remotePath, size: a.size + 1 }), { code: 'file_conflict' });
+  const binary = await f.upload(Buffer.from([0, 255]), f.args('binary.txt'));
+  await assert.rejects(f.files.readAttachmentText({ sessionId: 'A', remotePath: binary.remotePath, size: binary.size }), { code: 'attachment_unsupported' });
+  const large = await f.upload(Buffer.alloc(REFERENCE_TEXT_LIMIT + 1, 120), f.args('large.txt'));
+  await assert.rejects(f.files.readAttachmentText({ sessionId: 'A', remotePath: large.remotePath, size: large.size }), { code: 'bad_attachment' });
+  const other = await f.files.uploadAttachment({ sessionId: 'B', uploadId: randomUUID(), name: 'victim.txt' }, Buffer.from('cross-session-secret'));
+  const aStorage = join(f.remote, '.dsh-attachments', createHash('sha256').update('A').digest('hex')), linked = join(aStorage, randomUUID());
+  await symlink(dirname(other.attachment.remotePath), linked, 'dir');
+  await assert.rejects(f.files.readAttachmentText({ sessionId: 'A', remotePath: join(linked, 'victim.txt'), size: other.attachment.size }), { code: 'path_outside_workspace' });
+  f.binding.workspace.remotePath = '~/remote root';
+  const home = await f.upload(bytes, f.args('home.txt')), homePreview = await f.files.readAttachmentText({ sessionId: 'A', remotePath: home.remotePath, size: home.size });
+  assert.ok(home.remotePath.startsWith(f.remote + '/')); assert.equal(homePreview.content, bytes.toString('utf8'));
 });
 
 test('real Python refuses symlink directories, symlink files and non-regular files', async t => {

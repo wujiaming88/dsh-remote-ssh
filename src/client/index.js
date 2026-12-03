@@ -6,6 +6,7 @@ import { createBackendRouter, knownRemoteBlank } from './router.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
 import { ChatPane } from './chat.js';
 import {SessionClientPool} from './session-pool.js';
+import {refreshRemoteSessionList,refreshRemoteSessionListForTurn} from './session-list-refresh.js';
 import {SessionStatusStore} from './session-status-store.js';
 import {installSessionStatus,messages as sessionStatusMessages} from './session-status.js';
 import {installSessionAgentMark,installBlankSessionAgentMarks} from './session-agent.js';
@@ -15,6 +16,7 @@ import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } 
 import filesCss from './files.css';
 import { SettingsSection, messages as settingsMessages } from './settings.js';
 import {installSessionActions, messages as sessionActionMessages} from './session-actions.js';
+import {installSessionCopy, messages as sessionCopyMessages} from './session-copy.js';
 import {messages as usageMessages} from './usage.js';
 import {messages as flowMessages} from './transcript.js';
 import {ConversationStatus, messages as statusMessages} from './status.js';
@@ -63,16 +65,20 @@ function RemoteConversation(props) {
 
 export function apply(ctx) {
   const { slots } = ctx;
-  const clients=new SessionClientPool();
+  const clients=new SessionClientPool({onTurnStart:sessionId=>refreshRemoteSessionListForTurn(ctx,sessionId)});
   ctx.effect(()=>()=>clients.dispose());
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
-    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...fileMessages.zh },
-    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...fileMessages.en },
+    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...fileMessages.zh },
+    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...fileMessages.en },
   }));
   locale.t = ctx.locale.bind(NAMESPACE);
   locale.subscribe = listener => ctx.locale.subscribe(listener);
   locale.getSnapshot = () => ctx.locale.getSnapshot();
   installSessionActions(ctx,{onClosed:(sessionId,snapshot)=>clients.markClosed(sessionId,snapshot)});
+  // A pre-upgrade bundle may already have disposed copied native Agents. One
+  // public cold-list pull restores their persisted rows without resuming models.
+  void refreshRemoteSessionList(ctx);
+  installSessionCopy(ctx);
   const sessionStatuses=new SessionStatusStore();
   installSessionStatus(ctx,sessionStatuses);
   installSessionAgentMark(ctx,sessionStatuses);

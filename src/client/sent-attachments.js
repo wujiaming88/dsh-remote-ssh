@@ -1,5 +1,5 @@
 import React from 'react';
-import {h,ui,api} from './shared.js';
+import {h,ui,api,formatError} from './shared.js';
 import {ImagePreviewModal} from './attachments.js';
 import {NativeMessageImage,NativeSentFile} from './native-attachment-view.js';
 import {singleImageFit,attachmentFileMeta} from './native-attachment-model.js';
@@ -30,6 +30,34 @@ function SentImage({name,presentation,variant,t,load}) {
       onLoad:event=>{setReady(true);setDimensions({width:event.currentTarget.naturalWidth,height:event.currentTarget.naturalHeight});}}),
     open&&previewSource?h(ImagePreviewModal,{src:previewSource,name,t,onClose:()=>setOpen(false),onError:()=>setFailed(true)}):null);
 }
+function SourceContextBody({text,t,name}) {
+  const labels={'Source Agent':'acp.sourceAgent','Source remote Agent Session ID':'acp.sourceSessionId','Source remote working directory':'acp.sourceWorkingDirectory'};
+  return h('div',{className:'rssh-source-context-preview','aria-label':name},text.split(/\n\n+/).map((block,index)=>{
+    if(block.startsWith('Source Agent:'))return h('dl',{key:index,className:'rssh-source-context-meta'},block.split('\n').map((line,lineIndex)=>{
+      const split=line.indexOf(': '),label=split<0?line:line.slice(0,split),value=split<0?'':line.slice(split+2);
+      return h('div',{key:lineIndex,className:'rssh-source-context-metaRow'},h('dt',null,t(labels[label]||label)),h('dd',null,value));
+    }));
+    return h('p',{key:index,className:'rssh-source-context-paragraph'},block);
+  }));
+}
+export function SentTextFile({file,name,meta,title,sessionId,t}) {
+  const [open,setOpen]=React.useState(false),[view,setView]=React.useState({status:'idle',text:'',error:''}),generation=React.useRef(0),sourceContext=/^session-context-.+\.txt$/.test(name);
+  React.useEffect(()=>()=>{generation.current++;},[]);
+  async function load() {
+    if(open&&view.status==='loading')return;
+    const request=++generation.current;setOpen(true);setView({status:'loading',text:'',error:''});
+    const result=await api('sessionAttachmentText',{sessionId,remotePath:file.remotePath,size:file.size});if(request!==generation.current)return;
+    if(result?.ok&&result.type==='file'&&typeof result.content==='string')setView({status:'ready',text:result.content,error:''});
+    else setView({status:'error',text:'',error:formatError(result,t('acp.filePreviewFailed'))});
+  }
+  function close(){generation.current++;setOpen(false);}
+  return h(React.Fragment,null,
+    h(NativeSentFile,{name,meta,title,label:`${t('acp.previewFile')}: ${name}`,onOpen:load}),
+    open?h(ui.Modal,{open:true,className:'rssh-sent-text-modal'+(sourceContext?' rssh-source-context-modal':''),title:sourceContext?t('acp.sourceContextPreview'):name,closeLabel:t('acp.close'),onClose:close},
+      view.status==='loading'?h('p',{role:'status'},t('acp.filePreviewLoading')):
+        view.status==='error'?h(React.Fragment,null,h('p',{className:'ra-acp-error',role:'alert'},view.error),h(ui.Button,{variant:'outline',onClick:load},t('acp.retryFilePreview'))):
+          sourceContext?h(SourceContextBody,{text:view.text,t,name}):h('pre',{className:'rssh-sent-text-preview','aria-label':name},view.text)):null);
+}
 export function SentAttachments({item,context,phase,t}) {
   const files=item.attachments||[],hasImages=files.some(isSentImage),key=sentAttachmentKey(context,item.turnId);
   const [loaded,setLoaded]=React.useState(null),[attempt,setAttempt]=React.useState(0);
@@ -52,9 +80,11 @@ export function SentAttachments({item,context,phase,t}) {
   // attachments, not just image count. No sent filename captions outside cards.
   return h('div',{className:'rssh-sent-attachments','aria-label':t('acp.sentAttachments')},
     h('div',{className:'rssh-native-sent-attachmentRow','data-message-attachments':''},files.map((file,index)=>{
-      const name=sentAttachmentName(file,index,t);
+      const name=sentAttachmentName(file,index,t),previewable=file?.type==='text'&&typeof file.remotePath==='string'&&file.remotePath.startsWith('/')&&Number.isSafeInteger(file.size)&&file.size>=0&&file.size<=64*1024&&!!context?.dshSessionId;
       return isSentImage(file)?h('div',{key:JSON.stringify([key,index]),className:'rssh-native-image-gallery','data-align':'end'},
         h(SentImage,{name,t,load:context?.loadImage,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId)})):
+        previewable?h(SentTextFile,{key:JSON.stringify([file.remotePath,index]),file,name,meta:attachmentFileMeta(name,file.size??file.bytes),sessionId:context.dshSessionId,t,
+          title:`${name}\n${file.remotePath}`}):
         h(NativeSentFile,{key:index,name,meta:attachmentFileMeta(name,file.size??file.bytes),
           title:typeof file.remotePath==='string'?`${name}\n${file.remotePath}`:name});
     })),

@@ -63,12 +63,13 @@ export function NativeFileCard({name,state,meta,title,labels,disabled,onRemove,o
       h('span',{className:'rssh-native-file-progressBar',style:progress===undefined?undefined:{width:`${Math.min(1,Math.max(0,progress))*100}%`}})):null);
 }
 
-export function NativeSentFile({name,meta,title}) {
-  return h('span',{className:'rssh-native-sent-fileCard',title:title||name},
-    h(ui.FileTypeIcon,{path:name,size:28,className:'rssh-native-sent-fileIcon'}),
-    h('span',{className:'rssh-native-sent-fileContent'},
+export function NativeSentFile({name,meta,title,onOpen,label}) {
+  const contents=[h(ui.FileTypeIcon,{key:'icon',path:name,size:28,className:'rssh-native-sent-fileIcon'}),
+    h('span',{key:'content',className:'rssh-native-sent-fileContent'},
       h('span',{className:'rssh-native-sent-fileName'},name),
-      h('span',{className:'rssh-native-sent-fileMeta'},meta)));
+      h('span',{className:'rssh-native-sent-fileMeta'},meta))];
+  return onOpen?h('button',{type:'button',className:'rssh-native-sent-fileCard rssh-native-sent-filePreview',title:title||name,'aria-label':label||title||name,onClick:onOpen},contents):
+    h('span',{className:'rssh-native-sent-fileCard',title:title||name},contents);
 }
 
 export function NativeMessageImage({src,name,variant,fit,failed,ready,label,onOpen,onRetry,onLoad,onError}) {
