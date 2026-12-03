@@ -222,6 +222,24 @@ test('large journal replays through socket backpressure without truncation', asy
   assert.equal(a.attached.headSeq, 901);
 });
 
+test('replay remains a stable exact-once view while new appends roll the hot journal', async t => {
+  const f = await fixture(t, { maxFrameBytes: 4096, eventBlockBytes: 4096, eventMaxSealBytes: 32768 });
+  for (let index = 0; index < 400; index++) f.session.event('text', { text: 'old-' + index + '-' + 'x'.repeat(3200) });
+  const attaching = client(t, f);
+  for (let index = 0; index < 50; index++) {
+    f.session.event('thought', { text: 'new-' + index + '-' + 'y'.repeat(3200), append: true });
+    if (index % 5 === 0) await tick();
+  }
+  const attached = await attaching;
+  const events = attached.messages.filter(message => message.type === 'event').map(message => message.event);
+  assert.equal(events.length, 451);
+  assert.deepEqual(events.map(event => event.seq), Array.from({ length: 451 }, (_, index) => index + 1));
+  assert.equal(new Set(events.map(event => event.seq)).size, events.length);
+  assert.equal(events.filter(event => event.text?.startsWith('old-')).length, 400);
+  assert.equal(events.filter(event => event.text?.startsWith('new-')).length, 50);
+  assert.equal(attached.attached.headSeq, 451);
+});
+
 test('slow subscriber overflow disconnects only that socket, not the execution owner', async t => {
   const f = await fixture(t, { maxFrameBytes: 65536 }), slow = await client(t, f, { mode: 'observe' }), healthy = await client(t, f);
   slow.socket.pause();
@@ -266,6 +284,29 @@ test('oversized event is never journaled; owner stops and retained prefix remain
   b.call('task', 'prompt', { text: 'work', requestId: 'task' });
   assert.equal((await b.next(m => m.type === 'result' && m.opId === 'task')).error.code, 'remote_outcome_unknown');
   assert.equal(f.session.calls.filter(call => call.method === 'prompt').length, 1);
+});
+
+test('gzip seal fsync failure preserves the confirmed mixed-layout prefix and hides the rejected event', async t => {
+  let broken = false;
+  const f = await fixture(t, { eventBlockBytes: 1024, eventMaxSealBytes: 4096, syncFile(fd) {
+    if (broken) throw Object.assign(new Error('seal disk failure'), { code: 'EIO' });
+    fsyncSync(fd);
+  } });
+  for (let index = 0; index < 4; index++) f.session.event('text', { text: 'confirmed-' + index + '-' + 'x'.repeat(350) });
+  const head = f.broker.headSeq;
+  broken = true;
+  assert.throws(() => f.session.event('text', { text: 'rejected-' + 'z'.repeat(400) }), { code: 'EIO' });
+  await tick();
+  assert.equal(f.broker.headSeq, head);
+  assert.equal(f.session.closeCount, 1);
+  const observer = await client(t, f, { afterSeq: 0, mode: 'observe' });
+  const replayed = observer.messages.filter(message => message.type === 'event').map(message => message.event);
+  assert.deepEqual(replayed.map(event => event.seq), Array.from({ length: head }, (_, index) => index + 1));
+  assert.equal(replayed.some(event => event.text?.startsWith('rejected-')), false);
+  assert.equal(observer.attached.outcome, 'unknown');
+  const manifest = JSON.parse(readFileSync(join(f.directory, 'broker-events.ndjson.segments', 'index.json'), 'utf8'));
+  assert.ok(manifest.blocks.length >= 1);
+  assert.equal(manifest.sealedBase, false);
 });
 
 test('pending argument quota rejects new work without consuming safety close capacity', async t => {
@@ -409,6 +450,30 @@ test('conditional recovery close rejects a healthy owner and accepts exact termi
   assert.equal(closed.error, undefined); assert.equal(f.session.closeCount, 1); assert.equal(f.session.status, 'closed');
 });
 
+test('a zero-event durable terminal keeps an empty readable journal', async t => {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-empty-terminal-')); chmodSync(directory, 0o700);
+  const identity = { id: randomUUID(), epoch: randomUUID(), token: randomBytes(32).toString('hex'), binding: { remotePath: '/remote/work', agent: 'claude' } };
+  let session;
+  const broker = createDurableBroker({ directory, identity, createSession: hooks => {
+    session = new FakeSession(hooks);
+    session.start = async () => { session.status = 'ready'; };
+    session.close = async () => { session.status = 'closed'; session.closeCount = 1; };
+    return session;
+  } });
+  const socketPath = join(directory, 's');
+  await broker.listen(socketPath); await broker.start();
+  t.after(async () => { await broker.dispose(); rmSync(directory, { recursive: true, force: true }); });
+  const f = { broker, session, identity, socketPath, directory }, controller = await client(t, f);
+  controller.call('close-empty', 'close');
+  assert.equal((await controller.next(message => message.type === 'result' && message.opId === 'close-empty')).ok, true);
+  for (let attempt = 0; attempt < 20 && !broker.terminalSnapshot; attempt++) await tick();
+  assert.equal(broker.terminalSnapshot.headSeq, 0);
+  assert.equal(statSync(join(directory, 'broker-events.ndjson')).size, 0);
+  const observer = await client(t, f, { afterSeq: 0, mode: 'observe' });
+  assert.equal(observer.attached.headSeq, 0);
+  assert.equal(observer.messages.filter(message => message.type === 'event').length, 0);
+});
+
 test('rejects unsafe directories and accepts separate private socket directory', async t => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-safe-')); chmodSync(root, 0o700);
   t.after(() => { assert.equal(dirname(root), realpathSync(tmpdir())); rmSync(root, { recursive: true, force: true }); });
@@ -420,4 +485,35 @@ test('rejects unsafe directories and accepts separate private socket directory',
   const state = join(root, 'state'), sockets = join(root, 'sockets'); mkdirSync(state, { mode: 0o700 }); mkdirSync(sockets, { mode: 0o700 });
   const broker = createDurableBroker({ directory: state, identity, createSession: hooks => new FakeSession(hooks) });
   await broker.listen(join(sockets, 's')); await broker.start(); await broker.dispose();
+});
+
+test('rolling gzip blocks preserve exact replay, physical space accounting, and terminal recovery', async t => {
+  const f = await fixture(t, { eventBlockBytes: 1024, eventMaxSealBytes: 8192 });
+  const controller = await client(t, f);
+  const expected = [{ eventVersion: 1, generation: 'generation', seq: 1, type: 'session' }];
+  for (let index = 0; index < 80; index++) expected.push(f.session.event('thought', { text: 'delta-' + index + '-' + 'x'.repeat(80), messageId: 'message-1', append: true }));
+  await tick();
+  const directory = join(f.directory, 'broker-events.ndjson.segments');
+  const manifest = () => JSON.parse(readFileSync(join(directory, 'index.json'), 'utf8'));
+  assert.ok(manifest().blocks.length >= 4, 'the small test threshold must force multiple sealed blocks');
+  const rawEventBytes = expected.reduce((sum, event) => sum + Buffer.byteLength(JSON.stringify(event) + '\n'), 0);
+  const compressedEventBytes = manifest().blocks.reduce((sum, block) => sum + block.gzipBytes, 0);
+  assert.ok(compressedEventBytes < rawEventBytes / 3, { compressedEventBytes, rawEventBytes });
+  assert.ok(f.broker.resourceUsage.journalBytes < rawEventBytes + 4096, 'budget follows retained physical bytes after sealing');
+
+  const observer = await client(t, f, { afterSeq: 0, mode: 'observe' });
+  const replayed = observer.messages.filter(message => message.type === 'event').map(message => message.event);
+  assert.deepEqual(replayed, expected, 'every delta survives sealed blocks plus the hot suffix');
+  assert.deepEqual(f.session.hooks.eventStore.readEvents('ignored', { limit: 1000 }).events, expected);
+  assert.deepEqual(f.session.hooks.eventStore.readEvents('ignored', { sinceSeq: 42, beforeSeq: 51, limit: 100 }).events.map(event => event.seq), [43,44,45,46,47,48,49,50]);
+  assert.deepEqual(f.session.hooks.eventStore.readEvents('ignored', { tail: true, limit: 3 }).events.map(event => event.seq), [79,80,81]);
+
+  controller.call('close-compressed', 'close');
+  assert.equal((await controller.next(message => message.type === 'result' && message.opId === 'close-compressed')).ok, true);
+  for (let attempt = 0; attempt < 20 && !f.broker.terminalSnapshot; attempt++) await tick();
+  assert.equal(f.broker.terminalSnapshot.state.status, 'closed');
+  assert.equal(statSync(join(f.directory, 'broker-events.ndjson')).size, 0, 'terminal publication seals the final hot suffix');
+  assert.equal(manifest().sealedBase, false); assert.equal(manifest().sealedHot, false);
+  const terminal = await client(t, f, { afterSeq: 0, mode: 'observe' });
+  assert.deepEqual(terminal.messages.filter(message => message.type === 'event').map(message => message.event), expected);
 });

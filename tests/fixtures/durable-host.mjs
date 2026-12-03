@@ -7,11 +7,12 @@ import { Script } from 'node:vm';
 const helperUrl=new URL('../../lib/durable-launch.js',import.meta.url);
 const helperPrefix=readFileSync(helperUrl,'utf8').indexOf('function durableRemoteHelper()')-1;
 if(helperPrefix<0)throw Error('Unable to map durable helper coverage offsets');
-const helperProgram=' '.repeat(helperPrefix)+'('+durableRemoteHelper.toString()+')()';
 const helperFilename=helperUrl.href;
 
 const locatorPath = process.argv[2];
 let locator = JSON.parse(readFileSync(locatorPath, 'utf8'));
+const helperSource=locator.helperSource||durableRemoteHelper.toString();
+const helperProgram=' '.repeat(helperPrefix)+'('+helperSource+')()';
 process.title = 'dsh-durable-test-host:' + locator.marker;
 const emit = message => { if (process.connected) process.send(message); };
 function persist() {
@@ -27,6 +28,7 @@ const launchSpec = buildDurableLaunchSpec({
   remoteRuntimeDir: locator.runtime, identity: locator.identity,
   sessionOptions: locator.sessionOptions, create: !locator.identity.epoch,
   recover: locator.recover, workerSource: locator.workerSource,
+  eventBlockBytes: locator.eventBlockBytes, eventMaxSealBytes: locator.eventMaxSealBytes,
 });
 const link = createDurableLink({
   identity: locator.identity, launchSpec, afterSeq: locator.cursor,
