@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,remoteRecoveryRequired} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -30,9 +30,27 @@ test('healthy durable owner acquisition is message connection, not remote recove
   assert.equal(remoteRecoveryRequired({id:'a',status:'detached',transportState:'detached'}),true);
   assert.equal(remoteRecoveryRequired({id:'a',status:'ready',transportState:'connected'}),false);
   const binding={id:'a',status:'detached',transportState:'detached',remoteExecution:{taskStatus:'ready'}};
-  assert.equal(connectionLabelKey(state({binding,connecting:true,connected:false,everConnected:false})),'flow.syncConnecting');
-  assert.equal(conversationActivity(state({binding,connecting:true,connected:false,everConnected:false})).kind,'connecting');
+  // An in-flight connection is always automatic recovery: never a manual
+  // failure, so the UI can never show "failed" and a Retry button at once.
+  const retrying=state({binding,connecting:true,connected:false,everConnected:false});
+  assert.equal(connectionLabelKey(retrying),'flow.syncConnecting');
+  assert.equal(connectionPresentation(retrying).manual,false);
+  assert.equal(conversationActivity(retrying).kind,'connecting');
   assert.equal(connectionLabelKey(state({binding,connecting:true,connected:false,everConnected:true})),'flow.syncResuming');
+});
+test('connection presentation is mutually exclusive and offers Retry only for real failures',()=>{
+  const offline={remoteExecution:{id:'owner'},status:'prompting',transportState:'detached'};
+  const idle=state({binding:offline,connecting:false,connected:false,everConnected:true});
+  assert.equal(connectionPresentation(idle).kind,'failed');
+  assert.equal(connectionPresentation(idle).manual,true);
+  assert.equal(connectionPresentation(idle).tone,'error');
+  assert.equal(connectionPresentation(idle).labelKey,null,'the status bar owns this state, not the tail');
+  assert.equal(connectionPresentation(state({binding:offline,connecting:true,connected:false})).manual,false,'a clicked Retry is in flight');
+  assert.equal(connectionPresentation(state({binding:{...offline,transportState:'reconnecting'}})).manual,false,'automatic SSH recovery');
+  assert.equal(connectionPresentation(state({binding:{...offline,status:'closed'}})).kind,'closed');
+  assert.equal(connectionPresentation(state({binding:{...offline,transportState:'connected'},connected:true})),null);
+  const state1={binding:{remoteExecution:{},status:'error',remoteExecution:{taskStatus:'ready'}},resuming:true};
+  assert.equal(connectionPresentation(state1).kind,'resuming');
 });
 test('actual SSH transport recovery takes precedence over subscription state',()=>{
   for(const connected of [false,true]){
@@ -43,9 +61,10 @@ test('actual SSH transport recovery takes precedence over subscription state',()
     assert.equal(connectionLabelKey(state({binding:{...binding,status:'closed'},connected})),null);
   }
 });
-test('running tail uses layer-specific localized connection labels without hiding recovery',()=>{
+test('running tail defers every connection notice to the single status bar',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  assert.match(source,/t\(connectionLabelKey\(state\)\|\|keys\[activity.kind\]\)/);
+  assert.match(source,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  assert.doesNotMatch(source,/connectionLabelKey/,'tail never renders a connection label');
   for(const key of ['remoteConnecting','remoteResuming','remoteReconnecting','syncConnecting','syncResuming','syncReconnecting'])assert.equal(source.split(`'flow.${key}':`).length-1,2);
 });
 

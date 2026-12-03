@@ -161,7 +161,7 @@ test('running UI keeps elapsed outside live announcements and uses native motion
   const tail=source.slice(source.indexOf('export function RunningTail'));
   assert.match(tail,/role:'status','aria-live':'polite'/);assert.match(tail,/role:'timer','aria-live':'off'/);
   assert.match(tail,/presentation\?\.clock\?subscribeRunningClock/);assert.match(tail,/presentation\?\.scope,presentation\?\.startedAt/);
-  assert.match(tail,/if\(!presentation\)return null/);assert.doesNotMatch(tail,/ui\.StateDot|setInterval|new SessionClient/);
+  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state\)\)return null/);assert.doesNotMatch(tail,/ui\.StateDot|setInterval|new SessionClient/);
   assert.match(tail,/presentation.animate\?h\(RunningDots\)/);
   assert.match(tail,/formatTurnElapsed\(presentation.seconds,t\)/);
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
@@ -172,13 +172,20 @@ test('running UI keeps elapsed outside live announcements and uses native motion
   assert.match(block,/@media \(prefers-reduced-motion: reduce\).*animation: none/);
   assert.doesNotMatch(block,/#[\da-f]{3,8}\b|rgb\(|shimmer|position: fixed|background-image/i);
 });
-test('remote restoration uses the native spinner and quiet dots without invented progress',()=>{
+test('remote restoration is rendered once by the status bar, never duplicated in the tail',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  const glyphs=source.slice(source.indexOf('function RunningDots'),source.indexOf('export function RunningTail'));
   const tail=source.slice(source.indexOf('export function RunningTail'));
-  assert.match(glyphs,/\['connecting','reconnecting'\]\.includes\(kind\)\)return h\(ui\.StateDot,\{state:'ongoing',size:16,className:'rssh-running-glyph'\}\)/);
-  assert.match(tail,/connection\?h\(RunningDots\):null/);
-  assert.doesNotMatch(glyphs+tail,/progress|percentage|setInterval/);
+  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state\)\)return null;/);
+  assert.doesNotMatch(tail,/connectionLabelKey/,'tail never renders a connection label');
+  assert.doesNotMatch(tail,/connection\?h\(RunningDots\)/,'no connection-scoped dots in the tail');
+  assert.match(tail,/presentation\.animate\?h\(RunningDots\):null/,'in-progress motion is preserved');
+  assert.doesNotMatch(tail,/progress|percentage|setInterval/);
+  const bar=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  const body=bar.slice(bar.indexOf('export function ConnectionStatusBar'));
+  assert.match(body,/role:'alert','aria-live':'assertive'/);assert.match(body,/role:'status','aria-live':'polite'/,'fixed-role regions, never a role mutation');
+  assert.equal(body.split('h(ui.Button').length-1,1,'exactly one action, the manual Retry');
+  assert.match(body,/manual&&onRetry\?h\(ui\.Button/,'Retry is gated on a real failure');
+  assert.doesNotMatch(body,/onAbort|onCancel|stop\(|abort\(/,'automatic recovery offers no cancel action');
   const native=readFileSync(new URL('../src/client/native-controls.css',import.meta.url),'utf8');
   assert.match(native,/@keyframes rssh-native-state-dot-spin/);assert.match(native,/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.rssh-native-spinner-motion/);
 });

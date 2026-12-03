@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+// ChatPane needs the full React tree, so its wiring is pinned by source
+// contract (the repo's existing pattern for chat.js). The rendering behaviour
+// itself is covered by tests/client-connection-status.test.mjs.
+const chat=readFileSync(new URL('../src/client/chat.js',import.meta.url),'utf8');
+const body=chat.slice(chat.indexOf('function ConnectedChatPane'));
+const index=readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8');
+
+test('ChatPane renders exactly one connection notice and no legacy retry controls',()=>{
+  assert.equal(body.split('h(ConnectionStatusBar,').length-1,1,'one status bar');
+  assert.doesNotMatch(body,/flow\.remoteOffline/,'legacy offline banner removed');
+  assert.doesNotMatch(body,/rssh-output-retry/,'duplicate retry button removed');
+  assert.doesNotMatch(body,/state\.binding\.lastTransportError\?h\('p'/,'raw SSH error is never rendered as a loose paragraph');
+  assert.doesNotMatch(body,/state\.transportError\?h\('p'/,'the browser-stream error is folded into the bar, not a loose alert');
+  // `error` is action/composer feedback, unrelated to the connection state. It
+  // must NOT be gated on the bar, or mode/attachment failures vanish offline.
+  assert.doesNotMatch(body,/error&&(!|\?)connection\?\.manual/,'action errors are never suppressed by the connection bar');
+  assert.match(body,/error \? h\('p', \{ role: 'alert', className: 'ra-acp-error rssh-output-alert' \}, error\) : null/);
+  assert.match(body,/h\(ConnectionStatusBar,\{presentation:connection,onRetry:\(\)=>client\.connect\(\),busy:state\.connecting,/);
+  assert.match(body,/onReturnFocus:\(\)=>editorRef\.current\?\.focus\(\{preventScroll:true\}\)/,'focus returns to the editor when the bar unmounts');
+});
+
+test('the status bar sits in the composer area, not inside the transcript',()=>{
+  const bar=body.indexOf('h(ConnectionStatusBar,');
+  const stack=body.indexOf("className:'rssh-native-composer-stack'");
+  const transcript=body.indexOf("className:'rssh-transcript-frame'");
+  assert.ok(transcript<bar&&bar<stack,'bar is after the transcript and before the composer stack');
+  // Closed sessions keep the bar (read-only notice) and drop the composer.
+  assert.match(body,/remoteStatus\.closed\?null:h\('div',\{className:'rssh-native-composer-stack'/);
+});
+
+test('offline keeps transcript history and the true running state',()=>{
+  assert.match(body,/h\(Transcript,\{items:state\.items,running:state\.running,turns:/);
+  assert.doesNotMatch(body,/running:state\.running&&!remoteStatus\.offline/,'history is no longer hidden or frozen while offline');
+});
+
+test('the disabled composer explains itself in place',()=>{
+  assert.match(body,/placeholder: t\(connection&&!connection\.manual&&connection\.kind!=='closed'\?'flow\.composerOffline':'acp\.composerPlaceholder'\)/);
+  assert.match(body,/mode:primaryMode,pendingKind,disabled:inputUnavailable/,'composer stays disabled while offline');
+});
+
+test('the bar, its styles and messages are registered once',()=>{
+  assert.match(index,/import \{messages as connectionMessages\} from '\.\/connection-status\.js'/);
+  assert.match(index,/import connectionCss from '\.\/connection-status\.css'/);
+  assert.match(index,/\.\.\.connectionMessages\.zh/);assert.match(index,/\.\.\.connectionMessages\.en/);
+  assert.match(index,/style\.textContent =[\s\S]*connectionCss; document\.head\.appendChild\(style\)/);
+});
+
+test('both locales define every connection key the bar can render',()=>{
+  const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  const zh=source.slice(source.indexOf('zh:{'),source.indexOf('en:{')),en=source.slice(source.indexOf('en:{'));
+  const keys=['flow.reconnectingTitle','flow.resumingTitle','flow.syncingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails','flow.composerOffline'];
+  for(const key of keys){assert.match(zh,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' zh');assert.match(en,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' en');}
+  assert.doesNotMatch(source,/hideDetails/,'collapsed details use the native disclosure, no toggle label');
+  assert.doesNotMatch(source,/cancel/i.test('')?/never/:/onCancel|onAbort|stop\(/,'no cancel action by design');
+});
+
+test('the status bar uses only registered native icons and keeps fixed live-region roles',()=>{
+  const icons=readFileSync(new URL('../src/client/native-icons.js',import.meta.url),'utf8');
+  for(const name of ['warning','shield','refresh'])assert.match(icons,new RegExp('"'+name+'"\\s*:'),name+' is registered');
+  const bar=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  assert.match(bar,/const icon=manual\?'warning':closed\?'shield':'refresh'/);
+  // The in-progress glyph must visibly animate, otherwise the notice is a
+  // frozen wall of text (the exact complaint that produced this PR). The spin
+  // class is gated on "not manual and not closed" so settled states stay still,
+  // and lands on the <svg> root because NativeIcon forwards its props.
+  assert.match(bar,/const spinning=!manual&&!closed;/,'only in-progress states spin');
+  assert.match(bar,/className:spinning\?'rssh-connection-icon-spin':undefined/,'the class is conditional, never on warning/shield');
+  const css=readFileSync(new URL('../src/client/connection-status.css',import.meta.url),'utf8');
+  assert.match(css,/\.rssh-connection-icon-spin\s*\{[^}]*animation:\s*rssh-connection-spin/,'the spin class is actually animated');
+  assert.match(css,/@keyframes rssh-connection-spin\s*\{\s*to\s*\{\s*transform:\s*rotate\(360deg\)/,'a full continuous rotation');
+  assert.match(css,/\.rssh-connection-icon-spin\s*\{[^}]*transform-origin:\s*center/,'rotates about its own centre');
+  // Accessibility: reduced-motion users must not get an infinite animation.
+  const reduced=css.slice(css.indexOf('prefers-reduced-motion'));
+  assert.match(reduced,/\.rssh-connection-icon-spin\s*\{\s*animation:\s*none/,'reduced motion disables the spin');
+  // Only the spinning glyph animates; the bar itself never pulses or slides.
+  // (`animation: none` above is the reduced-motion opt-out, not an animation.)
+  const active=(css.match(/animation:(?!\s*none)[^;}]+/g)||[]);
+  assert.deepEqual(active,['animation: rssh-connection-spin 1.1s linear infinite'],'exactly one real animation in the bar');
+  // Roles are bound to two persistent regions, never mutated on a reused element.
+  assert.match(bar,/role:'alert','aria-live':'assertive'/);assert.match(bar,/role:'status','aria-live':'polite'/);
+  assert.equal(bar.split("role:'alert'").length-1,1);assert.equal(bar.split("role:'status'").length-1,1);
+  assert.doesNotMatch(bar,/key:manual/,'no remount across manual/automatic: focus must survive');
+  // Focus is handed off in the Retry click handler; no effect can do it on
+  // recovery because the div is removed before any cleanup of this component.
+  assert.doesNotMatch(bar,/tabIndex|barRef|useLayoutEffect/,'no effect-driven focus relocation');
+});
