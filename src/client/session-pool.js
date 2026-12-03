@@ -36,9 +36,9 @@ function compatible(client,backend) {
 // continues the remote task regardless of browser eviction.
 // Bind Window timer defaults before storing them as pool instance methods.
 export class SessionClientPool {
-  constructor({maxClients=2,idleMs=10*60*1000,maxSuspended=12,createClient=(backend,deps)=>new SessionClient(backend,deps),
+  constructor({maxClients=2,idleMs=10*60*1000,maxSuspended=32,maxSuspendedItems=60000,createClient=(backend,deps)=>new SessionClient(backend,deps),
     onTurnStart=()=>{},storage,setTimeout:later=globalThis.setTimeout.bind(globalThis),clearTimeout:cancel=globalThis.clearTimeout.bind(globalThis)}={}) {
-    this.maxClients=maxClients;this.idleMs=idleMs;this.maxSuspended=maxSuspended;this.createClient=createClient;this.onTurnStart=onTurnStart;this.storage=storage;
+    this.maxClients=maxClients;this.idleMs=idleMs;this.maxSuspended=maxSuspended;this.maxSuspendedItems=maxSuspendedItems;this.createClient=createClient;this.onTurnStart=onTurnStart;this.storage=storage;
     this.later=later;this.cancel=cancel;this.entries=new Map();this.suspended=new Map();this.drafts=new Map();this.identities=new Map();this.clock=0;this.disposed=false;this.denied=null;
   }
   peek(backend) {
@@ -112,10 +112,27 @@ export class SessionClientPool {
     entry.client.suspend();
     this.entries.delete(id);
     this.suspended.set(id,entry);
+    this.trimSuspended();
+  }
+  // Two budgets, because the thing actually retained is the projected
+  // transcript, not a connection: a count ceiling (hard top) and an item
+  // ceiling (real cost). A reader with many small Sessions keeps all of them
+  // resumable; a few huge ones give way sooner. Over the item budget the
+  // largest is evicted first — dropping the one that frees the most — rather
+  // than the least recently used, which may be tiny.
+  trimSuspended() {
+    const total=()=>[...this.suspended.values()].reduce((sum,entry)=>sum+(entry.client.state.items?.length||0),0);
+    const evict=([key,entry])=>{this.suspended.delete(key);this.disposeEntry(key,entry);};
+    const idle=()=>[...this.suspended].filter(([,value])=>!value.leases);
     while(this.suspended.size>this.maxSuspended){
-      const oldest=[...this.suspended].filter(([,value])=>!value.leases).sort((a,b)=>a[1].used-b[1].used)[0];
-      if(!oldest)break;
-      this.suspended.delete(oldest[0]);this.disposeEntry(oldest[0],oldest[1]);
+      const oldest=idle().sort((a,b)=>a[1].used-b[1].used)[0];
+      if(!oldest)break; // All suspended readers are mounted; trim again when a lease ends.
+      evict(oldest);
+    }
+    while(total()>this.maxSuspendedItems){
+      const largest=idle().sort((a,b)=>(b[1].client.state.items?.length||0)-(a[1].client.state.items?.length||0))[0];
+      if(!largest)break;
+      evict(largest);
     }
   }
   evict(id,entry) {

@@ -606,3 +606,71 @@ test('a probe opened by onVisible still takes over cleanly and leaves no stale t
   assert.equal(first.signal.aborted,true);
   assert.equal(standby.signal.aborted,false);
 });
+
+// A reader who rotates through many Sessions (the reported case: ~19 live
+// owners) was rebuilding a client on nearly every switch, because the old
+// ceiling of 12 suspended clients evicted the rest. The ceiling is now a
+// count top AND an item budget: many small Sessions all stay resumable, while
+// a few huge ones give way first.
+test('many small Sessions all stay suspended and resume without rebuilding',async t=>{
+  const h=harness(t),ids=Array.from({length:20},(_,i)=>'s'+i),clients=[];
+  for(const id of ids){const lease=await h.acquire(id);clients.push(lease.client);lease.release();}
+  assert.equal(h.pool.suspended.size,18,'18 suspended; the 2 most recent stay warm in entries');
+  assert.equal(h.pool.suspended.size+h.pool.entries.size,20,'every Session is retained across both pools');
+  for(const c of clients)assert.equal(c.disposed,false,'nothing was disposed');
+  // Returning to the very first one resumes the SAME client: its transcript
+  // and binding are still there, so this is a re-attach, not a cold start.
+  const again=h.pool.acquire(backend('s0'));
+  assert.equal(again.client,clients[0],'resumed, not rebuilt');
+  assert.equal(again.client.state.everConnected,true,'it has been up before: "Syncing", not "Connecting"');
+  again.release();
+});
+test('the item budget evicts the largest transcript first, not the least recently used',async t=>{
+  const h=harness(t,{maxSuspendedItems:1000});
+  const tiny=await h.acquire('tiny');tiny.release();
+  const huge=await h.acquire('huge');huge.release();
+  const mid=await h.acquire('mid');mid.release();
+  // Push all three out of the warm set so the budget can see them.
+  const w1=await h.acquire('w1');w1.release();const w2=await h.acquire('w2');w2.release();
+  assert.ok([tiny,huge,mid].every(l=>l.client.suspended),'all three are suspended');
+  // Fabricate projected sizes: tiny=10, mid=300, huge=900 (total 1210 > 1000).
+  huge.client.state.items=Array.from({length:900});
+  mid.client.state.items=Array.from({length:300});
+  tiny.client.state.items=Array.from({length:10});
+  h.pool.trimSuspended();
+  assert.equal(huge.client.disposed,true,'the one that frees the most goes first');
+  assert.equal(mid.client.disposed,false);assert.equal(tiny.client.disposed,false);
+  // 310 <= 1000: the budget is satisfied, nothing else is touched.
+  h.pool.trimSuspended();
+  assert.equal(mid.client.disposed,false);assert.equal(tiny.client.disposed,false);
+});
+test('the count ceiling still applies even when every transcript is small',async t=>{
+  const h=harness(t,{maxSuspended:3,maxSuspendedItems:1e9}),clients=[];
+  // Trimming happens when a client is suspended, i.e. when the 4th Session
+  // pushes the 3rd out of the warm set — not on release of a warm one.
+  for(const id of ['a','b','c','d']){const lease=await h.acquire(id);clients.push(lease.client);lease.release();}
+  assert.equal(clients[0].disposed,false,'still under the ceiling: a, b, c suspended, d warm');
+  const e=await h.acquire('e');clients.push(e.client);e.release();
+  // Suspended is now a,b,c — exactly at the ceiling, nothing evicted yet.
+  assert.equal(clients[0].disposed,false);
+  // The 6th Session suspends d and pushes a out.
+  const f=await h.acquire('f');clients.push(f.client);f.release();
+  assert.equal(clients[0].disposed,true,'a is the least recently used beyond the ceiling');
+  assert.equal(h.pool.suspended.size,3,'the hard top still holds');
+  assert.equal(clients[1].suspended,true);assert.equal(clients[2].suspended,true);assert.equal(clients[3].suspended,true);
+  // e and f are the warm pair now, so neither is suspended.
+  assert.equal(clients[4].suspended,false);
+});
+test('a mounted suspended reader is never evicted to satisfy the item budget',async t=>{
+  const h=harness(t,{maxSuspendedItems:100});
+  const held=await h.acquire('held');held.release();
+  const other=await h.acquire('other');other.release();
+  held.client.state.items=Array.from({length:5000});
+  other.client.state.items=Array.from({length:5000});
+  // Re-acquire `held` so it has a lease; the budget is massively over.
+  const lease=h.pool.acquire(backend('held'));
+  h.pool.trimSuspended();
+  assert.equal(held.client.disposed,false,'a reader with a lease is untouchable');
+  assert.equal(lease.client,held.client);
+  lease.release();
+});
