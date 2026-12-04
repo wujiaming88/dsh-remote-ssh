@@ -1,0 +1,47 @@
+# AGENTS.md
+
+给在这个仓库里工作的 agent。**所有者的规则**是必须遵守的；**既有惯例**是从仓库历史里核对出来的做法，除非另有交代，照做。构建与安装的命令见 [README](<README.md>) 的「开发与安装」。
+
+## 所有者的规则
+
+### 远端与分支
+
+- `origin` 是所有者的 fork：`git@github.com:wujiaming88/dsh-remote-ssh.git`。**绝不**推送到 ZhangFengshun 的上游。
+- **每个任务都从 `main` 起一个新分支**，不在上一个任务的分支上接着做，也不从别的分支起：
+
+  ```bash
+  git fetch origin
+  git switch -c <type>/<name> origin/main
+  ```
+
+### 推送、安装、打 tag、开 PR
+
+- 只在所有者要求时做。没要求，就做到本地提交为止。
+- 把本地构建装进运行中的 GUI 供所有者验证，是既有的做法；不确定时先问。
+
+### 界面
+
+- **Renders nothing until a provider reports.** 数据没到、读取失败、或无法确认它是完整的，就不渲染：不显示半截，不显示推测出来的值。
+- **Missing capabilities are omitted, never synthesized.** agent 没有上报的 bytes、增删行数、耗时、进度等，一律不生成。
+
+## 既有惯例
+
+### 提交与 PR
+
+- 提交说明用英文，前缀 `feat:` / `fix:` / `perf:` / `docs:`，可带 scope，如 `fix(client): …`。
+- PR 用 merge commit 合并，不 squash。
+- 后一个改动依赖前一个时，分支叠在前一个之上，PR 的 base 指向前一个分支；前者合并后，后者再指向 `main`。
+
+### 版本与 CHANGELOG
+
+- 一组要发布的改动是一个版本：`CHANGELOG.md` 顶部新起一节，`package.json` 的版本随之加一。
+- 每一节写清：症状（带真实的文案和数据）、取舍及其理由、在真实数据上的核对、测试数，以及**没有确认的事情**。PR 与 tag 的标题取这一节的标题。
+
+### tag
+
+- 带说明的 tag，打在 `main` 上合并那个版本的提交上。标题是 `v<版本> — <CHANGELOG 标题>`；正文以 `Base: <上一个 tag 的版本>` 和测试数开头。创建后推到 `origin`。
+
+### 验证
+
+- 提交前全量测试通过。
+- 验证了什么、没验证什么，照实写。在 GUI 里没有看到的，不写成看到了。
