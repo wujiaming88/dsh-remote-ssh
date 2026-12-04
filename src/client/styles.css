@@ -412,11 +412,18 @@
 /* The slash menu's rows. Every metric is the native menu's
    (DSH 0.2.2-rc.5, dsh-client-ui-input-trigger MenuView.module.css: .item,
    .item.active, .sectionTitle, .itemIcon, .itemName, .itemAlias,
-   .itemDescription). The panel around them is shared with the file panel and
-   keeps its own box. */
+   .itemDescription) — INCLUDING the box model. The native shell sets
+   box-sizing: border-box globally, so its min-height is the whole row; this
+   stylesheet has no such reset, and without the line below the same numbers
+   render a 46px row instead of 34px. The panel around the rows is shared with
+   the file panel and keeps its own box. */
 .rssh-cmd-menu {
   gap: 0;
   max-height: 400px;
+}
+.rssh-cmd-menu *,
+.rssh-cmd-menu {
+  box-sizing: border-box;
 }
 .rssh-cmd-section-title {
   flex: none;
