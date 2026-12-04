@@ -6,7 +6,7 @@
 
 ### 远端与分支
 
-- `origin` 是所有者的 fork：`git@github.com:wujiaming88/dsh-remote-ssh.git`。**绝不**推送到 ZhangFengshun 的上游。
+- `origin` 是所有者的仓库：`git@github.com:wujiaming88/dsh-remote-ssh.git`。**绝不**推送到上游项目的仓库。
 - **每个任务都从 `main` 起一个新分支**，不在上一个任务的分支上接着做，也不从别的分支起：
 
   ```bash
