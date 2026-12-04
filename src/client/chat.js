@@ -19,6 +19,7 @@ import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
 import {composerConfiguration} from './native-composer-model.js';
 import {AcpModelSelect} from './acp-model-select.js';
+import {usageDetails} from './usage-model.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 
 function useClient(backend,clients) {
@@ -198,7 +199,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     try {await composer.receiveFiles(files,state.capabilities,failure=>t(`acp.${failure.code}`));}
     catch { /* Session-owned intake retains the localized error and original draft. */ }
   }
-  const configuration = composerConfiguration(state.config, t, !!busy || sending);
+  // The adapter's resolved model rides the seat's tooltip, never its label.
+  const configuration = composerConfiguration(state.config, t, !!busy || sending, usageDetails(state).model);
   const configs = configuration.selectors.map(({key,configId,...props}) =>
     h(Select, {...props,key,onChange:value=>action('acpSetConfig',{configId,value})}));
   if(configuration.modelSelection)configs.unshift(h(AcpModelSelect,{...configuration.modelSelection,key:'model-selection',

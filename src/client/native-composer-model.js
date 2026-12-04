@@ -1,5 +1,7 @@
 // Remote ACP -> copied InputBar seats. No Host stores or inferred capabilities.
-export function composerConfiguration(config = {}, t, locked = false) {
+// `resolvedModel` is passed through to the model seat's tooltip only; it never
+// changes which option reads as selected.
+export function composerConfiguration(config = {}, t, locked = false, resolvedModel = null) {
   const values = ['models', 'reasoning'].flatMap(name => {
     const value = config[name];
     if (!value?.options?.length) return [];
@@ -8,7 +10,7 @@ export function composerConfiguration(config = {}, t, locked = false) {
       options: value.options.map(option => ({id: String(option.value), label: option.name || String(option.value)}))}];
   });
   const models=values.find(value=>value.key==='models'),reasoning=values.find(value=>value.key==='reasoning');
-  const modelSelection=models?{...models,reasoning:reasoning||null}:null;
+  const modelSelection=models?{...models,reasoning:reasoning||null,resolvedModel}:null;
   const selectors=modelSelection?values.filter(value=>value.key!=='models'&&value.key!=='reasoning'):values;
   const modes = config.modes;
   const permission = modes?.availableModes?.length ? {

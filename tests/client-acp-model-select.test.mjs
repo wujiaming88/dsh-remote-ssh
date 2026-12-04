@@ -65,3 +65,46 @@ test('model-only agents retain one menu row and locked controls stay disabled',(
   assert.equal(tree.props.items.length,1);assert.equal(tree.props.anchor.props.disabled,true);
   assert.equal(tree.props.anchor.props.children[2],null);assert.equal(tree.props.anchor.props['aria-expanded'],false);
 });
+
+// Claude Code offers a single option named "Default" for every Session and
+// resolves it to a different model each time (kimi-k3-1-pro, deepseek-v4-1-flash,
+// glm-5-4 in the real journals). The native seat carries no second line, so the
+// resolved name rides the trigger's `title`; the visible label is still the
+// option the reader chose, because that is what the menu will change.
+// Render a model seat and hand back its trigger, without React.
+const trigger=props=>harness(props).render().props.anchor;
+
+test('the resolved model rides the title when it differs from the selected option',()=>{
+  const props={label:'Model',configId:'model',value:'default',
+    options:[{id:'default',label:'Default (recommended)'},{id:'other',label:'Other'}],
+    reasoning:{configId:'reasoning',value:'xhigh',options:[{id:'xhigh',label:'Xhigh'}]},onChange:()=>{}};
+  const plain=trigger(props);
+  assert.equal(plain.props.title,'Default (recommended) · Xhigh','no resolved model: the title is exactly as before');
+  assert.equal(plain.props.children[1].props.children,'Default (recommended)');
+  const resolved=trigger({...props,resolvedModel:'deepseek-v4-1-flash-261017'});
+  assert.equal(resolved.props.title,'Default (recommended) · Xhigh · deepseek-v4-1-flash-261017');
+  // The visible label is untouched: the seat still shows what is selected.
+  assert.equal(resolved.props.children[1].props.children,'Default (recommended)');
+  // A codex endpoint id is already the option name; repeating it would be noise.
+  const same=trigger({...props,value:'other',options:props.options,resolvedModel:'Other'});
+  assert.equal(same.props.title,'Other · Xhigh');
+  // An empty or missing resolution adds nothing.
+  assert.equal(trigger({...props,resolvedModel:null}).props.title,plain.props.title);
+  assert.equal(trigger({...props,resolvedModel:''}).props.title,plain.props.title);
+});
+test('composerConfiguration passes the resolved model to the model seat only',()=>{
+  const url=new URL('../src/client/native-composer-model.js',import.meta.url),source=readFileSync(url,'utf8');
+  const executable=source.replace(/^export /gm,'       ')+'\ncomposerConfiguration;';
+  const composerConfiguration=runInThisContext(executable,{filename:url.href});
+  const t=key=>key;
+  const config={models:{configId:'model',currentValue:'default',options:[{value:'default',name:'Default'}]},
+    reasoning:{configId:'reasoning',currentValue:'xhigh',options:[{value:'xhigh',name:'Xhigh'}]},
+    modes:{currentModeId:'plan',availableModes:[{id:'plan',name:'Plan'}]}};
+  const plain=composerConfiguration(config,t,false);
+  assert.equal(plain.modelSelection.resolvedModel,null,'default: nothing resolved');
+  const resolved=composerConfiguration(config,t,false,'glm-5-4-261123');
+  assert.equal(resolved.modelSelection.resolvedModel,'glm-5-4-261123');
+  // The other seats never receive it.
+  assert.equal('resolvedModel' in resolved.permission,false);
+  assert.equal(resolved.selectors.some(selector=>'resolvedModel' in selector),false);
+});
