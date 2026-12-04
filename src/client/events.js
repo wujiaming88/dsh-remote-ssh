@@ -13,7 +13,7 @@ const sameOrigin = (left,right) => (left.sessionId||'')===(right.sessionId||'')&
 
 export function initialState() {
   return { cursor: { generation: '', seq: 0 }, items: [], permissions: [], elicitations: [], commands: [],
-    config: {}, capabilities: {}, usage: null, suggestions: [], binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 },
+    config: {}, capabilities: {}, usage: null, suggestions: [], binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 }, compactions: {},
     running: false, loading: true, resuming: false, connecting: false, connected: false, everConnected: false, transportError: '', subscriptionDiagnostic: null,
     error: '', title: '', turns: {}, hasEarlier: false, oldestSeq: null };
 }
@@ -26,11 +26,50 @@ function queueProjection(state,queuedMessages,cursor) {
   if(previous.generation&&previous.generation!==cursor.generation&&state.cursor.generation&&state.cursor.generation!==cursor.generation)return {};
   return {queuedMessages,queueCursor:{generation:cursor.generation,seq:cursor.seq}};
 }
+// A turn that began but never received its `stop` stays `running` in the local
+// projection for as long as the client lives. That is correct while the owner
+// is still working, and a lie once it is not: if the stream dropped and the
+// stop event was lost, or the owner was restarted, the reader sees "Running"
+// forever on a Session that is idle. The owner's `busy` is authoritative. Only
+// an explicit `false` reconciles — a snapshot that does not carry the field
+// (undefined) has no opinion and must not touch the turns. Settled turns are
+// never rewritten.
+export function reconcileRunningTurns(turns, busy) {
+  if (busy !== false || !turns) return turns;
+  let changed = false;
+  const next = {};
+  for (const [scope, turn] of Object.entries(turns)) {
+    if (turn?.status === 'running') { next[scope] = { ...turn, status: 'interrupted', stopReason: turn.stopReason ?? 'lost' }; changed = true; }
+    else next[scope] = turn;
+  }
+  return changed ? next : turns;
+}
+// A Session runs one turn at a time, so a `turn_start` is itself proof that
+// the previous turn of that Session has ended — whether or not its `stop`
+// reached this reader (a dropped stream loses it). Without this, a lost stop
+// leaves a second `running` turn behind and the dock counts two.
+export function retirePreviousRunningTurn(turns, sessionId) {
+  if (!turns) return turns;
+  let changed = false;
+  const next = {};
+  for (const [scope, turn] of Object.entries(turns)) {
+    // A scope is JSON.stringify([sessionId, turnId]); parse it rather than
+    // prefix-match, or an id that is a prefix of another Session's id matches.
+    let owner = null;
+    try { owner = JSON.parse(scope)[0]; } catch { owner = null; }
+    if (turn?.status === 'running' && owner === (sessionId || '')) {
+      next[scope] = { ...turn, status: 'interrupted', stopReason: turn.stopReason ?? 'lost' }; changed = true;
+    } else next[scope] = turn;
+  }
+  return changed ? next : turns;
+}
 export function applySnapshot(state, snapshot = {}) {
+  const running = snapshot.busy === true || snapshot.status === 'prompting' || snapshot.status === 'starting';
   return { ...state, ...queueProjection(state,snapshot.queuedMessages,snapshot.cursor), binding: { ...state.binding, ...snapshot }, loading: false,
     config: snapshot.config || state.config, capabilities: snapshot.capabilities || state.capabilities,
     commands: Array.isArray(snapshot.commands) && (snapshot.commands.length > 0 || state.commands.length === 0) ? snapshot.commands : state.commands,
-    running: snapshot.busy === true || snapshot.status === 'prompting' || snapshot.status === 'starting',
+    turns: reconcileRunningTurns(state.turns, snapshot.busy),
+    running,
     permissions: list(snapshot.pendingPermissions), elicitations: list(snapshot.pendingElicitations),
     title: snapshot.title || state.title, error: snapshot.lastError || '' };
 }
@@ -148,7 +187,7 @@ function reduceReplayEvent(previous, event, context) {
       }
       if (accepted) {remaining.push(accepted);if(context)context.toolIndices=null;}
       return { ...state, running: rootEvent&&event.inherited!==true ? true : state.running,
-        turns: event.turnId ? {...state.turns,[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null}} : state.turns,
+        turns: event.turnId ? {...retirePreviousRunningTurn(state.turns,event.sessionId),[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null}} : state.turns,
         items: remaining };
     }
     case 'tool_call': case 'tool_call_update':
@@ -201,7 +240,18 @@ function reduceReplayEvent(previous, event, context) {
     case 'compaction': case 'compaction_chunk': {
       const match = item => item.type === 'compaction' && item.compactionId === event.compactionId && item.sessionId === event.sessionId;
       if (event.type === 'compaction') {
-        return { ...state, items: upsert(items, match, item => ({ ...item, ...event, key: item?.key || key, type: 'compaction' })) };
+        // The dock needs "this Session has been compacted N times" to explain
+        // why context fell from 22% to 3%. Count completed compactions by id:
+        // agents emit `completed` twice for one compaction (with and without the
+        // summary), and transcript items are paged out of `items` over time.
+        // The agents repeat `completed` for one compaction, and the repeat may
+        // come without a timestamp: keep the one already known rather than
+        // overwriting it with null.
+        const stamp = Number.isFinite(event.ts) ? event.ts : null, id = `${event.sessionId || ''}|${event.compactionId}`;
+        const compactions = event.status === 'completed' && event.compactionId
+          ? { ...state.compactions, [id]: stamp ?? state.compactions?.[id] ?? null }
+          : state.compactions;
+        return { ...state, compactions, items: upsert(items, match, item => ({ ...item, ...event, key: item?.key || key, type: 'compaction' })) };
       }
       const text = event.content && event.content.type === 'text' ? String(event.content.text || '') : '';
       return { ...state, items: upsert(items, match, item => ({ ...item, key: item?.key || key, type: 'compaction',

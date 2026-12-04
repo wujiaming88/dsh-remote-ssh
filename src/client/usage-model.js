@@ -12,10 +12,18 @@ export function usageDetails(state) {
   const percent = used !== null && capacity !== null && capacity > 0 ? used / capacity * 100 : null;
   const amount = nonnegative(usage.cost?.amount);
   const modeId = config.modes?.currentModeId || config.mode;
+  // Which model is really answering. A Claude Code adapter reports `model:
+  // "default"` for every Session — a placeholder, not a name — and carries the
+  // resolved model under its own nativeMeta key, where it differs per Session
+  // (kimi-k3-1-pro, deepseek-v4-1-flash, glm-5-4…). The adapter's own answer
+  // wins over the config label; a generic `default` is not shown as a model.
+  const reportedModel = label(usage.nativeMeta?.['_claude/model']) || label(usage.model);
+  const configured = label(config.models?.currentValue ?? config.model);
+  const model = reportedModel && !/^default$/i.test(reportedModel) ? reportedModel
+    : selectedLabel(config.models, configured) || configured;
   return {
     agent: label(binding.agentLabel) || label(binding.agent),
-    model: selectedLabel(config.models, config.models?.currentValue ?? config.model),
-    modelId: label(config.models?.currentValue ?? config.model),
+    model,
     reasoning: selectedLabel(config.reasoning, config.reasoning?.currentValue ?? config.reasoningEffort),
     mode: label(config.modes?.availableModes?.find(mode => mode.id === modeId)?.name) || label(modeId),
     used, capacity: capacity > 0 ? capacity : null,
@@ -46,21 +54,114 @@ export function usageSummary(details) {
 export function formatPercentage(value) {
   return nonnegative(value) === null ? '—' : `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)}%`;
 }
+// A Session's running cost is money a reader compares against a price list, so
+// it reads to cents. Below one cent it is NOT rounded to "0.00": a turn that
+// cost 0.0000004 is a real charge, and zero would be a false reading — there the
+// digits are kept down to the first significant one.
 export function formatCost(cost) {
   if (!cost || nonnegative(cost.amount) === null) return '—';
-  const precision = cost.amount > 0 && cost.amount < 0.000001 ? 10 : 6;
-  const amount = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: precision }).format(cost.amount);
-  return cost.currency ? `${amount} ${cost.currency}` : amount;
+  const amount = cost.amount;
+  const digits = amount === 0 || amount >= 0.01 ? 2 : Math.min(20, Math.max(2, -Math.floor(Math.log10(amount)) + 1));
+  const text = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: digits }).format(amount);
+  return cost.currency ? `${text} ${cost.currency}` : text;
+}
+// ACP's own `cost` is a cumulative figure for the whole Session. This is a
+// per-turn sum over the token detail instead. codex and claude both report
+// that detail in `stop.response.usage`; the values are per turn and fall again
+// from one turn to the next, so summing them is the only way to answer "how
+// much has this Session used in total". Each field is summed only over the
+// turns that reported it, and is null when none did. What is reported follows
+// the agent's own build, not its name: the same agent reported nothing in one
+// Session (journal with two bare stops) and full detail in another.
+export function usageRollup(state) {
+  const turns = Object.values(state.turns || {});
+  const fields = ['input', 'cacheRead', 'cacheWrite', 'output', 'total'];
+  const sums = {};
+  for (const field of fields) {
+    let sum = 0, reported = 0;
+    for (const turn of turns) {
+      const value = nonnegative(turn?.tokens?.[field]);
+      if (value !== null) { sum += value; reported += 1; }
+    }
+    sums[field] = reported > 0 ? sum : null;
+  }
+  // Cache hit is recomputed from the sums rather than averaged per turn, so a
+  // 30M-token turn outweighs a 20K one as it should.
+  const read = sums.cacheRead ?? 0, write = sums.cacheWrite ?? 0, uncached = sums.input ?? 0;
+  const denominator = read + write + uncached;
+  const cacheHit = sums.cacheRead !== null && denominator > 0 ? read / denominator * 100 : null;
+  const reportedTurns = turns.filter(turn => turn?.tokens && typeof turn.tokens === 'object').length;
+  const compactions = Object.keys(state.compactions || {}).length;
+  return { ...sums, cacheHit, reportedTurns, compactions };
+}
+// The pill readings, as plain segments the view joins with the dock's
+// separator glyph. A segment is omitted rather than shown as "—": the native
+// pills only ever print what the projection actually has.
+//
+// Activity: completed turns, and cancelled turns stated separately when the
+// reader stopped something. The two are never summed: "6 轮 · 2 取消" reads as
+// eight, and the point of showing the cancels is that they are not completions.
+// An interrupted turn (its stop never arrived) is not the reader's doing and is
+// not announced on the pill; it is counted in the dialog only.
+export function activityReading(stats, t) {
+  const segments = [];
+  // A Session whose every turn lost its stop still had turns; report them as
+  // turns rather than rendering an empty dock under a transcript with replies.
+  const settled = stats.completed > 0 ? stats.completed : stats.cancelled === 0 ? stats.interrupted : 0;
+  if (settled > 0) segments.push(t('stats.turnsLabel', { count: settled }));
+  if (stats.cancelled > 0) segments.push(t('stats.cancelled', { count: stats.cancelled }));
+  if (stats.running > 0) segments.push(t('stats.running'));
+  return segments;
+}
+// Usage: whole-Session tokens, plus the cache-hit share when any input was
+// billed. The pill follows the data, never the agent's name: all three agents
+// seen here have reported this detail (codex and Claude under camelCase
+// `usage`, pi under snake_case `_meta.quota.token_count`), and a Session whose
+// stops carry none gets no pill — the same way the native pill hides for a
+// Session that never billed.
+export function usageReading(rollup, t) {
+  const segments = [];
+  if (rollup.total !== null && rollup.total > 0) segments.push(t('stats.tokens', { value: formatCompactTokens(rollup.total) }));
+  if (rollup.cacheHit !== null) segments.push(t('stats.cacheHit', { percent: formatCacheHit(rollup.cacheHit) }));
+  return segments;
+}
+// The native pill prints an integer share, and adds a decimal only when
+// rounding would turn a real miss into a false 100%.
+export function formatCacheHit(value) {
+  if (nonnegative(value) === null) return '—';
+  const whole = Math.round(value);
+  if (whole < 100) return String(whole);
+  if (value >= 100) return '100';
+  return new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
 }
 // Session statistics are the ACP facts we can count: settled turns and session age.
+// `completed` and `cancelled` are kept apart on purpose. A reader who sent six
+// prompts and stopped two of them knows there were six; folding the stops into
+// the total hides something they did, and dropping them makes the count look
+// wrong. `interrupted` (a turn whose stop never arrived) is tracked separately
+// again: nobody chose it, so it is not reported as a user cancel.
 export function sessionStats(state) {
   const turns = Object.values(state.turns || {});
   const started = nonnegative(state.binding?.startedAt);
   const created = nonnegative(state.binding?.createdAt);
   const startedAt = started !== null && started > 0 ? started : created !== null && created > 0 ? created : null;
+  const count = status => turns.filter(turn => turn.status === status).length;
+  const localRunning = count('running');
+  // Running is the owner's fact, not this reader's. The local projection can
+  // only know a turn is running because a `turn_start` arrived; it cannot know
+  // the turn is still running now. `state.running` is set from the owner's own
+  // `busy` on every snapshot and every `stop`, so it wins whenever it exists.
+  //   owner says idle            -> 0, whatever a lost stop left behind
+  //   owner says busy            -> the local count, or 1 before turn_start
+  //   owner has not said (void)  -> the local count alone
+  const running = state.running === false ? 0
+    : state.running === true ? Math.max(localRunning, 1)
+    : localRunning;
   return {
-    completed: turns.filter(turn => turn.status === 'completed').length,
-    running: turns.filter(turn => turn.status === 'running').length,
+    completed: count('completed'),
+    cancelled: count('cancelled'),
+    interrupted: count('interrupted'),
+    running,
     startedAt,
   };
 }

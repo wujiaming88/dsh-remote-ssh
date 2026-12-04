@@ -3,11 +3,20 @@
 import React from 'react';
 import {h,ui,NativeIcon} from './shared.js';
 
-export function AcpModelSelect({label,configId,value,options,reasoning,disabled,onChange}) {
+// `resolvedModel` is the model the adapter says is actually answering, when that
+// differs from the selected option's name. Claude Code offers a single option
+// called "Default" for every Session and resolves it to a different model each
+// time. The native seat carries no second line, so the resolved name goes where
+// the native seat puts extra text: the trigger's `title`. The visible label is
+// unchanged — it is still the option the reader chose.
+export function AcpModelSelect({label,configId,value,options,reasoning,disabled,onChange,resolvedModel=null}) {
   const [open,setOpen]=React.useState(false),[pane,setPane]=React.useState('root'),[rootFocus,setRootFocus]=React.useState(null);
   const selected=options.find(option=>option.id===value),effort=reasoning?.options.find(option=>option.id===reasoning.value);
   const modelLabel=selected?.label||value||label,effortLabel=effort?.label||reasoning?.value||'';
   const title=effortLabel?`${modelLabel} · ${effortLabel}`:modelLabel;
+  // Only when it says something the label does not: a codex endpoint id is its
+  // own option name, and repeating it would be noise.
+  const described=resolvedModel&&resolvedModel!==modelLabel&&resolvedModel!==value?`${title} · ${resolvedModel}`:title;
   const close=()=>{setOpen(false);setPane('root');setRootFocus(null);};
   const drill=(event,next)=>{
     event.preventDefault();event.stopPropagation();
@@ -16,7 +25,7 @@ export function AcpModelSelect({label,configId,value,options,reasoning,disabled,
   };
   const trigger=h(ui.Button,{variant:'ghost',size:'sm',disabled,className:'rssh-selector rssh-model-select',
     'aria-label':reasoning?`${label} / ${reasoning.label}: ${title}`:`${label}: ${title}`,
-    'aria-haspopup':'menu','aria-expanded':open,title,onClick:()=>{if(open)close();else{setRootFocus(null);setPane('root');setOpen(true);}}},
+    'aria-haspopup':'menu','aria-expanded':open,title:described,onClick:()=>{if(open)close();else{setRootFocus(null);setPane('root');setOpen(true);}}},
     h(NativeIcon,{name:'stats',size:16,className:'rssh-model-select-icon'}),
     h('span',{className:'rssh-selector-label rssh-model-select-model'},modelLabel),
     effortLabel?h('span',{className:'rssh-model-select-effort'},effortLabel):null,
