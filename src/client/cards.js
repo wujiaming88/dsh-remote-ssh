@@ -1,5 +1,5 @@
 import React from "react";
-import {ui, h} from "./shared.js";
+import {ui, h, NativeIcon} from "./shared.js";
 import {acpNativeName, acpContentText, acpNormalizeExit, acpNativeState, acpSubagentFromTool, acpItemId, acpChildrenFor, acpQuestionField, acpQuestionAnswersValid} from "./presentation.js";
 import {ownedDisclosure as Disclosure,FlowIcon} from './disclosure.js';
 import {toolFlowModel,toolRowStatus,toolBodyParts,toolDetailTitles,rawDetailEntries,fullPayloadText,processRowSummary} from './tool-model.js';
@@ -166,6 +166,9 @@ function AcpToolBody({model,labels,t,rawInput}) {
 }
 export function AcpToolCard(props) {
   var tool=props.tool||{},t=props.t,model=toolFlowModel(tool),item=payloadItem(props,'tool',tool);
+  // Which path could not be opened, if any: said here, beside the row, instead
+  // of in the banner at the top of the pane where the click happened far away.
+  const [unopened,setUnopened]=React.useState(null);
   var sub=tool.subagent&&typeof tool.subagent==='object'?acpSubagentFromTool(tool):null;
   var statusKey=toolRowStatus(model,tool),status=statusKey?t(statusKey):undefined;
   var header=toolHeaderPresentation({...model,rawInput:tool.rawInput},{subagent:!!sub});
@@ -174,9 +177,26 @@ export function AcpToolCard(props) {
   var summary=processRowSummary(header.summary,props.showProcessSummary,model.failed,model.error);
   var originalTitles=toolDetailTitles(tool,model);
   var fullError=acpContentText(tool.errorMessage||tool.error||'');
+  // Both of this row's links carry the proof, so the opener can tell an image
+  // the agent read (which may sit outside the workspace) from any other path.
+  // The native row takes a plain (path) => void, hence the bound wrapper.
+  const openOutput=path=>{
+    setUnopened(null);
+    Promise.resolve(props.onOpenOutput?.(path,props.toolProof)).then(outcome=>{
+      if(outcome==='outside')setUnopened(String(path));
+    },()=>{});
+  };
+  // The path is rendered as code, apart from the sentence around it, so it can
+  // be read character by character and break on its own.
+  const unopenedNotice=unopened?h('div',{className:'rssh-tool-unopened',role:'status'},
+    h(NativeIcon,{name:'warning',size:14}),
+    h('span',null,t('acp.pathOutsideWorkspace'),
+      h('code',null,unopened),
+      t('acp.pathOutsideWorkspaceWhy'))):null;
   return h(React.Fragment,null,h(Disclosure,{className:'rssh-tool-flow',icon:h(FlowIcon,{kind:header.icon}),title,
-    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,onOpenOutput:props.onOpenOutput,compact},children:()=>h(React.Fragment,null,
+    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,onOpenOutput:props.onOpenOutput&&openOutput,compact},children:()=>h(React.Fragment,null,
       sub?h(AcpSubagentMeta,{...props,subagent:sub}):null,
+      unopenedNotice,
       originalTitles.map((value,index)=>/[\r\n]/.test(value)
         ?h(ui.TextBlock,{key:index,lang:'text',rows:value.split(/\r\n|\r|\n/).map(text=>({text})),copyText:value,labels:props.labels.read,maxLines:Number.MAX_SAFE_INTEGER})
         :h('div',{key:index,className:'rssh-flow-text'},value)),
@@ -185,7 +205,7 @@ export function AcpToolCard(props) {
         h('pre',{className:'rssh-flow-command'},h('code',null,model.command)),
         h(ui.CopyButton,{text:model.command,labels:{copy:t('flow.copyCommand'),copied:t('flow.copied'),copyFailed:t('flow.copyFailed')}})):null,
       model.locations.length?h('div',{className:'rssh-flow-locations'},model.locations.map((loc,i)=>h(UiButton,{key:JSON.stringify([loc.path,loc.line,i]),variant:'ghost',size:'sm',
-        onClick:()=>props.onOpenOutput?.(String(loc.path||''))},String(loc.path||'')+(loc.line==null?'':':'+loc.line)))):null,
+        onClick:()=>openOutput(String(loc.path||''))},String(loc.path||'')+(loc.line==null?'':':'+loc.line)))):null,
       h(AcpToolBody,{model,labels:props.labels,t,rawInput:tool.rawInput}),h(AcpNativeDetails,{t,payload:tool}),nested(props,item))}),
       h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));
 }
