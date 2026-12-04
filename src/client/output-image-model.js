@@ -70,3 +70,40 @@ export function outputImageSource(request, href) {
   });
   return { kind: 'local', src: HTTP_BASE + '/output-image?' + params.toString() };
 }
+
+// An image an agent READ, opened from a tool row. Sibling of outputImageSource
+// with a different proof: the server locates the recorded tool_call by seq and
+// toolCallId and checks the path against that call's own `locations` (see
+// proveToolRead in lib/output-images.js). Same refusals as above — no scheme, no
+// protocol-relative URL — plus the two this channel narrows: only an image
+// extension is a target, and the event identity must be whole.
+const TOOL_IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+
+/** Is this path something the tool-image channel will even consider? */
+export function toolImageCandidate(href) {
+  const value = text(href).trim();
+  return !!value && TOOL_IMAGE.test(value) && !SCHEME.test(value) && value.indexOf('//') !== 0 && value.indexOf('..') === -1;
+}
+
+/**
+ * Classify a read-tool path into {kind:'local', src} or null. `request` carries
+ * the proof the row already holds: the ACP Session id, the DSH Session, the
+ * event's generation and seq, the toolCallId and the source agent Session.
+ */
+export function toolImageSource(request, href) {
+  if (!toolImageCandidate(href)) return null;
+  if (!request || typeof request !== 'object') return null;
+  const need = [request.id, request.dshSessionId, request.generation, request.toolCallId, request.sourceSessionId];
+  if (need.some(value => typeof value !== 'string' || !value)) return null;
+  if (!Number.isSafeInteger(request.seq) || request.seq < 1) return null;
+  const params = new URLSearchParams({
+    id: request.id,
+    dshSessionId: request.dshSessionId,
+    generation: request.generation,
+    seq: String(request.seq),
+    toolCallId: request.toolCallId,
+    sourceSessionId: request.sourceSessionId,
+    href: text(href).trim(),
+  });
+  return { kind: 'local', src: HTTP_BASE + '/tool-image?' + params.toString() };
+}

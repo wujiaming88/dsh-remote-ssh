@@ -105,6 +105,32 @@ test('the shared viewer accepts only live owned Blobs or exact same-origin durab
   assert.equal(safeImagePreviewURL(resource.url,origin),resource.url);
   resource.dispose();assert.equal(safeImagePreviewURL(resource.url,origin),null);
 });
+test('the shared viewer admits the tool-image route by the same rule, with its own proof fields',()=>{
+  const origin='https://harness.example';
+  const q='id=acp_1&dshSessionId=s&generation=g&seq=666513&toolCallId=call_1&sourceSessionId=src&href=%2Ftmp%2Fv2_card2.png';
+  const path='/remote-ssh/v3/tool-image?'+q;
+  assert.equal(safeImagePreviewURL(path,origin),origin+path);
+  assert.equal(safeImagePreviewURL(origin+path,origin),origin+path);
+  // every refusal that applies to message-image applies here too
+  const refused=[
+    'https://external.example'+path,          // another origin
+    'http://harness.example'+path,            // scheme downgrade
+    'data:image/png;base64,AAAA','blob:unowned','javascript:alert(1)',
+    path+'&extra=1',                          // an extra field
+    path.replace('seq=666513','seq=0'),       // seq must be a positive event sequence
+    path.replace('seq=666513','seq=-1'),
+    path.replace('seq=666513','seq='),
+    path.replace('seq=666513','seq=01'),
+    path.replace('toolCallId=call_1','toolCallId='),  // empty proof field
+    path.replace('href=%2Ftmp%2Fv2_card2.png','href='),// no path
+    path+'#fragment',
+    '/api/other'+path,
+    path.replace('/tool-image?','/tool-image/other?'), // a different path
+    path.replace('tool-image','output-image'),         // the sibling route has other fields
+    path.replace('sourceSessionId=src&',''),           // one field short
+  ];
+  for(const input of refused)assert.equal(safeImagePreviewURL(input,origin),null,input);
+});
 test('resource creation failure and unexpected URL schemes cannot escape the image fallback',()=>{
   const model=imageAttachmentModel(file());
   assert.equal(createAttachmentPreview(model,{makeBlob(){throw new Error('Blob unavailable');}}).status,'unavailable');

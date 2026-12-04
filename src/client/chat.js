@@ -13,8 +13,9 @@ import {visibleTranscriptItem} from './transcript-model.js';
 import {remoteConnectionPresentation,connectionPresentation,SYNC_GRACE_MS} from './stream-view-model.js';
 import {ConnectionStatusBar} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
-import {AttachmentList} from './attachments.js';
+import {AttachmentList, ImagePreviewModal} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
+import {toolImageSource} from './output-image-model.js';
 import {NativeComposerView} from './native-composer-view.js';
 import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
@@ -45,6 +46,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
+  // An image opened from a tool row, shown in a modal.
+  const [toolImage,setToolImage]=React.useState(null);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
   // A silent re-attach must not stay silent forever: when the grace window
@@ -183,17 +186,33 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     } catch (failure) { if (alive.current) setError(failure.message); }
     finally { if (alive.current) setBusy(''); }
   }
-  async function openFile(path) {
+  // An image the agent READ opens here, in a modal. It needs the row's proof
+  // (seq + toolCallId + generation), and the server re-checks all of it against
+  // the recorded tool call, so this is narrower than the sidebar, not wider:
+  // the sidebar needs only a path inside the workspace. Taken first because a
+  // workspace image is still better seen than opened in a text editor.
+  //
+  // Returns what happened, so the row that was clicked can say so itself:
+  // 'image' | 'opened' | 'outside' | 'unavailable'. The workspace root is only
+  // known for sure from the server (the client's copy arrives late), which is
+  // why this stays async and the row cannot know in advance.
+  async function openFile(path, proof) {
+    // A proof is an object. The subagent output button already passed a second
+    // argument — the subagent's title, a string — before this parameter existed;
+    // anything that is not the proof object falls through to the old path.
+    const source=proof&&typeof proof==='object'?toolImageSource(proof,String(path)):null;
+    if(source){setToolImage({source:source.src,name:String(path).split('/').pop()||t('acp.previewImage')});return 'image';}
     const result = await api('sessionBackend', { sessionId: sid });
-    if (!alive.current) return;
-    if (!result.ok) { setError(formatError(result)); return; }
+    if (!alive.current) return 'unavailable';
+    if (!result.ok) { setError(formatError(result)); return 'unavailable'; }
     let relative = String(path);
     if (relative.startsWith('/')) {
       const root = result.canonicalRemotePath?.replace(/\/$/, '');
-      if (!root || !relative.startsWith(root + '/')) { setError(t('acp.pathUnavailable')); return; }
+      if (!root || !relative.startsWith(root + '/')) return 'outside';
       relative = relative.slice(root.length + 1);
     }
     openRemoteFile(relative);
+    return 'opened';
   }
   async function receiveFiles(files) {
     if(sending||readingFiles||!files.length)return;
@@ -230,6 +249,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
 
   return h('section', { ref: sectionRef, className: 'ra-acp-view', 'aria-label': t('acp.hero') },
     preparePlan ? h(PrepareRuntimeDialog, { plan: preparePlan, onConfirm: () => prepare(true), onClose: () => { if (!busy) setPreparePlan(null); }, busy: !!busy }) : null,
+    // An image opened from a tool row. The viewer re-validates the URL against
+    // its own route whitelist before it reaches an <img>.
+    toolImage ? h(ImagePreviewModal, { src: toolImage.source, name: toolImage.name, t, onClose: () => setToolImage(null) }) : null,
     state.loading || !state.binding || state.failure ? h(ConversationStatus, {
       kind: state.loading ? 'loading' : 'error',
       code: state.failure?.code,
