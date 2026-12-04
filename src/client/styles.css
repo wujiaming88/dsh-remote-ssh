@@ -408,6 +408,85 @@
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
+
+/* The slash menu's rows. Every metric is the native menu's
+   (DSH 0.2.2-rc.5, dsh-client-ui-input-trigger MenuView.module.css: .item,
+   .item.active, .sectionTitle, .itemIcon, .itemName, .itemAlias,
+   .itemDescription). The panel around them is shared with the file panel and
+   keeps its own box. */
+.rssh-cmd-menu {
+  gap: 0;
+  max-height: 400px;
+}
+.rssh-cmd-section-title {
+  flex: none;
+  min-height: 23px;
+  padding: 5px 8px 2px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.rssh-cmd-section-title:not(:first-child) {
+  margin-top: 3px;
+}
+.rssh-cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+.rssh-cmd-item-active {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.rssh-cmd-item-icon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-menu-icon);
+}
+.rssh-cmd-item-name {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rssh-cmd-item-alias {
+  flex: none;
+  max-width: 20%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.rssh-cmd-item-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
 @media (max-width: 767px) {
   .ra-acp-messages {
     padding: 12px 20px;

@@ -31,6 +31,8 @@ export default {
   'acp.notice': 'Notice',
   'acp.noCommands': 'No commands available',
   'acp.noFiles': 'No matching files',
+  'acp.sectionCommands': 'Commands',
+  'acp.sectionSkills': 'Skills',
   "acp.inputCancelled": "Cancelled · not submitted to Agent",
   "acp.state": "State",
   "acp.toolDetails": "Tool details",

@@ -26,12 +26,12 @@ function walk(node, visit) {
 // Tests inspect syntax and plain SVG data only. No React/DOM emulation, bundle
 // execution, or connected-page access is used.
 
-const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'remove', 'chevron-down', 'chevron-right', 'chevron-up', 'folder', 'folder-open', 'sidebar', 'file', 'code', 'image', 'copy', 'check', 'wrap', 'nowrap', 'tool', 'process', 'agent', 'subagent', 'state-check', 'plan', 'message', 'native', 'source', 'thought', 'lightbulb', 'running', 'clock', 'pause', 'refresh', 'upload', 'download', 'more', 'warning', 'shield', 'permission', 'usage', 'stats', 'activity'];
+const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'remove', 'chevron-down', 'chevron-right', 'chevron-up', 'folder', 'folder-open', 'sidebar', 'file', 'code', 'image', 'copy', 'check', 'wrap', 'nowrap', 'tool', 'process', 'agent', 'subagent', 'state-check', 'plan', 'message', 'native', 'source', 'thought', 'lightbulb', 'running', 'clock', 'pause', 'refresh', 'upload', 'download', 'more', 'warning', 'shield', 'permission', 'usage', 'stats', 'activity', 'skill'];
 
 test('all requested icon roles point to documented copied native shapes', () => {
   assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.2.2-rc.5');
   assert.equal(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), '65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b');
-  assert.equal(Object.keys(data).length, 57);
+  assert.equal(Object.keys(data).length, 58);
   for (const role of required) {
     assert.ok(sources[role], role);
     assert.ok(data[sources[role].key], role);
@@ -48,9 +48,24 @@ test('all requested icon roles point to documented copied native shapes', () => 
 
 test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   const {'queue-outline': queue, 'checklist-outline': checklist, 'browse-outline': read, 'api-outline': terminal, sparkle,
-    'close-fill': close, 'composer-send': send, 'composer-stop': stop, 'composer-sending': sending, 'database-outline': database, ...previousShapes} = data;
+    'close-fill': close, 'composer-send': send, 'composer-stop': stop, 'composer-sending': sending, 'database-outline': database,
+    'skill-outline': skill, ...previousShapes} = data;
   assert.ok(read && terminal && sparkle && close && send && stop && sending);
   assert.ok(checklist && queue);
+  // skill-outline is the native menu's own glyph for skills (ui-skill's
+  // IconSkillOutlineRegular); it was lifted from the same published bundle for
+  // the slash menu's skill section. Unlike the stroke-only icons beside it, it
+  // mixes paints: the frame is a filled outline, the lines and star are stroked.
+  // All four elements were verified byte-identical against that bundle.
+  assert.ok(skill);
+  assert.equal(skill[1].viewBox, '0 0 17 17');
+  assert.equal(skill[2].length, 4);
+  assert.deepEqual(skill[2].map(element => [element[0], element[1].fill ?? null, element[1].stroke ?? null]),
+    [['path', null, 'currentColor'], ['path', null, 'currentColor'], ['path', 'currentColor', null], ['path', null, 'currentColor']]);
+  assert.equal(skill[2][0][1].d, 'M4.57788 5.77124H10.7029');
+  assert.equal(skill[2][1][1].d, 'M4.57788 8.89819H7.91879');
+  assert.equal(skill[2][2][1].d, 'M12.1404 1.19446C12.9442 1.19446 13.6404 1.81999 13.6404 2.64465V8.89856H12.6404V2.64465C12.6404 2.42015 12.4411 2.19446 12.1404 2.19446H3.14038C2.83968 2.19446 2.64038 2.42015 2.64038 2.64465V13.0929C2.64082 13.3172 2.84001 13.5421 3.14038 13.5421H8.88159V14.5421H3.14038C2.33675 14.5421 1.6408 13.9172 1.64038 13.0929V2.64465C1.64038 1.81999 2.33651 1.19446 3.14038 1.19446H12.1404Z');
+  assert.equal(skill[2][3][1].d, 'M12.0051 15.1056C12.0051 13.6395 10.8166 12.451 9.35059 12.451C10.8166 12.451 12.0051 11.2626 12.0051 9.79651C12.0051 11.2626 13.1936 12.451 14.6597 12.451C13.1936 12.451 12.0051 13.6395 12.0051 15.1056Z');
   // database-outline was lifted from the same published bundle for the usage
   // pill; its five paths were verified byte-identical against that bundle.
   assert.ok(database);

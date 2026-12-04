@@ -59,9 +59,15 @@ test('multiline slash and file candidates avoid fixed-height generic Button clas
   assert.equal(props.has('size'), false);
   assert.equal(props.has('variant'), false);
   assert.ok(props.has('title'));
-  assert.equal(props.get('onClick').body.type, 'ConditionalExpression');
-  assert.equal(props.get('onClick').body.consequent.callee.name, 'chooseFile');
-  assert.equal(props.get('onClick').body.alternate.callee.name, 'chooseCommand');
+  // The button is now the file panel's alone. Commands moved to CommandMenu
+  // (command-menu.js), whose rows handle mousedown so the composer keeps focus,
+  // as the native MenuView does; so the button no longer branches between the
+  // two, and each picker keeps its own handler.
+  assert.equal(props.get('onClick').body.callee.name, 'chooseFile');
+  // …and the command rows are in the menu, with the focus-keeping gesture.
+  const menu = readFileSync(new URL('../src/client/command-menu.js', import.meta.url), 'utf8');
+  assert.match(menu, /onMouseDown: event => \{ event\.preventDefault\(\); onPick\(command\); \}/);
+  assert.doesNotMatch(menu, /\bonClick\b/);
 });
 test('standalone picker buttons retain an inset visible keyboard focus ring', async () => {
   const focus = declarations('.ra-acp-cmd-row:focus-visible');

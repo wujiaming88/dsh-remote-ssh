@@ -5,6 +5,7 @@ import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
 import { ComposerControls, AttachmentButton, PermissionIcon } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
+import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
@@ -131,7 +132,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }, [sid, fileQuery]);
 
   const commandQuery = draft.startsWith('/') ? draft.slice(1).trim() : '';
-  const commands = acpCommandGroups(state.commands, commandQuery).flatMap(group => group.items);
+  const commandGroups = acpCommandGroups(state.commands, commandQuery, backend.backend?.type);
+  const commands = commandGroups.flatMap(group => group.items);
   const commandMenuOpen = commandOpen || (!!draft.startsWith('/') && !/\s/.test(draft) && !commandDismissed);
   function input(value) {
     setDraft(value); setChoice(0); setCommandDismissed(false);
@@ -216,7 +218,11 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const activeChoice = Math.min(choice, Math.max((fileQuery !== null ? fileOptions : commands).length - 1, 0));
   React.useLayoutEffect(() => {
     const panel = pickerPanel.current;
-    const selected = panel?.children[activeChoice];
+    // Find the row by its flat index, not by child position: the command menu
+    // interleaves section titles between rows, so children[i] is not row i.
+    // (The file panel has no titles and carries no data-index, so it keeps the
+    // child-position lookup.)
+    const selected = fileQuery === null ? panel?.querySelector(`[data-index="${activeChoice}"]`) : panel?.children[activeChoice];
     if (!selected) return;
     panel.scrollTop = pickerScrollTop({ scrollTop: panel.scrollTop, height: panel.clientHeight,
       itemTop: selected.offsetTop - panel.clientTop, itemHeight: selected.offsetHeight });
@@ -288,17 +294,26 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           }
           if (event.dataTransfer.files.length) { event.preventDefault(); receiveFiles([...event.dataTransfer.files]); }
         }},
-        overlay: commandMenuOpen || fileQuery !== null ? h('div', { ref: pickerPanel, className: 'ra-acp-cmd-panel', role: 'dialog', 'aria-label': t(fileQuery !== null ? 'acp.fileMentions' : 'acp.commandsPanel') },
-        (fileQuery !== null ? fileOptions : commands).length === 0
-          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t(fileQuery !== null ? 'acp.noFiles' : 'acp.noCommands'))
-          : (fileQuery !== null ? fileOptions : commands).map((value, index) => h('button', { key: value.path || value.name, type: 'button',
+        overlay: commandMenuOpen || fileQuery !== null ? h('div', { ref: pickerPanel, className: 'ra-acp-cmd-panel' + (fileQuery === null ? ' rssh-cmd-menu' : ''),
+          role: fileQuery === null ? 'listbox' : 'dialog', 'aria-label': t(fileQuery !== null ? 'acp.fileMentions' : 'acp.commandsPanel') },
+        fileQuery !== null && fileOptions.length === 0
+          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noFiles'))
+        : fileQuery === null && commands.length === 0
+          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noCommands'))
+        // The command menu: one row per command, sectioned where the agent
+        // itself distinguishes skills (see command-menu.js).
+        : fileQuery === null
+          ? h(CommandMenu, { groups: commandGroups, agent: backend.backend?.type, active: activeChoice,
+            onPick: chooseCommand, onHover: setChoice, t })
+        // The file panel keeps its own row: a glyph plus the path.
+        : fileOptions.map((value, index) => h('button', { key: value.path || value.name, type: 'button',
           className: 'ra-acp-cmd-row' + (index === activeChoice ? ' ra-acp-command-selected' : ''),
           'aria-current': index === activeChoice ? 'true' : undefined,
-          title: value.description || value.path || `/${acpCommandName(value)}`,
-          onClick: () => fileQuery !== null ? chooseFile(value) : chooseCommand(value) },
+          title: value.description || value.path,
+          onClick: () => chooseFile(value) },
         h('span', { className: 'ra-acp-cmd-heading' },
-          fileQuery !== null ? h(FileGlyph, { directory: value.type === 'directory', name: value.name }) : null,
-          h('span', { className: 'ra-acp-cmd-label' }, fileQuery !== null ? value.path : `/${acpCommandName(value)}`)),
+          h(FileGlyph, { directory: value.type === 'directory', name: value.name }),
+          h('span', { className: 'ra-acp-cmd-label' }, value.path)),
         value.description ? h('small', { className: 'ra-acp-cmd-description' }, value.description) : null))) : null,
         fileInput: h('input',{ref:attachmentInput,type:'file',hidden:true,multiple:true,disabled:sending||readingFiles,
           onChange:event=>{const files=[...event.target.files];event.target.value='';receiveFiles(files);}}),

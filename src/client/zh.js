@@ -31,6 +31,8 @@ export default {
   'acp.notice': '通知',
   'acp.noCommands': '无可用指令',
   'acp.noFiles': '无匹配文件',
+  'acp.sectionCommands': '命令',
+  'acp.sectionSkills': '技能',
   "acp.inputCancelled": "已取消 · 未发送给 Agent",
   "acp.state": "状态",
   "acp.toolDetails": "工具详情",
