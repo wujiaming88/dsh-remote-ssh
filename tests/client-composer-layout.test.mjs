@@ -106,7 +106,9 @@ test('dock reserves a native row; no invented hero floor for a merely empty tran
   assert.match(rule('dock'),/justify-content: center/);assert.match(rule('dock'),/gap: 12px/);
   assert.match(css,/\.rssh-native-composer-root:not\(\.rssh-native-composer-hero\) > \.rssh-native-composer-dock/);
   assert.match(css,/min-height: calc\(22px/);
-  assert.match(chat,/h\(SessionStatsPill,\{state\}\),h\(UsagePill,\{state\}\),h\(UsageMeter,\{state\}\)/);
+  // The two counting pills are given the whole-Session state (`dock`), the
+  // context meter the live one: what it reads is a reading of now.
+  assert.match(chat,/h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
   assert.doesNotMatch(chat,/data-empty/);
 });
 test('placeholder advertises only remote-supported commands and references',()=>{

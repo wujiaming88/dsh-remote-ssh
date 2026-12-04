@@ -131,7 +131,9 @@ test('session statistics pill is a click-open dock entry beside the context mete
   // Each pill carries its dock role the way a native pill does.
   assert.match(usage,/stat:\x27activity\x27/);assert.match(usage,/stat:\x27usage\x27/);
   assert.match(usage,/\x27data-composer-stat\x27:stat/);
-  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{state\}\),h\(UsagePill,\{state\}\),h\(UsageMeter,\{state\}\)\)/);
+  // Beside the context meter, in the dock. The pills count the whole Session
+  // (`dock`, from the journal's turn boundaries) and the meter reads now.
+  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)\)/);
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
   assert.match(view,/h\(\x27div\x27, \{className: \x27rssh-native-composer-dock\x27, \x27data-composer-dock\x27: \x27\x27\}, dock\)/);
 });

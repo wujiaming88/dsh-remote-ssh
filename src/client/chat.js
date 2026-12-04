@@ -3,6 +3,7 @@ import { h, ui, api, useT, Select, FileGlyph, formatError ,NativeIcon} from './s
 import {sessionClientKey} from './session-pool.js';
 import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
+import { dockState, foldTurnBoundaries, turnSignature } from './session-ledger-model.js';
 import { ComposerControls, AttachmentButton, PermissionIcon } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
@@ -50,6 +51,24 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [toolImage,setToolImage]=React.useState(null);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
+  // Whole-Session turns for the dock (session-ledger-model.js). Asked for only
+  // while the loaded window is shorter than the Session, and again whenever a
+  // turn starts or settles. An answer for a binding no longer on screen is
+  // dropped; a failed one leaves the figures out rather than partly right.
+  const [ledger,setLedger]=React.useState(null);
+  const bindingId=state.binding?.id, boundarySeq=turnSignature(state.turns);
+  React.useEffect(()=>{
+    if(!bindingId||!state.hasEarlier)return;
+    let current=true;
+    api('acpTurnBoundaries',{id:bindingId,dshSessionId:sid}).then(result=>{
+      if(!current)return;
+      setLedger(result?.ok&&Array.isArray(result.boundaries)
+        ?{bindingId,status:'ready',lastSeq:result.lastSeq,...foldTurnBoundaries(result.boundaries,state.config)}
+        :{bindingId,status:'failed'});
+    },()=>{if(current)setLedger({bindingId,status:'failed'});});
+    return()=>{current=false;};
+  },[bindingId,sid,state.hasEarlier,boundarySeq]);
+  const dock=dockState(state,ledger?.bindingId===bindingId?ledger:null);
   // A silent re-attach must not stay silent forever: when the grace window
   // lapses with the stream still down, the bar has to appear. State does not
   // change on its own at that moment, so re-render once at the deadline.
@@ -371,7 +390,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         primary: h(ComposerControls, {running:state.running,draft,quotes,attachments,sending,readingFiles,busy,status:state.binding.status,
           mode:primaryMode,pendingKind,disabled:inputUnavailable,
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
-        dock: h(React.Fragment,null,h(SessionStatsPill,{state}),h(UsagePill,{state}),h(UsageMeter,{state})),
+        dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
       }))),
     quoteSelection?h('button',{type:'button',className:'rssh-quote-selection','data-quote-fallback':'',
       style:{left:`${quoteSelection.left}px`,top:`${quoteSelection.top}px`},
