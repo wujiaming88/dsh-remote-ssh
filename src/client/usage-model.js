@@ -54,11 +54,16 @@ export function usageSummary(details) {
 export function formatPercentage(value) {
   return nonnegative(value) === null ? '—' : `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)}%`;
 }
+// A Session's running cost is money a reader compares against a price list, so
+// it reads to cents. Below one cent it is NOT rounded to "0.00": a turn that
+// cost 0.0000004 is a real charge, and zero would be a false reading — there the
+// digits are kept down to the first significant one.
 export function formatCost(cost) {
   if (!cost || nonnegative(cost.amount) === null) return '—';
-  const precision = cost.amount > 0 && cost.amount < 0.000001 ? 10 : 6;
-  const amount = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: precision }).format(cost.amount);
-  return cost.currency ? `${amount} ${cost.currency}` : amount;
+  const amount = cost.amount;
+  const digits = amount === 0 || amount >= 0.01 ? 2 : Math.min(20, Math.max(2, -Math.floor(Math.log10(amount)) + 1));
+  const text = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: digits }).format(amount);
+  return cost.currency ? `${text} ${cost.currency}` : text;
 }
 // ACP's own `cost` is a cumulative figure for the whole Session. This is a
 // per-turn sum over the token detail instead. codex and claude both report

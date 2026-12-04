@@ -50,13 +50,25 @@ test('unknown selectors stay unreported and current option labels are used when 
   assert.equal(usageDetails({config:{model:'provider/model'}}).model,'provider/model');
   assert.equal(usageDetails({...fixture,permissions:[{requestId:'p'}],running:true}).status,'waiting');
 });
-test('formatting adds grouping, preserves cost precision and never displays NaN',()=>{
+test('formatting adds grouping, reads cost to cents without zeroing a sub-cent charge, and never displays NaN',()=>{
   assert.equal(formatTokens(null),'—');assert.equal(formatPercentage(null),'—');assert.equal(formatCost(null),'—');
   assert.equal(formatTokens(256000).replace(/[^0-9]/g,''),'256000');
   assert.match(formatPercentage(7.186),/^7[.,]2%$/);
-  assert.match(formatCost({amount:0.074216,currency:'USD'}),/0[.,]074216 USD$/);
-  assert.match(formatCost({amount:0,currency:'USD'}),/0[.,]00 USD$/);
+  // Cost is money a reader compares against a price list: two decimals. These
+  // are the real Session running totals from the journals and the dock.
+  assert.match(formatCost({amount:19.443695,currency:'USD'}),/^19[.,]44 USD$/);
+  assert.match(formatCost({amount:32.82188700000002,currency:'USD'}),/^32[.,]82 USD$/);
+  assert.match(formatCost({amount:1234.5,currency:'USD'}),/^1[.,]234[.,]50 USD$/);
+  assert.equal(formatCost({amount:0,currency:'USD'}).replace(/[.,]/g,'.'),'0.00 USD');
+  // Below one cent the digits are kept down to the first significant one: a
+  // real charge rounded to "0.00" would be a false reading.
+  assert.equal(formatCost({amount:0.0000004,currency:'USD'}).replace(/[.,]/g,'.'),'0.0000004 USD');
   assert.doesNotMatch(formatCost({amount:0.0000004,currency:'USD'}),/^0[.,]0+ USD$/);
+  assert.equal(formatCost({amount:0.004,currency:'USD'}).replace(/[.,]/g,'.'),'0.004 USD');
+  assert.equal(formatCost({amount:0.01,currency:'USD'}).replace(/[.,]/g,'.'),'0.01 USD');
+  // Invalid amounts are absent, not zero and not NaN.
+  for(const amount of [NaN,Infinity,-1,'12'])assert.equal(formatCost({amount,currency:'USD'}),'—');
+  assert.equal(formatCost({amount:19.443695}),'19.44','no currency: the figure alone');
 });
 test('root usage is not overwritten by subagents or inherited source-session billing',()=>{
   const root=reduceEvent(initialState(),{type:'usage',generation:'g',seq:1,sessionId:'root',used:20,size:100,cost:{amount:1,currency:'USD'}});
