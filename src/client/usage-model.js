@@ -65,7 +65,9 @@ export function formatCost(cost) {
 // that detail in `stop.response.usage`; the values are per turn and fall again
 // from one turn to the next, so summing them is the only way to answer "how
 // much has this Session used in total". Each field is summed only over the
-// turns that reported it, and is null when none did — pi never reports any.
+// turns that reported it, and is null when none did. What is reported follows
+// the agent's own build, not its name: the same agent reported nothing in one
+// Session (journal with two bare stops) and full detail in another.
 export function usageRollup(state) {
   const turns = Object.values(state.turns || {});
   const fields = ['input', 'cacheRead', 'cacheWrite', 'output', 'total'];
@@ -107,8 +109,11 @@ export function activityReading(stats, t) {
   return segments;
 }
 // Usage: whole-Session tokens, plus the cache-hit share when any input was
-// billed. Codex and Claude report both; pi reports neither and gets no pill,
-// the same way the native pill hides for a Session that never billed.
+// billed. The pill follows the data, never the agent's name: all three agents
+// seen here have reported this detail (codex and Claude under camelCase
+// `usage`, pi under snake_case `_meta.quota.token_count`), and a Session whose
+// stops carry none gets no pill — the same way the native pill hides for a
+// Session that never billed.
 export function usageReading(rollup, t) {
   const segments = [];
   if (rollup.total !== null && rollup.total > 0) segments.push(t('stats.tokens', { value: formatCompactTokens(rollup.total) }));

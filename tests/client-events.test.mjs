@@ -270,7 +270,9 @@ test('usage is summed over the turns that reported it, and is absent when none d
   assert.ok(Math.abs(rollup.cacheHit-expectedHit)<1e-9);
   assert.ok(rollup.cacheHit>98,'dominated by the larger turn, not the mean of two');
   assert.deepEqual(usageReading(rollup,t),['35.4M tok','缓存命中 98%']);
-  // pi: no stop carries usage, so there is nothing to show and no pill.
+  // No stop carried token detail: nothing to show and no pill. This follows the
+  // data, not the agent — an older pi Session had two bare stops and would show
+  // no pill, a newer one reports fully (next test).
   assert.deepEqual(usageRollup({turns:{a:{status:'completed'},b:{status:'completed'}}}),{input:null,cacheRead:null,cacheWrite:null,output:null,total:null,cacheHit:null,reportedTurns:0,compactions:0});
   // A turn without tokens is simply not part of the sums.
   const partial=usageRollup({turns:{a:tokens(100,900,50),b:{status:'completed'},c:{tokens:{output:7}}}});
@@ -279,6 +281,22 @@ test('usage is summed over the turns that reported it, and is absent when none d
   // No cache read billed: no hit rate, rather than a made-up 0% or 100%.
   assert.equal(usageRollup({turns:{a:tokens(100,0,50)}}).cacheHit,0);
   assert.equal(usageRollup({turns:{a:{tokens:{output:7}}}}).cacheHit,null);
+});
+// A real pi Session (2026-12-04), stop.response verbatim: snake_case detail under
+// _meta.quota.token_count and no `usage` object at all. An earlier Session of the
+// same agent had reported nothing, and the dock was wrongly described as "pi
+// never reports". The reading is the same as for the camelCase agents.
+test('snake_case token detail under _meta.quota is read like camelCase usage',()=>{
+  const response={stopReason:'end_turn',_meta:{quota:{token_count:{input_tokens:4999,output_tokens:103,cached_read_input_tokens:1024,cache_creation_input_tokens:0,total_tokens:6126}}}};
+  let state=reduceEvent(initialState(),event(1,{type:'turn_start',turnId:'root:1:pi'}));
+  state=reduceEvent(state,event(2,{type:'stop',turnId:'root:1:pi',stopReason:'end_turn',busy:false,pendingTurns:0,response}));
+  const rollup=usageRollup(state);
+  assert.equal(rollup.input,4999);assert.equal(rollup.cacheRead,1024);assert.equal(rollup.cacheWrite,0);
+  assert.equal(rollup.output,103);assert.equal(rollup.total,6126);assert.equal(rollup.reportedTurns,1);
+  assert.ok(Math.abs(rollup.cacheHit-1024/(4999+1024)*100)<1e-9,'about 17%');
+  assert.deepEqual(usageReading(rollup,t),['6.1K tok','缓存命中 17%']);
+  // The per-message widget reads the same turn and must agree with the dock.
+  assert.deepEqual(sessionStats(state).completed,1);
 });
 test('formatCacheHit prints an integer, and a decimal only when rounding would fake a full hit',()=>{
   assert.equal(formatCacheHit(98),'98');assert.equal(formatCacheHit(0),'0');assert.equal(formatCacheHit(99.4),'99');
