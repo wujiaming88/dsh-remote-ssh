@@ -68,6 +68,7 @@ InputBar 源身份（同安装版直接读取）：TSX SHA-256 `6832d81a8c45e515
 
 - 远端 SSH / Kerberos、worktree、运行环境准备、审批/问卷、输出溯源、文件上传/覆盖确认等业务流程，仍由插件实现，不能改成操作本地 DSH 会话的原生数据源。
 - 图片查看使用插件授权 URL 与资源生命周期边界，不将远端文件路径交给本地文件服务；原生同款视图不扩大读取权限。
+- 工具行里 agent 读过的图片经 `tool-image` 授权 URL 打开：服务端回到日志，按 `seq`、generation、源 Session、`kind=read` 与 `locations` 原值复核那条 `tool_call`，复用输出图片的远端读取脚本、8 MiB 上限与四种格式；`rawInput` 不作为依据，工作区外的文本文件仍不打开，嵌套 agent 的读取不携带证明。打不开的路径在该行展开体内就地提示（`rssh-tool-unopened`，取原生 `label-secondary` / `state-warn-label`），不另起顶部横幅；原生 ToolRow 没有这个元素。
 - Markdown 的图片/数学等未支持语法不会因外观迁移而伪称支持；继续执行原有安全链接策略。
 - 正文、代码及辅助文字在原生 DSW typography 基线上保留既有 Host 字体偏好轴；这是明确的本地适配。
 - 完成未读回执、安静侧栏隐藏、真实 turn 计时、完整输出复制、unknown exit 不推断成功等既有行为不变。
