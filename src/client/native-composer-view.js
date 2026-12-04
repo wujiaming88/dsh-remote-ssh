@@ -7,7 +7,7 @@
 import React from 'react';
 import {h} from './shared.js';
 
-export function NativeComposerView({notice, overlay, accessory, attachments, editor,
+export function NativeComposerView({notice, error, overlay, accessory, attachments, editor,
   add, fileInput, modes, left, controls, activity, activityActive = false, primary, dock,
   cardProps = {}, editorRef, scrollRef, showPlaceholder = false, placeholder}) {
   const ownEditorRef = React.useRef(null);
@@ -26,6 +26,10 @@ export function NativeComposerView({notice, overlay, accessory, attachments, edi
     inputRef.current?.focus({preventScroll: true});
   };
   return h('div', {className: 'rssh-native-composer-root'},
+    // What the composer could not do is said where it was asked to, and stays
+    // until the next attempt: an attachment that was not added, a mode that
+    // did not change. Never the connection state, which has its own bar.
+    error ? h('div', {className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'}, error) : null,
     notice ? h('div', {className: 'rssh-native-composer-notice', role: 'status'}, notice) : null,
     h('div', {...cardProps, onMouseDown: onCardMouseDown, tabIndex: -1, className: 'rssh-native-composer-card', 'data-composer-card': ''},
       h('div', {className: 'rssh-native-composer-overlayAnchor', 'data-composer-overlay': ''}, overlay),

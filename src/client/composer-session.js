@@ -34,15 +34,20 @@ export class ComposerSession {
     this.publish({attachments,uploads:this.retainedUploads(attachments)});
   };
   setUpload(uploadId,value) {this.publish({uploads:{...this.state.uploads,[uploadId]:value}});}
+  // Resolves to the text-like files that were attached as files because they
+  // did not fit what can be pasted into a message — empty when none — so the
+  // view can say so. Nothing is reported or kept when the batch fails.
   async receiveFiles(files,capabilities,formatFailure=error=>error.message) {
-    if(this.state.sending||this.state.readingFiles||!files.length)return;
+    if(this.state.sending||this.state.readingFiles||!files.length)return [];
     const epoch=++this.intakeEpoch;
     this.publish({readingFiles:true,error:''});
+    const asFile=[];
     try {
-      const added=await prepareFileAttachments(files,this.state.attachments,capabilities);
-      if(epoch!==this.intakeEpoch)return;
+      const added=await prepareFileAttachments(files,this.state.attachments,capabilities,{pastedAsFile:item=>asFile.push(item)});
+      if(epoch!==this.intakeEpoch)return [];
       // This composer belongs to one immutable session binding, even when its view unmounts.
       this.setAttachments(previous=>[...previous,...added]);
+      return asFile.map(({name,size})=>({name,size}));
     } catch(error) {
       if(epoch===this.intakeEpoch)this.publish({error:formatFailure(error)});
       throw error;

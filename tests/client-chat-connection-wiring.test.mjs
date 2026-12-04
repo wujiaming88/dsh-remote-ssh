@@ -18,7 +18,15 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   // `error` is action/composer feedback, unrelated to the connection state. It
   // must NOT be gated on the bar, or mode/attachment failures vanish offline.
   assert.doesNotMatch(body,/error&&(!|\?)connection\?\.manual/,'action errors are never suppressed by the connection bar');
-  assert.match(body,/error \? h\('p', \{ role: 'alert', className: 'ra-acp-error rssh-output-alert' \}, error\) : null/);
+  // …and it is said by the composer, where it happened — not as a loose red
+  // paragraph over the transcript, far from the file that was dropped.
+  assert.doesNotMatch(body,/ra-acp-error|rssh-output-alert/,'no alert paragraph over the transcript');
+  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice,/,
+    'the composer is given the error, and the pending-submission notice ahead of an intake notice');
+  const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
+  assert.match(view,/error \? h\('div', \{className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'\}, error\) : null,\n\s+notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status'\}, notice\) : null,\n\s+h\('div', \{\.\.\.cardProps/,
+    'an error stands above the notice, both directly above the card');
+  assert.match(readFileSync(new URL('../src/client/native-composer-view.css',import.meta.url),'utf8'),/\.rssh-native-composer-noticeError \{[^}]*border-left: 3px solid var\(--dsw-alias-state-error-primary\);[^}]*color: var\(--dsw-alias-state-error-primary\);/);
   // The bar dispatches on the action mode: 'retry' re-acquires the existing owner,
   // 'recreate' is the explicit recovery for a persistence failure.
   assert.match(body,/h\(ConnectionStatusBar,\{presentation:connection,onRetry:mode=>client\.connect\(mode\),busy:state\.connecting,/);

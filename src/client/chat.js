@@ -22,6 +22,11 @@ import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
 import {composerConfiguration} from './native-composer-model.js';
 import {AcpModelSelect} from './acp-model-select.js';
+import {formatFileSize,formatFileSizeOver} from './files-model.js';
+import {MAX_TEXT_BYTES} from './file-intake.js';
+
+// What an intake failure carries — which file, how much, how much was allowed — as words.
+const sized=details=>details&&Object.fromEntries(Object.entries(details).map(([key,value])=>[key,key==='size'?formatFileSizeOver(value,details.limit):key==='limit'?formatFileSize(value):value]));
 import {usageDetails} from './usage-model.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 
@@ -165,7 +170,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   function chooseFile(file) {
     if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
     if (file.type === 'directory') { input(draftRef.current.replace(/@[^\s]*$/, `@${file.path}/`)); return; }
-    if (attachments.length >= 16) { setError(t('acp.attachmentTooLarge')); return; }
+    if (attachments.length >= 16) { setError(t('acp.attachmentCountExceeded')); return; }
     setAttachments(previous => [...previous, { id: crypto.randomUUID(), path: file.path, name: file.name }]);
     input(draftRef.current.replace(/@[^\s]*$/, ''));
   }
@@ -176,7 +181,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     if(pendingKind&&gesture==='accelerated'&&deliveryConflicts(pendingKind,mode,state.running)) {
       setError(t('acp.deliveryLocked'));return;
     }
-    setError(''); scroll.latest();
+    setError(''); setIntakeNotice(''); scroll.latest();
     try { await client.sendDraft(pendingKind?'retry':mode); }
     catch { /* The retained composer records the current attempt's outcome. */ }
   }
@@ -233,10 +238,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     openRemoteFile(relative);
     return 'opened';
   }
+  // A text-like file too large to paste was attached as a file instead; said
+  // once, here, and forgotten with the next change to the message.
+  const [intakeNotice,setIntakeNotice]=React.useState('');
+  const intakeNoticeText=asFile=>asFile.length?t(asFile.length===1?'acp.attachmentUploadedInstead':'acp.attachmentUploadedInsteadMany',{
+    name:asFile[0].name,count:asFile.length,size:formatFileSizeOver(asFile.reduce((sum,item)=>sum+item.size,0),MAX_TEXT_BYTES),limit:formatFileSize(MAX_TEXT_BYTES)}):'';
   async function receiveFiles(files) {
     if(sending||readingFiles||!files.length)return;
-    setError('');
-    try {await composer.receiveFiles(files,state.capabilities,failure=>t(`acp.${failure.code}`));}
+    setError('');setIntakeNotice('');
+    try {setIntakeNotice(intakeNoticeText(await composer.receiveFiles(files,state.capabilities,failure=>t(`acp.${failure.code}`,sized(failure.details)))));}
     catch { /* Session-owned intake retains the localized error and original draft. */ }
   }
   // The adapter's resolved model rides the seat's tooltip, never its label.
@@ -281,10 +291,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       onPrepare: () => prepare(false),
       busy: !!busy })
     : h('div', { className: 'ra-acp' },
-      // `error` here is an action/composer failure (mode change, attachment
-      // validation, directory drop), never the connection state. It must stay
-      // visible while offline; suppressing it hid unrelated feedback.
-      error ? h('p', { role: 'alert', className: 'ra-acp-error rssh-output-alert' }, error) : null,
+      // An action/composer failure (mode change, attachment validation,
+      // directory drop) is said by the composer, where it happened — never
+      // the connection state, which has its own bar.
       h('div',{className:'rssh-transcript-frame'},
         h('div', {className:'ra-acp-messages',ref:scroll.viewportRef,tabIndex:0,role:'region','aria-label':t('acp.messageHistory'),onScroll:scroll.onScroll,onWheel:scroll.onWheel,onKeyDown:scroll.onKeyDown,onPointerDown:scroll.onPointerDown,onTouchStart:scroll.onTouchStart,onTouchMove:scroll.onTouchMove,onTouchEnd:scroll.onTouchEnd,onTouchCancel:scroll.onTouchEnd},
           h('div',{className:'rssh-transcript-column',ref:scroll.contentRef},
@@ -326,7 +335,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             h('button',{type:'button',className:'rssh-native-composer-quoteRemove',
               'aria-label':t('acp.removeQuote'),title:t('acp.removeQuote'),
               onClick:()=>composer.removeQuote(quote.id)},'×')))) : null,
-        notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):null,
+        // The pending-submission notice is the more urgent status; an intake
+        // notice waits for it. An error stands above both.
+        error,
+        notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice,
         cardProps: {onDragOver: event => { if ([...event.dataTransfer.types].includes('Files')) event.preventDefault(); },
         onDrop: event => {
           if ([...event.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {
@@ -358,7 +370,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         fileInput: h('input',{ref:attachmentInput,type:'file',hidden:true,multiple:true,disabled:sending||readingFiles,
           onChange:event=>{const files=[...event.target.files];event.target.value='';receiveFiles(files);}}),
         attachments: h(AttachmentList,{attachments,uploads,sending,t,onRemove:id=>{
-          if(!composer.getSnapshot().sending)setAttachments(old=>removeAttachmentById(old,id));
+          if(!composer.getSnapshot().sending){setIntakeNotice('');setAttachments(old=>removeAttachmentById(old,id));}
         }}),
         editor: {value: draft, readOnly: sending, 'aria-label': t('acp.composerPlaceholder'),
           onChange: event => input(event.target.value), onPaste: event => { if (event.clipboardData.files.length) { event.preventDefault(); receiveFiles([...event.clipboardData.files]); } },
