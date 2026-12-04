@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initialState, applySnapshot, reduceEvent, replay } from '../src/client/events.js';
 import { acpQuestionField, acpQuestionAnswersValid } from '../src/client/presentation.js';
+import { sessionStats, activityReading, usageRollup, usageReading, formatCacheHit } from '../src/client/usage-model.js';
+import { t } from './helpers/usage-locale.mjs';
 const event = (seq, patch) => ({ generation: 'g1', seq, sessionId: 'root', ...patch });
 
 function scalarReplay(events,snapshot,previous=initialState()) {
@@ -176,4 +178,131 @@ test('snapshot restores command roster so a resumed session keeps its slash comm
   const empty=applySnapshot(initialState(),{id:'acp'});assert.deepEqual(empty.commands,[]);
   const replayed=applySnapshot({...initialState(),commands:[{name:'/kept'}]},{id:'acp'});assert.equal(replayed.commands.length,1);
   const emptyList=applySnapshot({...initialState(),commands:[{name:'/kept'}]},{id:'acp',commands:[]});assert.equal(emptyList.commands.length,1);
+});
+
+// A Session runs one turn at a time. A real journal had turn_start x11 against
+// stop x10: the stream dropped and one stop never reached the reader. Without
+// the rules below that turn reads "Running" forever on a Session that is idle.
+const turnScope=id=>JSON.stringify(['root',id]);
+function twoTurnState(){
+  let state=initialState();
+  state=reduceEvent(state,event(1,{type:'turn_start',turnId:'root:1:a'}));
+  state=reduceEvent(state,event(2,{type:'stop',turnId:'root:1:a',stopReason:'end_turn',busy:false,pendingTurns:0}));
+  state=reduceEvent(state,event(3,{type:'turn_start',turnId:'root:2:b'}));
+  return state;
+}
+test('an idle owner retires a turn whose stop was lost; a busy one does not',()=>{
+  const state=twoTurnState();
+  assert.equal(state.turns[turnScope('root:2:b')].status,'running');
+  // The owner says it is idle: the orphan is interrupted, and it is not a cancel.
+  const idle=applySnapshot(state,{id:'acp',busy:false});
+  assert.equal(idle.turns[turnScope('root:2:b')].status,'interrupted');
+  assert.equal(idle.turns[turnScope('root:2:b')].stopReason,'lost');
+  assert.equal(sessionStats(idle).running,0,'no Running on an idle Session');
+  assert.equal(sessionStats(idle).interrupted,1);assert.equal(sessionStats(idle).cancelled,0);
+  assert.equal(sessionStats(idle).completed,1);
+  // A settled turn is never rewritten by a snapshot.
+  assert.equal(idle.turns[turnScope('root:1:a')].status,'completed');
+  // The owner says it is busy: the running turn is left exactly as it was.
+  const busy=applySnapshot(state,{id:'acp',busy:true});
+  assert.equal(busy.turns[turnScope('root:2:b')].status,'running');
+  assert.equal(sessionStats(busy).running,1);
+  // A snapshot with no opinion (no busy field) must not touch the turns.
+  const silent=applySnapshot(state,{id:'acp'});
+  assert.equal(silent.turns[turnScope('root:2:b')].status,'running');
+  assert.equal(silent.turns,state.turns,'and the same object, not a rebuilt copy');
+});
+test('a new turn start retires the previous turn of the same Session only',()=>{
+  // Session "roo" is a prefix of "root": it must not be touched by root's turn.
+  let state=initialState();
+  state=reduceEvent(state,event(1,{type:'turn_start',turnId:'root:1:a'}));
+  state=reduceEvent(state,event(2,{type:'turn_start',sessionId:'roo',turnId:'roo:1:z'}));
+  state=reduceEvent(state,event(3,{type:'turn_start',turnId:'root:2:b'}));
+  assert.equal(state.turns[turnScope('root:1:a')].status,'interrupted','root\x27s lost stop is retired');
+  assert.equal(state.turns[JSON.stringify(['roo','roo:1:z'])].status,'running','another Session keeps its running turn');
+  assert.equal(sessionStats(state).running,2);
+  // A turn that already stopped is not retired again.
+  const done=reduceEvent(state,event(4,{type:'stop',turnId:'root:2:b',stopReason:'end_turn',busy:false,pendingTurns:0}));
+  const next=reduceEvent(done,event(5,{type:'turn_start',turnId:'root:3:c'}));
+  assert.equal(next.turns[turnScope('root:2:b')].status,'completed');
+});
+test('running follows the owner: idle beats a stale local turn, busy covers the gap before turn_start',()=>{
+  // A user message starts a turn before its turn_start arrives.
+  const sent=reduceEvent(initialState(),event(1,{type:'user_message',text:'go',requestId:'r1'}));
+  assert.equal(sessionStats(sent).running,1,'the owner is busy although no turn is recorded yet');
+  // The stop event carries the owner\x27s own busy and pendingTurns.
+  const queued=reduceEvent(twoTurnState(),event(4,{type:'stop',turnId:'root:2:b',stopReason:'end_turn',busy:true,pendingTurns:1}));
+  assert.equal(sessionStats(queued).running,1,'a queued turn keeps the Session running');
+});
+test('cancelled turns are counted apart from completed ones',()=>{
+  // Real journal: end_turn x4, cancelled x2.
+  let state=initialState(),seq=0;
+  for(const [id,reason] of [['1','end_turn'],['2','cancelled'],['3','end_turn'],['4','end_turn'],['5','cancelled'],['6','end_turn']]){
+    state=reduceEvent(state,event(++seq,{type:'turn_start',turnId:`root:${id}:t`}));
+    state=reduceEvent(state,event(++seq,{type:'stop',turnId:`root:${id}:t`,stopReason:reason,busy:false,pendingTurns:0}));
+  }
+  const stats=sessionStats(state);
+  assert.equal(stats.completed,4);assert.equal(stats.cancelled,2);assert.equal(stats.running,0);
+  assert.deepEqual(activityReading(stats,t),['4 轮','2 取消'],'never summed into six');
+  // Nothing cancelled: no cancel segment at all.
+  const clean={...stats,cancelled:0};assert.deepEqual(activityReading(clean,t),['4 轮']);
+  // Running is a third segment, after the counts.
+  assert.deepEqual(activityReading({...stats,running:1},t),['4 轮','2 取消','进行中']);
+  // Every turn lost its stop: they are still reported as turns, not an empty dock.
+  assert.deepEqual(activityReading({completed:0,cancelled:0,interrupted:2,running:0},t),['2 轮']);
+  assert.deepEqual(activityReading({completed:0,cancelled:2,interrupted:0,running:0},t),['2 取消']);
+  assert.deepEqual(activityReading({completed:0,cancelled:0,interrupted:0,running:0},t),[]);
+});
+// Per-turn token detail is summed; cache hit is recomputed from the sums, so a
+// 30M-token turn outweighs a 20K one instead of being averaged with it.
+test('usage is summed over the turns that reported it, and is absent when none did',()=>{
+  const tokens=(input,cacheRead,output)=>({tokens:{input,cacheRead,cacheWrite:0,output,total:input+cacheRead+output}});
+  let state=initialState(),seq=0;
+  const add=t=>{state=reduceEvent(state,event(++seq,{type:'turn_start',turnId:`root:${seq}:t`}));
+    state=reduceEvent(state,event(++seq,{type:'stop',turnId:`root:${seq-1}:t`,stopReason:'end_turn',busy:false,pendingTurns:0,response:{usage:{inputTokens:t.input,cachedReadTokens:t.cacheRead,outputTokens:t.output}}}));};
+  // codex journal, turn 4 and turn 5: 3.7M then 31.6M, 92-98% cache read.
+  add({input:89399,cacheRead:3698560,output:29324});add({input:556541,cacheRead:30868480,output:157924});
+  const rollup=usageRollup(state);
+  assert.equal(rollup.input,89399+556541);assert.equal(rollup.cacheRead,3698560+30868480);
+  assert.equal(rollup.output,29324+157924);assert.equal(rollup.total,3817283+31582945);
+  assert.equal(rollup.reportedTurns,2);
+  const expectedHit=(3698560+30868480)/(89399+3698560+556541+30868480)*100;
+  assert.ok(Math.abs(rollup.cacheHit-expectedHit)<1e-9);
+  assert.ok(rollup.cacheHit>98,'dominated by the larger turn, not the mean of two');
+  assert.deepEqual(usageReading(rollup,t),['35.4M tok','缓存命中 98%']);
+  // pi: no stop carries usage, so there is nothing to show and no pill.
+  assert.deepEqual(usageRollup({turns:{a:{status:'completed'},b:{status:'completed'}}}),{input:null,cacheRead:null,cacheWrite:null,output:null,total:null,cacheHit:null,reportedTurns:0,compactions:0});
+  // A turn without tokens is simply not part of the sums.
+  const partial=usageRollup({turns:{a:tokens(100,900,50),b:{status:'completed'},c:{tokens:{output:7}}}});
+  assert.equal(partial.input,100,'only turn a reported input');assert.equal(partial.output,57,'a and c reported output');
+  assert.equal(partial.reportedTurns,2,'b reported no tokens at all');
+  // No cache read billed: no hit rate, rather than a made-up 0% or 100%.
+  assert.equal(usageRollup({turns:{a:tokens(100,0,50)}}).cacheHit,0);
+  assert.equal(usageRollup({turns:{a:{tokens:{output:7}}}}).cacheHit,null);
+});
+test('formatCacheHit prints an integer, and a decimal only when rounding would fake a full hit',()=>{
+  assert.equal(formatCacheHit(98),'98');assert.equal(formatCacheHit(0),'0');assert.equal(formatCacheHit(99.4),'99');
+  assert.equal(formatCacheHit(99.96),'100.0','99.96 is not a full hit and must not read as 100%');
+  assert.equal(formatCacheHit(100),'100');assert.equal(formatCacheHit(null),'—');
+});
+// Real journal: agents emit `completed` twice for one compaction, and context
+// fell from 22% to 3% right after. The count is per compaction id.
+test('completed compactions are counted once per id',()=>{
+  let state=initialState();
+  state=reduceEvent(state,event(1,{type:'compaction',compactionId:'c1',status:'in_progress'}));
+  assert.equal(Object.keys(state.compactions).length,0,'in progress is not yet a completed compaction');
+  state=reduceEvent(state,event(2,{type:'compaction',compactionId:'c1',status:'completed',ts:1000}));
+  state=reduceEvent(state,event(3,{type:'compaction',compactionId:'c1',status:'completed'}));
+  assert.equal(Object.keys(state.compactions).length,1,'the duplicate completed event does not count twice');
+  assert.deepEqual(state.compactions,{'root|c1':1000});
+  state=reduceEvent(state,event(4,{type:'compaction',compactionId:'c2',status:'completed',ts:2000}));
+  assert.equal(usageRollup(state).compactions,2);
+  // A compaction in another Session is a different id.
+  state=reduceEvent(state,event(5,{type:'compaction',sessionId:'other',compactionId:'c1',status:'completed',ts:3000}));
+  assert.equal(usageRollup(state).compactions,3);
+  // A failed compaction is not counted as done.
+  state=reduceEvent(state,event(6,{type:'compaction',compactionId:'c3',status:'error',error:'full'}));
+  assert.equal(usageRollup(state).compactions,3);
+  // State without the field (an older snapshot) still reads as zero.
+  assert.equal(usageRollup({}).compactions,0);
 });

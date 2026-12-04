@@ -479,15 +479,81 @@
 .rssh-meter-trigger[data-tone=error] .rssh-meter-fill {
   stroke: var(--dsw-alias-state-error-primary);
 }
-.rssh-stats-trigger, .rssh-usage-trigger { font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); }
+/* Composer statistics pills. COPY: ui-chat StatsPills.module.css (.anchor,
+   .pill, .label, .sep) and stat-dialog.module.css (.panel, .title, .titleRule,
+   .details), same installation. The dock shows an icon and one or two readings
+   joined by the separator; a pill with rows opens the title/rule/list dialog. */
+.rssh-stat-anchor {
+  display: inline-flex;
+  min-width: 0;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+.rssh-stat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  padding: 1px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  font-variant-numeric: tabular-nums;
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+}
+button.rssh-stat-pill { cursor: pointer; }
+.rssh-stat-pill[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+@media (hover: hover) {
+  button.rssh-stat-pill:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+}
+.rssh-stat-pill > svg { width: 14px; height: 14px; flex: none; }
+.rssh-stat-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rssh-stat-sep { color: var(--dsw-alias-separator-primary); margin: 0 6px; }
+/* Two classes so this outranks `.rssh-native-menu { padding: 4px }` on the same
+   element regardless of stylesheet order: native-overlays.css is bundled
+   after styles.css, and a single-class rule here would lose to it. */
+.rssh-native-menu.rssh-stat-panel {
+  width: max-content;
+  min-width: min(300px, calc(100vw - 24px));
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 16px;
+}
+.rssh-stat-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.rssh-stat-title-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rssh-stat-title-value { font-variant-numeric: tabular-nums; }
+.rssh-stat-rule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.rssh-stat-details {
+  display: grid;
+  grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+}
+.rssh-stat-row { display: contents; }
+.rssh-stat-row dt, .rssh-stat-row dd { min-width: 0; margin: 0; }
+.rssh-stat-row dd {
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .rssh-meter-trigger > svg { flex: none; }
 .rssh-meter-reading {
   font-variant-numeric: tabular-nums;
 }
-.rssh-meter-panel {
-  width: min(264px, calc(100vw - 24px));
-  min-width: 0;
-  padding: 12px;
+.rssh-meter-panel, .rssh-stat-panel {
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-specific-menu);
   backdrop-filter: var(--dsw-menu-backdrop-filter);
@@ -499,9 +565,14 @@
   text-align: left;
   white-space: normal;
 }
+.rssh-meter-panel {
+  width: min(264px, calc(100vw - 24px));
+  min-width: 0;
+  padding: 12px;
+}
 /* This native information-panel surface owns its material; do not double it
    with the Menu component's separate translucent item-list material layer. */
-.rssh-meter-panel > .rssh-native-menu-material { display: none; }
+.rssh-meter-panel > .rssh-native-menu-material, .rssh-stat-panel > .rssh-native-menu-material { display: none; }
 .rssh-meter-card {
   display: flex;
   flex-direction: column;

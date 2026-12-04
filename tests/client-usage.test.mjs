@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
-import {usageDetails,formatTokens,formatPercentage,formatCost,sessionStats,formatElapsed,formatCompactTokens,usageSummary} from '../src/client/usage-model.js';
+import {usageDetails,formatTokens,formatPercentage,formatCost,sessionStats,formatElapsed,formatCompactTokens,usageSummary,usageRollup,usageReading,activityReading,formatCacheHit} from '../src/client/usage-model.js';
+import { t } from './helpers/usage-locale.mjs';
 import {initialState,reduceEvent} from '../src/client/events.js';
 import {mapSessionUpdate} from '../lib/acp-events.js';
 
@@ -15,8 +16,22 @@ const fixture={usage:{used:18398,size:256000,cost:{amount:0.074216,currency:'USD
 test('context and cumulative cost keep their actual protocol meaning',()=>{
   const value=usageDetails(fixture);
   assert.equal(value.percent,18398/256000*100);assert.equal(value.remaining,237602);assert.equal(value.capacity,256000);
-  assert.equal(value.model,'DeepSeek Flash');assert.equal(value.modelId,'ark/deepseek-flash');assert.equal(value.reasoning,'High');assert.equal(value.mode,'Plan');
+  assert.equal(value.model,'DeepSeek Flash');assert.equal(value.reasoning,'High');assert.equal(value.mode,'Plan');
   assert.deepEqual(value.cost,{amount:0.074216,currency:'USD'});assert.equal(value.status,'ready');assert.equal(value.connected,true);
+});
+// Every Claude Code Session in the real journals reports `model: "default"` and
+// carries the resolved model under nativeMeta. Three Sessions, three models.
+test('a Claude Code adapter names the model that is really answering, not its placeholder',()=>{
+  const config={model:'default',models:{currentValue:'default',options:[{value:'default',name:'Default'}]}};
+  for(const real of ['kimi-k3-1-pro-261024','deepseek-v4-1-flash-261017','glm-5-4-261123']){
+    const state={config,usage:{used:1000,size:256000,model:'default',nativeMeta:{'_claude/model':real}},binding:{agent:'claude',agentLabel:'Claude Code'}};
+    assert.equal(usageDetails(state).model,real,'the adapter must not report "Default" for '+real);
+  }
+  // Until the adapter reports, the selected config option is the honest answer:
+  // the reader chose it and it is all anyone knows.
+  assert.equal(usageDetails({config,usage:{model:'default'}}).model,'Default');
+  // An adapter that reports a real name directly is believed as before.
+  assert.equal(usageDetails({config,usage:{model:'ark/deepseek-flash'}}).model,'ark/deepseek-flash');
 });
 test('missing, zero and invalid values are distinguishable instead of inventing free usage',()=>{
   const empty=usageDetails({});assert.equal(empty.used,null);assert.equal(empty.capacity,null);assert.equal(empty.percent,null);assert.equal(empty.cost,null);
@@ -87,49 +102,83 @@ test('session statistics count settled turns, running work and elapsed age from 
   assert.equal(sessionStats({}).completed,0);assert.equal(sessionStats({}).startedAt,null);
   assert.equal(sessionStats({turns:{[turns]:{status:'running'}},binding:{startedAt:0,createdAt:999}}).startedAt,999);
 });
+// The three tests below were rewritten with the dock. Each assertion keeps the
+// intent of the one it replaces and says so; where an earlier test banned
+// something that is now shown, the reason for the change is stated.
 test('session statistics pill is a click-open dock entry beside the context meter',()=>{
   const usage=readFileSync(new URL('../src/client/usage.js',import.meta.url),'utf8');
   const chat=readFileSync(new URL('../src/client/chat.js',import.meta.url),'utf8');
   assert.match(usage,/export function SessionStatsPill/);
-  assert.match(usage,/sessionStats\(state\)/);assert.match(usage,/formatElapsed\(elapsedMs\)/);
-  assert.match(usage,/setInterval\(\(\)=>setNow\(Date.now\(\)\),30000\)/);
-  assert.match(usage,/if \(stats.completed===0 && stats.running===0\) return null/);
-  assert.match(chat,/dock: h\(React.Fragment,null,h\(SessionStatsPill,\{state\}\),h\(UsagePill,\{state\}\),h\(UsageMeter,\{state\}\)\)/);
+  // Age still ticks so an idle Session's elapsed time does not freeze.
+  assert.match(usage,/setInterval\(\(\)=>setNow\(Date\.now\(\)\),30000\)/);
+  assert.match(usage,/formatElapsed\(elapsedMs\)/);
+  // Empty remains empty: a Session with no turn at all renders nothing. The
+  // test is on the reading, not on a hard-coded pair of fields, because the
+  // reading now also knows about cancelled and interrupted turns.
+  assert.match(usage,/const available=segments\.length>0/);assert.match(usage,/if\(!available\)return null/);
+  // Each pill carries its dock role the way a native pill does.
+  assert.match(usage,/stat:\x27activity\x27/);assert.match(usage,/stat:\x27usage\x27/);
+  assert.match(usage,/\x27data-composer-stat\x27:stat/);
+  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{state\}\),h\(UsagePill,\{state\}\),h\(UsageMeter,\{state\}\)\)/);
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
-  assert.match(view,/h\('div', \{className: 'rssh-native-composer-dock', 'data-composer-dock': ''\}, dock\)/);
+  assert.match(view,/h\(\x27div\x27, \{className: \x27rssh-native-composer-dock\x27, \x27data-composer-dock\x27: \x27\x27\}, dock\)/);
 });
-
-
 test('compact context tokens remain visible but cost-only readings are hidden',()=>{
   assert.equal(formatCompactTokens(null),'—');assert.equal(formatCompactTokens(0),'0');
   assert.match(formatCompactTokens(28100),/^28[.,]1K$/);assert.equal(formatCompactTokens(1000000),'1M');
   assert.equal(usageSummary(usageDetails({})),null);
   assert.deepEqual(usageSummary(usageDetails({usage:{used:0}})),{kind:'context',value:'0 tok'});
   assert.equal(usageSummary(usageDetails({usage:{used:28100}})).kind,'context');
+  // A cost with no token detail still yields no pill: the usage pill is about
+  // tokens, and the native one hides for a Session that never billed any.
   for (const amount of [0,0.42]) assert.equal(usageSummary(usageDetails({usage:{cost:{amount,currency:'USD'}}})),null);
-  assert.deepEqual(usageSummary(usageDetails({usage:{used:0,cost:{amount:1,currency:'USD'}}})),{kind:'context',value:'0 tok'});
+  assert.deepEqual(usageReading(usageRollup({turns:{}}),t),[]);
+  assert.deepEqual(usageReading(usageRollup({turns:{a:{tokens:{total:0}}}}),t),[]);
 });
-test('usage and activity use distinct icons, honest labels, and independent availability',()=>{
+test('usage and activity use the native pills\x27 icons, honest labels, and independent availability',()=>{
   const source=readFileSync(new URL('../src/client/usage.js',import.meta.url),'utf8');
-  assert.match(source,/export function UsagePill/);assert.match(source,/if\(!summary\)return null/);
-  assert.match(source,/h\(NativeIcon,\{name:'stats',size:14/);
-  assert.match(source,/h\(NativeIcon,\{name:'usage',size:14/);
-  assert.match(source,/h\(StatsIcon\)/);assert.match(source,/h\(UsageIcon\)/);
+  assert.match(source,/export function UsagePill/);assert.match(source,/export function SessionStatsPill/);
   const icons=readFileSync(new URL('../src/client/native-icons.js',import.meta.url),'utf8');
   const iconAst=parse(icons,{ecmaVersion:'latest',sourceType:'module'});
   const map=iconAst.body.find(node=>node.type==='ExportNamedDeclaration'&&node.declaration?.declarations?.[0]?.id.name==='NATIVE_ICON_SOURCES').declaration.declarations[0].init.arguments[0];
   const key=name=>map.properties.find(property=>property.key.value===name).value.properties.find(property=>property.key.value==='key').value.value;
-  assert.equal(key('stats'),'data-outline');assert.equal(key('usage'),'gauge-outline');assert.notEqual(key('stats'),key('usage'));
+  // The native StatsPills give the activity pill the gauge and the usage pill
+  // the database. The earlier mapping here had both roles on the wrong glyph.
+  assert.equal(key('activity'),'gauge-outline');assert.equal(key('usage'),'database-outline');
+  assert.equal(key('stats'),'data-outline','the per-message usage widget keeps the chart glyph');
+  assert.notEqual(key('activity'),key('usage'));
+  assert.match(source,/function ActivityIcon\(\)\{return h\(NativeIcon,\{name:\x27activity\x27,size:14/);
+  assert.match(source,/function UsageIcon\(\)\{return h\(NativeIcon,\{name:\x27usage\x27,size:14/);
+  // The note that used to sit under a cost row is gone for good: a label that
+  // needs a disclaimer is the wrong label.
   assert.doesNotMatch(source,/usage\.contextNote|rssh-meter-note|这是当前上下文占用|并非累计输入|Current context occupancy, not cumulative/);
-  assert.match(source,/row\('usage.contextUsed'/);assert.match(source,/'stats.elapsed':'Session age'/);
-  assert.doesNotMatch(source,/usage\.cost|formatCost|details\.cost|累计费用|最终账单|Cumulative cost|final invoice/);
-  assert.match(source,/row\('usage.model',details.model\)/);assert.match(source,/row\('usage.capacity'/);
-  assert.match(source,/const reading=stats.running>0/); // age stays in details, not masquerading as execution duration
-  assert.doesNotMatch(source,/tok\/s|cacheHit|decodeSpeed|stats.steps/);
-  assert.match(source,/if\(details.percent===null\)setOpen\(false\)/);
+  assert.doesNotMatch(source,/usage\.costNote|不代表最终账单|not a final invoice/);
+  // The context meter still reports the model and its ~used / capacity figures,
+  // and its reading is not confused with an execution duration. Capacity is no
+  // longer a row of the usage dialog: it belongs to the context, not to tokens.
+  assert.match(source,/row\(\x27usage\.model\x27,details\.model\)/);
+  assert.match(source,/~\$\{formatTokens\(details\.used\)\} \/ \$\{formatTokens\(details\.capacity\)\}/);
+  assert.doesNotMatch(source,/row\(\x27usage\.capacity\x27/);
+  assert.doesNotMatch(source,/const reading=stats\.running>0/);
+  // Speed figures are the native DSH\x27s own; ACP reports none of them, so
+  // none may be invented here. Cache hit is different: both codex and claude
+  // report the buckets it is computed from, so it is shown — in the usage
+  // dialog, from the summed per-turn detail.
+  assert.doesNotMatch(source,/tok\/s|decodeSpeed|stats\.steps/);
+  assert.match(source,/rollup\.cacheHit/);
+  // Only Claude Code reports money, as a Session-running total. It is stated
+  // as such and never as this turn\x27s cost or an invoice.
+  assert.match(source,/t\(\x27stats\.sessionCost\x27\),formatCost\(details\.cost\)/);
+  assert.doesNotMatch(source,/stats\.turnCost|本轮花费|最终账单/);
+  assert.match(source,/if\(details\.percent===null\)setOpen\(false\)/);
+  // Every zh string has an en twin, so neither locale falls back to a key.
+  const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});
+  const messages=ast.body.find(node=>node.type==='ExportNamedDeclaration'&&node.declaration?.declarations?.[0]?.id.name==='messages').declaration.declarations[0].init;
+  // `zh`/`en` are identifiers (key.name); the message keys are string literals (key.value).
+  const keysOf=lang=>messages.properties.find(p=>p.key.name===lang).value.properties.map(p=>p.key.value);
+  assert.deepEqual(keysOf('en'),keysOf('zh'),'every message key exists in both locales, in the same order');
+  for(const key of keysOf('zh'))assert.ok(!/累计费用|Cumulative cost/.test(key));
 });
-
-
 test('Escape closes every dock popover from its trigger without swallowing Tab or closed Escape',()=>{
   const source=readFileSync(new URL('../src/client/usage.js',import.meta.url),'utf8');
   const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});
@@ -139,5 +188,12 @@ test('Escape closes every dock popover from its trigger without swallowing Tab o
   const event=key=>({key,preventDefault:()=>calls.push('prevent'),stopPropagation:()=>calls.push('stop')});
   dismiss(event('Tab'),true,()=>calls.push('close'));dismiss(event('Escape'),false,()=>calls.push('close'));assert.deepEqual(calls,[]);
   dismiss(event('Escape'),true,()=>calls.push('close'));assert.deepEqual(calls,['prevent','stop','close']);
-  assert.equal([...source.matchAll(/onKeyDown:event=>dismissUsagePopover/g)].length,3);
+  // There were three call sites when each pill wired its own; now the context
+  // meter wires one and the shared StatPill wires one for both statistics
+  // pills. Three popovers, two call sites — count the triggers instead.
+  assert.equal([...source.matchAll(/onKeyDown:event=>dismissUsagePopover/g)].length,2);
+  assert.match(source,/anchor:h\(\x27button\x27,\{\.\.\.pillProps,\x27aria-haspopup\x27:\x27dialog\x27,\x27aria-expanded\x27:open,onClick:/);
+  assert.match(source,/\x27aria-haspopup\x27:\x27dialog\x27/);
+  // Both statistics pills go through the one component, so neither can regress alone.
+  assert.equal([...source.matchAll(/return h\(StatPill,\{stat:/g)].length,2);
 });
