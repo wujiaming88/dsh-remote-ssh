@@ -178,7 +178,13 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
       }
       case 'thought': return h(React.Fragment,{key:item.key},fallback?h(AcpSourceFallback,{item,fallback,t}):null,
         h(AcpThought,{...common,showPreview:policy.showSettledReasoning,running:thoughtIsStreaming(item,items,running)}));
-      case 'tool': return h(AcpToolCard,{...common,tool:item.tool});
+      // The proof an image-open request needs: the session-level identity plus
+      // this tool call's own position. Root Session only, as for output images —
+      // a nested agent's reads stay closed. Only a read can prove anything.
+      case 'tool': return h(AcpToolCard,{...common,tool:item.tool,toolProof:
+        attachmentContext&&item.tool?.kind==='read'&&!ancestors.length&&(!item.rootSessionId||item.rootSessionId===item.sessionId)?{
+          id:attachmentContext.id,dshSessionId:attachmentContext.dshSessionId,
+          generation:item.tool.generation,seq:item.tool.seq,toolCallId:item.tool.toolCallId,sourceSessionId:item.tool.sessionId}:null});
       case 'subagent': return h(AcpSubagentCard,{...common,subagent:item.subagent,_key:item._key});
       case 'plan': return h(AcpPlanCard,{...common,...item});
       case 'state': return h(AcpStateCard,common);

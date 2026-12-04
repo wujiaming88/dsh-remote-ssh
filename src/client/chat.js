@@ -5,6 +5,7 @@ import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
 import { ComposerControls, AttachmentButton, PermissionIcon } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
+import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
@@ -12,8 +13,9 @@ import {visibleTranscriptItem} from './transcript-model.js';
 import {remoteConnectionPresentation,connectionPresentation,SYNC_GRACE_MS} from './stream-view-model.js';
 import {ConnectionStatusBar} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
-import {AttachmentList} from './attachments.js';
+import {AttachmentList, ToolImagePreview} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
+import {toolImageSource} from './output-image-model.js';
 import {NativeComposerView} from './native-composer-view.js';
 import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
@@ -44,6 +46,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
+  // An image opened from a tool row, shown in a modal.
+  const [toolImage,setToolImage]=React.useState(null);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
   // A silent re-attach must not stay silent forever: when the grace window
@@ -131,7 +135,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }, [sid, fileQuery]);
 
   const commandQuery = draft.startsWith('/') ? draft.slice(1).trim() : '';
-  const commands = acpCommandGroups(state.commands, commandQuery).flatMap(group => group.items);
+  const commandGroups = acpCommandGroups(state.commands, commandQuery, backend.backend?.type);
+  const commands = commandGroups.flatMap(group => group.items);
   const commandMenuOpen = commandOpen || (!!draft.startsWith('/') && !/\s/.test(draft) && !commandDismissed);
   function input(value) {
     setDraft(value); setChoice(0); setCommandDismissed(false);
@@ -181,17 +186,33 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     } catch (failure) { if (alive.current) setError(failure.message); }
     finally { if (alive.current) setBusy(''); }
   }
-  async function openFile(path) {
+  // An image the agent READ opens here, in a modal. It needs the row's proof
+  // (seq + toolCallId + generation), and the server re-checks all of it against
+  // the recorded tool call, so this is narrower than the sidebar, not wider:
+  // the sidebar needs only a path inside the workspace. Taken first because a
+  // workspace image is still better seen than opened in a text editor.
+  //
+  // Returns what happened, so the row that was clicked can say so itself:
+  // 'image' | 'opened' | 'outside' | 'unavailable'. The workspace root is only
+  // known for sure from the server (the client's copy arrives late), which is
+  // why this stays async and the row cannot know in advance.
+  async function openFile(path, proof) {
+    // A proof is an object. The subagent output button already passed a second
+    // argument — the subagent's title, a string — before this parameter existed;
+    // anything that is not the proof object falls through to the old path.
+    const source=proof&&typeof proof==='object'?toolImageSource(proof,String(path)):null;
+    if(source){setToolImage({source:source.src,name:String(path).split('/').pop()||t('acp.previewImage')});return 'image';}
     const result = await api('sessionBackend', { sessionId: sid });
-    if (!alive.current) return;
-    if (!result.ok) { setError(formatError(result)); return; }
+    if (!alive.current) return 'unavailable';
+    if (!result.ok) { setError(formatError(result)); return 'unavailable'; }
     let relative = String(path);
     if (relative.startsWith('/')) {
       const root = result.canonicalRemotePath?.replace(/\/$/, '');
-      if (!root || !relative.startsWith(root + '/')) { setError(t('acp.pathUnavailable')); return; }
+      if (!root || !relative.startsWith(root + '/')) return 'outside';
       relative = relative.slice(root.length + 1);
     }
     openRemoteFile(relative);
+    return 'opened';
   }
   async function receiveFiles(files) {
     if(sending||readingFiles||!files.length)return;
@@ -216,7 +237,11 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const activeChoice = Math.min(choice, Math.max((fileQuery !== null ? fileOptions : commands).length - 1, 0));
   React.useLayoutEffect(() => {
     const panel = pickerPanel.current;
-    const selected = panel?.children[activeChoice];
+    // Find the row by its flat index, not by child position: the command menu
+    // interleaves section titles between rows, so children[i] is not row i.
+    // (The file panel has no titles and carries no data-index, so it keeps the
+    // child-position lookup.)
+    const selected = fileQuery === null ? panel?.querySelector(`[data-index="${activeChoice}"]`) : panel?.children[activeChoice];
     if (!selected) return;
     panel.scrollTop = pickerScrollTop({ scrollTop: panel.scrollTop, height: panel.clientHeight,
       itemTop: selected.offsetTop - panel.clientTop, itemHeight: selected.offsetHeight });
@@ -224,6 +249,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
 
   return h('section', { ref: sectionRef, className: 'ra-acp-view', 'aria-label': t('acp.hero') },
     preparePlan ? h(PrepareRuntimeDialog, { plan: preparePlan, onConfirm: () => prepare(true), onClose: () => { if (!busy) setPreparePlan(null); }, busy: !!busy }) : null,
+    // An image opened from a tool row (see ToolImagePreview in attachments.js).
+    toolImage ? h(ToolImagePreview, { src: toolImage.source, name: toolImage.name, t, onClose: () => setToolImage(null) }) : null,
     state.loading || !state.binding || state.failure ? h(ConversationStatus, {
       kind: state.loading ? 'loading' : 'error',
       code: state.failure?.code,
@@ -288,17 +315,26 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           }
           if (event.dataTransfer.files.length) { event.preventDefault(); receiveFiles([...event.dataTransfer.files]); }
         }},
-        overlay: commandMenuOpen || fileQuery !== null ? h('div', { ref: pickerPanel, className: 'ra-acp-cmd-panel', role: 'dialog', 'aria-label': t(fileQuery !== null ? 'acp.fileMentions' : 'acp.commandsPanel') },
-        (fileQuery !== null ? fileOptions : commands).length === 0
-          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t(fileQuery !== null ? 'acp.noFiles' : 'acp.noCommands'))
-          : (fileQuery !== null ? fileOptions : commands).map((value, index) => h('button', { key: value.path || value.name, type: 'button',
+        overlay: commandMenuOpen || fileQuery !== null ? h('div', { ref: pickerPanel, className: 'ra-acp-cmd-panel' + (fileQuery === null ? ' rssh-cmd-menu' : ''),
+          role: fileQuery === null ? 'listbox' : 'dialog', 'aria-label': t(fileQuery !== null ? 'acp.fileMentions' : 'acp.commandsPanel') },
+        fileQuery !== null && fileOptions.length === 0
+          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noFiles'))
+        : fileQuery === null && commands.length === 0
+          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noCommands'))
+        // The command menu: one row per command, sectioned where the agent
+        // itself distinguishes skills (see command-menu.js).
+        : fileQuery === null
+          ? h(CommandMenu, { groups: commandGroups, agent: backend.backend?.type, active: activeChoice,
+            onPick: chooseCommand, onHover: setChoice, t })
+        // The file panel keeps its own row: a glyph plus the path.
+        : fileOptions.map((value, index) => h('button', { key: value.path || value.name, type: 'button',
           className: 'ra-acp-cmd-row' + (index === activeChoice ? ' ra-acp-command-selected' : ''),
           'aria-current': index === activeChoice ? 'true' : undefined,
-          title: value.description || value.path || `/${acpCommandName(value)}`,
-          onClick: () => fileQuery !== null ? chooseFile(value) : chooseCommand(value) },
+          title: value.description || value.path,
+          onClick: () => chooseFile(value) },
         h('span', { className: 'ra-acp-cmd-heading' },
-          fileQuery !== null ? h(FileGlyph, { directory: value.type === 'directory', name: value.name }) : null,
-          h('span', { className: 'ra-acp-cmd-label' }, fileQuery !== null ? value.path : `/${acpCommandName(value)}`)),
+          h(FileGlyph, { directory: value.type === 'directory', name: value.name }),
+          h('span', { className: 'ra-acp-cmd-label' }, value.path)),
         value.description ? h('small', { className: 'ra-acp-cmd-description' }, value.description) : null))) : null,
         fileInput: h('input',{ref:attachmentInput,type:'file',hidden:true,multiple:true,disabled:sending||readingFiles,
           onChange:event=>{const files=[...event.target.files];event.target.value='';receiveFiles(files);}}),

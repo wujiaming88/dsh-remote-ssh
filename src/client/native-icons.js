@@ -1770,6 +1770,67 @@ export const NATIVE_ICON_DATA = freeze({
         []
       ]
     ]
+  ],
+  "skill-outline": [
+    "svg",
+    {
+      "xmlns": "http://www.w3.org/2000/svg",
+      "viewBox": "0 0 17 17",
+      "fill": "none",
+      "strokeWidth": "$stroke"
+    },
+    [
+      [
+        "path",
+        {
+          "d": "M4.57788 5.77124H10.7029",
+          "stroke": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M4.57788 8.89819H7.91879",
+          "stroke": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M12.1404 1.19446C12.9442 1.19446 13.6404 1.81999 13.6404 2.64465V8.89856H12.6404V2.64465C12.6404 2.42015 12.4411 2.19446 12.1404 2.19446H3.14038C2.83968 2.19446 2.64038 2.42015 2.64038 2.64465V13.0929C2.64082 13.3172 2.84001 13.5421 3.14038 13.5421H8.88159V14.5421H3.14038C2.33675 14.5421 1.6408 13.9172 1.64038 13.0929V2.64465C1.64038 1.81999 2.33651 1.19446 3.14038 1.19446H12.1404Z",
+          "fill": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M12.0051 15.1056C12.0051 13.6395 10.8166 12.451 9.35059 12.451C10.8166 12.451 12.0051 11.2626 12.0051 9.79651C12.0051 11.2626 13.1936 12.451 14.6597 12.451C13.1936 12.451 12.0051 13.6395 12.0051 15.1056Z",
+          "stroke": "currentColor"
+        },
+        []
+      ]
+    ]
+  ],
+  "bolt-fill": [
+    "svg",
+    {
+      "xmlns": "http://www.w3.org/2000/svg",
+      "viewBox": "0 0 15 15",
+      "fill": "none"
+    },
+    [
+      [
+        "path",
+        {
+          "d": "M8.15623 0.136828C8.29885 0.0017736 8.5108 -0.038992 8.69627 0.0401498C8.90813 0.130807 9.03093 0.354826 8.99314 0.582135L8.08983 6.00004H12.4999C12.6893 6.00004 12.8625 6.10703 12.9472 6.2764C13.0318 6.44567 13.0137 6.64836 12.9003 6.79983L6.90039 14.7997C6.76218 14.984 6.51554 15.0503 6.30372 14.9599C6.09185 14.8692 5.96904 14.6452 6.00685 14.4179L6.91016 9H2.50005C2.31067 9 2.13749 8.89303 2.05279 8.72364C1.96818 8.55437 1.98625 8.35167 2.09967 8.20021L8.09959 0.200304L8.15623 0.136828ZM3.50004 8.00001H7.49999C7.64696 8.00001 7.78682 8.06464 7.88182 8.17677C7.9767 8.28885 8.01724 8.43718 7.99315 8.58204L7.33007 12.5586L11.4999 7.00003H7.49999C7.35302 7.00003 7.21316 6.93541 7.11816 6.82327C7.02329 6.71118 6.98274 6.56286 7.00683 6.418L7.66894 2.44051L3.50004 8.00001Z",
+          "fill": "currentColor"
+        },
+        []
+      ]
+    ]
   ]
 });
 
@@ -2115,6 +2176,19 @@ export const NATIVE_ICON_SOURCES = freeze({
     "compiled": "WH / fb",
     "line": 18363,
     "note": "Static native brand mark, not the animated Chat APNG."
+  },
+  "skill": {
+    "key": "skill-outline",
+    "symbol": "ICON_SYMBOLS[dsw-icon-skill-outline-regular]",
+    "compiled": "Vw / M",
+    "line": 17312
+  },
+  "command": {
+    "key": "bolt-fill",
+    "symbol": "RxLightningBolt",
+    "compiled": "@radix-ui/react-icons 1.3.2",
+    "line": 0,
+    "note": "NOT a DSH glyph. The one open-source icon in this table: Radix Icons' lightning bolt, MIT, Copyright (c) 2022 WorkOS (https://github.com/radix-ui/icons), reproduced in THIRD_PARTY_NOTICES.md. Path data is verbatim; it is a 15x15 fill, so there is no $stroke to scale. It marks the slash menu's command section, where DSH ships no glyph of its own."
   }
 });
 

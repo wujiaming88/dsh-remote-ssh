@@ -295,35 +295,94 @@ export function acpCommandName(command) {
   return String((command && command.name) || "").replace(/^\/+/, "");
 }
 
-export function acpCommandGroup(command) {
-  var group = String((command && (command.group || command.category || command.kind || command.source)) || "").trim();
-  if (group) return group;
-  var name = acpCommandName(command).toLowerCase();
-  var desc = String((command && command.description) || "");
-  if (name === "skills" || name.indexOf("skill") === 0 || /skill/i.test(desc)) return "Skills";
-  return "Commands";
+// What an agent calls a skill, read from the one thing every agent puts on
+// the wire: the name it asks the reader to type. Each agent has its own idea of
+// what a "command" is, and the ACP Command carries only name, description and
+// input — no group, no kind, no icon (25 Sessions across three agents). So the
+// split follows each agent's own vocabulary rather than one imposed on all.
+//
+//   codex   built-ins are bare (plan, mcp); skills are "$name". Verified on 10
+//           Sessions: 11 bare, 99 with "$", no exception.
+//   pi      files skills under source "skill" and names them "skill:name"; its
+//           other two sources, "extension" and "prompt", arrive bare and cannot
+//           be told apart here (pi-coding-agent 1.7.0, core/agent-session.js,
+//           getCommands). Verified on 6 Sessions.
+//   Claude  does NOT split. Its own menu is one flat alphabetical list, and on
+//           the wire a built-in, a skill filed under project/local/org and a
+//           plugin's sub-command all arrive bare and look identical. Only
+//           "user"-scope skills carry a tag in the description, and cutting the
+//           list on that one tag would show a section that is wrong by
+//           construction. So Claude gets one unsectioned list, exactly as it
+//           presents itself, and nothing in its descriptions is altered.
+//
+// Other agents: one unsectioned list too. Nothing is known about them, and a
+// guess is not a section.
+var SKILL_PREFIXES = { codex: /^\$/, pi: /^skill:/ };
+
+// Whether the menu is sectioned for this agent at all. hasOwnProperty, not a
+// plain lookup: "constructor" and "toString" are names an agent could carry,
+// and they resolve on any object.
+export function acpCommandSectioned(agent) {
+  return Object.prototype.hasOwnProperty.call(SKILL_PREFIXES, agent);
 }
 
-export function acpCommandGroups(commands, query) {
+// Whether the agent itself names this command a skill.
+export function acpCommandIsSkill(command, agent) {
+  return acpCommandSectioned(agent) && SKILL_PREFIXES[agent].test(acpCommandName(command));
+}
+
+// What one row shows, as the native menu does: a name, the full command name as
+// a grey alias when the two differ, and the description right-aligned. The
+// alias is the name without the agent's skill prefix: "$" and "skill:" are
+// spelling the reader must type but does not need to read.
+// `acpCommandName` is deliberately untouched: it is what gets typed into the
+// composer, and it must stay the exact command the agent will receive.
+export function acpCommandFace(command, agent) {
+  var full = acpCommandName(command);
+  var skill = acpCommandIsSkill(command, agent);
+  var name = skill ? full.replace(SKILL_PREFIXES[agent], "") : full;
+  return {
+    skill: skill,
+    name: name || full,
+    // shown only when it says something the name does not
+    alias: full.toLowerCase() !== (name || full).toLowerCase() ? full : null,
+    description: String((command && command.description) || ""),
+  };
+}
+
+// The sections for one agent, each in the order the agent listed them — the
+// native groupOptions sorts neither groups nor rows, and an agent's order is
+// its own idea of relevance. A section is a key, not a label: the view
+// translates it, so no locale is baked in here. Agents that are not sectioned
+// get a single section, so the view has one shape to render.
+export var ACP_COMMAND_SECTIONS = { codex: ["builtin", "skill"], pi: ["builtin", "skill"] };
+export function acpCommandSection(command, agent) {
+  return acpCommandIsSkill(command, agent) ? "skill" : "builtin";
+}
+
+export function acpCommandGroups(commands, query, agent) {
   var needle = String(query || "").trim().toLowerCase();
+  var sectioned = acpCommandSectioned(agent);
+  var order = sectioned ? ACP_COMMAND_SECTIONS[agent] : ["all"];
   var buckets = {};
-  var order = [];
   for (var i = 0; i < commands.length; i++) {
     var command = commands[i] || {};
-    var name = acpCommandName(command);
-    if (!name) continue;
+    var full = acpCommandName(command);
+    // A row with no name cannot be searched, shown or typed. Only the check
+    // trims; acpCommandName does not, because it is what gets typed.
+    if (!full || !full.trim()) continue;
     var hint = command.input && command.input.hint ? String(command.input.hint) : "";
-    var haystack = (name + " " + String(command.description || "") + " " + hint).toLowerCase();
+    // Search what the reader can see, plus the hint: the short name, the full
+    // name it is typed as, and the description.
+    var face = acpCommandFace(command, agent);
+    var haystack = (full + " " + face.name + " " + face.description + " " + hint).toLowerCase();
     if (needle && haystack.indexOf(needle) < 0) continue;
-    var group = acpCommandGroup(command);
-    if (!buckets[group]) { buckets[group] = []; order.push(group); }
-    buckets[group].push(command);
+    var section = sectioned ? acpCommandSection(command, agent) : "all";
+    (buckets[section] || (buckets[section] = [])).push(command);
   }
-  order.sort(function (a, b) {
-    var rank = function (g) { return g === "Skills" ? 0 : g === "Commands" ? 1 : 2; };
-    return rank(a) - rank(b) || a.localeCompare(b);
-  });
-  return order.map(function (group) { return { name: group, items: buckets[group] }; });
+  return order
+    .filter(function (section) { return buckets[section] && buckets[section].length > 0; })
+    .map(function (section) { return { kind: section, items: buckets[section] }; });
 }
 
 export function acpQuestionField(input) {

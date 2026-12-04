@@ -38,6 +38,14 @@
 }
 .rssh-native-tool-error-summary, .rssh-native-tool-error-detail { color: var(--dsw-alias-state-error-primary); }
 .rssh-native-tool-error-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A path that could not be opened, said beside the row that was clicked. Not
+   an error — a limit of the view — so the text stays secondary and only the
+   glyph warns. The path is code: monospaced, and allowed to break anywhere so
+   a long one cannot push the notice wider than its row. */
+.rssh-tool-unopened { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0; color: var(--dsw-alias-label-secondary); }
+.rssh-tool-unopened > svg { flex: none; width: 14px; height: 14px; margin-top: 5px; color: var(--dsw-alias-state-warn-label); }
+.rssh-tool-unopened > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.rssh-tool-unopened code { font-family: var(--dsw-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 0.93em; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 /* Compact mode intentionally retains informative ACP title rather than a bare
    action label. It is the only case allowed to shrink/truncate the title. */
 .rssh-native-tool-row[data-compact] .rssh-native-tool-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

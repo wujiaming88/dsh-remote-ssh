@@ -26,16 +26,36 @@ function walk(node, visit) {
 // Tests inspect syntax and plain SVG data only. No React/DOM emulation, bundle
 // execution, or connected-page access is used.
 
-const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'remove', 'chevron-down', 'chevron-right', 'chevron-up', 'folder', 'folder-open', 'sidebar', 'file', 'code', 'image', 'copy', 'check', 'wrap', 'nowrap', 'tool', 'process', 'agent', 'subagent', 'state-check', 'plan', 'message', 'native', 'source', 'thought', 'lightbulb', 'running', 'clock', 'pause', 'refresh', 'upload', 'download', 'more', 'warning', 'shield', 'permission', 'usage', 'stats', 'activity'];
+const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'remove', 'chevron-down', 'chevron-right', 'chevron-up', 'folder', 'folder-open', 'sidebar', 'file', 'code', 'image', 'copy', 'check', 'wrap', 'nowrap', 'tool', 'process', 'agent', 'subagent', 'state-check', 'plan', 'message', 'native', 'source', 'thought', 'lightbulb', 'running', 'clock', 'pause', 'refresh', 'upload', 'download', 'more', 'warning', 'shield', 'permission', 'usage', 'stats', 'activity', 'skill', 'command'];
+
+// The roles whose glyph is NOT a DSH symbol. Each must say where it is from
+// and under what licence, because the table's default promise is "copied native
+// geometry" and these are the exceptions.
+const OPEN_SOURCE = ['command'];
 
 test('all requested icon roles point to documented copied native shapes', () => {
   assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.2.2-rc.5');
   assert.equal(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), '65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b');
-  assert.equal(Object.keys(data).length, 57);
+  assert.equal(Object.keys(data).length, 59);
+  // Roles and structures are counted separately: a role points at a structure,
+  // and several roles may share one. Both counts were misreported once by
+  // hand, so both are pinned.
+  assert.equal(Object.keys(sources).length, 65);
+  // every structure is reachable from some role, and no role dangles
+  const pointed = new Set(Object.values(sources).map(source => source.key));
+  for (const key of Object.keys(data)) assert.ok(pointed.has(key), 'unreferenced icon structure: ' + key);
   for (const role of required) {
     assert.ok(sources[role], role);
     assert.ok(data[sources[role].key], role);
-    assert.ok(sources[role].symbol && sources[role].compiled && sources[role].line, role);
+    assert.ok(sources[role].symbol && sources[role].compiled, role);
+    if (OPEN_SOURCE.includes(role)) {
+      // a DSH source line would be a fiction here; a note naming origin and licence is required instead
+      assert.match(sources[role].note, /NOT a DSH glyph/, role);
+      assert.match(sources[role].note, /MIT/, role);
+      assert.match(sources[role].note, /THIRD_PARTY_NOTICES\.md/, role);
+    } else {
+      assert.ok(sources[role].line, role);
+    }
   }
   // The composer dock mirrors the native StatsPills roles: the activity pill
   // carries the gauge and the usage pill the database, never swapped.
@@ -48,9 +68,37 @@ test('all requested icon roles point to documented copied native shapes', () => 
 
 test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   const {'queue-outline': queue, 'checklist-outline': checklist, 'browse-outline': read, 'api-outline': terminal, sparkle,
-    'close-fill': close, 'composer-send': send, 'composer-stop': stop, 'composer-sending': sending, 'database-outline': database, ...previousShapes} = data;
+    'close-fill': close, 'composer-send': send, 'composer-stop': stop, 'composer-sending': sending, 'database-outline': database,
+    'skill-outline': skill, 'bolt-fill': bolt, ...previousShapes} = data;
   assert.ok(read && terminal && sparkle && close && send && stop && sending);
   assert.ok(checklist && queue);
+  // bolt-fill is the one open-source glyph: Radix Icons' lightning bolt
+  // (@radix-ui/react-icons 1.3.2, MIT, Copyright (c) 2022 WorkOS), chosen for
+  // the slash menu's command section. It is a 15x15 FILL, unlike every DSH
+  // glyph here: no $stroke to scale, and one path whose data must stay verbatim
+  // so the notice in THIRD_PARTY_NOTICES.md stays true of what is shipped.
+  assert.ok(bolt);
+  assert.equal(bolt[1].viewBox, '0 0 15 15');
+  assert.equal(bolt[1].fill, 'none');
+  assert.equal(bolt[1].strokeWidth, undefined, 'a fill has no stroke to scale');
+  assert.equal(bolt[2].length, 1);
+  assert.deepEqual(Object.keys(bolt[2][0][1]).sort(), ['d', 'fill']);
+  assert.equal(bolt[2][0][1].fill, 'currentColor');
+  assert.equal(bolt[2][0][1].d, 'M8.15623 0.136828C8.29885 0.0017736 8.5108 -0.038992 8.69627 0.0401498C8.90813 0.130807 9.03093 0.354826 8.99314 0.582135L8.08983 6.00004H12.4999C12.6893 6.00004 12.8625 6.10703 12.9472 6.2764C13.0318 6.44567 13.0137 6.64836 12.9003 6.79983L6.90039 14.7997C6.76218 14.984 6.51554 15.0503 6.30372 14.9599C6.09185 14.8692 5.96904 14.6452 6.00685 14.4179L6.91016 9H2.50005C2.31067 9 2.13749 8.89303 2.05279 8.72364C1.96818 8.55437 1.98625 8.35167 2.09967 8.20021L8.09959 0.200304L8.15623 0.136828ZM3.50004 8.00001H7.49999C7.64696 8.00001 7.78682 8.06464 7.88182 8.17677C7.9767 8.28885 8.01724 8.43718 7.99315 8.58204L7.33007 12.5586L11.4999 7.00003H7.49999C7.35302 7.00003 7.21316 6.93541 7.11816 6.82327C7.02329 6.71118 6.98274 6.56286 7.00683 6.418L7.66894 2.44051L3.50004 8.00001Z');
+  // skill-outline is the native menu's own glyph for skills (ui-skill's
+  // IconSkillOutlineRegular); it was lifted from the same published bundle for
+  // the slash menu's skill section. Unlike the stroke-only icons beside it, it
+  // mixes paints: the frame is a filled outline, the lines and star are stroked.
+  // All four elements were verified byte-identical against that bundle.
+  assert.ok(skill);
+  assert.equal(skill[1].viewBox, '0 0 17 17');
+  assert.equal(skill[2].length, 4);
+  assert.deepEqual(skill[2].map(element => [element[0], element[1].fill ?? null, element[1].stroke ?? null]),
+    [['path', null, 'currentColor'], ['path', null, 'currentColor'], ['path', 'currentColor', null], ['path', null, 'currentColor']]);
+  assert.equal(skill[2][0][1].d, 'M4.57788 5.77124H10.7029');
+  assert.equal(skill[2][1][1].d, 'M4.57788 8.89819H7.91879');
+  assert.equal(skill[2][2][1].d, 'M12.1404 1.19446C12.9442 1.19446 13.6404 1.81999 13.6404 2.64465V8.89856H12.6404V2.64465C12.6404 2.42015 12.4411 2.19446 12.1404 2.19446H3.14038C2.83968 2.19446 2.64038 2.42015 2.64038 2.64465V13.0929C2.64082 13.3172 2.84001 13.5421 3.14038 13.5421H8.88159V14.5421H3.14038C2.33675 14.5421 1.6408 13.9172 1.64038 13.0929V2.64465C1.64038 1.81999 2.33651 1.19446 3.14038 1.19446H12.1404Z');
+  assert.equal(skill[2][3][1].d, 'M12.0051 15.1056C12.0051 13.6395 10.8166 12.451 9.35059 12.451C10.8166 12.451 12.0051 11.2626 12.0051 9.79651C12.0051 11.2626 13.1936 12.451 14.6597 12.451C13.1936 12.451 12.0051 13.6395 12.0051 15.1056Z');
   // database-outline was lifted from the same published bundle for the usage
   // pill; its five paths were verified byte-identical against that bundle.
   assert.ok(database);

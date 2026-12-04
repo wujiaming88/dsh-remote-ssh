@@ -26,6 +26,45 @@ function walk(node, visitor) {
   }
 }
 
+test('the slash menu row has the native metrics AND the box model they assume', () => {
+  // MenuView.module.css .item: min-height 34px, padding 6px 8px. Those numbers
+  // are a 34px row only under border-box, which the native shell sets globally.
+  // This stylesheet has no such reset: under content-box the same numbers made a
+  // 46px row (seen in the GUI: 92 screenshot px at 2x). The file panel's row
+  // already declares border-box for the same reason; the command rows must too.
+  const row = declarations('.rssh-cmd-item');
+  assert.equal(row['min-height'], '34px');
+  assert.equal(row.padding, '6px 8px');
+  assert.equal(row.gap, '6px');
+  assert.equal(row['font-size'], '13px');
+  assert.equal(row['line-height'], '20px');
+  assert.equal(row['border-radius'], 'var(--dsw-radius-md)');
+  assert.ok(css.includes('.rssh-cmd-menu *'), 'the box model is set on every row');
+  const reset = /\.rssh-cmd-menu \*,\s*\.rssh-cmd-menu\s*\{([^}]*)\}/.exec(css);
+  assert.ok(reset, 'the box-model rule');
+  assert.match(reset[1], /box-sizing:\s*border-box/);
+  // …so the row is 34px tall in total, and the section title 23px.
+  const title = declarations('.rssh-cmd-section-title');
+  assert.equal(title['min-height'], '23px');
+  assert.equal(title.padding, '5px 8px 2px');
+  assert.equal(title['font-size'], '11px');
+  assert.equal(title['font-weight'], '500');
+  // right-aligned, one line, tertiary: the description never wraps under the name
+  const detail = declarations('.rssh-cmd-item-detail');
+  assert.equal(detail['text-align'], 'right');
+  assert.equal(detail['white-space'], 'nowrap');
+  assert.equal(detail['text-overflow'], 'ellipsis');
+  assert.equal(detail['font-size'], '12px');
+  assert.equal(detail.flex, '1');
+  const alias = declarations('.rssh-cmd-item-alias');
+  assert.equal(alias['white-space'], 'nowrap');
+  assert.equal(alias['font-size'], '12px');
+  assert.equal(alias['max-width'], '20%');
+  const icon = declarations('.rssh-cmd-item-icon');
+  assert.equal(icon.width, '14px');
+  assert.equal(icon.height, '14px');
+});
+
 test('candidate rows cannot shrink into adjacent long descriptions', () => {
   const row = declarations('.ra-acp-cmd-row');
   assert.equal(row.flex, '0 0 auto');
@@ -59,9 +98,15 @@ test('multiline slash and file candidates avoid fixed-height generic Button clas
   assert.equal(props.has('size'), false);
   assert.equal(props.has('variant'), false);
   assert.ok(props.has('title'));
-  assert.equal(props.get('onClick').body.type, 'ConditionalExpression');
-  assert.equal(props.get('onClick').body.consequent.callee.name, 'chooseFile');
-  assert.equal(props.get('onClick').body.alternate.callee.name, 'chooseCommand');
+  // The button is now the file panel's alone. Commands moved to CommandMenu
+  // (command-menu.js), whose rows handle mousedown so the composer keeps focus,
+  // as the native MenuView does; so the button no longer branches between the
+  // two, and each picker keeps its own handler.
+  assert.equal(props.get('onClick').body.callee.name, 'chooseFile');
+  // …and the command rows are in the menu, with the focus-keeping gesture.
+  const menu = readFileSync(new URL('../src/client/command-menu.js', import.meta.url), 'utf8');
+  assert.match(menu, /onMouseDown: event => \{ event\.preventDefault\(\); onPick\(command\); \}/);
+  assert.doesNotMatch(menu, /\bonClick\b/);
 });
 test('standalone picker buttons retain an inset visible keyboard focus ring', async () => {
   const focus = declarations('.ra-acp-cmd-row:focus-visible');
