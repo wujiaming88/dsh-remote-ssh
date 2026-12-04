@@ -1,6 +1,7 @@
 import React from 'react';
 import {h,ui,NativeIcon} from './shared.js';
 import {imageAttachmentModel,createAttachmentPreview,safeImagePreviewURL} from './attachments-model.js';
+import {isToolImageSource} from './output-image-model.js';
 import {NativeAttachmentRail,NativeFileCard} from './native-attachment-view.js';
 import {draftFilePresentation} from './native-attachment-model.js';
 
@@ -23,6 +24,20 @@ export function ImagePreviewModal({src,name,t,onClose,onError}) {
   return h(ui.Modal,{open:true,className:'rssh-image-preview',title:name,closeLabel:t('acp.close'),onClose},
     h('div',{className:'rssh-image-preview-stage'},failed?h('p',{role:'status'},t('acp.imagePreviewUnavailable')):
       h('img',{src:safeSource,alt:name,decoding:'async',draggable:false,onError:()=>{setFailedSource(safeSource);onError?.();}})));
+}
+// An image an agent READ, opened from a tool row. Same shell as the viewer
+// above — one ui.Modal owns Escape, focus and the backdrop — and the same
+// fail-closed shape, but its own source rule: the tool-image route carries a
+// proof the server re-checks, and is not the message-image route nor a Blob, so
+// safeImagePreviewURL is not consulted. The <img> sits on the route directly,
+// as output-image.js does for assistant images.
+export function ToolImagePreview({src,name,t,onClose}) {
+  const safeSource=isToolImageSource(src)?src:null;
+  const [failedSource,setFailedSource]=React.useState(null);
+  const failed=!safeSource||failedSource===safeSource;
+  return h(ui.Modal,{open:true,className:'rssh-image-preview rssh-tool-image-preview',title:name,closeLabel:t('acp.close'),onClose},
+    h('div',{className:'rssh-image-preview-stage'},failed?h('p',{role:'status'},t('acp.imagePreviewUnavailable')):
+      h('img',{src:safeSource,alt:name,decoding:'async',draggable:false,onError:()=>setFailedSource(safeSource)})));
 }
 // COPY: ComposerAttachments.tsx:95–153. Remote images remain local-only until
 // Send, so only image decode status is adapted; no invented upload percentage.

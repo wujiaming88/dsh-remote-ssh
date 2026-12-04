@@ -4,29 +4,16 @@ export const IMAGE_PREVIEW_LIMIT=2*1024*1024;
 const ownedPreviewURLs=new Set();
 // Only this view's live Blob resources or the authenticated durable-image route.
 // Metadata-provided external URLs, data URLs and unrelated same-origin APIs are not images.
-//
-// Each admitted route names its exact query fields: every one present once and
-// non-empty, and nothing else. A route's proof fields are checked again on the
-// server; this whitelist only stops unrelated URLs from reaching an <img>.
-const NON_NEGATIVE_SEQ=/^(?:0|[1-9]\d*)$/,POSITIVE_SEQ=/^[1-9]\d*$/;
-const IMAGE_ROUTES={
-  '/remote-ssh/v3/message-image':{fields:['id','dshSessionId','turnId','index'],numeric:'index',numericRule:NON_NEGATIVE_SEQ},
-  // An image an agent read, opened from a tool row (proveToolRead in
-  // lib/output-images.js). Same rule, its own proof fields. A seq is an event
-  // sequence: they start at 1, unlike an attachment index.
-  '/remote-ssh/v3/tool-image':{fields:['id','dshSessionId','generation','seq','toolCallId','sourceSessionId','href'],numeric:'seq',numericRule:POSITIVE_SEQ},
-};
 export function safeImagePreviewURL(source,origin=globalThis.location?.origin) {
   if(typeof source!=='string'||!source||source.length>8192)return null;
   if(ownedPreviewURLs.has(source))return source;
   try {
     const url=new URL(source,origin);
-    if(!['http:','https:'].includes(url.protocol)||url.origin!==origin||url.username||url.password||url.hash)return null;
-    const route=IMAGE_ROUTES[url.pathname];
-    if(!route)return null;
-    const {fields,numeric,numericRule}=route;
+    if(!['http:','https:'].includes(url.protocol)||url.origin!==origin||url.username||url.password||url.hash||
+      url.pathname!=='/remote-ssh/v3/message-image')return null;
+    const fields=['id','dshSessionId','turnId','index'];
     if([...url.searchParams.keys()].length!==fields.length||fields.some(key=>url.searchParams.getAll(key).length!==1||!url.searchParams.get(key)))return null;
-    if(!numericRule.test(url.searchParams.get(numeric)))return null;
+    if(!/^(?:0|[1-9]\d*)$/.test(url.searchParams.get('index')))return null;
     return url.href;
   } catch {return null;}
 }

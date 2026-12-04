@@ -13,7 +13,7 @@ import {visibleTranscriptItem} from './transcript-model.js';
 import {remoteConnectionPresentation,connectionPresentation,SYNC_GRACE_MS} from './stream-view-model.js';
 import {ConnectionStatusBar} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
-import {AttachmentList, ImagePreviewModal} from './attachments.js';
+import {AttachmentList, ToolImagePreview} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
 import {toolImageSource} from './output-image-model.js';
 import {NativeComposerView} from './native-composer-view.js';
@@ -249,9 +249,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
 
   return h('section', { ref: sectionRef, className: 'ra-acp-view', 'aria-label': t('acp.hero') },
     preparePlan ? h(PrepareRuntimeDialog, { plan: preparePlan, onConfirm: () => prepare(true), onClose: () => { if (!busy) setPreparePlan(null); }, busy: !!busy }) : null,
-    // An image opened from a tool row. The viewer re-validates the URL against
-    // its own route whitelist before it reaches an <img>.
-    toolImage ? h(ImagePreviewModal, { src: toolImage.source, name: toolImage.name, t, onClose: () => setToolImage(null) }) : null,
+    // An image opened from a tool row (see ToolImagePreview in attachments.js).
+    toolImage ? h(ToolImagePreview, { src: toolImage.source, name: toolImage.name, t, onClose: () => setToolImage(null) }) : null,
     state.loading || !state.binding || state.failure ? h(ConversationStatus, {
       kind: state.loading ? 'loading' : 'error',
       code: state.failure?.code,

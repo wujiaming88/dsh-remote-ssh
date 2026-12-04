@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
-import { toolImageSource, toolImageCandidate } from '../src/client/output-image-model.js';
+import { toolImageSource, toolImageCandidate, isToolImageSource } from '../src/client/output-image-model.js';
 import { safeImagePreviewURL } from '../src/client/attachments-model.js';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
@@ -46,10 +46,51 @@ test('no source without the whole proof: the server would only refuse, so nothin
   assert.equal(toolImageSource(proof, '/tmp/notes.txt'), null);
 });
 
-test('the URL the row builds is one the shared viewer admits', () => {
+test('the URL the row builds is admitted by the tool-image viewer, and by nothing else', () => {
   const source = toolImageSource(proof, '/tmp/v2_card2.png');
   const origin = 'https://harness.example';
-  assert.equal(safeImagePreviewURL(source.src, origin), origin + source.src);
+  assert.equal(isToolImageSource(source.src, origin), true);
+  // The sent-image viewer's whitelist is NOT the gate for this route. Extending
+  // it was a wrong turn: it admits Blob URLs and the message-image route, and a
+  // tool-image URL is neither. It must keep refusing.
+  assert.equal(safeImagePreviewURL(source.src, origin), null);
+});
+
+test('the tool-image viewer admits only a URL this channel built', () => {
+  const origin = 'https://harness.example';
+  const good = toolImageSource(proof, '/tmp/v2_card2.png').src;
+  assert.equal(isToolImageSource(origin + good, origin), true);
+  assert.equal(isToolImageSource(good, origin), true);
+  const refused = [
+    'https://external.example' + good,            // another origin
+    'http://harness.example' + good,              // scheme downgrade
+    good + '&extra=1',                            // an extra field
+    good.replace('seq=666513', 'seq=0'),          // event sequences start at 1
+    good.replace('seq=666513', 'seq=01'),
+    good.replace('toolCallId=call_ug315f9jjg7e0fvq9jbv9sv3', 'toolCallId='),
+    good.replace('sourceSessionId=01a236c5&', ''),// one field short
+    good.replace(/href=[^&]*/, 'href=%2Ftmp%2Fnotes.txt'), // not an image
+    good.replace(/href=[^&]*/, 'href=http%3A%2F%2Fx%2Fa.png'), // a URL, not a path
+    good + '#fragment',
+    good.replace('/tool-image?', '/output-image?'),          // the sibling route
+    good.replace('/tool-image?', '/message-image?'),
+    '/api/other' + good,
+    'data:image/png;base64,AAAA', 'blob:unowned', 'javascript:alert(1)', '', null, undefined, 0,
+    'x'.repeat(9000),
+  ];
+  for (const input of refused) assert.equal(isToolImageSource(input, origin), false, String(input).slice(0, 90));
+});
+
+test('the viewer puts its <img> on the route inside the native Modal shell', () => {
+  const src = read('attachments.js');
+  const ast = parse(src, { ecmaVersion: 'latest', sourceType: 'module' });
+  const fn = ast.body.find(n => n.type === 'ExportNamedDeclaration' && n.declaration?.id?.name === 'ToolImagePreview').declaration;
+  const body = src.slice(fn.start, fn.end);
+  assert.match(body, /h\(ui\.Modal,/, 'the native shell: Escape, focus, backdrop');
+  assert.match(body, /isToolImageSource\(src\)\?src:null/, 'its own source rule');
+  assert.doesNotMatch(body, /safeImagePreviewURL/, 'not the sent-image whitelist');
+  assert.match(body, /failed\?h\(\x27p\x27,\{role:\x27status\x27\}/, 'fail closed, said as a status');
+  assert.match(body, /h\(\x27img\x27,\{src:safeSource/, 'the img gets the route URL directly');
 });
 
 test('both link targets in the tool row carry the proof; the subagent output button does not', () => {
