@@ -37,6 +37,13 @@ test('all requested icon roles point to documented copied native shapes', () => 
   assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.2.2-rc.5');
   assert.equal(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), '65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b');
   assert.equal(Object.keys(data).length, 59);
+  // Roles and structures are counted separately: a role points at a structure,
+  // and several roles may share one. Both counts were misreported once by
+  // hand, so both are pinned.
+  assert.equal(Object.keys(sources).length, 65);
+  // every structure is reachable from some role, and no role dangles
+  const pointed = new Set(Object.values(sources).map(source => source.key));
+  for (const key of Object.keys(data)) assert.ok(pointed.has(key), 'unreferenced icon structure: ' + key);
   for (const role of required) {
     assert.ok(sources[role], role);
     assert.ok(data[sources[role].key], role);
