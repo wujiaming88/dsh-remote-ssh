@@ -1,0 +1,73 @@
+// Whole-Session turns for the composer dock.
+//
+// The dock counts turns over `state.turns`, and the browser holds only the
+// newest page of a long Session — 6 of 41 turns in the journal this was found
+// on — so its figures were figures for what had been loaded, and moved as the
+// reader scrolled up. The Host sends the journal's turn boundaries
+// (`acpTurnBoundaries`); they are folded here with the reducer that settles
+// live turns, so the whole-Session figure follows exactly the rules the loaded
+// one does — a new turn retires the previous running turn of the same Session,
+// a stop's status follows its stopReason, token detail is normalised the same
+// way — rather than a second implementation of those rules on the Host.
+//
+// One thing is not carried: a turn's live context reading, which comes from
+// `usage` events — 2,056 of them against 84 boundaries in the journal this was
+// found on. The reducer stores it on the turn; no whole-Session figure reads it.
+import { initialState, replay, reconcileRunningTurns } from './events.js';
+
+// The generation is left out on purpose. The reducer resets its whole view when
+// one changes — right for a live replay, wrong for a whole-Session count: a
+// Session that reconnected would lose every turn from before the drop, and
+// the devbox drops many times a day. Sequences stay monotonic across a
+// generation change and a turn id embeds its own, so one continuous fold is
+// the true history. (The Host does not send the field; this holds whatever
+// the caller has.)
+export function foldTurnBoundaries(events, config) {
+  const continuous = (Array.isArray(events) ? events : []).map(({ generation, ...event }) => event);
+  const state = replay(continuous, {}, { ...initialState(), config: config || {} });
+  return { turns: state.turns, compactions: state.compactions };
+}
+
+// The ledger covers the journal through `throughSeq`. A live turn is the turn
+// the ledger already knows unless it moved after that point: one that started
+// or ended later is newer and wins. One that was running at the cut and has
+// since been retired by a newer turn is taken from the live side too — the
+// ledger cannot have seen the turn that retired it.
+export function mergeLedgerTurns(ledgerTurns, liveTurns, throughSeq) {
+  const cut = Number.isSafeInteger(throughSeq) ? throughSeq : 0;
+  const merged = { ...(ledgerTurns || {}) };
+  for (const [scope, turn] of Object.entries(liveTurns || {})) {
+    const moved = [turn?.startSeq, turn?.endSeq].some(seq => Number.isSafeInteger(seq) && seq > cut);
+    const retired = turn?.status === 'interrupted' && merged[scope]?.status === 'running';
+    if (moved || retired) merged[scope] = turn;
+  }
+  return merged;
+}
+
+// What the two counting pills are given. Their figures are only true of a
+// whole Session, so they are withheld until the whole is known: a count of the
+// loaded page is not a smaller truth, it is a wrong one. A ledger counts only
+// if it says how far it read — without that, every loaded turn would look like
+// one from after the cut, and the page would be shown as the Session. The
+// context meter is not given this: current context is a reading of now, not a sum.
+export function dockState(state, ledger) {
+  if (!state?.hasEarlier) return state;
+  if (ledger?.status !== 'ready' || !(Number.isSafeInteger(ledger.lastSeq) && ledger.lastSeq > 0)) return { ...state, turns: {}, compactions: {} };
+  const merged = mergeLedgerTurns(ledger.turns, state.turns, ledger.lastSeq);
+  return { ...state,
+    // A turn the journal left running is over once the owner says it is idle —
+    // its stop was lost — exactly as the loaded window already treats it.
+    turns: state.running === false ? reconcileRunningTurns(merged, false) : merged,
+    compactions: { ...ledger.compactions, ...state.compactions } };
+}
+
+// Changes only when a turn starts or settles: a new boundary carries a larger
+// sequence than any before it. Loading an older page adds smaller sequences
+// and changes nothing, so scrolling does not refetch.
+export function turnSignature(turns) {
+  let latest = 0;
+  for (const turn of Object.values(turns || {})) {
+    for (const seq of [turn?.startSeq, turn?.endSeq]) if (Number.isSafeInteger(seq) && seq > latest) latest = seq;
+  }
+  return latest;
+}

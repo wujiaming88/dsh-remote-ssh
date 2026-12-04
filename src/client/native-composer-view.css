@@ -52,6 +52,13 @@
   font-size: 12px;
   line-height: 18px;
 }
+/* An error takes the notice's place, marked rather than recoloured whole: one
+   red edge, red text, on the same quiet ground. */
+.rssh-native-composer-noticeError {
+  padding-left: 5px;
+  border-left: 3px solid var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+}
 
 .rssh-native-composer-card {
   box-sizing: border-box;

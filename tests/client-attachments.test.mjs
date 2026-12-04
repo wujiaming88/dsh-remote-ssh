@@ -161,7 +161,8 @@ test('preview and removal stay separate controls with retained failure feedback 
   assert.ok(source.includes("h(ui.Modal,{open:true,className:'rssh-image-preview',title:name,closeLabel:t('acp.close'),onClose}"));
   assert.ok(source.includes('const safeSource=safeImagePreviewURL(src)'));
   assert.ok(source.includes('onError:()=>setFailedURL(url)'));assert.ok(source.includes('acp.imageAttachmentRetained'));
-  assert.ok(chat.includes('if(!composer.getSnapshot().sending)setAttachments(old=>removeAttachmentById(old,id))'));
+  // Removal stays blocked while sending; it also forgets what the last intake said.
+  assert.ok(chat.includes("if(!composer.getSnapshot().sending){setIntakeNotice('');setAttachments(old=>removeAttachmentById(old,id));}"));
   assert.ok(view.includes("name:'attachment-remove',size:12"));
 });
 test('full native rail replaces captioned list with 64px items, paging and one horizontal scrollport',async()=>{

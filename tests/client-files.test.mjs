@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
-import {formatFileSize,fileEntryPath,fileDirectory,fileViewState} from '../src/client/files-model.js';
+import {formatFileSize,formatFileSizeOver,fileEntryPath,fileDirectory,fileViewState} from '../src/client/files-model.js';
 import {fileParentTarget} from '../src/client/ui-pure.js';
 import {formatError} from '../src/client/api.js';
 import {filePreviewKind} from '../src/client/file-type-model.js';
@@ -37,6 +37,16 @@ function fixture(t,path){
 test('file sizes omit unknown values and use honest binary units',()=>{
   for(const value of [undefined,null,NaN,-1,Infinity,'1024'])assert.equal(formatFileSize(value),'');
   assert.equal(formatFileSize(0),'0 B');assert.equal(formatFileSize(1024),'1 KiB');assert.equal(formatFileSize(1536),'1.5 KiB');assert.equal(formatFileSize(4*1024**2),'4 MiB');
+});
+test('a size over a limit never reads as the limit itself',()=>{
+  const MiB=1024**2;
+  // one byte past rounds to the limit's own label, so it says its bytes
+  assert.match(formatFileSizeOver(MiB+1,MiB),/^1,?048,?577 B$/);
+  assert.match(formatFileSizeOver(64*MiB+1,64*MiB),/^67,?108,?865 B$/);
+  // anything that rounds to a label of its own is said as that
+  assert.equal(formatFileSizeOver(20_000_000,MiB),'19 MiB');assert.equal(formatFileSizeOver(1_500_000,MiB),'1.4 MiB');
+  // at or under the limit there is nothing to explain away
+  assert.equal(formatFileSizeOver(MiB,MiB),'1 MiB');assert.equal(formatFileSizeOver(1536,MiB),'1.5 KiB');
 });
 test('navigation preserves relative and absolute paths and root-level preview return',()=>{
   assert.equal(fileEntryPath('.','a.txt'),'a.txt');assert.equal(fileEntryPath('/work/','a.txt'),'/work/a.txt');

@@ -111,15 +111,27 @@ test('text MIME and every existing extension retain the text-only wire shape', a
   assert.equal(attachment.mimeType, 'text/custom');
 });
 
-test('text limits count UTF-8 bytes across existing and newly selected files', async () => {
+test('a text-like file is pasted while the text fits, and attached as a file beyond it — never rejected for its size alone', async () => {
   const full = makeFile('full.txt', 'text/plain', ['a'.repeat(MAX_TEXT_BYTES)]);
   const result = await prepare([full]);
   assert.equal(result[0].text.length, MAX_TEXT_BYTES);
-  await rejectsCode(prepare([makeFile('extra.txt', 'text/plain', ['a'])], result), 'attachmentTextTooLarge');
-  await rejectsCode(prepare([makeFile('too-big.txt', '', ['a'.repeat(MAX_TEXT_BYTES + 1)])]), 'attachmentTextTooLarge');
+  // The budget is full: one more byte of text is read (three bytes of room are
+  // always looked at, for a byte order mark), found over, and goes as a file.
+  const [extra] = await prepare([makeFile('extra.txt', 'text/plain', ['a'])], result);
+  assert.deepEqual([extra.type, extra.name, extra.mimeType, extra.size, extra.uploadId], ['file_upload', 'extra.txt', 'text/plain', 1, extra.id]);
+  assert.equal(extra.text, undefined);
+  // Too big to paste on its own: 20 MB is a file, as any other, and the agent reads it with its tools.
+  const twenty = noRead(makeFile('app.log', 'text/plain', [new Uint8Array(20 * 1024 * 1024)]));
+  const [big] = await prepare([twenty]);
+  assert.deepEqual([big.type, big.name, big.size, big.file], ['file_upload', 'app.log', 20 * 1024 * 1024, twenty]);
+  // In the order chosen: the first fits, the next does not.
+  const pair = await prepare([makeFile('a.txt', '', ['a'.repeat(MAX_TEXT_BYTES - 10)]), noRead(makeFile('b.txt', '', ['b'.repeat(20)]))]);
+  assert.deepEqual(pair.map(attachment => attachment.type === 'file_upload' ? 'file' : 'text'), ['text', 'file']);
+  // Text already in the message counts.
   const existing = [{id: 'text', text: 'a'.repeat(MAX_TEXT_BYTES - 2)}];
-  await rejectsCode(prepare([makeFile('unicode.txt', '', ['世'])], existing), 'attachmentTextTooLarge');
-  assert.equal((await prepare([makeFile('ascii.txt', '', ['aa'])], existing)).length, 1);
+  const [unicode] = await prepare([makeFile('unicode.txt', '', ['世'])], existing);
+  assert.deepEqual([unicode.type, unicode.size], ['file_upload', 3], 'three bytes of text into two bytes of room: read, found over, attached as a file');
+  assert.equal((await prepare([makeFile('ascii.txt', '', ['aa'])], existing))[0].text, 'aa');
 });
 
 test('text aggregate preserves the original BOM-decoding behavior', async () => {
@@ -130,9 +142,44 @@ test('text aggregate preserves the original BOM-decoding behavior', async () => 
   assert.equal(result[1].text, half);
 });
 
-test('post-decoding UTF-8 expansion is included in text limit checks', async () => {
+test('what decoding expands is checked on what was read, and goes as a file', async () => {
   const file = makeFile('malformed.txt', 'text/plain', [new Uint8Array([255])]);
-  await rejectsCode(prepare([file], [{id: 'text', text: 'a'.repeat(MAX_TEXT_BYTES - 2)}]), 'attachmentTextTooLarge');
+  const [attachment] = await prepare([file], [{id: 'text', text: 'a'.repeat(MAX_TEXT_BYTES - 2)}]);
+  assert.deepEqual([attachment.type, attachment.size, attachment.file], ['file_upload', 1, file]);
+});
+
+test('a file that went as a file is reported as such, and nothing is reported of a batch that failed', async () => {
+  const full = [{id: 'text', text: 'a'.repeat(MAX_TEXT_BYTES - 10)}];
+  const reported = [];
+  // `.log` is not a text kind here (a browser may call it text/plain): `big.txt` is.
+  const added = await prepare([makeFile('a.txt', '', ['aaaaaaaaaa']), noRead(makeFile('big.txt', '', ['b'.repeat(40)]))], full, capabilities, {pastedAsFile: item => reported.push(item.name)});
+  assert.deepEqual(added.map(attachment => attachment.type === 'file_upload' ? 'file' : 'text'), ['text', 'file']);
+  assert.deepEqual(reported, ['big.txt']);
+  reported.length = 0;
+  const broken = makeFile('broken.txt', 'text/plain');
+  Object.defineProperty(broken, 'text', {value: async () => { throw new Error('disk failed'); }});
+  await rejectsCode(prepare([noRead(makeFile('big.txt', '', ['b'.repeat(40)])), broken], full, capabilities, {pastedAsFile: item => reported.push(item.name)}), 'attachmentReadFailed');
+  assert.deepEqual(reported, [], 'the first had gone as a file before the second failed to read; nothing is said of a batch that was not added');
+  assert.deepEqual(await prepare([makeFile('a.txt', '', ['a'])], [], capabilities, {pastedAsFile: item => reported.push(item.name)}).then(() => reported), []);
+});
+
+test('a text-like file pasted as a file counts towards what a message can upload', async () => {
+  assert.equal(MAX_BINARY_BYTES, 4 * MAX_FILE_BYTES);
+  const uploads = Array.from({length: 4}, (_, index) => ({id: 'u' + index, type: 'file_upload', size: MAX_FILE_BYTES}));
+  // one byte past what can be pasted: read, found over, a file — and one too many
+  const log = makeFile('app.log', 'text/plain', ['l'.repeat(MAX_TEXT_BYTES + 1)]);
+  await assert.rejects(prepare([log], uploads), error => error.code === 'attachmentBatchTooLarge' && error.details.size === MAX_BINARY_BYTES + MAX_TEXT_BYTES + 1);
+});
+
+test('a size failure carries the file, its size and the limit, and no file is read to learn it', async () => {
+  const huge = noRead(makeFile('huge.log', 'text/plain', [binary64, new Uint8Array(1)]));
+  await assert.rejects(prepare([huge]), error => error.code === 'attachmentFileTooLarge' && error.details.name === 'huge.log' && error.details.size === MAX_FILE_BYTES + 1 && error.details.limit === MAX_FILE_BYTES);
+  const image = {id: 'image', type: 'image', data: Buffer.from(new Uint8Array(MAX_IMAGE_BYTES)).toString('base64')};
+  await assert.rejects(prepare([makeFile('one.png', 'image/png', ['a'])], [image]), error => error.code === 'attachmentImageTooLarge' && error.details.size === MAX_IMAGE_BYTES + 1 && error.details.limit === MAX_IMAGE_BYTES);
+  const upload = {id: 'u', type: 'file_upload', size: MAX_BINARY_BYTES};
+  await assert.rejects(prepare([makeFile('one.bin', '', ['a'])], [upload]), error => error.code === 'attachmentBatchTooLarge' && error.details.size === MAX_BINARY_BYTES + 1 && error.details.limit === MAX_BINARY_BYTES);
+  await assert.rejects(prepare([noRead(makeFile('a.zip')), noRead(makeFile('b.zip'))], [{id: 'x'}, {id: 'y'}, {id: 'z'}, ...Array.from({length: 13}, (_, i) => ({id: 'e' + i}))]),
+    error => error.code === 'attachmentCountExceeded' && error.details === undefined);
 });
 
 test('PNG JPEG WebP GIF preserve their exact base64 data and image wire shape', async () => {
@@ -180,9 +227,17 @@ test('a failing batch returns no partial attachments, allocates no IDs and prese
 });
 
 test('all stable intake codes and upload feedback have English and Chinese labels', () => {
-  const codes = ['attachmentInvalidFile', 'attachmentCountExceeded', 'attachmentTextTooLarge', 'attachmentImageTooLarge', 'attachmentUnsupported', 'attachmentFileTooLarge', 'attachmentBatchTooLarge', 'attachmentReadFailed'];
-  const labels = ['fileUploadPending', 'fileUploadUploading', 'fileUploadUploaded', 'fileUploadFailed', 'fileUploadHint'];
+  // No code for text over the pasted budget: that is not a failure, it is a file.
+  const codes = ['attachmentInvalidFile', 'attachmentCountExceeded', 'attachmentImageTooLarge', 'attachmentUnsupported', 'attachmentFileTooLarge', 'attachmentBatchTooLarge', 'attachmentReadFailed'];
+  const labels = ['fileUploadPending', 'fileUploadUploading', 'fileUploadUploaded', 'fileUploadFailed', 'fileUploadHint', 'attachmentUploadedInstead', 'attachmentUploadedInsteadMany'];
   for (const locale of [en, zh]) for (const code of [...codes, ...labels]) assert.ok(locale[`acp.${code}`], code);
+  for (const locale of [en, zh]) {
+    for (const code of ['attachmentTooLarge', 'attachmentTextTooLarge']) assert.equal(locale[`acp.${code}`], undefined, 'a limit that no longer fails has no message: ' + code);
+    // A size message says which file, how much, and how much was allowed.
+    assert.match(locale['acp.attachmentFileTooLarge'], /\{name\}/); assert.match(locale['acp.attachmentBatchTooLarge'], /\{size\}.*\{limit\}/);
+    assert.match(locale['acp.attachmentImageTooLarge'], /\{size\}.*\{limit\}/); assert.match(locale['acp.attachmentUploadedInstead'], /\{name\}.*\{size\}.*\{limit\}/);
+    assert.match(locale['acp.attachmentUploadedInsteadMany'], /\{count\}.*\{size\}.*\{limit\}/);
+  }
   assert.match(en['acp.fileUploadHint'], /does not delete/);
   assert.match(zh['acp.fileUploadHint'], /不会删除/);
 });
@@ -205,4 +260,34 @@ test('upload cards reuse native icons/state indicators with stable identity and 
   const node = ast.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'FileAttachment');
   assert.doesNotMatch(source.slice(node.start, node.end), /onClick|preview|percent|progressbar|fetch\(/i);
   assert.doesNotMatch(read('file-intake.js'), /fetch\(|FileReader|localStorage|sessionStorage/);
+});
+
+test('the composer reports which text files went as files, and nothing of a batch that failed', async () => {
+  const {ComposerSession} = await import('../src/client/composer-session.js');
+  const composer = new ComposerSession('session', null);
+  const big = noRead(makeFile('big.log', 'text/plain', [new Uint8Array(20 * 1024 * 1024)]));
+  assert.deepEqual(await composer.receiveFiles([makeFile('a.txt', '', ['hello']), big], capabilities), [{name: 'big.log', size: 20 * 1024 * 1024}]);
+  assert.deepEqual(composer.getSnapshot().attachments.map(attachment => attachment.type === 'file_upload' ? 'file' : 'text'), ['text', 'file']);
+  assert.deepEqual(await composer.receiveFiles([makeFile('b.txt', '', ['hi'])], capabilities), [], 'nothing to say of a batch that all fitted');
+  const before = composer.getSnapshot().attachments;
+  const broken = makeFile('broken.txt', 'text/plain');
+  Object.defineProperty(broken, 'text', {value: async () => { throw new Error('disk failed'); }});
+  await assert.rejects(composer.receiveFiles([broken, noRead(makeFile('big.log', '', ['x'.repeat(50)]))], capabilities, failure => 'said: ' + failure.code), error => error.code === 'attachmentReadFailed');
+  assert.deepEqual(composer.getSnapshot().attachments, before, 'nothing added');
+  assert.equal(composer.getSnapshot().error, 'said: attachmentReadFailed', 'the reason is kept for the view, in its words');
+  // A size failure arrives with what the message needs, and nothing is read to learn it.
+  await assert.rejects(composer.receiveFiles([noRead(makeFile('huge.log', 'text/plain', [binary64, new Uint8Array(1)]))], capabilities,
+    failure => [failure.code, failure.details.name, failure.details.size, failure.details.limit].join(' ')), error => error.code === 'attachmentFileTooLarge');
+  assert.equal(composer.getSnapshot().error, `attachmentFileTooLarge huge.log ${MAX_FILE_BYTES + 1} ${MAX_FILE_BYTES}`);
+});
+
+test('the pane words a failure with what it carries, says which files went as files, and forgets it with the next change', () => {
+  const chat = read('chat.js');
+  assert.match(chat,/failure=>t\(`acp\.\$\{failure\.code\}`,sized\(failure\.details\)\)/,'a failure is worded with its file, its size and the limit');
+  assert.match(chat,/setError\(''\);setIntakeNotice\(''\);\n    try \{setIntakeNotice\(intakeNoticeText\(await composer\.receiveFiles\(/,'a new selection replaces whatever was said before it');
+  assert.match(chat,/t\(asFile\.length===1\?'acp\.attachmentUploadedInstead':'acp\.attachmentUploadedInsteadMany',\{/,'one file is named; more are counted');
+  assert.match(chat,/setError\(''\); setIntakeNotice\(''\); scroll\.latest\(\);/,'and sending forgets it');
+  assert.match(chat,/if\(!composer\.getSnapshot\(\)\.sending\)\{setIntakeNotice\(''\);setAttachments\(/,'and so does removing an attachment');
+  assert.match(chat,/if \(attachments\.length >= 16\) \{ setError\(t\('acp\.attachmentCountExceeded'\)\); return; \}/,'sixteen is a count, and is said as one');
+  assert.doesNotMatch(chat,/attachmentTooLarge|attachmentTextTooLarge/,'no limit that no longer fails is spoken of');
 });

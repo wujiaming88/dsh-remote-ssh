@@ -7,6 +7,13 @@ export function formatFileSize(size) {
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
   return `${Number(value.toFixed(value < 10 ? 1 : 0))} ${units[unit]}`;
 }
+// A size over a limit that rounds to the limit's own label says its bytes
+// instead, so "over 1 MiB" never reads as "1 MiB over 1 MiB". At or under
+// the limit there is nothing to explain away.
+export function formatFileSizeOver(size, limit) {
+  const shown = formatFileSize(size);
+  return size > limit && shown === formatFileSize(limit) ? `${Math.floor(size).toLocaleString()} B` : shown;
+}
 export function fileEntryPath(directory, name) {
   return directory === '.' ? name : directory.replace(/\/$/, '') + '/' + name;
 }
