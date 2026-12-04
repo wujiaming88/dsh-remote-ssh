@@ -29,9 +29,15 @@ import { acpCommandFace, acpCommandName, acpCommandSectioned } from './presentat
 // but only where there IS a section. An unsectioned list mixes built-ins with
 // skills (Claude Code), so no single glyph would be true of every row and none
 // is drawn. Nothing per row either: no agent reports an icon, and inventing 142
-// of them would be a guess. The command section reuses the terminal role; the
-// skill section uses the native menu's own skill glyph.
-const SECTION_ICON = { builtin: 'terminal', skill: 'skill' };
+// of them would be a guess.
+//
+// The skill section uses the native menu's own skill glyph. DSH ships no glyph
+// for "a command" as such — its menu gives each built-in a thing of its own — so
+// the command section takes Radix Icons' lightning bolt (the one open-source
+// icon here; see its note in native-icons.js and THIRD_PARTY_NOTICES.md). It was
+// chosen over the DSH terminal prompt, whose underscore sat on the name's
+// baseline and read as part of it.
+const SECTION_ICON = { builtin: 'command', skill: 'skill' };
 const SECTION_TITLE_KEY = { builtin: 'acp.sectionCommands', skill: 'acp.sectionSkills' };
 
 function sectionTitle(section, t) {
