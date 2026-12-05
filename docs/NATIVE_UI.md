@@ -70,6 +70,7 @@ InputBar 源身份（同安装版直接读取）：TSX SHA-256 `6832d81a8c45e515
 - 图片查看使用插件授权 URL 与资源生命周期边界，不将远端文件路径交给本地文件服务；原生同款视图不扩大读取权限。
 - 工具行里 agent 读过的图片经 `tool-image` 授权 URL 打开：服务端回到日志，按 `seq`、generation、源 Session、`kind=read` 与 `locations` 原值复核那条 `tool_call`，复用输出图片的远端读取脚本、8 MiB 上限与四种格式；`rawInput` 不作为依据，工作区外的文本文件仍不打开，嵌套 agent 的读取不携带证明。打不开的路径在该行展开体内就地提示（`rssh-tool-unopened`，取原生 `label-secondary` / `state-warn-label`），不另起顶部横幅；原生 ToolRow 没有这个元素。
 - 输入框卡片上方的两个提示位由插件渲染，原生 InputBar 没有错误提示位：`rssh-native-composer-notice`（`role="status"`，取原生 `interactive-bg-hover` / `label-secondary`）承载排队提示，以及「文本文件超出可贴入上限、已改为上传」的一次性说明；`rssh-native-composer-noticeError`（`role="alert"`，红色左边缘与文字取原生 `state-error-primary`，底色同提示位）承载附件校验、模式切换、目录拖入等操作失败，直到下一次操作才消失，离线时同样保留。对话记录顶部不再出现裸露的红字段落；连接状态仍由它自己的状态条表达，不混入这里。
+- 打开会话时的全屏加载界面（`.rssh-status`，`data-kind="loading"`）延后 200 ms 才出现：Host 通常几毫秒内就回答，立刻显示只会闪一下；对已打开过的远端会话，路由直接显示 Host 上一次的答复并静默复核，不再经过加载界面。原生 DSH 会话由本地数据即时渲染，没有这个环节。该延后在 `prefers-reduced-motion: reduce` 下不生效。
 - Markdown 的图片/数学等未支持语法不会因外观迁移而伪称支持；继续执行原有安全链接策略。
 - 正文、代码及辅助文字在原生 DSW typography 基线上保留既有 Host 字体偏好轴；这是明确的本地适配。
 - 完成未读回执、安静侧栏隐藏、真实 turn 计时、完整输出复制、unknown exit 不推断成功等既有行为不变。
