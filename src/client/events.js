@@ -312,5 +312,8 @@ export function replay(events, snapshot, previous = initialState()) {
     }
     state=reduceReplayEvent(state,first,context);
   }
-  return applySnapshot(state, snapshot || previous.binding || {});
+  // A page that speaks for the conversation only (`snapshot` null) leaves the
+  // owner's state as the reader holds it — and brings no opinion on whether the
+  // owner is busy, which is not the journal's to say: an open turn stays open.
+  return applySnapshot(state, snapshot || (previous.binding ? { ...previous.binding, busy: undefined } : {}));
 }

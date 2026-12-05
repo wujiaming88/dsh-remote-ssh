@@ -1,5 +1,5 @@
 import { api, stream, responseError, uploadFileAttachment } from './api.js';
-import { initialState, applySnapshot, reduceEvent, replay } from './events.js';
+import { initialState, applySnapshot, reduceEvent, replay, reconcileRunningTurns } from './events.js';
 import {ComposerSession} from './composer-session.js';
 import {createSentImageLoader} from './sent-image-loader.js';
 import {remoteRecoveryRequired} from './stream-view-model.js';
@@ -161,6 +161,10 @@ export class SessionClient {
   }
   async startConnection({recreate=false}={}) {
     const epoch=this.epoch;this.ready=false;
+    // Each attempt has a number. A page of history is asked for on behalf of one,
+    // and is applied by that one only: a later attempt — a retry, a recreate —
+    // has its own, and the journal it reads may be another.
+    const attempt=this.attempt=(this.attempt||0)+1;
     this.cancelTimer(this.retryTimer);this.attachController?.abort();
     // Keep a previously loaded transcript visible while the durable owner is
     // re-attached; only a genuinely cold Session needs the full-page loader.
@@ -169,6 +173,16 @@ export class SessionClient {
     const id = this.state.binding?.id || this.backend.binding?.id;
     const binding = this.state.binding || this.backend.binding;
     this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false, error: '', failure: null });
+    // The journal is the record of what happened, and it is local. The owner's
+    // snapshot is of what is happening now, and it may be a world away. Reading
+    // the one does not wait for the other: the page of history is asked for
+    // with the resume, from the binding the router's Host snapshot already
+    // restored. That page speaks for the conversation only — what the owner is
+    // doing is the resume's to say — so it does not matter which lands first.
+    // A recreate is the exception: it is about to discard a journal it cannot
+    // vouch for, and its history is read after.
+    const page = id && !recreate ? this.history(undefined, {control:false, canApply: () => attempt === this.attempt}) : null;
+    if (page) page.catch(() => {}); // reported where it is awaited, never as a stray rejection
     try {
       const result = !id ? await this.request('acpStart', { dshSessionId: this.backend.sessionId })
         : recreate ? await this.request('acpRecreate', { id, dshSessionId: this.backend.sessionId, confirm: true })
@@ -176,8 +190,12 @@ export class SessionClient {
       if(this.disposed||this.suspended||epoch!==this.epoch)return;
       if (!result.session?.id) throw new Error('Invalid ACP session response');
       this.onBinding(result.session);
+      // The owner has answered: a control snapshot, by the same count as any other.
+      this.snapshotRevision++;
       this.state = applySnapshot(this.state, result.session);
-      await this.history();
+      // The page asked for above, if there is one; otherwise the first page,
+      // read now that the owner has answered.
+      if (page) await page; else await this.history();
       if(this.disposed||this.suspended||this.retryBlocked||epoch!==this.epoch)return;
       this.onAuthorized();
       if(this.state.binding?.status==='closed'){this.markClosed(this.state.binding);return;}
@@ -188,7 +206,7 @@ export class SessionClient {
       if(!this.disposed&&!this.suspended&&epoch===this.epoch)this.publish({connecting:false});
     }
   }
-  async history(beforeSeq,{beforeApply,canApply}={}) {
+  async history(beforeSeq,{beforeApply,canApply,control=true}={}) {
     const epoch=this.epoch,revision=this.replayRevision,snapshotRevision=this.snapshotRevision;
     const id = this.state.binding?.id;
     if (!id) return;
@@ -200,6 +218,9 @@ export class SessionClient {
     const result = await this.request('acpEvents', { id, limit: HISTORY_PAGE_LIMIT, turnWindow: { minTurns: HISTORY_MIN_TURNS },
       ...(beforeSeq == null ? { tail: true } : { beforeSeq }) });
     if(this.disposed||this.suspended||epoch!==this.epoch||revision!==this.replayRevision||canApply?.()===false)return;
+    // A page is read for one Session. One that is not a page, or that speaks for
+    // another Session, is not merged into this one — it is said so instead.
+    if(!Array.isArray(result.events)||(result.session&&result.session.id!==id))throw new Error('Invalid ACP history response');
     const current = this.state;
     const advanced = current.cursor.generation !== startingCursor.generation || current.cursor.seq > startingCursor.seq;
     if (advanced && result.cursor?.generation !== current.cursor.generation) return;
@@ -210,7 +231,15 @@ export class SessionClient {
     const reset=result.reset||result.cursor?.generation&&current.cursor.generation&&result.cursor.generation!==current.cursor.generation;
     if(reset){this.events.clear();this.replayRevision++;}
     for (const event of result.events) this.events.set(event.seq, event);
-    const next = replay([...this.events.values()], result.session, current);
+    // `control: false` is the page asked for alongside a resume. It speaks for
+    // the conversation only: what the owner is doing is the resume's to say,
+    // and a page read before the owner answered must not write its older word
+    // over it, whichever of the two lands first.
+    const next = replay([...this.events.values()], control ? result.session : null, current);
+    // An open turn is the owner's to declare finished or lost. Once the owner
+    // has answered since this page was asked for, its word stands; until then
+    // the journal's — the turn is open — is all that is known.
+    if (!control && snapshotRevision !== this.snapshotRevision) next.turns = reconcileRunningTurns(next.turns, current.binding?.busy);
     // An empty journal has no event from which to learn its generation. Only a
     // zero-head history cursor can establish it without skipping unseen events.
     if(!next.cursor.generation&&next.cursor.seq===0&&result.cursor?.seq===0&&
@@ -218,7 +247,11 @@ export class SessionClient {
       next.cursor={generation:result.cursor.generation,seq:0};
     // Journal updates and same-generation control snapshots supersede a history
     // request's snapshot. Never carry old-journal runtime state across a reset.
-    if (advanced||snapshotChanged&&sameGeneration) for (const key of ['binding', 'running', 'permissions', 'elicitations', 'config', 'capabilities', 'commands', 'error', 'title']) next[key] = current[key];
+    // What the owner is doing — its queue included — and, for the page asked
+    // for alongside a resume, which may land while that resume is still on its
+    // way, how far the connection has got. A page of history speaks for neither.
+    const speaksFor = ['binding', 'running', 'permissions', 'elicitations', 'config', 'capabilities', 'commands', 'error', 'title'];
+    if (advanced||!control||snapshotChanged&&sameGeneration) for (const key of [...speaksFor, ...(!control ? ['connecting', 'resuming', 'failure', 'queuedMessages', 'queueCursor'] : [])]) next[key] = current[key];
     if(!reset)beforeApply?.();
     this.publish({ ...next, replayRevision:this.replayRevision, connected:current.connected, everConnected:current.everConnected,
       transportError:current.transportError,subscriptionDiagnostic:current.subscriptionDiagnostic,oldestSeq: result.oldestSeq, hasEarlier: !!result.hasEarlier });

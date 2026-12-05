@@ -27,6 +27,15 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   assert.match(view,/error \? h\('div', \{className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'\}, error\) : null,\n\s+notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status'\}, notice\) : null,\n\s+h\('div', \{\.\.\.cardProps/,
     'an error stands above the notice, both directly above the card');
   assert.match(readFileSync(new URL('../src/client/native-composer-view.css',import.meta.url),'utf8'),/\.rssh-native-composer-noticeError \{[^}]*border-left: 3px solid var\(--dsw-alias-state-error-primary\);[^}]*color: var\(--dsw-alias-state-error-primary\);/);
+  // A conversation is shown as soon as it has been read — the journal is local —
+  // and not once its owner has answered: the transcript is gated on nothing
+  // about the connection. The connection has its own bar.
+  assert.match(body,/state\.loading \|\| !state\.binding \|\| state\.failure \? h\(ConversationStatus,/);
+  assert.doesNotMatch(body,/state\.loading \|\| !state\.binding \|\| state\.failure \|\| !state\.connected/,'the transcript is never held back for the owner');
+  // Nothing goes the other way: until the subscription is live the composer and
+  // the cards are unavailable, so a conversation that can be read before its
+  // owner has answered cannot be written to before it either.
+  assert.match(body,/const inputUnavailable=remoteStatus\.offline\|\|remoteStatus\.closed\|\|!state\.connected;/);
   // The bar dispatches on the action mode: 'retry' re-acquires the existing owner,
   // 'recreate' is the explicit recovery for a persistence failure.
   assert.match(body,/h\(ConnectionStatusBar,\{presentation:connection,onRetry:mode=>client\.connect\(mode\),busy:state\.connecting,/);

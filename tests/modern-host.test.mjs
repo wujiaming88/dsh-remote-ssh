@@ -450,6 +450,33 @@ test('acpResume passes definitive terminal evidence into durable owner recovery'
     assert.equal(attached.session.status,'ready');assert.equal(closeOptions,undefined,'a stale proof must not close the recovered healthy owner');
   }finally{await f.close();}
 });
+test('the page of history is read without an owner: reading it resumes nothing, and the resume asked for alongside it needs no second read', { skip: !installed }, async () => {
+  const f = await fixture();
+  try {
+    const native = f.root.sessions.create('history-without-owner', { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    // A Host that has just started holds the journal and the record of this
+    // Session, and nothing live.
+    const record = f.runtime.store.get(started.session.id);
+    f.runtime.get = () => undefined; f.runtime.findActive = () => undefined; f.runtime.store.get = () => record;
+    let reads = 0;
+    f.runtime.events = () => { reads++; return { events: [{ seq: 1, generation: 'g', type: 'user_message', requestId: 'saved', text: 'hello' }], cursor: { generation: 'g', seq: 1 }, reset: false, hasMore: false, hasEarlier: false, oldestSeq: 1 }; };
+    // The resume is asked for first and is still on its way — the owner is slow —
+    // when the page is asked for. Nothing about the one holds up the other.
+    let release; const gate = new Promise(resolve => { release = resolve; });
+    const resume = f.runtime.resume; f.runtime.resume = async id => { await gate; return resume(id); };
+    const resuming = f.host.api.acpResume({ id: started.session.id, dshSessionId: native.id });
+    const page = await f.host.api.acpEvents({ id: started.session.id, dshSessionId: native.id, tail: true, limit: 2000, turnWindow: { minTurns: 3 } });
+    assert.equal(page.ok, true); assert.deepEqual(page.events.map(event => event.text), ['hello']); assert.equal(page.session.id, started.session.id);
+    assert.equal(reads, 1);
+    assert.equal(f.calls.resume, 0, 'reading the journal resumes nothing'); assert.equal(f.calls.create, 1, 'and creates nothing');
+    assert.equal(f.runtime.get(started.session.id), undefined, 'the Session is still without a live owner');
+    release(); const resumed = await resuming;
+    assert.equal(resumed.ok, true); assert.equal(resumed.session.id, started.session.id);
+    assert.equal(reads, 1, 'the resume does not read the page again'); assert.equal(f.calls.resume, 1);
+  } finally { await f.close(); }
+});
 test('unknown existing nonblank native Session remains DSH', { skip: !installed }, async () => {
   const f = await fixture({ blank: false });
   try {
