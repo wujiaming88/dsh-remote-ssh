@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.0.0-rc.109 — a Session opened before is shown at once, and the loader waits before it appears
+
+Opening a Session replaced the whole pane with a full-page spinner — 正在读取远端会话, 正在确认工作区与会话配置 — until the Host answered which workspace and Agent the Session belongs to. That answer is a local lookup on the Host: the Session header, two `realpath` calls and a binding table held in memory. It takes a few milliseconds, so what the reader saw was not a wait but a flash — on every switch to another Session.
+
+- **When the loader stood, and what it waited for.** It is the first of four gates on the way to a conversation. It appears on the first open of a Session after the app starts, on every switch to another Session, and after a failed answer is retried; never on a refresh of the Session already shown. What each gate waits for:
+
+  | Gate | Waits for | Measured here |
+  |---|---|---|
+  | routing — this loader | one local lookup on the Host | 1.6–1.9 ms for a request to reach the Host's gate and be answered |
+  | resuming the remote owner (`acpResume`) | the Host, and SSH when it holds no live handle to the Session | not measured |
+  | the page of history (`acpEvents`) | the local journal | 1–16 ms |
+  | the event stream (`acpAttach`) | a long-lived connection | — |
+
+- **The Host's last answer shows at once, and is asked for again.** The router keeps the answer the Host gave for each remote Session it has opened. Opening that Session again shows that answer immediately — the conversation, where the reader left it — and sends the same request all the same: what the Host answers now is what stands, so a Session archived meanwhile reads as archived within a round trip, and a failed request is shown as the failure it is. Nothing is remembered of a native Session, which never owned this surface. This extends what a refresh of the shown Session already did.
+- **The loader waits 200 ms before it appears.** An answer that arrives within a few frames is no longer a spinner flashing in between. A reader who prefers no motion gets the loader at once.
+- **Measured on copies of the three largest journals here (311, 211 and 209 MiB).** The page a Session opens with — its last three turns, at most 2,000 events — read in 15.9, 1.0 and 9.5 ms the first time, and in at most 7.5 ms again. For contrast, the newest 10,000 events read from the head of the largest took 614 ms. The local part of opening a Session is not where the time goes.
+- **Not measured: the live request from the browser to the conversation.** The Host's API admits only a request carrying DSH's own session token, which a shell does not have, so the routing request was timed only as far as the gate. That it takes a few milliseconds rests on what its handler does — local file lookups and an in-memory table — not on an end-to-end measurement.
+- **Left as it was: the history waits for the resume.** A Session opened after the app starts usually has no live handle on the Host, so its resume goes to SSH, and the page of history — local, and 1–16 ms — is requested only after that returns. Showing the journal first and resuming alongside would let the conversation be read while the remote owner is acquired; it changes the connection's state machine and is not part of this version.
+- **Confirmed in the GUI by the owner:** the loader no longer appears.
+- Tests: 1446 passing (+3).
+
 ## 3.0.0-rc.108 — the figures under the composer count the whole Session, and a text file too large to paste is attached as a file
 
 The dock under the composer read `6 轮 · 33.5M tok · 缓存命中 97%` on a Session that had run 42 turns and 452.5M tokens, and the reading moved as the reader scrolled up. It counted over `state.turns`, and the browser holds one page of a long Session: rc.105 called the figure whole-Session, which held only for a Session short enough to fit in its window. And attaching a 2 MB log read `文本附件总计最多 1 MiB。` as a bare red sentence at the top of the transcript.

@@ -205,6 +205,19 @@
   text-align: center;
   color: var(--dsw-alias-label-primary);
 }
+/* A spinner is for waiting, not for a blink. The Host usually answers within
+   a frame or two, and a full-page spinner shown for that long is only a flash:
+   it appears after 200 ms. A reader who prefers no motion gets it at once. */
+.rssh-status[data-kind='loading'] {
+  opacity: 0;
+  animation: rssh-status-appear 0s 200ms forwards;
+}
+@keyframes rssh-status-appear {
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rssh-status[data-kind='loading'] { opacity: 1; animation: none; }
+}
 .rssh-status-icon {
   width: 36px;
   height: 36px;
