@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createBackendRouter,knownRemoteBlank} from '../src/client/router.js';
 const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve()};
 function setup(t){const pending=[],visible=[];const router=createBackendRouter({load:sessionId=>new Promise(resolve=>pending.push({sessionId,resolve})),show:value=>visible.push(value)});t.after(()=>router.dispose());return{router,pending,visible}}
@@ -69,4 +70,26 @@ test('native recorded remote facts cannot be downgraded by a missing private bin
  const {router,pending,visible}=setup(t);router.select('recorded',true,{recorded:true});await settle();
  pending[0].resolve({ok:true,sessionId:'recorded',remote:false,backend:{type:'dsh'}});await settle();
  assert.equal(visible.at(-1),true);assert.equal(router.getSnapshot().phase,'error');
+});
+
+test('a remote Session opened before shows the Host\u2019s last answer at once, and is asked again',async t=>{
+  const {router,pending,visible}=setup(t);router.select('r');await settle();pending[0].resolve(remote('r'));await settle();const first=router.getSnapshot().value;
+  router.select('other');await settle();assert.equal(router.getSnapshot().phase,'loading');
+  router.select('r');
+  // Before the Host answers: the conversation it last authorized, and no loader.
+  assert.equal(router.getSnapshot().phase,'remote');assert.equal(router.getSnapshot().value,first);assert.equal(visible.at(-1),true);
+  await settle();assert.equal(pending.length,3,'the Host is asked again all the same');
+  pending[2].resolve({...remote('r'),archived:true});await settle();assert.equal(router.getSnapshot().value.archived,true,'what the Host answers now is what stands');
+});
+test('a remembered answer keeps the surface through a failed re-ask, and nothing is remembered of a native Session',async t=>{
+  const {router,pending,visible}=setup(t);router.select('r');await settle();pending[0].resolve(remote('r'));await settle();
+  router.select('x');await settle();router.select('r');await settle();pending[2].resolve({ok:false,error:'offline'});await settle();
+  assert.equal(router.getSnapshot().phase,'error');assert.equal(router.getSnapshot().ownsRemote,true);assert.equal(visible.at(-1),true);
+  router.select('n');await settle();pending[3].resolve({ok:true,sessionId:'n',remote:false,backend:{type:'dsh'}});await settle();assert.equal(router.getSnapshot().phase,'native');
+  router.select('x');router.select('n');assert.equal(router.getSnapshot().phase,'loading','a native Session never owned the surface, so there is nothing to show for it');
+});
+test('the full-page loader waits 200 ms before it appears, and does not wait where motion is reduced',()=>{
+  const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
+  assert.match(css,/\.rssh-status\[data-kind='loading'\] \{\s*opacity: 0;\s*animation: rssh-status-appear 0s 200ms forwards;\s*\}/);
+  assert.match(css,/@media \(prefers-reduced-motion: reduce\) \{\s*\.rssh-status\[data-kind='loading'\] \{ opacity: 1; animation: none; \}\s*\}/);
 });
