@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { buildRemoteAcpLaunchSpec, remoteAcpPreparationPlan, REMOTE_ACP_PACKAGES } from '../lib/acp-transport.js';
 import { ACP_AGENT_IDS, ACP_AGENTS } from '../lib/acp-core.js';
 import { buildDurableLaunchSpec } from '../lib/durable-launch.js';
+import { createHash } from 'node:crypto';
 
 const profile = { host: '10.0.0.1', user: 'me' };
 const encode = payload => Buffer.from(JSON.stringify(payload)).toString('base64');
@@ -116,4 +117,16 @@ test('a durable owner is told to start this Agent the same way, and to check no 
   assert.equal('server' in claude.bootstrap.bootstrapSpec, false);
   assert.equal(claude.bootstrap.bootstrapSpec.adapterPackage, '@agentclientprotocol/claude-agent-acp');
   assert.deepEqual(claude.bootstrap.bootstrapSpec.packages, REMOTE_ACP_PACKAGES);
+});
+
+test('the worker is sent whenever the host must write it again: a first start, a recovery and a rebuild alike', () => {
+  const identity = { id: 'durable-identity-0001', token: 'a'.repeat(64), binding: {} };
+  const spec = options => buildDurableLaunchSpec({ profile, agent: 'claude', identity, workerSource: 'agent source', ...options }).bootstrap;
+  const digest = createHash('sha256').update('agent source').digest('hex');
+  for (const options of [{ create: true }, { recover: { seq: 2 } }, { recreate: true }]) {
+    assert.equal(spec(options).workerSource, 'agent source'); assert.equal(spec(options).workerHash, digest);
+  }
+  // An attach to an owner that is running needs none of it.
+  const attach = spec({});
+  assert.equal('workerSource' in attach, false); assert.equal('workerHash' in attach, false);
 });

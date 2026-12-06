@@ -326,5 +326,10 @@ test('a Session whose owner the remote host reports gone keeps that through the 
   const again = f.newRuntime(), rebuilt = await again.resume(session.id, { recreate: true });
   assert.equal(rebuilt.remoteExecution.outcome, undefined); assert.equal(rebuilt.remoteExecution.persistenceError, undefined);
   assert.ok(rebuilt.remoteExecution.epoch, 'the new owner has an epoch of its own');
+  // The Agent is started afresh, because nothing can say whether its earlier
+  // session survived the owner; the reader is told what that means.
+  assert.equal(f.launches.at(-1).sessionOptions.resumeSessionId, '');
+  const notices = rebuilt.events.filter(event => event.type === 'notice');
+  assert.equal(notices.length, 1); assert.equal(notices[0].severity, 'warning'); assert.match(notices[0].description, /does not remember what came before/);
   await again.shutdown();
 });
