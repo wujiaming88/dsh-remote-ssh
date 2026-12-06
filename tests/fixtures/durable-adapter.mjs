@@ -56,5 +56,8 @@ const app = agent()
     return { stopReason: 'end_turn' };
   })
   .onRequest('session/close', () => { trace('close'); return {}; });
+// A test may make the Agent slow to start, as a real one is under load.
+const startDelayMs = Number(process.env.DSH_TEST_ADAPTER_DELAY_MS) || 0;
+if (startDelayMs > 0) await new Promise(resolve => setTimeout(resolve, startDelayMs));
 trace('started');
 app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));

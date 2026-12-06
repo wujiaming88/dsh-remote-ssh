@@ -14,8 +14,14 @@ import { spawnSync } from 'node:child_process';
 //   node --test tests/real-host-rebuild.test.mjs
 // It starts one Session on that host, ends its owner the way a restart does,
 // and removes what it created there. It touches nothing else on the host.
+// DSH_REAL_RUNTIME_DIR=1 installs the Agent's dependencies into a directory of
+// the test's own on the host instead of the host's prepared runtime, and
+// removes it afterwards: for a host whose runtime is behind what is pinned.
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 const agent = process.env.DSH_REAL_AGENT || 'traecli';
+// A permission each Agent can honour: its own policy where it has one, and plan otherwise.
+const permission = agent === 'traecli' || agent === 'pi' ? 'default' : 'plan';
+const ownRuntime = process.env.DSH_REAL_RUNTIME_DIR === '1' ? `/tmp/dsh-real-host-runtime-${process.pid}-${Date.now()}` : '';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
@@ -53,7 +59,7 @@ if (!installed && target) {
     await list.initialize();
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
     const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: target.remotePath || '~' };
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: target.remotePath || '~', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: agent, permission: 'default' } }] };
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: target.remotePath || '~', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: agent, permission, ...(ownRuntime ? { remoteRuntimeDir: ownRuntime } : {}) } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
@@ -67,23 +73,41 @@ if (!installed && target) {
     const world = await startWorld(directory);
     // The runtime and SSH are the real ones. Sleep and credential management are the DSH app's, not this plugin's.
     const pluginContext = world.root.extend({ fiber: Object.assign(Object.create(world.root.fiber), { entry: { id: 'real-host-entry' } }) });
-    const host = await hostModule.createHost(pluginContext, world.config, {
+    const startHost = () => hostModule.createHost(pluginContext, world.config, {
       sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
       kerberosManagerFactory: () => ({ state: () => ({ enabled: true, managed: false, supported: true, phase: 'ready', credential: 'external' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }),
     });
+    let host = await startHost();
     let execution = null;
     t.after(async () => {
       await host.dispose().catch(() => {});
       // What this test created on the host: the owner's directory, and the archived one a rebuild leaves.
+      if (ownRuntime) spawnSync('ssh', ['-o', 'BatchMode=yes', `${target.user}@${target.host}`, `rm -rf ${ownRuntime}`], { encoding: 'utf8', timeout: 60000 });
       if (execution) spawnSync('ssh', ['-o', 'BatchMode=yes', `${target.user}@${target.host}`, `rm -rf "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*`], { encoding: 'utf8', timeout: 60000 });
     });
     const native = world.root.sessions.create('real-host-rebuild', { meta: { cwd: world.mirror } });
-    await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission: 'default' } });
+    await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
+    if (ownRuntime) { await host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true }); t.diagnostic('dependencies installed into the test\'s own directory on the host'); }
     const started = await host.api.acpStart({ dshSessionId: native.id });
     const id = started.session.id;
     execution = started.session.remoteExecution.id;
     assert.equal(started.session.status, 'ready');
     t.diagnostic(`started ${id} on ${target.host}, owner ${execution}`);
+
+    // The everyday path first: the app restarts, the owner keeps running, and the
+    // next Host attaches to that same owner instead of starting another.
+    const firstEpoch = started.session.remoteExecution.epoch;
+    const step = async (what, work) => { const began = Date.now(); const timer = setTimeout(() => t.diagnostic(`still waiting: ${what}`), 60000); try { return await work(); } finally { clearTimeout(timer); t.diagnostic(`${what}: ${((Date.now() - began) / 1000).toFixed(1)} s`); } };
+    await step('the Host letting go', () => host.dispose());
+    host = await startHost();
+    const reattached = await step('the next Host attaching', () => host.api.acpResume({ id, dshSessionId: native.id }));
+    assert.equal(reattached.session.status, 'ready');
+    assert.equal(reattached.session.remoteExecution.epoch, firstEpoch, 'attached to the owner that kept running');
+    assert.equal(onHost(`for p in $(pgrep -f durable-workers/); do ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}" && echo $p; done | wc -l`).trim(), '1', 'one owner, not two');
+    let talking = host.runtime.get(id), from = talking.events.length;
+    await step('the Agent answering PING', () => talking.prompt('Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }));
+    assert.match(talking.events.slice(from).filter(event => event.type === 'text').map(event => event.text).join(''), /PING/);
+    t.diagnostic('after the restart the Agent answered through the same owner');
 
     // The owner ends the way a restart or a kill ends it: with no record of how.
     const ended = onHost(`for p in $(pgrep -f durable-workers/); do if ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}"; then kill -9 $p; echo "ended $p"; fi; done; true`);

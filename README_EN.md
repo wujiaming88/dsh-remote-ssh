@@ -125,6 +125,12 @@ npm run build
 npm test
 ```
 
+`tests/real-host-rebuild.test.mjs` is skipped unless a real host is named. It then starts a Session on that host with the real Host, runtime, SSH and Agent, ends its owner, rebuilds it, and removes what it created:
+
+```bash
+DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli node --test tests/real-host-rebuild.test.mjs
+```
+
 `lib/client.js` is generated with one module factory. Install a candidate using DSH **Plugins → Add plugin → Local directory**; Git commits and version tags do not imply an npm release; verify the actual package source and version before installation.
 
 HTTP routes live under `/remote-ssh/v3/` and use one JSON envelope, current DSH authentication and resource authorization. The namespace is owner-only; old URLs, anonymous authorization and LiveShare fallbacks are not registered.
@@ -132,7 +138,7 @@ HTTP routes live under `/remote-ssh/v3/` and use one JSON envelope, current DSH 
 ## Boundaries
 
 - Journal pages currently use sequential disk scans, without automatic permanent-history deletion.
-- SSH loss or a local Host restart does not cancel a durable remote owner. Remote machine reboot, owner/adapter crash, and login policies that kill an entire cgroup are different failures: an unknown owner is never automatically replaced. Same-UID/root processes remain trusted; no user service or linger setting is enabled implicitly. See [execution, recovery and resource limits](<docs/DURABLE_EXECUTION.md>).
+- SSH loss or a local Host restart does not cancel a durable remote owner. Remote machine reboot, owner/adapter crash, and login policies that kill an entire cgroup are different failures: an unknown owner is never replaced automatically; the reader can rebuild it as an explicit, confirmed action, which starts the Agent afresh and keeps the conversation kept here. Same-UID/root processes remain trusted; no user service or linger setting is enabled implicitly. See [execution, recovery and resource limits](<docs/DURABLE_EXECUTION.md>).
 - No password authentication, native ACP audio content blocks, arbitrary URI attachments, old-data migration or automatic per-session worktree allocation. Audio/video files can upload as ordinary files, but remote parsing capabilities are not guaranteed.
 - ACP reports only `used/size/cost`: no system/tools/messages context breakdown, per-turn input/output/cache tokens, tokens-per-second or LLM/tool timing. The UI shows current-context tokens, a single occupancy segment, turn count and running state; session age appears in statistics details, not as execution time. Cost data is not displayed, and missing native metrics are not fabricated.
 - There is no public general-purpose Markdown factory, so body text uses the plugin's own safe Markdown subset (no HTML execution, no inline executable documents); full CommonMark is not claimed.
