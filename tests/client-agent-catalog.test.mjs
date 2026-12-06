@@ -34,12 +34,13 @@ test('a selection is sent only with a permission the agent can honour', () => {
   assert.deepEqual(sessionBackendPayload('d1', { type: 'traecli', permission: 'acceptEdits' }), { error: 'invalid' });
 });
 
-test('an agent without a mark is named but shows no icon; the others keep theirs', () => {
+test('every agent of the catalog shows its own monochrome mark, and nothing else does', () => {
   assert.equal(AGENT_ICON_NAMES.traecli, 'TRAE CLI');
-  assert.equal(agentMask('traecli'), '');
   assert.equal(agentMask('nope'), '');
-  for (const agent of ['claude', 'codex', 'pi']) assert.match(agentMask(agent), /^url\("data:image\/svg\+xml,%3Csvg/);
+  for (const agent of ['claude', 'codex', 'pi', 'traecli']) assert.match(agentMask(agent), /^url\("data:image\/svg\+xml,%3Csvg/);
   assert.match(agentMask('pi'), /viewBox%3D%220%200%20800%20800%22/);
+  // The TRAE mark is drawn in one colour like the others, whatever colour the site gives it.
+  assert.match(decodeURIComponent(agentMask('traecli')), /viewBox="0 0 28 21"><path fill="#000"/);
 });
 
 test('an approval that names no target shows the one its tool call already reported', () => {
