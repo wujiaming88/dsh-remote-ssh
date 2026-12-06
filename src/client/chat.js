@@ -289,6 +289,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       nodeMissing: state.failure?.code === 'remote_node_missing',
       meta: startMeta,
       onRetry: () => client?.connect(),
+      onRecreate: () => client?.connect('recreate'),
       onPrepare: () => prepare(false),
       busy: !!busy })
     : h('div', { className: 'ra-acp' },
