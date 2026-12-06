@@ -42,7 +42,7 @@ Pinned remote dependencies: ACP SDK `2.9.1`, Claude adapter `0.109.1`, Codex ada
 
 1. In **Settings → Remote SSH**, create a key/Kerberos profile or select SSH config data and explicitly save it. Test the connection.
 2. In **Add workspace → Remote workspace**, select only a connection, directory and optional owned worktree, without choosing an Agent.
-3. Use the workspace's native **New Session** action. Choose **Claude Code / Codex / Pi / TRAE CLI** and permissions in the main conversation, then click **Start session**. Accept edits is the default permission (Pi and TRAE CLI keep their own policy); Bypass requires explicit confirmation. No remote Agent starts or workspace default binds before selection.
+3. Use the workspace's native **New Session** action. Choose **Claude Code / Codex / Pi / TRAE** and permissions in the main conversation, then click **Start session**. Accept edits is the default permission (Pi and TRAE CLI keep their own policy); Bypass requires explicit confirmation. No remote Agent starts or workspace default binds before selection.
 4. When dependencies are missing, inspect and confirm **Prepare remote runtime**. Errors remain explicit; the plugin does not intentionally switch a confirmed remote conversation to a local execution backend.
 
 After selecting an Agent, **New session** in the conversation header creates an independent session in the same workspace and lets you choose another Agent, preserving the current session. Unlike the native workspace entry, it does not reuse an already-selected blank that has not sent its first message.

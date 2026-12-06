@@ -35,7 +35,7 @@ test('a selection is sent only with a permission the agent can honour', () => {
 });
 
 test('every agent of the catalog shows its own monochrome mark, and nothing else does', () => {
-  assert.equal(AGENT_ICON_NAMES.traecli, 'TRAE CLI');
+  assert.equal(AGENT_ICON_NAMES.traecli, 'TRAE');
   assert.equal(agentMask('nope'), '');
   for (const agent of ['claude', 'codex', 'pi', 'traecli']) assert.match(agentMask(agent), /^url\("data:image\/svg\+xml,%3Csvg/);
   assert.match(agentMask('pi'), /viewBox%3D%220%200%20800%20800%22/);

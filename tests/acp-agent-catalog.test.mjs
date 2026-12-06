@@ -35,7 +35,7 @@ test('configuration accepts an agent only with the permissions it can honour', (
   // Workspace Edit without approval and review by a reviewer are not offered under another name.
   assert.throws(() => validateSessionBackendSelection({ type: 'traecli', permission: 'acceptEdits' }), code('invalid_remote_backend'));
   assert.throws(() => validateSessionBackendSelection({ type: 'nope', permission: 'plan' }), code('invalid_remote_backend'));
-  assert.throws(() => normalizeRemoteBackend({ type: 'dsh' }), error => /Claude Code, Codex, Pi, TRAE CLI/.test(error.message));
+  assert.throws(() => normalizeRemoteBackend({ type: 'dsh' }), error => /Claude Code, Codex, Pi, TRAE(?! CLI)/.test(error.message));
   // What the other agents accept is unchanged.
   assert.doesNotThrow(() => validateSessionBackendSelection({ type: 'claude', permission: 'acceptEdits' }));
   assert.doesNotThrow(() => validateSessionBackendSelection({ type: 'pi', permission: 'default' }));
