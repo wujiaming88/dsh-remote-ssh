@@ -460,20 +460,27 @@ test('a resume refused because the original owner is gone is recorded, and only 
     const durableState=session.state.bind(session);session.state=()=>({...durableState(),remoteExecution:session.remoteExecution});
     f.runtime.detach=async()=>{};
     // No live facade, as after a Host restart: what the Host knows is the record.
-    let stored={...session.state(),status:'detached',resumable:true,remoteExecution:{...session.remoteExecution}};
-    f.runtime.get=()=>undefined;f.runtime.store.get=()=>stored;f.runtime.store.upsert=record=>{stored=record;};f.runtime.list=()=>[stored];
+    // The record is the real store's, and the listing is the runtime's own: it
+    // shows the reader a projection that leaves out why an owner was lost.
+    f.runtime.store.upsert({...session.state(),status:'detached',resumable:true,remoteExecution:{...session.remoteExecution}});
+    const stored=()=>f.runtime.store.get(started.session.id);
+    // As the runtime lists a stored Session for the reader (pinned with the real
+    // runtime): how it stands, without why its owner was lost.
+    f.runtime.list=()=>{const {outcome,persistenceError,...stood}=stored().remoteExecution;return [{...stored(),remoteExecution:stood}];};
+    f.runtime.get=()=>undefined;
     // A healthy record is never rebuilt: that would discard an owner that can be attached.
     await assert.rejects(f.host.api.acpRecreate({id:started.session.id,dshSessionId:native.id,confirm:true}),{code:'recreate_not_needed'});
     // The remote host reports the original owner gone without a record of how it ended.
     f.runtime.resume=async()=>{throw Object.assign(new Error('The original remote owner is unavailable; its outcome is unknown and no prompt was resent'),{code:'remote_broker_lost'});};
     await assert.rejects(f.host.api.acpResume({id:started.session.id,dshSessionId:native.id}),{code:'remote_broker_lost'});
-    assert.equal(stored.remoteExecution.outcome,'unknown','the refusal is kept in the record');
+    assert.equal(stored().remoteExecution.outcome,'unknown','the refusal is kept in the record');
+    assert.equal(f.runtime.list({dshSessionId:native.id}).find(s=>s.id===started.session.id).remoteExecution.outcome,undefined,'though the reader is not told it');
     // The record now allows the explicit rebuild, and it is sent as one.
     let rebuilt;f.runtime.resume=async(id,args)=>{rebuilt=args;return session;};
     const result=await f.host.api.acpRecreate({id:started.session.id,dshSessionId:native.id,confirm:true});
     assert.equal(result.recreated,true);assert.equal(rebuilt.recreate,true);
     // Another refusal leaves no live facade behind and changes nothing else in the record.
-    assert.equal(stored.remoteExecution.id,'owner');assert.equal(stored.remoteExecution.epoch,'epoch');
+    assert.equal(stored().remoteExecution.id,'owner');assert.equal(stored().remoteExecution.epoch,'epoch');
   }finally{await f.close();}
 });
 test('the page of history is read without an owner: reading it resumes nothing, and the resume asked for alongside it needs no second read', { skip: !installed }, async () => {
