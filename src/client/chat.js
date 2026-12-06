@@ -1,4 +1,5 @@
 import React from 'react';
+import { ACP_AGENTS } from '../../lib/acp-agents.js';
 import { h, ui, api, useT, Select, FileGlyph, formatError ,NativeIcon} from './shared.js';
 import {sessionClientKey} from './session-pool.js';
 import { pickerScrollTop } from './picker.js';
@@ -260,7 +261,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     onChange:modeId=>action('acpSetMode',{modeId})}) : null;
   const waiting = state.permissions.length || state.elicitations.length;
   const hasVisibleContent=state.items.some(visibleTranscriptItem);
-  const agentLabel = backend.backend?.type === 'claude' ? 'Claude Code' : backend.backend?.type === 'codex' ? 'Codex' : backend.backend?.type === 'pi' ? 'Pi' : '';
+  const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';
   const remotePath = backend.workspace?.remotePath || backend.canonicalRemotePath || '';
   const startMeta = [agentLabel, remotePath].filter(Boolean).join(' · ');
   const activeChoice = Math.min(choice, Math.max((fileQuery !== null ? fileOptions : commands).length - 1, 0));

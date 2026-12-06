@@ -1,3 +1,4 @@
+import { ACP_AGENTS, agentPermissions } from '../../lib/acp-agents.js';
 export function createFreshSession({ createSession, openSession, beginNavigation, changed }) {
   let alive = true, pending = false, createdId = null;
   return {
@@ -20,19 +21,17 @@ export function createFreshSession({ createSession, openSession, beginNavigation
   };
 }
 
-const AGENT_PERMISSIONS = Object.freeze({
-  claude: Object.freeze(['plan', 'acceptEdits', 'bypass']),
-  codex: Object.freeze(['plan', 'acceptEdits', 'bypass']),
-  pi: Object.freeze(['default']),
-});
-export function permissionValuesForAgent(type) { return AGENT_PERMISSIONS[type] || []; }
-export function defaultPermissionForAgent(type) { return type === 'pi' ? 'default' : 'acceptEdits'; }
+export function permissionValuesForAgent(type) { return agentPermissions(type); }
+export function defaultPermissionForAgent(type) { return ACP_AGENTS[type]?.defaultPermission ?? 'acceptEdits'; }
 export function sessionFormForAgent(type) {
   return { type, permission: defaultPermissionForAgent(type), confirmBypass: false };
 }
+// An agent whose permissions read differently from the general wording has
+// its own labels; an agent with a single permission names only that one.
+const AGENT_PERMISSION_LABELS = Object.freeze({ codex: 'session.setup.codex.', pi: 'session.setup.pi.', traecli: 'session.setup.traecli.' });
 export function permissionMessageKey(type, permission) {
-  if (type === 'codex') return 'session.setup.codex.' + permission;
-  if (type === 'pi') return 'session.setup.pi.default';
+  const prefix = AGENT_PERMISSION_LABELS[type];
+  if (prefix) return prefix + (permissionValuesForAgent(type).length === 1 ? 'default' : permission);
   return 'rssh.flow.' + permission;
 }
 

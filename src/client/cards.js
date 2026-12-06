@@ -5,7 +5,7 @@ import {ownedDisclosure as Disclosure,FlowIcon} from './disclosure.js';
 import {toolFlowModel,toolRowStatus,toolBodyParts,toolDetailTitles,rawDetailEntries,fullPayloadText,processRowSummary} from './tool-model.js';
 import {AcpThought} from './thought.js';
 import {thoughtIsStreaming} from './thought-model.js';
-import {toolHeaderPresentation} from './tool-header-model.js';
+import {toolHeaderPresentation, toolInputPath} from './tool-header-model.js';
 const UiButton=ui.Button, UiInput=ui.Input;
 function AcpMarkdown(props) { return h(ui.MarkdownText, {text:props.text,labels:props.labels}); }
 function payloadItem(props,type,payload) {
@@ -300,6 +300,9 @@ export function AcpPermissionCard(props) {
   var options = Array.isArray(permission.options) ? permission.options : [];
   var label = String(tool.title || tool.name || t("acp.tool"));
   var locations = Array.isArray(tool.locations) ? tool.locations : [];
+  // A request that names no location but whose call's input names a path
+  // shows that path, read the same way the tool row above reads it.
+  var inputPath = locations.length ? '' : toolInputPath(tool);
   // Inline HITL group, not a modal. RunningTail owns the polite waiting announcement.
   return h("div", { className: "ra-acp-perm", role: "group", "aria-label": t("acp.permissionTitle") },
     h("div", { className: "ra-acp-perm-head" },
@@ -307,11 +310,11 @@ export function AcpPermissionCard(props) {
       h("span", null, label),
       h(ui.StateDot, { state: "warning" })
     ),
-    locations.length ? h("div", { className: "ra-acp-locations" },
+    locations.length || inputPath ? h("div", { className: "ra-acp-locations" },
       locations.map(function (loc, i) {
         return h("span", { key: JSON.stringify([loc.path, loc.line, i]), className: "ra-acp-loc" },
           String(loc.path || "") + (loc.line == null ? "" : ":" + loc.line));
-      })
+      }).concat(inputPath ? [h("span", { key: "input-path", className: "ra-acp-loc" }, inputPath)] : [])
     ) : null,
     h("div", { className: "ra-acp-role" }, t("acp.permissionDesc", { tool: label })),
     h("div", { className: "ra-acp-perm-opts" },

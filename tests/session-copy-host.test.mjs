@@ -31,7 +31,7 @@ if(!installed){
     const profile={id:'p',name:'fixture',host:'fixture.invalid',user:'fixture',port:22,authMethod:'key',remoteRoot:'~'};
     const configuration={snapshot:()=>({workspaces:[workspace]}),profile:()=>profile};
     const store=new AcpStore({storePath:join(directory,'sessions.json')}),actions=new SessionActionStore(join(directory,'session-actions.json')),bindings=new BackendBindings(join(directory,'bindings.json'));
-    const agentPath='/custom/'+agent,backend=agent==='pi'?{type:'pi',permission:'default',model:'pi-model',modeId:'',remoteRuntimeDir:'~/pi-runtime'}:agent==='codex'?{type:'codex',permission:'acceptEdits',model:'codex-model',modeId:'codex-mode',remoteRuntimeDir:'~/codex-runtime'}:{type:'claude',permission:'plan',model:'claude-model',modeId:'plan',remoteRuntimeDir:'~/claude-runtime'};
+    const agentPath='/custom/'+agent,backend=agent==='pi'?{type:'pi',permission:'default',model:'pi-model',modeId:'',remoteRuntimeDir:'~/pi-runtime'}:agent==='traecli'?{type:'traecli',permission:'default',model:'traecli-model',modeId:'',remoteRuntimeDir:'~/traecli-runtime'}:agent==='codex'?{type:'codex',permission:'acceptEdits',model:'codex-model',modeId:'codex-mode',remoteRuntimeDir:'~/codex-runtime'}:{type:'claude',permission:'plan',model:'claude-model',modeId:'plan',remoteRuntimeDir:'~/claude-runtime'};
     const state={id:'source-acp',sessionId:'remote-source',agent,remotePath:'/remote',configuredRemotePath:'/remote',agentPath,status:'error',closedAt:1};
     const append=(id,seq,type,data={})=>store.appendEvent(id,{eventVersion:1,generation:'g',sessionId:'remote-'+id,seq,type,...data});
     append('source-acp',1,'user_message',{text:'remember the frozen source',turnId:'t1',requestId:'r1',delivery:'accepted'});
@@ -71,7 +71,7 @@ if(!installed){
     assert.equal(child.snapshotEvents().length,0);assert.deepEqual(selected.backend,f.backend);assert.equal(selected.agentPath,'/custom/'+agent);
     const launch=runtimeOptions(resolved,f.options.configuration.profile());assert.equal(launch.agent,agent);assert.equal(launch.permission,f.backend.permission);assert.equal(launch.model,f.backend.model);assert.equal(launch.modeId,f.backend.modeId);assert.equal(launch.remoteRuntimeDir,f.backend.remoteRuntimeDir);assert.equal(launch.agentPath,'/custom/'+agent);
     const attachments=await f.service.promptAttachments({session:{generation:'g'},resolved,args:{requestId:'prompt-'+agent,text:'continue'},attachments:[],permitted:()=>true});
-    assert.equal(attachments.length,1);assert.match(attachments[0].text,/remote-source/);assert.match(attachments[0].text,new RegExp(agent==='claude'?'\\.claude':agent==='codex'?'\\.codex':'\\.pi'));
+    assert.equal(attachments.length,1);assert.match(attachments[0].text,/remote-source/);assert.match(attachments[0].text,new RegExp(agent==='claude'?'\\.claude':agent==='codex'?'\\.codex':agent==='pi'?'\\.pi':'configured session storage'));
     assert.equal(attachments[0].remotePath.endsWith(contextAttachmentName('copy-'+agent)),true);assert.equal(attachments[0].size,Buffer.byteLength(attachments[0].text));
     const prepared=AcpSession.prototype.preparePrompt.call({capabilities:{agentCapabilities:{promptCapabilities:{image:false,embeddedContext:false}}}},'continue',{attachments});
     assert.equal(prepared.prompt.length,2);assert.equal(prepared.prompt[1].type,'text');assert.equal(prepared.attachments[0].remotePath,attachments[0].remotePath);assert.equal(f.calls.uploads.length,1);assert.equal(f.calls.verifies,0);
