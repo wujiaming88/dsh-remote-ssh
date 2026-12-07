@@ -13,10 +13,18 @@ function pureExports(path, names) {
   return new Function(declarations.map(node => source.slice(node.declaration.start, node.declaration.end)).join('\n') + `\nreturn {${names.join(',')}};`)();
 }
 const { profilePayload } = pureExports('../src/client/settings.js', ['profilePayload']);
-const { createFlowLifetime, remoteWorkspacePayload } = pureExports('../src/client/workspaces.js', ['createFlowLifetime', 'remoteWorkspacePayload']);
+const { createFlowLifetime, remoteWorkspacePayload, pathCrumbs } = pureExports('../src/client/workspaces.js', ['createFlowLifetime', 'remoteWorkspacePayload', 'pathCrumbs']);
 const profile = { name: ' Box ', host: ' box ', user: ' me ', port: '22', authMethod: 'key', keyPath: ' ~/.ssh/id_ed25519 ', remoteRoot: ' ~/repo ', proxyJump: ' jump ' };
 const form = { profileId: 'p1', remotePath: ' ~/repo ', type: 'claude', permission: 'acceptEdits', confirmBypass: false, worktree: false, branch: '', base: '' };
 
+test('Every directory above the one listed is a step of its own, from the root', () => {
+  assert.deepEqual(pathCrumbs('/home/me/workspace/co/services'), [{ path: '/', name: '/' }, { path: '/home', name: 'home' }, { path: '/home/me', name: 'me' },
+    { path: '/home/me/workspace', name: 'workspace' }, { path: '/home/me/workspace/co', name: 'co' }, { path: '/home/me/workspace/co/services', name: 'services' }]);
+  assert.deepEqual(pathCrumbs('/'), [{ path: '/', name: '/' }]);
+  assert.deepEqual(pathCrumbs('/a/'), [{ path: '/', name: '/' }, { path: '/a', name: 'a' }], 'a trailing slash is not a directory of its own');
+  assert.deepEqual(pathCrumbs('~/repo'), [], 'a path the Host has not resolved to an absolute one has no steps');
+  assert.deepEqual(pathCrumbs(undefined), []);
+});
 test('Profile payload contains only the supported explicit key fields', () => {
   assert.deepEqual(profilePayload(profile), { name: 'Box', host: 'box', user: 'me', port: 22, authMethod: 'key', keyPath: '~/.ssh/id_ed25519', remoteRoot: '~/repo', proxyJump: 'jump' });
 });
