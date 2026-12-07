@@ -163,6 +163,14 @@ DSH_UI_DEPS=/tmp/ui-deps node --test tests/forwards-panel.test.mjs
 
 再加上 `DSH_REAL_HOSTS=devbox`（或 `devbox2`、`devbox_sg`），其中一项会用真实的 ssh 进程：从面板添加并启动转发，从本机经隧道取回主机上的一个文件，从面板停止后确认端口已关闭，最后清除它在主机上创建的目录和服务。
 
+这个环境不做排版计算，样式把元素挤歪了它也看不出来。加上 `DSH_PANEL_SNAPSHOT=/tmp/page.html`，测试会把渲染出的页面连同插件的全部样式写成 `/tmp/page.html`（反向转发的弹窗）、`page-local.html`（本机转发的弹窗）和 `page-panel.html`（带一条运行中转发的列表），再用无头浏览器截图，就能在装进应用之前看到排版：
+
+```bash
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars --window-size=900,760 --screenshot=/tmp/page.png file:///tmp/page.html
+```
+
+应用主题的颜色不在导出的页面里（测试填了近似值），下拉框当前选中的值也不会写进去。
+
 浏览器产物为 `lib/client.js`，只有一个模块 factory；不要直接编辑生成文件。候选版可通过 DSH **插件 → 添加插件 → 本地目录**安装。Git 提交和版本标签不等于 npm 发布；安装前请确认包的实际来源与版本。
 
 当前候选版门禁：**1135/1135** 测试通过，手写新增可执行行覆盖 **82/82（100%）**。真实 247,133-event / 209.6 MB journal 的原生记录器 attach + flush 从 **179.32 s 降至 4.31 ms**，head-cursor HTTP attach 从 **1.403 s 降至 0.328 ms**；这些是本地 I/O 测量，不包含网络或模型耗时。缺少 durable native admission 的旧 turn 仅保留在 ACP 权威历史中，不再阻断连接或伪造原生 prompt。`acpAttach` 与 resume 共享 durable-owner 恢复能力，post-resume disconnect 不再产生 `acp_not_running` 启动弹窗。

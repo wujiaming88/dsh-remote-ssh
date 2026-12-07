@@ -199,6 +199,22 @@ if (!installed || !uiDeps) {
   }
 
   // A page holding the panel, with the client's requests carried to the Host's own route.
+  // What the page holds, with every style sheet of the plugin, for a browser that lays pages out — this DOM does not.
+  async function snapshot(file) {
+    const { writeFileSync, readFileSync, readdirSync } = await import('node:fs');
+    const dir = new URL('../src/client/', import.meta.url);
+    const sheets = readdirSync(dir).filter(name => name.endsWith('.css')).map(name => readFileSync(new URL(name, dir), 'utf8'));
+    for (const name of readdirSync(dir).filter(name => name.endsWith('.js'))) {
+      const found = readFileSync(new URL(name, dir), 'utf8').match(/export const css = `([^`]*)`/); if (found) sheets.push(found[1]);
+    }
+    // The app's theme is not here: its colours are given stand-ins close to the owner's screenshots, for seeing the layout by.
+    const colours = { 'label-primary': '#1f2329', 'label-secondary': '#646a73', 'label-tertiary': '#8f959e', 'label-on-color': '#ffffff', 'bg-layer-1': '#f7f8fa', 'bg-layer-2': '#ffffff',
+      'border-l1': '#dee0e3', 'border-l2': '#e5e6eb', 'state-error-primary': '#f54a45', 'state-error-label': '#f54a45', 'state-warn-label': '#c47b00', 'fill-primary': '#1f2329', 'fill-secondary': '#f2f3f5' };
+    const tokens = ':root{' + Object.entries(colours).map(([name, value]) => '--dsw-alias-' + name + ':' + value).join(';') + '}--dsw-radius-panel:12px';
+    for (const dialog of document.querySelectorAll('dialog')) dialog.setAttribute('open', '');
+    writeFileSync(file, '<!doctype html><html lang="zh"><head><meta charset="utf-8"><style>' + tokens + sheets.join('\n') + '</style></head><body style="margin:24px;background:#f2f3f5">' +
+      document.body.innerHTML + '</body></html>');
+  }
   async function openPanel(f) {
     const nativeFetch = globalThis.fetch;
     globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
@@ -251,6 +267,7 @@ if (!installed || !uiDeps) {
       assert.equal(field('目标（远端可达的服务）').value, '', 'the target starts empty, with what it must look like as its hint');
       assert.equal(buttonNamed('添加'), undefined, 'the one action of the group gives way while the dialog is open');
       assert.equal(dialog.querySelector('.rssh-forwards-confirm'), null, 'nothing of a confirmation is asked for a local forward');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-local.html'));
       await typeInto(field('本机监听端口'), '30123');
       await typeInto(field('目标（远端可达的服务）'), '127.0.0.1:80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
@@ -265,6 +282,7 @@ if (!installed || !uiDeps) {
       // Start.
       await clickOn(buttonNamed('启动'));
       await until(text, value => value.includes('运行中'), 'the running state', 1500, alert);
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-panel.html'));
       assert.equal(f.processes.length, 1); assert.equal(f.processes[0].file, 'ssh');
       assert.ok(f.processes[0].args.includes('127.0.0.1:30123:127.0.0.1:80'), f.processes[0].args.join(' '));
       assert.ok(f.processes[0].args.includes('-N'), 'a forward is ssh -N');
@@ -390,6 +408,11 @@ if (!installed || !uiDeps) {
       // A reverse forward opens a port on the remote host: the same dialog says so, and cannot save it until the box is ticked.
       await until(() => page.container.querySelector('.rssh-forwards-confirm'), Boolean, 'the confirmation, in the dialog', 1500, page.alert);
       assert.equal(page.container.querySelectorAll('dialog').length, 1, 'no second dialog is opened to ask');
+      // The box of the confirmation is not a field: no rule of the dialog's may give it a field's width.
+      assert.doesNotMatch(forwardsCss, /\.rssh-forwards-dialog input|\.rssh-forwards-dialog-form input|\.rssh-forwards-confirm input/, 'a rule that would stretch the box of the confirmation');
+      assert.equal(page.container.querySelector('.rssh-forwards-confirm').closest('.rssh-forwards-field'), null, 'the confirmation is not inside a field');
+      // With DSH_PANEL_SNAPSHOT naming a file, what was rendered is written out with the plugin's style sheets, to be drawn by a real browser.
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT);
       await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标（本机的服务）'), '127.0.0.1:8080');
       const save = () => page.buttonNamed('保存');
       assert.equal(save().disabled, true, 'saving waits for the confirmation');
