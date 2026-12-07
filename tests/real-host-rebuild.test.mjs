@@ -38,7 +38,7 @@ if (!installed && target) {
   test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
-    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 280000 });
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 280000, killSignal: 'SIGKILL' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     process.stdout.write(result.stdout);
   });
@@ -71,6 +71,9 @@ if (!installed && target) {
   test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', { timeout: 240000 }, async t => {
     const directory = mkdtempSync(join(tmpdir(), 'real-host-rebuild-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
     const world = await startWorld(directory);
+    // Every remote step says how long it took, and says so while one is still
+    // pending: a check that hangs must tell where.
+    const step = async (what, work) => { const began = Date.now(); const timer = setTimeout(() => t.diagnostic(`still waiting: ${what}`), 45000); try { return await work(); } finally { clearTimeout(timer); t.diagnostic(`${what}: ${((Date.now() - began) / 1000).toFixed(1)} s`); } };
     // The runtime and SSH are the real ones. Sleep and credential management are the DSH app's, not this plugin's.
     const pluginContext = world.root.extend({ fiber: Object.assign(Object.create(world.root.fiber), { entry: { id: 'real-host-entry' } }) });
     const startHost = () => hostModule.createHost(pluginContext, world.config, {
@@ -87,8 +90,8 @@ if (!installed && target) {
     });
     const native = world.root.sessions.create('real-host-rebuild', { meta: { cwd: world.mirror } });
     await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
-    if (ownRuntime) { await host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true }); t.diagnostic('dependencies installed into the test\'s own directory on the host'); }
-    const started = await host.api.acpStart({ dshSessionId: native.id });
+    if (ownRuntime) { await step('installing the dependencies', () => host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true })); }
+    const started = await step('starting the Session', () => host.api.acpStart({ dshSessionId: native.id }));
     const id = started.session.id;
     execution = started.session.remoteExecution.id;
     assert.equal(started.session.status, 'ready');
@@ -97,7 +100,6 @@ if (!installed && target) {
     // The everyday path first: the app restarts, the owner keeps running, and the
     // next Host attaches to that same owner instead of starting another.
     const firstEpoch = started.session.remoteExecution.epoch;
-    const step = async (what, work) => { const began = Date.now(); const timer = setTimeout(() => t.diagnostic(`still waiting: ${what}`), 60000); try { return await work(); } finally { clearTimeout(timer); t.diagnostic(`${what}: ${((Date.now() - began) / 1000).toFixed(1)} s`); } };
     await step('the Host letting go', () => host.dispose());
     host = await startHost();
     const reattached = await step('the next Host attaching', () => host.api.acpResume({ id, dshSessionId: native.id }));
@@ -110,7 +112,7 @@ if (!installed && target) {
     t.diagnostic('after the restart the Agent answered through the same owner');
 
     // The owner ends the way a restart or a kill ends it: with no record of how.
-    const ended = onHost(`for p in $(pgrep -f durable-workers/); do if ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}"; then kill -9 $p; echo "ended $p"; fi; done; true`);
+    const ended = await step('ending the owner', () => onHost(`for p in $(pgrep -f durable-workers/); do if ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}"; then kill -9 $p; echo "ended $p"; fi; done; true`));
     assert.match(ended, /ended \d+/, 'the owner was found and ended');
     assert.equal(onHost(`ls "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}/terminal.json" 2>/dev/null | wc -l`).trim(), '0');
 
@@ -121,10 +123,10 @@ if (!installed && target) {
     assert.equal(held?.remoteExecution?.outcome, 'unknown', 'the Session the Host holds keeps the refusal');
     t.diagnostic(`the held Session reported it ${((Date.now() - (deadline - 90000)) / 1000).toFixed(1)} s after the owner ended`);
     // Attaching to it is refused again, and nothing is resent.
-    await assert.rejects(host.api.acpResume({ id, dshSessionId: native.id }), { code: 'remote_broker_lost' });
+    await step('the resume that is refused', () => assert.rejects(host.api.acpResume({ id, dshSessionId: native.id }), { code: 'remote_broker_lost' }));
     // The explicit rebuild is allowed for that, and only with its confirmation.
-    await assert.rejects(host.api.acpRecreate({ id, dshSessionId: native.id }), { code: 'confirmation_required' });
-    const rebuilt = await host.api.acpRecreate({ id, dshSessionId: native.id, confirm: true });
+    await step('the rebuild without its confirmation', () => assert.rejects(host.api.acpRecreate({ id, dshSessionId: native.id }), { code: 'confirmation_required' }));
+    const rebuilt = await step('the rebuild', () => host.api.acpRecreate({ id, dshSessionId: native.id, confirm: true }));
     assert.equal(rebuilt.recreated, true);
     if (rebuilt.session.status !== 'ready') {
       const events = onHost(`for d in "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*; do echo "== $d"; tail -n 6 "$d/broker-events.ndjson" 2>/dev/null | cut -c1-400; tail -n 12 "$d/worker.log" 2>/dev/null | cut -c1-300; done`);
@@ -136,13 +138,15 @@ if (!installed && target) {
     // The Agent answers through the rebuilt owner.
     const session = host.runtime.get(id);
     const before = session.events.length;
-    await session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' });
+    await step('the Agent answering PONG', () => session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' }));
     const text = session.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join('');
+    if (!/PONG/.test(text)) t.diagnostic('the rebuilt turn ended without that text: ' + JSON.stringify({ status: session.status, lastError: session.lastError,
+      events: session.events.slice(before).map(event => event.type + (event.subtype ? ':' + event.subtype : '') + (event.stopReason ? ':' + event.stopReason : '')) }));
     assert.match(text, /PONG/);
     t.diagnostic(`the Agent answered: ${JSON.stringify(text.trim().slice(0, 60))}`);
 
     // Closed through the normal path, the owner ends with a record.
-    await host.api.acpClose({ id, dshSessionId: native.id, confirm: true });
+    await step('closing the Session', () => host.api.acpClose({ id, dshSessionId: native.id, confirm: true }));
     assert.equal(onHost(`ls "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*/terminal.json 2>/dev/null | wc -l`).trim(), '1');
   });
 } else {
