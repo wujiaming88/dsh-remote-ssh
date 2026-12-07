@@ -65,9 +65,9 @@ function fixture({ denied = false, revokedDuringPrepare = false, persistFailure 
     },
     async flush() { state.flushes++; },
   };
-  const api = new Function('runtime', 'stateOf', 'sessionBackend', 'files', 'normalizeAttachments', 'attachRecorder', 'recorder', 'error', 'BATCH_ATTACHMENT_LIMIT', 'randomUUID', 'createHash', 'prepareSteeringPrompt',
+  const api = new Function('runtime', 'stateOf', 'sessionBackend', 'files', 'normalizeAttachments', 'attachRecorder', 'recorder', 'error', 'BATCH_ATTACHMENT_LIMIT', 'randomUUID', 'createHash', 'prepareSteeringPrompt', 'sideChats',
     `${['record', 'changed', 'preparePrompt', 'queue', 'ensureResult'].map(functionCode).join('\n')} return { acpQueue: ${apiProperty('acpQueue')}, acpSteer: ${apiProperty('acpSteer')}, acpRemoveQueued: ${apiProperty('acpRemoveQueued')}, acpUpdateQueued: ${apiProperty('acpUpdateQueued')}, acpPromoteQueued: ${apiProperty('acpPromoteQueued')} };`
-  )(runtime, stateOf, sessionBackend, files, normalizeAttachments, async () => {}, recorder, error, BATCH_ATTACHMENT_LIMIT, randomUUID, createHash, prepareSteeringPrompt);
+  )(runtime, stateOf, sessionBackend, files, normalizeAttachments, async () => {}, recorder, error, BATCH_ATTACHMENT_LIMIT, randomUUID, createHash, prepareSteeringPrompt, { isSide: () => false });
   const host = { runtime, api, refreshSessionActivity() {} };
   const ctx = { connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) }, remoteAccess: { decide: input => { state.actions.push(input); return { kind: state.allowed ? 'allow' : 'deny' }; } } };
   const handler = new Function('ctx', 'host', 'error', 'API_PREFIX', `${['authorize', 'ensureResult', 'failure', 'json', 'body', 'jsonBody'].map(functionCode).join('\n')} return ${routeCode};`)(ctx, host, error, '/remote-ssh/v3/api/');

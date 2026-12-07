@@ -1,0 +1,25 @@
+/* The side chat panel (docs/SIDE_CHAT.md): a conversation about the main one, in the right sidebar. */
+
+.rssh-side-chat{display:flex;flex-direction:column;min-height:0;height:100%;color:var(--dsw-alias-label-primary,inherit);font-size:13px}
+.rssh-side-chat-header{flex:0 0 auto;padding:12px 12px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
+.rssh-side-chat-heading{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;line-height:1.4}
+.rssh-side-chat-note{margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
+
+.rssh-side-chat-transcript{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 12px 12px}
+/* What the Agent was told about this conversation, said once, where the conversation starts. */
+.rssh-side-chat-rules{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;align-items:start;margin:8px 0 12px;padding:8px 10px;
+  border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));border-radius:8px;background:var(--dsw-alias-fill-l2,rgba(0,0,0,.03));
+  font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
+.rssh-side-chat-rulesIcon{display:flex;margin-top:2px;color:var(--dsw-alias-label-tertiary,inherit)}
+.rssh-side-chat-empty{padding:4px 0 16px;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-secondary,inherit)}
+
+.rssh-side-chat-composer{flex:0 0 auto;padding:6px 8px 10px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
+.rssh-side-chat-status{padding:12px}
+
+/* The selection toolbar of a remote conversation offers two actions in one floating pill. */
+.rssh-quote-selection{display:inline-flex;align-items:center;gap:2px;padding:3px;cursor:default}
+.rssh-quote-selection:hover{background:var(--dsw-alias-button-floating-fill,#fff)}
+.rssh-quote-selectionAction{border:0;background:none;color:inherit;font:inherit;padding:4px 9px;border-radius:999px;cursor:pointer;white-space:nowrap}
+.rssh-quote-selectionAction:hover,.rssh-quote-selectionAction:focus-visible{background:var(--dsw-alias-button-floating-hover,#f5f5f5)}
+.rssh-quote-selectionAction:focus-visible{outline:2px solid var(--dsw-alias-border-brand,#3370ff);outline-offset:1px}
+.rssh-quote-selectionDivider{width:1px;height:14px;background:var(--dsw-alias-border-l3,rgba(0,0,0,.12))}

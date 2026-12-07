@@ -49,7 +49,7 @@ export function ChatPane({backend,clients,...props}) {
   return client?h(ConnectedChatPane,{...props,key:client.viewKey,backend,client}):h(ConversationStatus,{kind:binding.error?'error':'loading',
     title:t(binding.error?'session.setup.loadFailed':'session.setup.loading'),description:binding.error?.message,onRetry:binding.error?binding.retry:undefined});
 }
-function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions }) {
+function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions, askInSideChat }) {
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
@@ -406,9 +406,17 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
         dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
       }))),
-    quoteSelection?h('button',{type:'button',className:'rssh-quote-selection','data-quote-fallback':'',
-      style:{left:`${quoteSelection.left}px`,top:`${quoteSelection.top}px`},
-      onPointerDown:event=>event.preventDefault(),
-      onClick:()=>{if(insertQuote(quoteSelection.text)){window.getSelection()?.removeAllRanges();setQuoteSelection(null);}}},
-      t('acp.quoteSelection')):null);
+    // Two things can be done with selected text: quote it in this conversation,
+    // or ask about it beside the conversation (docs/SIDE_CHAT.md). One floating
+    // toolbar, kept inside the window however wide it is.
+    quoteSelection?h('div',{className:'rssh-quote-selection','data-quote-fallback':'',role:'toolbar','aria-label':t('acp.selectionActions'),
+      style:{left:`${Math.min(Math.max(quoteSelection.left,130),Math.max(130,(typeof window!=='undefined'?window.innerWidth:260)-130))}px`,top:`${quoteSelection.top}px`},
+      onPointerDown:event=>event.preventDefault()},
+      h('button',{type:'button',className:'rssh-quote-selectionAction',
+        onClick:()=>{if(insertQuote(quoteSelection.text)){window.getSelection()?.removeAllRanges();setQuoteSelection(null);}}},
+        t('acp.quoteSelection')),
+      h('span',{className:'rssh-quote-selectionDivider','aria-hidden':'true'}),
+      h('button',{type:'button',className:'rssh-quote-selectionAction',
+        onClick:()=>{if(askInSideChat?.(quoteSelection.text)){window.getSelection()?.removeAllRanges();setQuoteSelection(null);}}},
+        t('acp.askInSideChat'))):null);
 }

@@ -11,6 +11,7 @@
 - **远端 Claude Code / Codex / Pi / TRAE CLI**：通过 SSH 或 Kerberos/GSSAPI 连接，在真实远端工作目录执行；本机 DSH 会话不被接管。
 - **原生风格对话**：消息、工具行、输入区和附件展示采用 DSH 0.2.2-rc.5 分发源码的本地适配副本；紧凑显示操作名与路径，每轮仅在最终完成的助手回复上提供消息复制图标，在支持悬停的设备上随鼠标悬停或键盘焦点显示，无悬停能力设备保持可见。
 - **完整交互流程**：支持流式输出、权限与表单确认、模型及模式选择、发送/停止、历史加载、重连，以及远端会话重命名、置顶和分叉。
+- **侧边聊天**：在对话里选中一段文字后可选「在侧边聊天中提问」，也可以直接在右侧边栏的侧边聊天面板里提问。它分叉自主对话（主对话正在运行时也可以），知道主对话里已完成的内容，但只把它们当作参考：不继续主对话的任务，也不修改文件，除非你在侧边聊天里明确要求。每个主对话只有一个侧边聊天，同一时间整个插件只运行一个；关闭面板就结束它的远端进程，再次打开时恢复。规则与取舍见[侧边聊天设计](docs/SIDE_CHAT.md)。
 - **附件与文件管理**：支持文本、图片及普通文件；普通文件在发送时上传并提供校验过的远端路径引用。另提供远端文件浏览、编辑、上传、下载和可选 Git worktree。
 - **使用者本人的远端访问**：远端工作区搜索（在主机上用 ripgrep）、只读的 Git 改动视图、可在 DSH 终端中选择的远端 shell（`remote-ssh`，跟随会话所属的工作区），以及本机/反向端口转发（只监听回环地址，反向转发需要明确确认）。
 - **持久执行与消息发送**：新建的 durable 远端任务在本机断网或 Host 退出后继续由远端 owner 执行；支持原生插队及可撤回的排队消息。插件设置中的「运行时防止系统休眠」开启后，Host 会在本机持续持有防休眠断言（macOS `caffeinate -i -m -s`，Linux `systemd-inhibit`），无论是否有远端 turn 运行；锁屏但保持通电时可继续运行，关闭后释放。开启期间可能增加耗电。合盖睡眠、断电或系统强制睡眠仍可能中断本机 Host，但不会取消远端任务。升级前须确认旧版任务已结束，详见[断网恢复与升级边界](<docs/DURABLE_EXECUTION.md>)和[消息发送机制](<docs/MESSAGE_DELIVERY.md>)。
@@ -19,7 +20,7 @@
 
 当前版本 **3.0.0-rc.83** 已通过 **1228 项自动化测试**、**97 个客户端模块构建**与 **11 个远端 worker 模块构建**；本次手写 JavaScript 变更可执行行覆盖率为 **139/139（100%）**，没有新增 CSS 或未覆盖变更行。真实 SDK wire 验证合法 429 后零恢复直发，以及 malformed 响应和 steering 未知仍冻结回收；同时覆盖 process 标题、history 对账和恢复失败零提交。真实 GUI 视觉与交互验收仍待完成。
 
-[版本记录](./CHANGELOG.md) · [原生 UI 来源与适配边界](./docs/NATIVE_UI.md)
+[版本记录](./CHANGELOG.md) · [原生 UI 来源与适配边界](./docs/NATIVE_UI.md) · [侧边聊天设计](./docs/SIDE_CHAT.md)
 
 ## 设计约束
 
@@ -154,7 +155,13 @@ npm test
 DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli node --test tests/real-host-rebuild.test.mjs
 ```
 
-`tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板和「添加工作区」对话框渲染进真实的 DOM：像使用者一样从「添加」打开表单、填写并「保存」，再「启动」「停止」，以及从「⋯」菜单里删除；在对话框里进入文件夹、沿路径跳转、输入路径后按回车列出目录，再创建工作区；也渲染一条带引用的用户消息，核对引用画成气泡上方的卡片；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
+`tests/side-chat-real-host.test.mjs` 默认跳过，变量相同（`DSH_REAL_AGENT` 默认为 `pi`）。它用插件自己的运行时、SSH 和主机上已安装的适配器，在该主机上启动一个对话并让它记住一个暗号，趁它还在执行一个长任务时在旁边打开侧边聊天，再问侧边聊天暗号是什么，最后结束两者。它不在主机上写入任何内容：
+
+```bash
+DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=pi node --test tests/side-chat-real-host.test.mjs
+```
+
+`tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板和「添加工作区」对话框渲染进真实的 DOM：像使用者一样从「添加」打开表单、填写并「保存」，再「启动」「停止」，以及从「⋯」菜单里删除；在对话框里进入文件夹、沿路径跳转、输入路径后按回车列出目录，再创建工作区；也渲染一条带引用的用户消息，核对引用画成气泡上方的卡片；还把侧边聊天面板当作使用者来用：输入问题并发送、看到回答、把选中文字带进输入框再提问、关闭面板后确认远端进程被释放、重新打开后恢复之前的对话；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
 
 ```bash
 npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@18 react-dom@18 jsdom
@@ -163,7 +170,7 @@ DSH_UI_DEPS=/tmp/ui-deps node --test tests/forwards-panel.test.mjs
 
 再加上 `DSH_REAL_HOSTS=devbox`（或 `devbox2`、`devbox_sg`），其中一项会用真实的 ssh 进程：从面板添加并启动转发，从本机经隧道取回主机上的一个文件，从面板停止后确认端口已关闭，最后清除它在主机上创建的目录和服务。
 
-这个环境不做排版计算，样式把元素挤歪了它也看不出来。加上 `DSH_PANEL_SNAPSHOT=/tmp/page.html`，测试会把渲染出的页面连同插件的全部样式写成 `/tmp/page.html`（反向转发的弹窗）、`page-local.html`（本机转发的弹窗）和 `page-panel.html`（带一条运行中转发的列表），再用无头浏览器截图，就能在装进应用之前看到排版：
+这个环境不做排版计算，样式把元素挤歪了它也看不出来。加上 `DSH_PANEL_SNAPSHOT=/tmp/page.html`，测试会把渲染出的页面连同插件的全部样式写成 `/tmp/page.html`（反向转发的弹窗）、`page-local.html`（本机转发的弹窗）、`page-panel.html`（带一条运行中转发的列表）、`page-side-chat.html`（侧边聊天面板）和 `page-side-chat-draft.html`（侧边聊天里一条带引用、尚未发送的提问），再用无头浏览器截图，就能在装进应用之前看到排版：
 
 ```bash
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars --window-size=900,760 --screenshot=/tmp/page.png file:///tmp/page.html

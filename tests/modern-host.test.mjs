@@ -22,6 +22,7 @@ const modules = installed ? await Promise.all([
 const [cordis, sessionModule, fsModule, configModule, hostModule, bindingModule, backendModule, filesModule, sshModule] = modules;
 const projectionModule = installed ? await import('@deepseek-ai/dsh-session-projection') : null;
 const acpModule = installed ? await import('../lib/acp.js') : null;
+const sideChatModule = installed ? await import('../lib/side-chats.js') : null;
 const installedRequire = installed ? createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json')) : null;
 const nativeListModule = installed ? await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href) : null;
 async function nativeProjections(root) {
@@ -67,7 +68,7 @@ function runtimeFixture() {
   };
   return { runtime, calls };
 }
-async function fixture({ workspaceBackend = 'claude', blank = true } = {}) {
+async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory } = {}) {
   const directory = await local(); const mirror = join(directory, 'mirror'); await mkdir(mirror);
   const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
   const list = await nativeProjections(root);
@@ -93,7 +94,7 @@ async function fixture({ workspaceBackend = 'claude', blank = true } = {}) {
     update: async value => { kerberosCalls.push(value); kerberosState = { ...kerberosState, ...value, phase: value.enabled ? 'idle' : 'disabled' }; },
     beforeSsh: async () => kerberosState, dispose: () => kerberosCalls.push('disposed')
   });
-  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: () => runtime, sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
+  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: runtimeFactory || (() => runtime), sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
   return { directory, mirror, root, list, raw, config, host, runtime, calls, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
 }
 
@@ -651,5 +652,62 @@ test('modern production entry contains no global monkeypatch, old schema migrati
   assert.doesNotMatch(source, /value: value|ok: true, value:/);
   assert.equal(HTTP_BASE, '/remote-ssh/v3');
   assert.doesNotMatch(source, /['"]\/remote-ssh\/(?:api|session-upload|session-download)/);
+});
+
+test('a side conversation is opened through its main conversation, reached by the ordinary routes under that conversation, and takes one text message at a time', async () => {
+  // The Session runtime is the real one with a stood-in Agent: every connection is new, and one asked to fork or to resume says so.
+  const calls = [];
+  const sideResponse = sessionId => ({ sessionId, modes: { currentModeId: 'plan', availableModes: ['default', 'plan', 'acceptEdits', 'bypassPermissions'].map(id => ({ id, name: id })) }, configOptions: [] });
+  const sideInitialize = { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {}, resume: {} } } };
+  const connectImpl = opts => {
+    const n = calls.filter(call => call[0] === 'open').length; calls.push(['open', n]);
+    const controller = { async prompt(blocks) { calls.push(['prompt', n, blocks]); return { stopReason: 'end_turn' }; }, async setMode() { return {}; },
+      async setConfig() { return {}; }, async cancel() { return true; }, async close() {}, async dispose() { calls.push(['dispose', n]); } };
+    controller.ready = Promise.resolve().then(() => {
+      if (opts.forkSessionId) { calls.push(['fork', n, opts.forkSessionId]); const result = sideResponse('remote-side'); opts.onForkSubmitted?.(); opts.onForkResponse?.(result); return { sessionId: result.sessionId, sessionResponse: result, initialize: sideInitialize, protocolCwd: '/remote/repo' }; }
+      if (opts.resumeSessionId) { calls.push(['resume', n, opts.resumeSessionId]); return { sessionId: opts.resumeSessionId, sessionResponse: sideResponse(opts.resumeSessionId), initialize: sideInitialize, protocolCwd: '/remote/repo' }; }
+      const result = sideResponse('remote-main'); return { sessionId: result.sessionId, sessionResponse: result, initialize: sideInitialize, protocolCwd: '/remote/repo' };
+    });
+    return controller;
+  };
+  const directory = await local();
+  const real = acpModule.createAcpRuntime({ store: new acpModule.AcpStore({ storePath: join(directory, 'sessions.json') }), connectImpl, startTimeoutMs: 1000, getProfile: async () => profile });
+  // Nothing leaves this machine: the main conversation's start-up check is answered as the other fixture answers it.
+  real.probeRemote = async () => ({ cwd: '/remote/repo', ok: true }); real.prepareRemote = async () => ({ ok: true });
+  const f = await fixture({ runtimeFactory: () => real });
+  try {
+    const native = f.root.sessions.create('side-fixture', { meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    // Looked for, it is not started; opened, it is forked from the main conversation by identifier.
+    assert.deepEqual(await f.host.api.sideChatLookup({ dshSessionId: native.id }), { ok: true, sideChat: null });
+    const side = (await f.host.api.sideChatOpen({ dshSessionId: native.id })).session;
+    assert.equal(side.side.sourceId, started.session.id); assert.equal(side.side.sourceDshSessionId, native.id);
+    assert.deepEqual(calls.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main']);
+    assert.equal((await f.host.api.sideChatLookup({ dshSessionId: native.id })).sideChat.id, side.id);
+    assert.equal((await f.host.api.acpList({ dshSessionId: native.id })).sessions.length, 1, "the side conversation is not listed among the Session's conversations");
+    // The ordinary routes address it by its identifier, and refuse a caller that names another Session.
+    assert.equal((await f.host.api.acpState({ id: side.id, dshSessionId: native.id })).session.id, side.id);
+    assert.equal((await f.host.api.acpEvents({ id: side.id, dshSessionId: native.id, tail: true })).session.id, side.id);
+    await assert.rejects(f.host.api.acpState({ id: side.id, dshSessionId: 'another-session' }), { code: 'binding_mismatch' });
+    await assert.rejects(f.host.api.acpQueue({ id: side.id, dshSessionId: native.id, text: 'queued' }), { code: 'bad_request' });
+    // Its first message carries the standing instructions ahead of the user's words.
+    const req = Object.assign(new EventEmitter(), { aborted: false }), frames = [];
+    const res = Object.assign(new EventEmitter(), { destroyed: false, closed: false, writableEnded: false, writableFinished: false, writable: true, writableLength: 0, writableNeedDrain: false,
+      writeHead() { this.headersSent = true; }, write(line) { frames.push(JSON.parse(line)); return true; }, end() { this.writableEnded = true; }, destroy() { this.destroyed = true; } });
+    const close = await f.host.stream({ id: side.id, dshSessionId: native.id, text: 'what is this?', requestId: 'side-request-1', cursor: side.cursor }, req, res, true, () => true);
+    for (let i = 0; i < 200 && !calls.some(call => call[0] === 'prompt'); i++) await new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 200 && !res.writableEnded; i++) { await new Promise(resolve => setImmediate(resolve)); }
+    close();
+    assert.deepEqual(calls.find(call => call[0] === 'prompt')[2], [{ type: 'text', text: sideChatModule.SIDE_CHAT_RULES }, { type: 'text', text: 'what is this?' }]);
+    assert.ok(frames.some(frame => frame.type === 'user_message' && frame.text === 'what is this?'), 'the user is shown as having written only the question');
+    // Closed, no process is held; asked for again, it is resumed and not forked again.
+    await f.host.api.sideChatClose({ dshSessionId: native.id, id: side.id });
+    assert.equal(real.get(side.id), null); assert.equal(real.store.get(side.id).sessionId, 'remote-side');
+    const resumed = await f.host.api.acpResume({ id: side.id, dshSessionId: native.id });
+    assert.equal(resumed.session.id, side.id);
+    assert.deepEqual(calls.find(call => call[0] === 'resume'), ['resume', 2, 'remote-side']);
+    assert.equal(calls.filter(call => call[0] === 'fork').length, 1);
+  } finally { await f.close(); }
 });
 }

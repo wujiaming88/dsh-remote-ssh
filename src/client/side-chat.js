@@ -1,0 +1,237 @@
+/**
+ * The side chat panel of a remote conversation (docs/SIDE_CHAT.md). It shows the
+ * side chat of the conversation that is on screen, and starts one with the first
+ * message sent from it. The transcript, the permission cards and the composer
+ * are the main conversation's own components.
+ */
+import React from 'react';
+import { h, api, useT, formatError, NativeIcon } from './shared.js';
+import { SessionClient } from './session.js';
+import { ComposerSession } from './composer-session.js';
+import { makeQuote } from './quote-bridge.js';
+import { composerEnterGesture } from './composer-delivery-model.js';
+import { acpBlockLabels } from './presentation.js';
+import { Transcript, RunningTail } from './transcript.js';
+import { visibleTranscriptItem } from './transcript-model.js';
+import { AcpPermissionCard, AcpElicitationCard } from './cards.js';
+import { NativeComposerView } from './native-composer-view.js';
+import { ComposerControls } from './composer-controls.js';
+import { ConversationStatus } from './status.js';
+import { ConnectionStatusBar } from './connection-status.js';
+import { connectionPresentation } from './stream-view-model.js';
+import { followsTail, sideChatFailureText } from './side-chat-model.js';
+
+const NO_ITEMS = [], NO_PREFERENCES = {};
+/** What is read of a side chat that has not been started: nothing, and nothing changes. */
+const NO_CLIENT = { subscribe: () => () => {}, getSnapshot: () => null };
+
+export const sideChatMessages = {
+  zh: {
+    'side.title': '侧边聊天',
+    'side.note': '关于当前工作的提问，与主对话同时进行，不会打断它。',
+    'side.rules': 'Agent 能看到主对话中已完成的内容，但只把它们当作参考：不会继续主对话的任务，也不会修改文件，除非你在这里明确要求。',
+    'side.empty': '在这里提问。发出第一条消息时，侧边聊天才会启动。',
+    'side.placeholder': '问一个关于主对话的问题',
+    'side.history': '侧边聊天记录',
+    'side.loading': '正在查找侧边聊天…',
+    'side.starting': '正在启动侧边聊天…',
+    'side.startingHint': '它分叉自主对话，把主对话到目前为止的内容带过来。',
+    'side.failed.unstarted': '主对话还没有开始。先在主对话里发一条消息。',
+    'side.failed.unsupported': '这个 Agent 的适配器不支持侧边聊天。',
+    'side.failed.unconfirmed': '主对话的权限模式还没有确定，稍后再试。',
+    'side.failed.archived': '主对话已归档，无法使用侧边聊天。',
+    'side.failed.ended': '主对话已结束，它的侧边聊天也随之结束。',
+    'side.failed.notRemote': '这个会话没有远程对话，无法使用侧边聊天。',
+    'side.failed.other': '侧边聊天无法打开。',
+  },
+  en: {
+    'side.title': 'Side chat',
+    'side.note': 'Questions about the work at hand, alongside the main conversation. Nothing here interrupts it.',
+    'side.rules': "The Agent can see what was completed in the main conversation, and treats it as reference only: it will not continue that work or modify files unless you ask for that here.",
+    'side.empty': 'Ask here. The side chat starts with the first message you send.',
+    'side.placeholder': 'Ask about the main conversation',
+    'side.history': 'Side chat history',
+    'side.loading': 'Looking for a side chat…',
+    'side.starting': 'Starting the side chat…',
+    'side.startingHint': 'It forks the main conversation, bringing along what has been said in it so far.',
+    'side.failed.unstarted': 'The main conversation has not started. Send a message there first.',
+    'side.failed.unsupported': "This Agent's adapter does not support side chats.",
+    'side.failed.unconfirmed': "The main conversation's permission mode is not settled yet. Try again shortly.",
+    'side.failed.archived': 'The main conversation is archived, so it has no side chat.',
+    'side.failed.ended': 'The main conversation has ended, and so has its side chat.',
+    'side.failed.notRemote': 'This Session has no remote conversation, so it has no side chat.',
+    'side.failed.other': 'The side chat could not be opened.',
+  },
+};
+
+/** A session client of the side chat `snapshot` (the Host's answer of `sideChatOpen`), outside the session pool. */
+function sideChatClient(dshSessionId, snapshot, composer) {
+  return new SessionClient({ sessionId: dshSessionId, binding: snapshot, backend: { type: snapshot.agent }, side: true }, { composer });
+}
+
+export function SideChatSidebar(props) {
+  const t = useT();
+  const dshSessionId = String(props.sessionId || '');
+  const preferences = props.useChatPreferences ? props.useChatPreferences(snapshot => snapshot.value) || NO_PREFERENCES : NO_PREFERENCES;
+  const [entry, setEntry] = React.useState({ phase: 'loading' });
+  const [attempt, retry] = React.useState(0);
+  React.useEffect(() => {
+    if (!dshSessionId) return;
+    let current = true;
+    setEntry({ phase: 'loading' });
+    // Asked for, never started: looking for a side chat runs nothing on any host.
+    api('sideChatLookup', { dshSessionId }).then(result => {
+      if (!current) return;
+      setEntry(!result?.ok ? { phase: 'failed', code: result.code, error: formatError(result) }
+        : result.sideChat?.id ? { phase: 'open', id: String(result.sideChat.id) } : { phase: 'none' });
+    }, error => { if (current) setEntry({ phase: 'failed', error: error.message }); });
+    return () => { current = false; };
+  }, [dshSessionId, attempt]);
+  // Nothing is on screen until there is a conversation to be beside.
+  if (!dshSessionId) return null;
+  if (entry.phase === 'loading') return h('div', { className: 'rssh-side-chat-status' }, h(ConversationStatus, { kind: 'loading', title: t('side.loading') }));
+  if (entry.phase === 'failed') return h('div', { className: 'rssh-side-chat-status' }, h(ConversationStatus, { kind: 'error', code: entry.code,
+    description: sideChatFailureText(entry.code, t, entry.error), onRetry: () => retry(value => value + 1) }));
+  return h(SideChatConversation, { key: dshSessionId, dshSessionId, id: entry.phase === 'open' ? entry.id : null,
+    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile });
+}
+
+function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile }) {
+  const t = useT(), labels = React.useMemo(() => acpBlockLabels(t), [t]);
+  const composer = React.useMemo(() => new ComposerSession('side:' + dshSessionId), [dshSessionId]);
+  const [client, setClient] = React.useState(() => (id ? sideChatClient(dshSessionId, { id }, composer) : null));
+  const clientRef = React.useRef(client); clientRef.current = client;
+  const alive = React.useRef(false);
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const [opening, setOpening] = React.useState(false);
+  const [action, setAction] = React.useState('');
+  const [failure, setFailure] = React.useState(null);
+  const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
+  // Read on every render, whether or not a client exists yet: a hook is never called conditionally.
+  const state = React.useSyncExternalStore(client ? client.subscribe : NO_CLIENT.subscribe, client ? client.getSnapshot : NO_CLIENT.getSnapshot, client ? client.getSnapshot : NO_CLIENT.getSnapshot);
+  const draft = React.useSyncExternalStore(composer.subscribe, composer.getSnapshot, composer.getSnapshot);
+  const viewportRef = React.useRef(null), editorRef = React.useRef(null), atEnd = React.useRef(true);
+  const items = state?.items || NO_ITEMS;
+
+  React.useEffect(() => { if (client) void client.ensureConnected(); }, [client]);
+  // A side chat that is not on screen holds no Agent process (rule 5). An answer
+  // being written is left to finish: the Host ends the process after that turn.
+  React.useEffect(() => () => {
+    clientRef.current?.dispose();
+    api('sideChatClose', { dshSessionId }).catch(() => {});
+  }, [dshSessionId]);
+  // Text offered by the selection toolbar of the main conversation.
+  React.useEffect(() => {
+    if (!bridge) return;
+    const take = () => { for (const text of bridge.take(dshSessionId)) { const quote = makeQuote(text); if (quote) composer.addQuote(quote); } };
+    take();
+    return bridge.subscribe(take);
+  }, [bridge, dshSessionId, composer]);
+  // The newest content stays in view for as long as the reader has not scrolled away from the end.
+  React.useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (viewport && atEnd.current) viewport.scrollTop = viewport.scrollHeight;
+  }, [items, state?.running]);
+
+  async function act(method, payload) {
+    const current = clientRef.current;
+    if (!current || action) return;
+    setAction(method);
+    try { await current.action(method, payload); }
+    catch (error) { if (alive.current) setFailure({ message: error.message }); }
+    finally { if (alive.current) setAction(''); }
+  }
+  async function answer(request, payload) {
+    const current = clientRef.current;
+    if (!current || pendingAnswers.has(request.requestId)) return;
+    setPendingAnswers(previous => new Set([...previous, request.requestId]));
+    try { await current.action('acpPermission', { requestId: request.requestId, ...payload }); }
+    catch (error) { if (alive.current) setFailure({ message: error.message }); }
+    finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(key => key !== request.requestId))); }
+  }
+  async function send() {
+    const snapshot = composer.getSnapshot();
+    if (opening || action || snapshot.sending || (!snapshot.draft.trim() && !snapshot.quotes.length)) return;
+    setFailure(null); setOpening(true);
+    try {
+      let current = clientRef.current;
+      if (!current) {
+        // The first message is what starts the side chat: before it there is nothing to run.
+        const opened = await api('sideChatOpen', { dshSessionId });
+        if (!alive.current) { api('sideChatClose', { dshSessionId }).catch(() => {}); return; }
+        if (!opened?.ok) throw Object.assign(new Error(sideChatFailureText(opened?.code, t, formatError(opened))), { code: opened?.code });
+        current = sideChatClient(dshSessionId, opened.session, composer);
+        clientRef.current = current; setClient(current);
+      }
+      await current.connect();
+      if (!current.ready || current.state.failure) throw Object.assign(new Error(current.state.error || t('side.failed.other')), { code: current.state.failure?.code });
+      // One message at a time: while an answer is being written, the control offered is the one that stops it.
+      if (!current.state.running) { atEnd.current = true; await current.sendDraft('queue'); }
+    } catch (error) { if (alive.current) setFailure({ message: error.message }); }
+    finally { if (alive.current) setOpening(false); }
+  }
+  // A file a tool row names opens in the files page of the main conversation's workspace, and only inside it.
+  async function openFile(path) {
+    const result = await api('sessionBackend', { sessionId: dshSessionId });
+    if (!result?.ok || !openRemoteFile) return 'unavailable';
+    let relative = String(path);
+    const root = result.canonicalRemotePath?.replace(/\/$/, '');
+    if (relative.startsWith('/')) {
+      if (!root || !relative.startsWith(root + '/')) return 'outside';
+      relative = relative.slice(root.length + 1);
+    }
+    openRemoteFile(relative);
+    return 'opened';
+  }
+
+  const running = !!state?.running;
+  const quotes = draft.quotes || [];
+  const hasVisibleContent = items.some(visibleTranscriptItem);
+  const connecting = state?.loading || opening;
+  return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
+    h('header', { className: 'rssh-side-chat-header' },
+      h('div', { className: 'rssh-side-chat-heading' }, h(NativeIcon, { name: 'message', size: 16 }), h('span', null, t('side.title'))),
+      h('p', { className: 'rssh-side-chat-note' }, t('side.note'))),
+    h('div', { className: 'rssh-side-chat-transcript', ref: viewportRef, tabIndex: 0, role: 'region', 'aria-label': t('side.history'),
+        onScroll: event => { atEnd.current = followsTail(event.currentTarget); } },
+      h('div', { className: 'rssh-transcript-column' },
+        h('div', { className: 'rssh-side-chat-rules', role: 'note' },
+          h('span', { className: 'rssh-side-chat-rulesIcon' }, h(NativeIcon, { name: 'shield', size: 14 })),
+          h('span', null, t('side.rules'))),
+        state && (state.loading || !state.binding || state.failure)
+          ? h(ConversationStatus, { kind: state.loading ? 'loading' : 'error', title: state.loading ? t('side.starting') : undefined, meta: state.loading ? t('side.startingHint') : undefined,
+              code: state.failure?.code, description: state.error || state.failure?.error, onRetry: () => client?.connect(), busy: !!action || opening })
+          : h(React.Fragment, null,
+              hasVisibleContent && state ? h(Transcript, { items, running, turns: state.turns, preferences, t, labels, openFile,
+                rootSessionId: state.binding.sessionId, attachmentContext: { id: state.binding.id, dshSessionId, loadImage: client.imageLoader } }) : null,
+              !hasVisibleContent && !running ? h('div', { className: 'rssh-side-chat-empty' }, t('side.empty')) : null,
+              state ? h(RunningTail, { state, t }) : null))),
+    state?.permissions?.length || state?.elicitations?.length ? h('div', { className: 'ra-acp-perms' },
+      state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: !!action || pendingAnswers.has(request.requestId),
+        onAnswer: (request, optionId) => answer(request, { optionId }), onDismiss: request => answer(request, { cancelled: true }) })),
+      state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: !!action || pendingAnswers.has(request.requestId),
+        onAnswer: (request, result) => answer(request, result) }))) : null,
+    state ? h(ConnectionStatusBar, { presentation: connectionPresentation(state, { now: Date.now }), onRetry: mode => client.connect(mode), busy: state.connecting,
+      onReturnFocus: () => editorRef.current?.focus({ preventScroll: true }), t }) : null,
+    h('div', { className: 'rssh-side-chat-composer' },
+      h(NativeComposerView, {
+        editorRef,
+        accessory: quotes.length ? h('div', { className: 'rssh-native-composer-quotes' }, quotes.map(quote =>
+          h('div', { key: quote.id, className: 'rssh-native-composer-quote' },
+            h('span', { className: 'rssh-native-composer-quoteMark', 'aria-hidden': true }, '“'),
+            h('span', { className: 'rssh-native-composer-quoteText' }, quote.text),
+            h('button', { type: 'button', className: 'rssh-native-composer-quoteRemove', 'aria-label': t('acp.removeQuote'), title: t('acp.removeQuote'),
+              onClick: () => composer.removeQuote(quote.id) }, '×')))) : null,
+        // What could not be done is said where it was asked for, and stays until the next attempt.
+        error: failure?.message || draft.error || '',
+        editor: { value: draft.draft, readOnly: draft.sending || opening, 'aria-label': t('side.placeholder'),
+          onChange: event => composer.setDraft(event.target.value),
+          onKeyDown: event => {
+            if (event.isComposing || event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.keyCode === 229) return;
+            if (composerEnterGesture(event) !== null) { event.preventDefault(); send(); }
+          } },
+        placeholder: t('side.placeholder'), showPlaceholder: !draft.draft && !quotes.length,
+        primary: h(ComposerControls, { running, draft: draft.draft, quotes, attachments: draft.attachments || [], sending: draft.sending,
+          readingFiles: false, busy: action || opening, status: state?.binding?.status, mode: 'queue', pendingKind: draft.pendingKind,
+          disabled: connecting || !!action, onStop: () => act('acpCancel'), onSend: send }) })));
+}
