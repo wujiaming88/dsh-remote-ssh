@@ -94,7 +94,8 @@ export function ForwardsPanel(props) {
       footer: h(React.Fragment, null,
         h(ui.Button, { variant: 'ghost', onClick: () => setConfirming(null) }, t('rssh.settings.cancel')),
         h(ui.Button, { variant: 'primary', disabled: !confirming.confirmed, loading: busy === 'new', onClick: async () => {
-          const result = await act('setForward', { profileId: confirming.profileId, direction: 'reverse', listenPort: Number(confirming.listenPort), targetHost: confirming.targetHost || '127.0.0.1', targetPort: Number(confirming.targetPort) });
+          // `confirm: true` is what the Host asks for before it saves a reverse forward; it is sent from here, and only once the box is ticked.
+          const result = await act('setForward', { profileId: confirming.profileId, direction: 'reverse', listenPort: Number(confirming.listenPort), targetHost: confirming.targetHost || '127.0.0.1', targetPort: Number(confirming.targetPort), confirm: true });
           if (result.ok) { setConfirming(null); setForm(null); }
         } }, t('fw.confirm'))) },
       h(ui.Checkbox, { checked: !!confirming.confirmed, label: t('fw.confirmCheck'), onChange: checked => setConfirming({ ...confirming, confirmed: checked }) })) : null);
