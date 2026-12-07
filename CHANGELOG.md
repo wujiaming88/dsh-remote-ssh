@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0-rc.112 — a permission's confirmation names the mode as its Agent does
+
+Enabling, on a TRAE Session, the permission under which the Agent's approvals are skipped opened a confirmation titled *确认启用 Bypass?* with the description *Bypass 将跳过工具审批，允许 Agent 执行高风险操作。仅对可信工作区使用。*, while the box to tick beside it read *我理解风险，确认启用 完全访问 · 跳过审批*. The title had two versions, one for Codex and one for every other Agent, and that one was Claude's; the description named *Bypass* for all of them. Only the box was worded as the Agent itself names the mode. Seen in the GUI by the owner.
+
+- **The title is built from the Agent's own name for the permission**, the same the selector and the box already show: for TRAE *确认启用「完全访问 · 跳过审批」？*, for Codex *确认启用「完全权限」？*, for Claude Code *确认启用「Bypass · 跳过审批」？*. The message shown when the box is not ticked says the same.
+- **The description names no Agent's mode.** It states what this plugin itself does under that permission, which is the same for every Agent: an approval request the Agent sends is allowed without asking. That is what the Host does when the permission is set (`handlePermissionRequest`, `permissionMode === "bypass"`), so the sentence is read from the code and not from any Agent. An Agent's own account of its modes is not reported before a Session exists, and none is written in its place.
+- **Not verified.** The dialog was not seen rendered by me. Its texts are checked against the reader's own message tables, in Chinese and in English, for every Agent that offers the permission; the check fails on the wording above.
+- Tests: 1501 passing (+1).
+
 ## 3.0.0-rc.111 — TRAE CLI as a remote Agent, and one list of Agents
 
 TRAE CLI (`traecli`) was already installed on the remote host and speaks ACP itself — `traecli acp serve` — so nothing stands between it and this plugin. It still could not be run: an Agent could only be started through a Node adapter package installed into the remote runtime, and fourteen places in the Host and the reader each carried their own list of the three Agents. A fourth meant a special case in each of them. Measured on the devbox before any code, against 0.219.0: `initialize` reports session resume, fork, list and close, image prompts and native steering; `session/set_title` answers *Method not found*; and the executable lives in `~/.local/bin`, which the non-interactive shell does not put on PATH. In the reader it is listed as **TRAE**, the name of the product; TRAE CLI is the program.
