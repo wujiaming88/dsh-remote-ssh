@@ -1,6 +1,7 @@
 
 import {useEffect} from 'react';
 import { api, h, ui, useT, locale, NAMESPACE } from './shared.js';
+import { isAccepted, formatError } from './api.js';
 import {watchSessionCompletion} from './session-completion.js';
 import { createBackendRouter, knownRemoteBlank } from './router.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
@@ -14,6 +15,10 @@ import { SessionSetup, messages as setupMessages } from './session-setup.js';
 import { NewRemoteSession } from './new-session.js';
 import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } from './files.js';
 import filesCss from './files.css';
+import { messages as searchMessages, css as searchCss } from './files-search.js';
+import { messages as gitMessages, css as gitCss } from './files-git.js';
+import { openRemoteTerminal } from './workspace-views-model.js';
+import { messages as forwardsMessages, css as forwardsCss } from './forwards.js';
 import { SettingsSection, messages as settingsMessages } from './settings.js';
 import {installSessionActions, messages as sessionActionMessages} from './session-actions.js';
 import {installSessionCopy, messages as sessionCopyMessages} from './session-copy.js';
@@ -79,8 +84,8 @@ export function apply(ctx) {
     return()=>document.removeEventListener('visibilitychange',onVisible);
   });
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
-    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh },
-    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en },
+    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh },
+    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en },
   }));
   locale.t = ctx.locale.bind(NAMESPACE);
   locale.subscribe = listener => ctx.locale.subscribe(listener);
@@ -96,7 +101,7 @@ export function apply(ctx) {
   installBlankSessionAgentMarks(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 
@@ -129,8 +134,23 @@ export function apply(ctx) {
   }
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/files', kind: 'remote-files',
     title: () => locale.t('agents.filesTitle'), keepMounted: true }));
+  // The terminal of a Session's host is opened in DSH's own terminal panel, when DSH has one here; otherwise the entry is not offered.
+  // Each way it can go wrong has its own words, and the reason DSH gave is passed on with them.
+  const TERMINAL_FAILURES = { terminal_unavailable: 'files.terminalUnavailable', terminal_backend_failed: 'files.terminalBackendFailed', terminal_not_registered: 'files.terminalNotRegistered', launcher_not_offered: 'files.terminalNotOffered', terminal_service_failed: 'files.terminalServiceFailed',
+    terminal_tab_failed: 'files.terminalTabFailed', terminal_not_started: 'files.terminalNotStarted' };
+  const openTerminal = ctx.get('webTerminals') ? async (sessionId, report) => {
+    const status = await api('remoteTerminal', {});
+    // Three different things can be unavailable, and each is named: this plugin's own backend, the shell it registered with DSH, or DSH's terminal service.
+    const result = !isAccepted(status) ? { ok: false, code: 'terminal_backend_failed', error: formatError(status) }
+      : !status.installed ? { ok: false, code: 'terminal_not_registered' }
+      : await openRemoteTerminal({ webTerminals: ctx.get('webTerminals'), sidebarRight: ctx.sidebarRight, sessionId, launcher: status.launcher });
+    if (!result.ok) {
+      console.warn('[dsh-remote-ssh] remote terminal:', result.code, result.error ?? '');
+      report(locale.t(TERMINAL_FAILURES[result.code] || 'files.terminalFailed') + (result.error ? '（' + result.error + '）' : ''));
+    }
+  } : undefined;
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
-    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE }, RemoteFilesSidebar));
+    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, RemoteFilesSidebar));
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-files', assertFileCloseAllowed));
 
   slots.inject('main.conversation', () => {

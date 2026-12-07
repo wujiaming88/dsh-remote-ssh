@@ -6,13 +6,23 @@ import {formatFileSize,fileEntryPath,fileDirectory,fileViewState} from './files-
 import {filePreviewKind} from './file-type-model.js';
 import {HIGHLIGHT_LIMIT,languageForFile} from './syntax-highlight.js';
 import {SyntaxPreview} from './syntax-preview.js';
+import { WorkspaceSearch } from './files-search.js';
+import { WorkspaceGit } from './files-git.js';
 export const messages = {
   zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '此目录为空', 'files.failed': '无法读取远端文件',
     'files.retry': '重试读取', 'files.modified': '未保存', 'files.saved': '已保存', 'files.items': '{count} 项',
-    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览' },
+    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动', 'files.openTerminal': '远端终端', 'files.openingTerminal': '正在打开…',
+    'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。',
+    'files.terminalBackendFailed': '远端终端此时不可用：插件的后端没有给出终端的状态。', 'files.terminalNotRegistered': '远端终端此时不可用：远端 shell 还没有登记到 DSH 的终端服务里，请重新打开这个页面。',
+    'files.terminalServiceFailed': '远端终端没有打开：DSH 的终端服务没有给出可用的 shell。', 'files.terminalTabFailed': '远端终端没有打开：DSH 没有能打开终端标签页的位置。',
+    'files.terminalNotStarted': '远端终端没有在 10 秒内启动。可以打开右侧的终端面板，点「新建终端」旁的箭头，选择 remote-ssh。', 'files.terminalFailed': '远端终端没有打开。', 'files.noticeClose': '关闭提示' },
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
-    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview' },
+    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes', 'files.openTerminal': 'Remote terminal', 'files.openingTerminal': 'Opening…',
+    'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.',
+    'files.terminalBackendFailed': 'The remote terminal is not available here: the plugin\'s own backend gave no terminal status.', 'files.terminalNotRegistered': 'The remote terminal is not available here: the remote shell is not registered with the terminal service of DSH; reopen this page.',
+    'files.terminalServiceFailed': 'The remote terminal did not open: the terminal service of DSH gave no usable shell.', 'files.terminalTabFailed': 'The remote terminal did not open: DSH has no place to open a terminal tab.',
+    'files.terminalNotStarted': 'The remote terminal did not start within 10 s. Open the terminal panel on the right, click the arrow beside “New terminal” and choose remote-ssh.', 'files.terminalFailed': 'The remote terminal did not open.', 'files.noticeClose': 'Dismiss' },
 };
 function FileActionIcon({kind}) { return h(NativeIcon,{name:kind==='up'?'chevron-up':kind,size:15}); }
 const remoteFileEditors = new Map();
@@ -43,8 +53,17 @@ export function RemoteFilesSidebar(props) {
   var [busy, setBusy] = React.useState(false);
   var [error, setError] = React.useState("");
   var [uploadPending, setUploadPending] = React.useState(null);
+  // A word about the page itself, such as why the remote terminal did not open: its own line, not a failed directory listing.
+  var [notice, setNotice] = React.useState('');
+  var [openingTerminal, setOpeningTerminal] = React.useState(false);
+  // The page has three views of one workspace: its files, a search in it, and what Git says has changed.
+  var [pane, setPane] = React.useState('files');
   var generation = React.useRef(0);
   var fileRef = React.useRef(null);
+  var pageRef = React.useRef(null);
+  var editorRef = React.useRef(null);
+  // A line a search result named, to be brought into view once its file is shown.
+  var wantedLine = React.useRef(null);
   var operationRef = React.useRef("");
   var editorKey = sid + ":" + String(tabInfo && tabInfo.tab && tabInfo.tab.id || "");
   var dirty = preview && !preview.binary && content !== preview.content;
@@ -144,7 +163,37 @@ export function RemoteFilesSidebar(props) {
   }, h(FileActionIcon,{kind}));
   const empty = label => h('div',{className:'rssh-files-empty'},
     busy ? h(ui.StateDot,{state:'ongoing'}) : h(FileGlyph,{directory:!preview,name:preview?.path||dir}), h('p',null,label));
-  return h("section", { className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
+  // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree — at its line when one is named.
+  const openFound = result => { setPane('files'); wantedLine.current = result.line ?? null; void load(result.path, true); };
+  React.useEffect(function () {
+    const number = wantedLine.current;
+    // A line is looked for only in the file that was asked for; a file that failed to open leaves none to look for later.
+    if (preview && preview.path !== lastRequest.current.path) { wantedLine.current = null; return; }
+    if (number === null || !preview || busy) return;
+    wantedLine.current = null;
+    // The code preview has one element a line; the plain editor is one text area, where the line is selected to bring it into view.
+    const line = pageRef.current && pageRef.current.querySelector('[data-line="' + number + '"]');
+    if (line) {
+      line.scrollIntoView({ block: 'center' }); line.classList.add('rssh-files-line-target');
+      setTimeout(function () { line.classList.remove('rssh-files-line-target'); }, 1800);
+    } else if (editorRef.current) {
+      const rows = content.split('\n'), start = rows.slice(0, number - 1).reduce(function (sum, row) { return sum + row.length + 1; }, 0);
+      editorRef.current.focus(); editorRef.current.setSelectionRange(start, start + (rows[number - 1] || '').length);
+    }
+  }, [preview, busy, content]);
+  const viewButton = (value, label) => h(ui.Button, { size:'sm', variant:'ghost', className:'rssh-ws-toggle', role:'tab', 'aria-selected': pane===value,
+    disabled: busy || dirty, onClick: () => setPane(value) }, label);
+  return h("section", { ref: pageRef, className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
+    h('div',{className:'rssh-ws-bar rssh-ws-switch', role:'tablist', 'aria-label':t('files.views')},
+      viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git')),
+      props.openTerminal ? h(ui.Button,{size:'sm',variant:'ghost',className:'rssh-ws-toggle rssh-ws-terminal',title:t('files.openTerminal'),'aria-label':t('files.openTerminal'),
+        disabled: busy || dirty || openingTerminal, onClick: () => { setNotice(''); setOpeningTerminal(true); Promise.resolve(props.openTerminal(sid, setNotice)).finally(() => setOpeningTerminal(false)); }},
+        openingTerminal ? h(ui.StateDot, { state: 'ongoing' }) : h(NativeIcon, { name: 'terminal', size: 15 }), t(openingTerminal ? 'files.openingTerminal' : 'files.openTerminal')) : null),
+    notice ? h('div',{role:'status',className:'rssh-files-notice'},h('span',null,notice),
+      h(ui.Button,{size:'sm',variant:'ghost',className:'rssh-files-notice-close','aria-label':t('files.noticeClose'),title:t('files.noticeClose'),onClick:()=>setNotice('')},h(NativeIcon,{name:'close',size:14}))) : null,
+    pane==='search' ? h(WorkspaceSearch, { key: 'search:'+sid, sessionId: sid, onOpen: openFound }) :
+    pane==='git' ? h(WorkspaceGit, { key: 'git:'+sid, sessionId: sid, onOpen: openFound }) :
+    h(React.Fragment, null,
     h('div',{className:'rssh-files-toolbar'},
       h('nav',{className:'rssh-files-location','aria-label':t('files.location')},
         h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-root',title:t('files.root'),'aria-label':t('files.root'),disabled:busy||dirty||location==='.',onClick:()=>load('.',false)},
@@ -181,7 +230,7 @@ export function RemoteFilesSidebar(props) {
             ? h(SyntaxPreview,{text:jsonView,language:'json',label:preview.path})
             : codeView
               ? h(SyntaxPreview,{text:content,language,label:preview.path})
-              : h('textarea',{className:'rssh-file-editor',value:content,readOnly:busy,'aria-label':preview.path,spellCheck:false,wrap:'off',onChange:event=>setContent(event.target.value)}))
+              : h('textarea',{ref:editorRef,className:'rssh-file-editor',value:content,readOnly:busy,'aria-label':preview.path,spellCheck:false,wrap:'off',onChange:event=>setContent(event.target.value)}))
       : view==='loading' ? empty(t('agents.loading'))
       : view==='error' ? empty(t('files.failed'))
       : view==='empty' ? empty(t('files.empty'))
@@ -200,5 +249,5 @@ export function RemoteFilesSidebar(props) {
         h(ui.Button, { variant: "outline", onClick: function () { setUploadPending(null); } }, t("acp.close")),
         h(ui.Button, { variant: "primary", onClick: function () { upload(uploadPending, true); } }, t("acp.overwriteFile")))
     }, uploadPending.name) : null
-  );
+    ));
 }

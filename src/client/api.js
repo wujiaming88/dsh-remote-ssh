@@ -8,6 +8,9 @@ export function responseError(result) {
   return Object.assign(new Error(formatError(result)), { code: result?.code || result?.error?.code || 'request_failed', result });
 }
 
+// The one condition an answer must meet to be taken as success; the Host puts `ok: true` on every answer it stands behind.
+export const isAccepted = value => value?.ok === true;
+
 export async function api(method, args = {}, signal) {
   try {
     const response = await fetch(`${HTTP_BASE}/api/${method}`, {
@@ -16,7 +19,7 @@ export async function api(method, args = {}, signal) {
       body: JSON.stringify(args),
     });
     const value = await response.json().catch(()=>null);
-    if (!response.ok || value?.ok !== true) {
+    if (!response.ok || !isAccepted(value)) {
       return { ...value?.error, ok: false,
         code: value?.error?.code || `http_${response.status}`,
         error: value?.error?.message || `HTTP ${response.status}` };
