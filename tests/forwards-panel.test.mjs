@@ -69,7 +69,8 @@ if (!installed || !uiDeps) {
   const React = await import('react');
   const { createRoot } = await import('react-dom/client');
   const { act } = await import('react-dom/test-utils');
-  const { ForwardsPanel, messages: forwardsMessages } = await import('../src/client/forwards.js');
+  // The panel's style sheet is put into the page by the app, not by the panel; it is read from what the panel exports.
+  const { ForwardsPanel, messages: forwardsMessages, css: forwardsCss } = await import('../src/client/forwards.js');
   const { messages: settingsMessages } = await import('../src/client/settings.js');
   const { RemoteWorkspaceFlow, messages: workspaceMessages } = await import('../src/client/workspaces.js');
   const { locale } = await import('../src/client/shared.js');
@@ -117,6 +118,10 @@ if (!installed || !uiDeps) {
     await clickOn(container.querySelector('button[aria-label^="更多操作"]'));
     await until(() => container.querySelector('[data-menu-item-id="remove"]'), Boolean, "the row's other actions");
     await clickOn(container.querySelector('[data-menu-item-id="remove"]'));
+  }
+  // A native select is used as a browser lets one be: a value is chosen, and the change is told.
+  async function choose(select, value) {
+    await act(async () => { select.value = value; select.dispatchEvent(new window.Event('change', { bubbles: true })); });
   }
   async function typeInto(input, value) {
     await act(async () => {
@@ -211,7 +216,7 @@ if (!installed || !uiDeps) {
     await clickOn(page.buttonNamed('添加'));
     await until(() => page.field('本机监听端口'), Boolean, 'the form');
     await typeInto(page.field('本机监听端口'), String(listenPort));
-    await typeInto(page.field('目标端口'), String(targetPort));
+    await typeInto(page.field('目标'), '127.0.0.1:' + targetPort);
     await page.submit();
     await until(page.text, value => value.includes('已停止'), 'the saved forward', 1500, page.alert);
   }
@@ -234,8 +239,18 @@ if (!installed || !uiDeps) {
       // Add: the form opens from the toolbar's button, and is sent by its own.
       await clickOn(buttonNamed('添加'));
       await until(() => field('本机监听端口'), Boolean, 'the form');
+      // One row that does not wrap, in the app's own controls: two selects, two inputs and two buttons, and no label stacked above a field.
+      const form = container.querySelector('form.rssh-forwards-form');
+      assert.ok(forwardsCss.includes('.rssh-forwards-form{display:flex;flex-wrap:nowrap'), 'the form is told not to wrap');
+      assert.equal(form.querySelectorAll('select').length, 2, 'the connection and the direction are native selects');
+      assert.equal(form.querySelectorAll('input').length, 2, 'the port to listen on and the target are native inputs');
+      assert.equal(form.querySelectorAll('button').length, 2, 'saving and cancelling are native buttons');
+      assert.equal(form.querySelectorAll('.rssh-forwards-label').length, 0, 'no label stands above a field');
+      assert.equal(form.querySelector('button[aria-label^="连接"]'), null, 'no menu of the panel\'s own stands in for a select');
+      assert.equal(field('目标').value, '127.0.0.1:', 'the target starts on the address of the connection\'s own machine');
+      assert.ok(buttonNamed('添加') === undefined, 'the one action of the group gives way while the form is open');
       await typeInto(field('本机监听端口'), '30123');
-      await typeInto(field('目标端口'), '80');
+      await typeInto(field('目标'), '127.0.0.1:80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('已停止'), 'the saved forward', 1500, alert);
       assert.ok(text().includes('本机 → 远端'), text()); assert.ok(text().includes('127.0.0.1:30123 → 127.0.0.1:80'), text()); assert.ok(text().includes('box'), text());
@@ -282,8 +297,13 @@ if (!installed || !uiDeps) {
       await until(text, value => value.includes('还没有端口转发'), 'the empty list', 5000);
       await clickOn(buttonNamed('添加'));
       await until(() => field('本机监听端口'), Boolean, 'the form');
-      // A port out of range is the panel's own refusal: nothing is asked of the Host.
-      await typeInto(field('本机监听端口'), '70000'); await typeInto(field('目标端口'), '80');
+      // A target that is not written as an address is the panel's own refusal, and says what it must look like; nothing is asked of the Host.
+      await typeInto(field('本机监听端口'), '30124'); await typeInto(field('目标'), 'localhost');
+      await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+      await until(text, value => value.includes('目标要写成「主机:端口」'), 'what a target must look like', 1500);
+      assert.equal(f.calls.filter(call => call.url.endsWith('/setForward')).length, 0, 'nothing was asked for a target without a port');
+      // A port out of range is the panel's own refusal too.
+      await typeInto(field('本机监听端口'), '70000'); await typeInto(field('目标'), '127.0.0.1:80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('请填写 1 到 65535 之间的端口'), 'the refusal');
       assert.equal(f.processes.length, 0);
@@ -321,7 +341,8 @@ if (!installed || !uiDeps) {
     try {
       // A service of the host, in a directory of this test's own, listening on the host's loopback only.
       const setup = 'mkdir -- ' + quoted(remoteDirectory) + ' && printf %s ' + quoted(marker) + ' > ' + quoted(remoteDirectory + '/match.txt') + ' && cd -- ' + quoted(remoteDirectory)
-        + ' && (nohup python3 -m http.server ' + servicePort + ' --bind 127.0.0.1 >/dev/null 2>&1 &) && sleep 1 && python3 -c ' + quoted("import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:" + servicePort + "/match.txt').read().decode())");
+        // The service's process number is written beside it: it is how the service is told to stop when the test ends.
+        + ' && (nohup python3 -m http.server ' + servicePort + ' --bind 127.0.0.1 >/dev/null 2>&1 & echo $! > server.pid) && sleep 1 && python3 -c ' + quoted("import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:" + servicePort + "/match.txt').read().decode())");
       assert.equal((await onHost(setup)).trim(), marker, 'the service answers on the host');
       assert.equal(await through(), null, 'nothing is listening on this machine before the forward');
 
@@ -342,29 +363,28 @@ if (!installed || !uiDeps) {
       await until(page.text, value => value.includes('还没有端口转发'), 'the empty list again', 1500, page.alert);
     } finally {
       await page.close(); await new Promise(resolve => f.server.close(resolve)); await f.close();
-      // What this test made on the host is removed by name: its directory, and the service it started there.
-      await onHost('pkill -f ' + quoted('http.server ' + servicePort + ' --bind 127.0.0.1')).catch(() => {});
+      // What this test made on the host is removed: the service it started there, by the process number it wrote down — a search by command line
+      // would also find the shell that searches, and end it first (seen once on the devbox: the directory gone, the service still up) — and its directory.
+      const pidFile = quoted(remoteDirectory + '/server.pid');
+      const stopped = await onHost('pid=$(cat ' + pidFile + ' 2>/dev/null) && kill $pid 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $pid 2>/dev/null || break; sleep 0.2; done; kill -0 $pid 2>/dev/null && echo still-running || echo stopped').catch(error => 'could not be told to stop: ' + error.message);
+      assert.equal(stopped.trim(), 'stopped', 'the service of the test is stopped on the host');
       await onHost('rm -rf -- ' + quoted(remoteDirectory)).catch(error => process.stderr.write('could not remove ' + remoteDirectory + ': ' + error.message + '\n'));
     }
   });
 
-  test('a reverse forward is saved only after its confirmation: the direction is chosen in the panel\'s menu, the dialog\'s button stays unusable until the box is ticked, and the Host is asked with the confirmation', async () => {
+  test('a reverse forward is saved only after its confirmation: the direction is chosen in the form\'s own select, the dialog\'s button stays unusable until the box is ticked, and the Host is asked with the confirmation', async () => {
     const f = await start(); const page = await openPanel(f);
     try {
       await until(page.text, value => value.includes('还没有端口转发'), 'the empty list', 5000, page.alert);
       await clickOn(page.buttonNamed('添加'));
       await until(() => page.field('本机监听端口'), Boolean, 'the form');
-      // The direction is chosen from the panel's own menu.
-      const direction = () => page.container.querySelector('button[aria-label^="方向:"]');
-      assert.equal(direction().getAttribute('aria-label'), '方向: 本机 → 远端');
-      await clickOn(direction());
-      await until(() => page.container.querySelector('[data-menu-item-id="reverse"]'), Boolean, 'the direction menu');
-      await clickOn(page.container.querySelector('[data-menu-item-id="reverse"]'));
-      await until(direction, button => button.getAttribute('aria-label') === '方向: 远端 → 本机', 'the chosen direction');
-      // The form's words follow the direction: each side's port by where it listens, the target by where it is.
-      await until(() => page.field('远端监听端口'), Boolean, 'the form of a reverse forward');
-      assert.ok(page.text().includes('目标（本机的服务）'), page.text());
-      await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标端口'), '8080');
+      // The direction is chosen in the form's own select.
+      const direction = () => page.container.querySelector('select[aria-label="方向"]');
+      assert.equal(direction().value, 'local');
+      await choose(direction(), 'reverse');
+      // The form's words follow the direction: the port to listen on is named by where it listens.
+      await until(() => page.field('远端监听端口'), Boolean, 'the form of a reverse forward', 1500, page.alert);
+      await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标'), '127.0.0.1:8080');
       await page.submit();
       await until(page.text, value => value.includes('添加反向转发？'), 'the confirmation dialog', 1500, page.alert);
       // Before the box is ticked the confirmation cannot be given, and nothing is asked of the Host.
