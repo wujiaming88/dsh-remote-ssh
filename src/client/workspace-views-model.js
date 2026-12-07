@@ -85,7 +85,12 @@ export async function openRemoteTerminal({ webTerminals, sidebarRight, sessionId
     try { release = webTerminals.watch(sessionId, list => { const fresh = terminalIds(list).find(id => !before.has(id)); if (fresh !== undefined && terminalWith(list, fresh)?.shell?.path === launcher) finish({ ok: true, id: fresh }); }) || (() => {}); }
     catch { release = () => {}; }
     webTerminals.selectShell(launcher);
-    try { sidebarRight.openTab('terminal'); } catch (error) { finish({ ok: false, code: 'terminal_tab_failed', error: error?.message || String(error) }); }
+    // The tab is asked for this Session alone, not for whichever Session is on screen; an older sidebar without that way is asked as its own start page asks.
+    // Opening may fail at once or later; either way that is the answer, and the remembered shell is put back.
+    try {
+      const opened = typeof sidebarRight.openTabIn === 'function' ? sidebarRight.openTabIn(sessionId, 'terminal') : sidebarRight.openTab('terminal');
+      if (opened && typeof opened.then === 'function') opened.catch(error => finish({ ok: false, code: 'terminal_tab_failed', error: error?.message || String(error) }));
+    } catch (error) { finish({ ok: false, code: 'terminal_tab_failed', error: error?.message || String(error) }); }
   });
 }
 // The terminal service keeps a Session's known terminals as a map keyed by their identity (`inventory(…).read()`),

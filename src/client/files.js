@@ -11,12 +11,16 @@ import { WorkspaceGit } from './files-git.js';
 export const messages = {
   zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '此目录为空', 'files.failed': '无法读取远端文件',
     'files.retry': '重试读取', 'files.modified': '未保存', 'files.saved': '已保存', 'files.items': '{count} 项',
-    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动', 'files.openTerminal': '远端终端',
-    'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。', 'files.terminalNotStarted': '远端终端没有在预期时间内启动。', 'files.terminalFailed': '远端终端没有打开。' },
+    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动', 'files.openTerminal': '远端终端', 'files.openingTerminal': '正在打开…',
+    'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。',
+    'files.terminalServiceFailed': '远端终端没有打开：DSH 的终端服务没有给出可用的 shell。', 'files.terminalTabFailed': '远端终端没有打开：DSH 没有能打开终端标签页的位置。',
+    'files.terminalNotStarted': '远端终端没有在 10 秒内启动。可以打开右侧的终端面板，点「新建终端」旁的箭头，选择 remote-ssh。', 'files.terminalFailed': '远端终端没有打开。', 'files.noticeClose': '关闭提示' },
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
-    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes', 'files.openTerminal': 'Remote terminal',
-    'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.', 'files.terminalNotStarted': 'The remote terminal did not start in time.', 'files.terminalFailed': 'The remote terminal did not open.' },
+    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes', 'files.openTerminal': 'Remote terminal', 'files.openingTerminal': 'Opening…',
+    'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.',
+    'files.terminalServiceFailed': 'The remote terminal did not open: the terminal service of DSH gave no usable shell.', 'files.terminalTabFailed': 'The remote terminal did not open: DSH has no place to open a terminal tab.',
+    'files.terminalNotStarted': 'The remote terminal did not start within 10 s. Open the terminal panel on the right, click the arrow beside “New terminal” and choose remote-ssh.', 'files.terminalFailed': 'The remote terminal did not open.', 'files.noticeClose': 'Dismiss' },
 };
 function FileActionIcon({kind}) { return h(NativeIcon,{name:kind==='up'?'chevron-up':kind,size:15}); }
 const remoteFileEditors = new Map();
@@ -47,6 +51,9 @@ export function RemoteFilesSidebar(props) {
   var [busy, setBusy] = React.useState(false);
   var [error, setError] = React.useState("");
   var [uploadPending, setUploadPending] = React.useState(null);
+  // A word about the page itself, such as why the remote terminal did not open: its own line, not a failed directory listing.
+  var [notice, setNotice] = React.useState('');
+  var [openingTerminal, setOpeningTerminal] = React.useState(false);
   // The page has three views of one workspace: its files, a search in it, and what Git says has changed.
   var [pane, setPane] = React.useState('files');
   var generation = React.useRef(0);
@@ -178,10 +185,10 @@ export function RemoteFilesSidebar(props) {
     h('div',{className:'rssh-ws-bar rssh-ws-switch', role:'tablist', 'aria-label':t('files.views')},
       viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git')),
       props.openTerminal ? h(ui.Button,{size:'sm',variant:'ghost',className:'rssh-ws-toggle rssh-ws-terminal',title:t('files.openTerminal'),'aria-label':t('files.openTerminal'),
-        disabled: busy || dirty, onClick: () => props.openTerminal(sid, setError)},h(NativeIcon,{name:'terminal',size:15}),t('files.openTerminal')) : null),
-    // A message that belongs to the page, not to the file view — the terminal's, for one — is shown under the switch in the other views too.
-    pane!=='files' && error ? h('div',{role:'alert',className:'rssh-files-feedback'},h('span',null,error),
-      h(ui.Button,{size:'sm',variant:'ghost','aria-label':t('acp.close'),onClick:()=>setError('')},t('acp.close'))) : null,
+        disabled: busy || dirty || openingTerminal, onClick: () => { setNotice(''); setOpeningTerminal(true); Promise.resolve(props.openTerminal(sid, setNotice)).finally(() => setOpeningTerminal(false)); }},
+        openingTerminal ? h(ui.StateDot, { state: 'ongoing' }) : h(NativeIcon, { name: 'terminal', size: 15 }), t(openingTerminal ? 'files.openingTerminal' : 'files.openTerminal')) : null),
+    notice ? h('div',{role:'status',className:'rssh-files-notice'},h('span',null,notice),
+      h(ui.Button,{size:'sm',variant:'ghost',className:'rssh-files-notice-close','aria-label':t('files.noticeClose'),title:t('files.noticeClose'),onClick:()=>setNotice('')},h(NativeIcon,{name:'close',size:14}))) : null,
     pane==='search' ? h(WorkspaceSearch, { key: 'search:'+sid, sessionId: sid, onOpen: openFound }) :
     pane==='git' ? h(WorkspaceGit, { key: 'git:'+sid, sessionId: sid, onOpen: openFound }) :
     h(React.Fragment, null,

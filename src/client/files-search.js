@@ -24,6 +24,9 @@ export const css = `
 .rssh-ws-switch{flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px;padding:5px 8px}
 .rssh-ws-switch .rssh-ws-summary{flex:1}
 .rssh-ws-terminal{margin-left:auto}
+.rssh-files-notice{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.rssh-files-notice>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.rssh-files-notice-close{flex:none;width:24px;height:24px;padding:0}
 .rssh-files-line-target{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-state-business-primary)}
 .rssh-ws-clear{width:22px;height:22px;padding:0}
 .rssh-ws-options{display:flex;align-items:center;gap:2px;min-width:0;font-size:12px}

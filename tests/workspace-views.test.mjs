@@ -54,14 +54,14 @@ test('A remote terminal is opened in DSH\'s own panel: the shell DSH remembers i
   // The service tells shells as { path, name } and terminals as { id, shell: { path, name }, … }.
   const fresh = { id: 't2', shell: { path: launcher, name: 'remote-ssh' } }, old = { id: 't1', shell: { path: '/bin/zsh', name: 'zsh' } };
   function service({ shells = [{ path: '/bin/zsh', name: 'zsh' }, { path: launcher, name: 'remote-ssh' }], selectedShell = '/bin/zsh', known = [old] } = {}) {
-    const calls = { select: [], open: 0, release: 0, timers: [], listeners: [] };
+    const calls = { select: [], open: 0, openIn: [], release: 0, timers: [], listeners: [] };
     const webTerminals = {
       launchShells: async () => ({ shells, selectedShell }),
       inventory: () => ({ read: async () => new Map(known.map(item => [item.id, item])) }),
       watch: (sessionId, listener) => { calls.listeners.push(listener); return () => { calls.release++; }; },
       selectShell: path => calls.select.push(path),
     };
-    const sidebarRight = { openTab: kind => { assert.equal(kind, 'terminal'); calls.open++; } };
+    const sidebarRight = { openTabIn: (sessionId, kind) => { calls.openIn.push([sessionId, kind]); }, openTab: kind => { assert.equal(kind, 'terminal'); calls.open++; } };
     const options = { webTerminals, sidebarRight, sessionId: 's', launcher, setTimer: (fn, ms) => { calls.timers.push({ fn, ms }); return 1; }, clearTimer: () => { calls.cleared = true; } };
     return { calls, options, listeners: calls.listeners };
   }
@@ -69,19 +69,30 @@ test('A remote terminal is opened in DSH\'s own panel: the shell DSH remembers i
   // Nothing is assumed: the service is asked which shells it offers, and when the launcher is not among them that is the answer.
   const missing = service({ shells: [{ path: '/bin/zsh', name: 'zsh' }] });
   assert.deepEqual(await openRemoteTerminal(missing.options), { ok: false, code: 'launcher_not_offered' });
-  assert.deepEqual([missing.calls.select, missing.calls.open], [[], 0]);
+  assert.deepEqual([missing.calls.select, missing.calls.openIn], [[], []]);
   const broken = service(); broken.options.webTerminals.launchShells = async () => { throw new Error('offline'); };
-  assert.deepEqual(await openRemoteTerminal(broken.options), { ok: false, code: 'terminal_service_failed', error: 'offline' });
+  assert.deepEqual(await openRemoteTerminal(broken.options), { ok: false, code: 'terminal_service_failed', error: 'offline' }, 'what the service said is kept, to be passed on');
+  const stranded = service(); stranded.options.sidebarRight.openTabIn = () => { throw new Error('sidebarRight: no session surface is mounted'); };
+  assert.deepEqual(await openRemoteTerminal(stranded.options), { ok: false, code: 'terminal_tab_failed', error: 'sidebarRight: no session surface is mounted' });
+  assert.deepEqual(stranded.calls.select, [launcher, '/bin/zsh'], 'the remembered shell is put back when no tab could be opened');
 
   const live = service();
   const opening = openRemoteTerminal(live.options);
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.deepEqual([live.calls.select, live.calls.open], [[launcher], 1], 'the launcher is what the new tab starts with, and the tab is opened');
+  assert.deepEqual([live.calls.select, live.calls.openIn], [[launcher], [['s', 'terminal']]], 'the launcher is what the new tab starts with, and the tab is asked for this Session alone');
   assert.deepEqual(live.calls.timers.map(timer => timer.ms), [10000]);
   live.listeners[0]([old, fresh]);
   assert.deepEqual(await opening, { ok: true, id: 't2' });
   assert.deepEqual(live.calls.select, [launcher, '/bin/zsh'], 'what DSH remembered before is put back, so other Sessions are not changed');
   assert.deepEqual([live.calls.release, live.calls.cleared], [1, true]);
+
+  // A sidebar without the per-Session way is asked as its own start page asks.
+  const older = service(); delete older.options.sidebarRight.openTabIn;
+  const byKind = openRemoteTerminal(older.options);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(older.calls.open, 1);
+  older.calls.timers[0].fn();
+  assert.deepEqual(await byKind, { ok: false, code: 'terminal_not_started' });
 
   // A terminal of the launcher that was already open does not count as the new one having started.
   const existing = service({ known: [old, fresh] });

@@ -134,10 +134,18 @@ export function apply(ctx) {
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/files', kind: 'remote-files',
     title: () => locale.t('agents.filesTitle'), keepMounted: true }));
   // The terminal of a Session's host is opened in DSH's own terminal panel, when DSH has one here; otherwise the entry is not offered.
+  // Each way it can go wrong has its own words, and the reason DSH gave is passed on with them.
+  const TERMINAL_FAILURES = { terminal_unavailable: 'files.terminalUnavailable', launcher_not_offered: 'files.terminalNotOffered', terminal_service_failed: 'files.terminalServiceFailed',
+    terminal_tab_failed: 'files.terminalTabFailed', terminal_not_started: 'files.terminalNotStarted' };
   const openTerminal = ctx.get('webTerminals') ? async (sessionId, report) => {
     const status = await api('remoteTerminal', {});
-    const result = status.ok && status.installed ? await openRemoteTerminal({ webTerminals: ctx.get('webTerminals'), sidebarRight: ctx.sidebarRight, sessionId, launcher: status.launcher }) : { ok: false, code: 'terminalUnavailable' };
-    if (!result.ok) report(locale.t({ terminal_unavailable: 'files.terminalUnavailable', launcher_not_offered: 'files.terminalNotOffered', terminal_not_started: 'files.terminalNotStarted' }[result.code] || 'files.terminalFailed'));
+    const result = status.ok && status.installed
+      ? await openRemoteTerminal({ webTerminals: ctx.get('webTerminals'), sidebarRight: ctx.sidebarRight, sessionId, launcher: status.launcher })
+      : { ok: false, code: 'terminal_unavailable', error: status.ok ? undefined : status.error };
+    if (!result.ok) {
+      console.warn('[dsh-remote-ssh] remote terminal:', result.code, result.error ?? '');
+      report(locale.t(TERMINAL_FAILURES[result.code] || 'files.terminalFailed') + (result.error ? '（' + result.error + '）' : ''));
+    }
   } : undefined;
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, RemoteFilesSidebar));
