@@ -12,11 +12,13 @@ import { PassThrough, Readable } from 'node:stream';
 import { createServer } from 'node:http';
 import { spawnSync, spawn } from 'node:child_process';
 
-// The port forwards panel, used as a person uses it: rendered into a real DOM, its buttons clicked, its form
-// filled, and every request carried by the client's own `api()` to the plugin's own HTTP handler, which
-// answers from the Host. What is not real here is what surrounds a panel in the app — the window and its
-// styles, DSH's locale — and the ssh process a forward starts: a stand-in that stays up until it is told to
-// stop, as the real one was measured to (ssh -N on the devbox, stopped with SIGTERM: exit code 0).
+// Two pieces of the app's interface, used as a person uses them: the port forwards panel and the dialog that
+// adds a workspace. Each is rendered into a real DOM, its buttons clicked and its form filled, and every
+// request is carried by the client's own `api()` to the plugin's own HTTP handler, which answers from the
+// Host. What is not real here is what surrounds them in the app — the window and its styles, DSH's locale —
+// and what runs elsewhere: the ssh process a forward starts is a stand-in that stays up until it is told to
+// stop, as the real one was measured to (ssh -N on the devbox, stopped with SIGTERM: exit code 0), and the
+// directories a listing shows are a stand-in's answers in the form the Host's script prints.
 //
 // Opt in with two variables. DSH_UI_DEPS names a directory whose node_modules hold react, react-dom and
 // jsdom — this repository depends on neither, and the panel cannot be rendered without them:
@@ -69,11 +71,12 @@ if (!installed || !uiDeps) {
   const { act } = await import('react-dom/test-utils');
   const { ForwardsPanel, messages: forwardsMessages } = await import('../src/client/forwards.js');
   const { messages: settingsMessages } = await import('../src/client/settings.js');
+  const { RemoteWorkspaceFlow, messages: workspaceMessages } = await import('../src/client/workspaces.js');
   const { locale } = await import('../src/client/shared.js');
   const { HTTP_BASE } = await import('../lib/protocol.js');
 
   // The panel's words as the app shows them in Chinese: what the locale of DSH looks up, from the shipped tables.
-  const table = { ...settingsMessages.zh, ...forwardsMessages.zh };
+  const table = { ...settingsMessages.zh, ...forwardsMessages.zh, ...workspaceMessages.zh };
   locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
 
   // What the Host's turn recorder needs of a real Session store.
@@ -128,7 +131,7 @@ if (!installed || !uiDeps) {
   // With DSH_REAL_HOSTS naming a host, the forward is a real ssh process to it; without, a stand-in.
   const REAL = { devbox: '10.37.91.120', devbox2: '10.37.34.107', devbox_sg: '10.251.254.29' };
   const realHost = (process.env.DSH_REAL_HOSTS || '').split(',').map(name => name.trim()).find(name => REAL[name]);
-  async function start({ real = false } = {}) {
+  async function start({ real = false, sshRun } = {}) {
     const live = real && realHost; const directory = await realpath(await mkdtemp(join(tmpdir(), 'dsh-forwards-panel-')));
     const connection = live ? { id: 'p1', name: realHost, host: REAL[realHost], user: 'wujiaming.ai', port: 22, authMethod: 'kerberos', remoteRoot: '~' }
       : { id: 'p1', name: 'box', host: '10.0.0.5', user: 'me', port: 22, authMethod: 'kerberos', remoteRoot: '~' };
@@ -143,20 +146,28 @@ if (!installed || !uiDeps) {
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async () => ({ agent: { session: null } }) });
     root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path, title, setTitle: async () => {} }), delete: async () => true });
-    root.provide('configEditor', { edit: async () => { throw new Error('the panel does not edit the configuration'); } });
+    // A change of the configuration is kept, as the real editor keeps it: adding a workspace writes one.
+    root.provide('configEditor', { edit: async (_entry, change) => { Object.assign(raw, change(raw)); const refs = configModule.Config(raw); for (const key of Object.keys(refs)) config[key] = refs[key]; } });
     root.provide('terminalController', { config: { shellCandidates: ['zsh'] } });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'panel-test' } } }) });
     root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
     const routes = []; root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
     // The plugin also offers a tool of its own to Sessions, and shows a page of settings; neither is what is looked at here.
     root.provide('tools', { register: () => () => {} });
+    // Declared by the plugin, so required of a scope of its own; nothing here asks them anything.
+    for (const service of ['sessionTitle', 'sessionQuery', 'agents']) root.provide(service, { get: () => undefined });
     // The stand-in for ssh: it stays up until it is told to stop, and then ends as the real one did (code 0) —
     // or, when `failing` is set, says what ssh says of a port already taken and ends with 255, at once.
     const processes = []; let failing = false;
-    // The plugin's own apply: it creates the Host and registers the routes the app's web server serves.
-    await hostModule.apply(root, config, {
+    // The plugin's own apply, in a scope of its own as when the app loads it — so that a change of the
+    // configuration knows which entry makes it. It creates the Host and registers the routes the app serves.
+    await root.plugin({ name: 'panel-entry', inject: hostModule.inject, async apply(ctx) {
+      // The app's loader marks each plugin scope with its entry; a change of the configuration is written under that mark.
+      ctx.fiber.entry = { id: 'panel-entry' };
+      await hostModule.apply(ctx, config, {
       runtimeFactory: () => ({ list: () => [], get: () => null, store: { get: () => null, list: () => [] }, shutdownSession: async () => {}, detachTransports: async () => {}, shutdown: async () => {} }),
-      sshFactory: () => ({ run: async () => ({ ok: true, exitCode: 0, stdout: '', stderr: '' }), shutdown() {} }),
+      // What the connections answer: nothing, unless the test gives its own answers.
+      sshFactory: () => ({ run: sshRun || (async () => ({ ok: true, exitCode: 0, stdout: '', stderr: '' })), shutdown() {} }),
       sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
       kerberosManagerFactory: () => ({ state: () => ({ enabled: false, managed: false, supported: true, phase: 'disabled' }), update: async () => {}, beforeSsh: async () => ({ enabled: false }), dispose() {} }),
       // To a real host the process is the real one; nothing stands in for it.
@@ -166,7 +177,7 @@ if (!installed || !uiDeps) {
         if (failing) setImmediate(() => { child.stderr.write('bind: Address already in use\n'); child.emit('exit', 255, null); });
         return child;
       } }),
-    });
+    }); } });
     const route = routes.find(route => route.path === HTTP_BASE + '/api'); assert.ok(route, 'the API route is registered');
     // Every request the panel sends is kept as it was sent, for a test to read what the panel asked for.
     const calls = [];
@@ -374,6 +385,80 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked, [{ profileId: 'p1', direction: 'reverse', listenPort: 30125, targetHost: '127.0.0.1', targetPort: 8080, confirm: true }]);
       assert.equal(f.calls.some(call => call.url.endsWith('/startForward')), false, 'saving starts nothing');
     } finally { await page.close(); await new Promise(resolve => f.server.close(resolve)); await f.close(); }
+  });
+
+  test('the dialog that adds a workspace opens on the connection\'s directory, lists its folders, and a folder, a step of the path or a typed path becomes the directory of the workspace', async () => {
+    // Directories the stand-in connection answers with, keyed by what was asked; the first is the connection's own.
+    const tree = {
+      '~': { path: '/home/me', names: ['lifecycle-templates', 'nfr', 'services', 'src'] },
+      '/home': { path: '/home', names: ['me'] }, '/home/me': { path: '/home/me', names: ['lifecycle-templates', 'nfr', 'services', 'src'] },
+      '/home/me/services': { path: '/home/me/services', names: ['api', 'web'] },
+      '/home/me/services/api': { path: '/home/me/services/api', names: [] },
+    };
+    const quote = value => "'" + value.replace(/'/g, "'\\''") + "'";
+    const listed = [];
+    const f = await start({ sshRun: async (_target, command) => {
+      const asked = Object.keys(tree).find(path => command.includes("'list' " + quote(path) + " "));
+      if (!asked) return { ok: true, exitCode: 0, stdout: '', stderr: '' };
+      listed.push(asked); const { path, names } = tree[asked];
+      return { ok: true, exitCode: 0, stderr: '', stdout: JSON.stringify({ ok: true, path, truncated: false, entries: names.map(name => ({ name, path: path + '/' + name, type: 'directory', size: 4096 })) }) };
+    } });
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
+    const page = document.createElement('div'); document.body.appendChild(page); const root = createRoot(page);
+    const picked = [];
+    try {
+      await act(async () => { root.render(React.createElement(RemoteWorkspaceFlow, { open: true, busy: false, onCancel: () => {}, onError: () => {}, onBackendChanged: () => {}, onPicked: path => picked.push(path) })); });
+      const dialog = () => page.querySelector('dialog.rssh-flow-dialog');
+      const text = () => dialog()?.textContent || '';
+      const pathField = () => dialog().querySelector('input[aria-label="远端目录"]');
+      const tile = label => [...dialog().querySelectorAll('.rssh-flow-folder')].find(button => button.textContent.trim() === label);
+      const crumbs = () => [...dialog().querySelectorAll('.rssh-flow-crumb')].map(button => button.textContent.trim());
+      const alert = () => dialog()?.querySelector('[role="alert"]')?.textContent || '';
+      await until(dialog, Boolean, 'the dialog');
+      assert.ok(dialog().classList.contains('rssh-flow-dialog'), 'the dialog carries the width set for it alone');
+      assert.ok(page.textContent.includes('.rssh-flow-dialog{width:min(720px'), 'and that width is 720px at most');
+
+      // It opens on the connection's own directory: nothing has to be asked for before the folders can be seen.
+      await until(text, value => value.includes('services') && value.includes('src'), "the connection's directory", 5000, alert);
+      assert.deepEqual(listed, ['~']);
+      assert.equal(pathField().value, '/home/me', 'the path is the one the Host resolved');
+      assert.deepEqual(crumbs(), ['/', 'home', 'me'], 'every directory above is a step');
+      assert.ok(tile('上一级'), 'the directory above is one step away, as a folder is');
+      assert.deepEqual([...dialog().querySelectorAll('.rssh-flow-folder-name')].map(span => span.textContent), ['lifecycle-templates', 'nfr', 'services', 'src'], 'folders are shown by name');
+
+      // A folder is entered, and is the directory of the workspace from then on.
+      await clickOn(tile('services'));
+      await until(() => pathField()?.value, value => value === '/home/me/services', 'the folder entered', 1500, alert);
+      await until(text, value => value.includes('api') && value.includes('web'), 'the folders inside it', 1500, alert);
+      assert.deepEqual(crumbs(), ['/', 'home', 'me', 'services']);
+      assert.equal(listed.at(-1), '/home/me/services');
+
+      // A step of the path takes one back in one click, to any directory above.
+      await clickOn([...dialog().querySelectorAll('.rssh-flow-crumb')].find(button => button.textContent.trim() === 'home'));
+      await until(() => pathField()?.value, value => value === '/home', 'the step taken', 1500, alert);
+      assert.deepEqual(crumbs(), ['/', 'home']);
+      await clickOn(tile('me'));
+      await until(() => pathField()?.value, value => value === '/home/me', 'a folder entered again', 1500, alert);
+
+      // A path typed by hand leaves the listing of another directory; Enter lists it, and creates nothing.
+      await typeInto(pathField(), '/home/me/services/api');
+      assert.equal(dialog().querySelector('.rssh-flow-browser'), null, 'the listing of another directory is gone');
+      await act(async () => { pathField().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+      await until(text, value => value.includes('此目录没有子目录'), 'the typed path listed', 1500, alert);
+      assert.equal(listed.at(-1), '/home/me/services/api');
+      assert.equal(f.calls.filter(call => call.url.endsWith('/createRemoteWorkspace')).length, 0, 'listing creates nothing');
+
+      // What is created is the workspace of the directory that stands in the field.
+      const create = [...dialog().querySelectorAll('button')].find(button => button.textContent.trim() === '创建远端工作区');
+      await clickOn(create);
+      await until(() => picked.length, value => value === 1, 'the workspace created', 5000, alert);
+      assert.deepEqual(JSON.parse(f.calls.find(call => call.url.endsWith('/createRemoteWorkspace')).body), { profileId: 'p1', remotePath: '/home/me/services/api' });
+      assert.ok(typeof picked[0] === 'string' && picked[0], 'the local path of the new workspace is what the dialog gives back');
+    } finally {
+      await act(async () => { root.unmount(); }); page.remove(); globalThis.fetch = nativeFetch;
+      await new Promise(resolve => f.server.close(resolve)); await f.close();
+    }
   });
 }
 
