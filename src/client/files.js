@@ -11,10 +11,12 @@ import { WorkspaceGit } from './files-git.js';
 export const messages = {
   zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '此目录为空', 'files.failed': '无法读取远端文件',
     'files.retry': '重试读取', 'files.modified': '未保存', 'files.saved': '已保存', 'files.items': '{count} 项',
-    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动' },
+    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动', 'files.openTerminal': '远端终端',
+    'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。', 'files.terminalNotStarted': '远端终端没有在预期时间内启动。', 'files.terminalFailed': '远端终端没有打开。' },
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
-    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes' },
+    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes', 'files.openTerminal': 'Remote terminal',
+    'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.', 'files.terminalNotStarted': 'The remote terminal did not start in time.', 'files.terminalFailed': 'The remote terminal did not open.' },
 };
 function FileActionIcon({kind}) { return h(NativeIcon,{name:kind==='up'?'chevron-up':kind,size:15}); }
 const remoteFileEditors = new Map();
@@ -49,6 +51,10 @@ export function RemoteFilesSidebar(props) {
   var [pane, setPane] = React.useState('files');
   var generation = React.useRef(0);
   var fileRef = React.useRef(null);
+  var pageRef = React.useRef(null);
+  var editorRef = React.useRef(null);
+  // A line a search result named, to be brought into view once its file is shown.
+  var wantedLine = React.useRef(null);
   var operationRef = React.useRef("");
   var editorKey = sid + ":" + String(tabInfo && tabInfo.tab && tabInfo.tab.id || "");
   var dirty = preview && !preview.binary && content !== preview.content;
@@ -148,13 +154,34 @@ export function RemoteFilesSidebar(props) {
   }, h(FileActionIcon,{kind}));
   const empty = label => h('div',{className:'rssh-files-empty'},
     busy ? h(ui.StateDot,{state:'ongoing'}) : h(FileGlyph,{directory:!preview,name:preview?.path||dir}), h('p',null,label));
-  // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree.
-  const openFound = result => { setPane('files'); void load(result.path, true); };
-  const viewButton = (value, label) => h(ui.Button, { size:'sm', variant: pane===value?'primary':'ghost', role:'tab', 'aria-selected': pane===value,
+  // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree — at its line when one is named.
+  const openFound = result => { setPane('files'); wantedLine.current = result.line ?? null; void load(result.path, true); };
+  React.useEffect(function () {
+    const number = wantedLine.current;
+    // A line is looked for only in the file that was asked for; a file that failed to open leaves none to look for later.
+    if (preview && preview.path !== lastRequest.current.path) { wantedLine.current = null; return; }
+    if (number === null || !preview || busy) return;
+    wantedLine.current = null;
+    // The code preview has one element a line; the plain editor is one text area, where the line is selected to bring it into view.
+    const line = pageRef.current && pageRef.current.querySelector('[data-line="' + number + '"]');
+    if (line) {
+      line.scrollIntoView({ block: 'center' }); line.classList.add('rssh-files-line-target');
+      setTimeout(function () { line.classList.remove('rssh-files-line-target'); }, 1800);
+    } else if (editorRef.current) {
+      const rows = content.split('\n'), start = rows.slice(0, number - 1).reduce(function (sum, row) { return sum + row.length + 1; }, 0);
+      editorRef.current.focus(); editorRef.current.setSelectionRange(start, start + (rows[number - 1] || '').length);
+    }
+  }, [preview, busy, content]);
+  const viewButton = (value, label) => h(ui.Button, { size:'sm', variant:'ghost', className:'rssh-ws-toggle', role:'tab', 'aria-selected': pane===value,
     disabled: busy || dirty, onClick: () => setPane(value) }, label);
-  return h("section", { className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
-    h('div',{className:'rssh-ws-options rssh-files-views', role:'tablist', 'aria-label':t('files.views')},
-      viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git'))),
+  return h("section", { ref: pageRef, className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
+    h('div',{className:'rssh-ws-bar rssh-ws-switch', role:'tablist', 'aria-label':t('files.views')},
+      viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git')),
+      props.openTerminal ? h(ui.Button,{size:'sm',variant:'ghost',className:'rssh-ws-toggle rssh-ws-terminal',title:t('files.openTerminal'),'aria-label':t('files.openTerminal'),
+        disabled: busy || dirty, onClick: () => props.openTerminal(sid, setError)},h(NativeIcon,{name:'terminal',size:15}),t('files.openTerminal')) : null),
+    // A message that belongs to the page, not to the file view — the terminal's, for one — is shown under the switch in the other views too.
+    pane!=='files' && error ? h('div',{role:'alert',className:'rssh-files-feedback'},h('span',null,error),
+      h(ui.Button,{size:'sm',variant:'ghost','aria-label':t('acp.close'),onClick:()=>setError('')},t('acp.close'))) : null,
     pane==='search' ? h(WorkspaceSearch, { key: 'search:'+sid, sessionId: sid, onOpen: openFound }) :
     pane==='git' ? h(WorkspaceGit, { key: 'git:'+sid, sessionId: sid, onOpen: openFound }) :
     h(React.Fragment, null,
@@ -194,7 +221,7 @@ export function RemoteFilesSidebar(props) {
             ? h(SyntaxPreview,{text:jsonView,language:'json',label:preview.path})
             : codeView
               ? h(SyntaxPreview,{text:content,language,label:preview.path})
-              : h('textarea',{className:'rssh-file-editor',value:content,readOnly:busy,'aria-label':preview.path,spellCheck:false,wrap:'off',onChange:event=>setContent(event.target.value)}))
+              : h('textarea',{ref:editorRef,className:'rssh-file-editor',value:content,readOnly:busy,'aria-label':preview.path,spellCheck:false,wrap:'off',onChange:event=>setContent(event.target.value)}))
       : view==='loading' ? empty(t('agents.loading'))
       : view==='error' ? empty(t('files.failed'))
       : view==='empty' ? empty(t('files.empty'))

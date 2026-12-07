@@ -39,7 +39,7 @@ test('The launcher hands ssh what the workspace file says, and any other Session
   assert.ok(out.stdout.includes(" me@10.0.0.5 if cd -- ~/'my proj' 2>/dev/null; then :; else printf 'dsh-remote-ssh: cannot enter ~/my proj, starting in the home directory"), out.stdout);
   // A Session of this machine: the directory is not a remote workspace's, and the shell is the person's own.
   const home = join(stateDir, 'elsewhere'); mkdirSync(home);
-  assert.equal(run(home).stdout, 'local shell -l\n');
+  assert.equal(run(home).stdout, 'local shell -i\n', 'the shell DSH would have started, in the same way: interactive, as a login shell is not');
 });
 
 test("What is written follows the configuration: a workspace that is gone leaves no file, and an unchanged one is not rewritten", async t => {

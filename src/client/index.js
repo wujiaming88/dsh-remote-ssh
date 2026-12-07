@@ -15,7 +15,8 @@ import { NewRemoteSession } from './new-session.js';
 import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } from './files.js';
 import filesCss from './files.css';
 import { messages as searchMessages, css as searchCss } from './files-search.js';
-import { messages as gitMessages } from './files-git.js';
+import { messages as gitMessages, css as gitCss } from './files-git.js';
+import { openRemoteTerminal } from './workspace-views-model.js';
 import { messages as forwardsMessages, css as forwardsCss } from './forwards.js';
 import { SettingsSection, messages as settingsMessages } from './settings.js';
 import {installSessionActions, messages as sessionActionMessages} from './session-actions.js';
@@ -99,7 +100,7 @@ export function apply(ctx) {
   installBlankSessionAgentMarks(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 
@@ -132,8 +133,14 @@ export function apply(ctx) {
   }
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/files', kind: 'remote-files',
     title: () => locale.t('agents.filesTitle'), keepMounted: true }));
+  // The terminal of a Session's host is opened in DSH's own terminal panel, when DSH has one here; otherwise the entry is not offered.
+  const openTerminal = ctx.get('webTerminals') ? async (sessionId, report) => {
+    const status = await api('remoteTerminal', {});
+    const result = status.ok && status.installed ? await openRemoteTerminal({ webTerminals: ctx.get('webTerminals'), sidebarRight: ctx.sidebarRight, sessionId, launcher: status.launcher }) : { ok: false, code: 'terminalUnavailable' };
+    if (!result.ok) report(locale.t({ terminal_unavailable: 'files.terminalUnavailable', launcher_not_offered: 'files.terminalNotOffered', terminal_not_started: 'files.terminalNotStarted' }[result.code] || 'files.terminalFailed'));
+  } : undefined;
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
-    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE }, RemoteFilesSidebar));
+    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, RemoteFilesSidebar));
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-files', assertFileCloseAllowed));
 
   slots.inject('main.conversation', () => {

@@ -5,14 +5,13 @@ export const GIT_STATUS = Object.freeze({
   conflict: { key: 'git.status.conflict', tone: 'warning' }, untracked: { key: 'git.status.untracked', tone: 'added' },
 });
 
-/** The words for one line of a status list: what happened to the file, and how much of it when Git could count. */
+/** What one line of a status list says: what happened to the file, and how much of it where Git could count. */
 export function gitEntryView(entry, t) {
   const status = GIT_STATUS[entry.status] || { key: 'git.status.modified', tone: 'changed' };
-  let detail = '';
-  if (entry.from) detail = t('git.renamedFrom', { from: entry.from });
-  else if (entry.binary) detail = t('git.binary');
-  else if (entry.additions !== undefined || entry.deletions !== undefined) detail = t('git.counts', { additions: entry.additions ?? 0, deletions: entry.deletions ?? 0 });
-  return { key: entry.path, path: entry.path, label: t(status.key), tone: status.tone, detail };
+  const counted = Number.isSafeInteger(entry.additions) || Number.isSafeInteger(entry.deletions);
+  return { key: entry.path, path: entry.path, label: t(status.key), tone: status.tone,
+    ...(entry.from ? { detail: t('git.renamedFrom', { from: entry.from }) } : {}),
+    ...(counted ? { additions: entry.additions ?? 0, deletions: entry.deletions ?? 0 } : entry.binary ? { detail: t('git.binary') } : {}) };
 }
 
 /** What the diff of one file can be shown as, from what the host said about its two texts. */
@@ -24,13 +23,75 @@ export function gitDiffView(file) {
   return { kind: 'diff', diffs: [{ path: file.path, oldText: file.old, newText: file.new }] };
 }
 
-/** Group nothing, sort nothing: the host already ordered the results; this only says how many and what is left out. */
-export function searchSummary(result, t) {
-  if (!result.truncated) return t('search.results', { count: result.results.length });
-  return t('search.resultsTruncated', { count: result.results.length });
+export const LINE_WINDOW = 120;
+
+/** Results as the reader walks them: one group per file, its matching lines in the order the host found them. */
+export function groupSearchResults(results) {
+  const groups = [];
+  for (const result of results) {
+    const last = groups[groups.length - 1];
+    if (last && last.path === result.path) last.lines.push({ line: result.line, text: result.text });
+    else groups.push({ path: result.path, lines: result.line === undefined ? [] : [{ line: result.line, text: result.text }] });
+  }
+  return groups;
 }
 
-/** Every result is a file — a search by name lists files only — and one found by its content is opened at its line. */
-export function searchTarget(result) {
-  return { path: result.path, read: true, line: result.line };
+// One long line is cut to a window around its first match; what comes before and after is said by an ellipsis.
+export function searchLineParts(text, query, caseSensitive) {
+  const shown = String(text ?? '').replace(/^\s+/, '');
+  const hay = caseSensitive ? shown : shown.toLowerCase(), needle = caseSensitive ? query : query.toLowerCase();
+  const first = hay.indexOf(needle);
+  if (first < 0) return { parts: [{ text: shown, hit: false }], clipped: false };
+  let start = 0, end = shown.length, clipped = false;
+  if (shown.length > LINE_WINDOW) {
+    const half = Math.max(0, Math.floor((LINE_WINDOW - query.length) / 2));
+    start = Math.max(0, first - half); end = Math.min(shown.length, start + LINE_WINDOW); start = Math.max(0, end - LINE_WINDOW); clipped = true;
+  }
+  const parts = [];
+  for (let at = start; at < end;) {
+    const hit = hay.indexOf(needle, at);
+    if (hit < 0 || hit >= end) { parts.push({ text: shown.slice(at, end), hit: false }); break; }
+    if (hit > at) parts.push({ text: shown.slice(at, hit), hit: false });
+    parts.push({ text: shown.slice(hit, hit + query.length), hit: true }); at = hit + query.length;
+  }
+  return { parts, clipped: clipped && start > 0, tail: clipped && end < shown.length };
+}
+
+/** Every row a reader can step through with the keyboard: a file found by name, or one matching line. */
+export function searchSteps(groups) {
+  return groups.flatMap(group => group.lines.length ? group.lines.map(line => ({ path: group.path, line: line.line, text: line.text })) : [{ path: group.path }]);
+}
+
+/**
+ * Open a terminal on the host of a Session's workspace, in DSH's own terminal panel.
+ *
+ * A new terminal tab starts with the shell DSH remembers for new terminals. So that shell is set to the
+ * launcher for this one tab, and what was remembered before is put back once the tab has started its
+ * terminal — which the terminal service reports with the shell it used. Nothing is guessed: the service is
+ * first asked which shells it really offers, and when the launcher is not among them that is the answer.
+ */
+export const TERMINAL_OPEN_LIMIT_MS = 10000;
+export async function openRemoteTerminal({ webTerminals, sidebarRight, sessionId, launcher, limitMs = TERMINAL_OPEN_LIMIT_MS, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  if (!webTerminals || !sidebarRight) return { ok: false, code: 'terminal_unavailable' };
+  let choices;
+  try { choices = await webTerminals.launchShells(sessionId); } catch (error) { return { ok: false, code: 'terminal_service_failed', error: error?.message || String(error) }; }
+  if (!choices?.shells?.some(shell => shell.path === launcher)) return { ok: false, code: 'launcher_not_offered' };
+  const before = new Set(terminalIds(await knownTerminals(webTerminals, sessionId)));
+  const previous = choices.selectedShell;
+  return new Promise(resolve => {
+    let release = () => {}, done = false;
+    const finish = value => { if (done) return; done = true; clearTimer(timer); release(); if (previous !== undefined) webTerminals.selectShell(previous); resolve(value); };
+    const timer = setTimer(() => finish({ ok: false, code: 'terminal_not_started' }), limitMs);
+    try { release = webTerminals.watch(sessionId, list => { const fresh = terminalIds(list).find(id => !before.has(id)); if (fresh !== undefined && terminalWith(list, fresh)?.shell?.path === launcher) finish({ ok: true, id: fresh }); }) || (() => {}); }
+    catch { release = () => {}; }
+    webTerminals.selectShell(launcher);
+    try { sidebarRight.openTab('terminal'); } catch (error) { finish({ ok: false, code: 'terminal_tab_failed', error: error?.message || String(error) }); }
+  });
+}
+// The terminal service keeps a Session's known terminals as a map keyed by their identity (`inventory(…).read()`),
+// and hands every roster it receives to a watcher as the array of the same records.
+const terminalIds = list => list instanceof Map ? [...list.keys()] : Array.isArray(list) ? list.map(item => item.id) : [];
+const terminalWith = (list, id) => list instanceof Map ? list.get(id) : Array.isArray(list) ? list.find(item => item.id === id) : undefined;
+async function knownTerminals(webTerminals, sessionId) {
+  try { return await webTerminals.inventory(sessionId).read(); } catch { return []; }
 }
