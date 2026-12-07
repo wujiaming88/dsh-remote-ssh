@@ -16,6 +16,21 @@ export function makeQuote(text) {
   return {id, text: value, summary};
 }
 
+// A message that quotes keeps its quotes as lines that start with "> ". Read back, they are the
+// quoted parts of the message, each apart from what the user wrote.
+export function quotedParts(text) {
+  const parts = [];
+  for (const line of String(text ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+    const quoted = /^> ?/.test(line);
+    const last = parts[parts.length - 1];
+    if (!last || last.quoted !== quoted) parts.push({ quoted, lines: [quoted ? line.replace(/^> ?/, '') : line] });
+    else last.lines.push(quoted ? line.replace(/^> ?/, '') : line);
+  }
+  // The empty lines that keep a quote apart from what follows it belong to neither.
+  for (const part of parts) { while (part.lines.length && !part.lines[0]) part.lines.shift(); while (part.lines.length && !part.lines[part.lines.length - 1]) part.lines.pop(); }
+  return parts.map(part => ({ quoted: part.quoted, text: part.lines.join('\n') })).filter(part => part.quoted || part.text.trim());
+}
+
 export function insertQuoteIntoDraft(draft, text, start, end) {
   const quote = quoteMarkdown(text);
   if (quote === null) return null;

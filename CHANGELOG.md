@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0-rc.117 — what a message quotes is a card above the message, not a ">" in it
+
+The owner's screenshot of a message in the conversation showed one grey bubble holding `> 建议：把阶段识别、雷达图格式化等确定性逻辑移到模型外；……目标先降到 30s 内。`, an empty line, and **这是什么意思** — a red box around it, and **这个引用的UX需要优化**.
+
+- **What it was.** A quote is kept in the message as lines that start with `> `: it is how the Agent reads them as a quotation, and how DSH's own quoting of a message writes them. The bubble of a user's message showed its text as it was, so a quote came out as a line that began with a `>` and ran on in the bubble's own size and colour, with the user's question under it. Nothing told the two apart.
+- **What it is now.** The lines that mark a quote are read back when the message is drawn. Each quote is a card above the bubble — a bar at its left, the text a size smaller and a shade lighter, at most three lines with the rest kept for a pointing mouse — and the bubble holds what the user wrote and nothing else. It is the shape the quote had above the composer before the message was sent. What is kept and what is sent are not changed: the Agent reads the same quotation, and a message copied gives the same text as before.
+- **Where the marks are.** Only a line that begins with `> ` is a quote, as the Agent reads it; `a > b` in a sentence is not one. A message that quotes nothing is drawn exactly as it was. Two quotes with words between them give two cards and the words in the bubble; a message that is only a quote has a card and no bubble.
+- **Drawn by a browser.** The owner's message was rendered by the test and drawn by Chrome without a window: the card above the bubble, as described; a quote of six lines drew three, ending in an ellipsis. **What the drawing cannot show**: the app's theme — its colours are stand-ins — so the card's exact shades are the app's to give.
+- Tests: 1536 passing (+2) by default, and 1537 (+2) with the dependencies named in `DSH_UI_DEPS`; 2 skipped by default, 1 with them.
+- **Not seen in the app.** The card was seen drawn, not in the owner's window. And whether the title DSH gives a Session, when it takes it from the first message, begins with the quote's lines was not looked at.
+
 ## 3.0.0-rc.116 — adding a port forward is a dialog, as adding a workspace is; the group's one action is a button
 
 After rc.115 the owner sent screenshots of the port forwards group: **不要换行**, **用原生的控件**, and of *添加*: **不符合 UX 规范**. The form stood in two rows of fields, each under a label of its own line; the connection and the direction were menus of the panel's own; and *添加* was a word without a border.

@@ -8,6 +8,9 @@
    Copyright (c) 2026 DeepSeek. MIT: see THIRD_PARTY_NOTICES.md. */
 .rssh-native-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .rssh-native-user-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 0; max-width: min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%); }
+.rssh-native-user-quote { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 6px; max-width: 100%; margin: 0; padding: 6px 10px; border-left: 2px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .12)); border-radius: 8px; background: var(--dsw-alias-fill-l2, rgba(0, 0, 0, .05)); color: var(--dsw-alias-label-secondary, inherit); font: var(--dsw-font-xs-13, 13px/1.5 sans-serif); }
+.rssh-native-user-quoteMark { color: var(--dsw-alias-label-tertiary, inherit); font-size: 16px; line-height: 1.5; user-select: none; }
+.rssh-native-user-quoteText { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .rssh-native-user-bubble { max-width: 100%; padding: 10px 16px; border-radius: var(--dsw-radius-xl); background: var(--dsw-specific-bubble); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size, 14px); line-height: calc(22px + var(--dsh-content-font-delta, 0px)); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
 .rssh-native-assistant { display: flex; flex-direction: column; font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); }
 .rssh-native-assistant-body { --dsh-assistant-block-gap: 16px; display: flex; flex-direction: column; gap: var(--dsh-assistant-block-gap); min-width: 0; }

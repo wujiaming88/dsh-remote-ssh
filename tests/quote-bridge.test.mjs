@@ -46,3 +46,19 @@ test('quote summaries are compact and nonblank text becomes an atomic quote', ()
   assert.match(quote.id, /\S+/);
   assert.equal(makeQuote('  \n '), null);
 });
+import {quotedParts} from '../src/client/quote-bridge.js';
+test('the quoted lines of a message are told apart from what the user wrote, in order', () => {
+  assert.deepEqual(quotedParts('> first line\n> second line\n\n这是什么意思'), [
+    { quoted: true, text: 'first line\nsecond line' }, { quoted: false, text: '这是什么意思' }]);
+  assert.deepEqual(quotedParts('> 一\n\nbetween\n\n> 二\n\nlast'), [
+    { quoted: true, text: '一' }, { quoted: false, text: 'between' }, { quoted: true, text: '二' }, { quoted: false, text: 'last' }]);
+  assert.deepEqual(quotedParts('> only a quote\n'), [{ quoted: true, text: 'only a quote' }], 'nothing follows the quote');
+  assert.deepEqual(quotedParts('a > b is not a quote\n\n>  but this is'), [{ quoted: false, text: 'a > b is not a quote' }, { quoted: true, text: ' but this is' }],
+    'a mark starts a quoted line only at its beginning, and only one space after it is the mark');
+});
+test('a message that quotes nothing is one part, as it was written', () => {
+  assert.deepEqual(quotedParts('  kept as written\n\n\nwith its blank lines  '), [{ quoted: false, text: '  kept as written\n\n\nwith its blank lines  ' }]);
+  assert.deepEqual(quotedParts('a\r\nb\r\nc'), [{ quoted: false, text: 'a\nb\nc' }], 'line ends of either kind');
+  for (const empty of ['', '   ', null, undefined]) assert.deepEqual(quotedParts(empty), []);
+});
+
