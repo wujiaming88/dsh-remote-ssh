@@ -1,0 +1,154 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks, createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+
+// A Session on a real host, with nothing faked: the real Host, runtime, SSH,
+// remote bootstrap, durable owner and Agent. Opt in by naming the host, and the
+// Agent to run there:
+//   DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli \
+//   node --test tests/real-host-rebuild.test.mjs
+// It starts one Session on that host, ends its owner the way a restart does,
+// and removes what it created there. It touches nothing else on the host.
+// DSH_REAL_RUNTIME_DIR=1 installs the Agent's dependencies into a directory of
+// the test's own on the host instead of the host's prepared runtime, and
+// removes it afterwards: for a host whose runtime is behind what is pinned.
+const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
+const agent = process.env.DSH_REAL_AGENT || 'traecli';
+// A permission each Agent can honour: its own policy where it has one, and plan otherwise.
+const permission = agent === 'traecli' || agent === 'pi' ? 'default' : 'plan';
+const ownRuntime = process.env.DSH_REAL_RUNTIME_DIR === '1' ? `/tmp/dsh-real-host-runtime-${process.pid}-${Date.now()}` : '';
+const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
+if (installed) registerHooks({ resolve(specifier, context, next) {
+  return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
+} });
+const modules = installed && target ? await Promise.all([
+  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('@deepseek-ai/dsh-session-projection'),
+  import('../lib/config.js'), import('../lib/index.js'),
+]) : [];
+const [cordis, sessionModule, fsModule, projectionModule, configModule, hostModule] = modules;
+const installedRequire = installed ? createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json')) : null;
+
+if (!installed && target) {
+  // The contracts need the installed runtime; this process starts it.
+  test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', () => {
+    assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 280000, killSignal: 'SIGKILL' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    process.stdout.write(result.stdout);
+  });
+} else if (installed && target) {
+  const onHost = (script) => {
+    const result = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', `${target.user}@${target.host}`, script], { encoding: 'utf8', timeout: 60000 });
+    if (result.status !== 0) throw new Error('ssh to the host failed: ' + (result.stderr || result.stdout));
+    return result.stdout;
+  };
+  async function startWorld(directory) {
+    const mirror = join(directory, 'mirror'); mkdirSync(mirror, { recursive: true });
+    const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
+    await root.plugin(projectionModule.SessionProjectionRegistry);
+    const listModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
+    const list = new listModule.ApiSessionList({ sessionProjections: root.sessionProjections,
+      agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
+      logger: root.logger }, 5);
+    await list.initialize();
+    await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
+    const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: target.remotePath || '~' };
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: target.remotePath || '~', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: agent, permission, ...(ownRuntime ? { remoteRuntimeDir: ownRuntime } : {}) } }] };
+    const config = configModule.Config(raw);
+    root.provide('profileContext', { dir: directory });
+    root.provide('attachments', { admitPromptContent: async parts => parts });
+    root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
+    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpathSync(path), title, setTitle: async () => {} }), delete: async () => true });
+    return { root, config, mirror };
+  }
+
+  test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', { timeout: 240000 }, async t => {
+    const directory = mkdtempSync(join(tmpdir(), 'real-host-rebuild-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const world = await startWorld(directory);
+    // Every remote step says how long it took, and says so while one is still
+    // pending: a check that hangs must tell where.
+    const step = async (what, work) => { const began = Date.now(); const timer = setTimeout(() => t.diagnostic(`still waiting: ${what}`), 45000); try { return await work(); } finally { clearTimeout(timer); t.diagnostic(`${what}: ${((Date.now() - began) / 1000).toFixed(1)} s`); } };
+    // The runtime and SSH are the real ones. Sleep and credential management are the DSH app's, not this plugin's.
+    const pluginContext = world.root.extend({ fiber: Object.assign(Object.create(world.root.fiber), { entry: { id: 'real-host-entry' } }) });
+    const startHost = () => hostModule.createHost(pluginContext, world.config, {
+      sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
+      kerberosManagerFactory: () => ({ state: () => ({ enabled: true, managed: false, supported: true, phase: 'ready', credential: 'external' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }),
+    });
+    let host = await startHost();
+    let execution = null;
+    t.after(async () => {
+      await host.dispose().catch(() => {});
+      // What this test created on the host: the owner's directory, and the archived one a rebuild leaves.
+      if (ownRuntime) spawnSync('ssh', ['-o', 'BatchMode=yes', `${target.user}@${target.host}`, `rm -rf ${ownRuntime}`], { encoding: 'utf8', timeout: 60000 });
+      if (execution) spawnSync('ssh', ['-o', 'BatchMode=yes', `${target.user}@${target.host}`, `rm -rf "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*`], { encoding: 'utf8', timeout: 60000 });
+    });
+    const native = world.root.sessions.create('real-host-rebuild', { meta: { cwd: world.mirror } });
+    await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
+    if (ownRuntime) { await step('installing the dependencies', () => host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true })); }
+    const started = await step('starting the Session', () => host.api.acpStart({ dshSessionId: native.id }));
+    const id = started.session.id;
+    execution = started.session.remoteExecution.id;
+    assert.equal(started.session.status, 'ready');
+    t.diagnostic(`started ${id} on ${target.host}, owner ${execution}`);
+
+    // The everyday path first: the app restarts, the owner keeps running, and the
+    // next Host attaches to that same owner instead of starting another.
+    const firstEpoch = started.session.remoteExecution.epoch;
+    await step('the Host letting go', () => host.dispose());
+    host = await startHost();
+    const reattached = await step('the next Host attaching', () => host.api.acpResume({ id, dshSessionId: native.id }));
+    assert.equal(reattached.session.status, 'ready');
+    assert.equal(reattached.session.remoteExecution.epoch, firstEpoch, 'attached to the owner that kept running');
+    assert.equal(onHost(`for p in $(pgrep -f durable-workers/); do ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}" && echo $p; done | wc -l`).trim(), '1', 'one owner, not two');
+    let talking = host.runtime.get(id), from = talking.events.length;
+    await step('the Agent answering PING', () => talking.prompt('Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }));
+    assert.match(talking.events.slice(from).filter(event => event.type === 'text').map(event => event.text).join(''), /PING/);
+    t.diagnostic('after the restart the Agent answered through the same owner');
+
+    // The owner ends the way a restart or a kill ends it: with no record of how.
+    const ended = await step('ending the owner', () => onHost(`for p in $(pgrep -f durable-workers/); do if ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}"; then kill -9 $p; echo "ended $p"; fi; done; true`));
+    assert.match(ended, /ended \d+/, 'the owner was found and ended');
+    assert.equal(onHost(`ls "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}/terminal.json" 2>/dev/null | wc -l`).trim(), '0');
+
+    // The Session the Host still holds learns of it from its own link, as it does
+    // while the reader looks at it; until then the Host would hand it back as it is.
+    const deadline = Date.now() + 90000; let held = host.runtime.get(id);
+    while (held?.remoteExecution?.outcome !== 'unknown' && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 500)); held = host.runtime.get(id); }
+    assert.equal(held?.remoteExecution?.outcome, 'unknown', 'the Session the Host holds keeps the refusal');
+    t.diagnostic(`the held Session reported it ${((Date.now() - (deadline - 90000)) / 1000).toFixed(1)} s after the owner ended`);
+    // Attaching to it is refused again, and nothing is resent.
+    await step('the resume that is refused', () => assert.rejects(host.api.acpResume({ id, dshSessionId: native.id }), { code: 'remote_broker_lost' }));
+    // The explicit rebuild is allowed for that, and only with its confirmation.
+    await step('the rebuild without its confirmation', () => assert.rejects(host.api.acpRecreate({ id, dshSessionId: native.id }), { code: 'confirmation_required' }));
+    const rebuilt = await step('the rebuild', () => host.api.acpRecreate({ id, dshSessionId: native.id, confirm: true }));
+    assert.equal(rebuilt.recreated, true);
+    if (rebuilt.session.status !== 'ready') {
+      const events = onHost(`for d in "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*; do echo "== $d"; tail -n 6 "$d/broker-events.ndjson" 2>/dev/null | cut -c1-400; tail -n 12 "$d/worker.log" 2>/dev/null | cut -c1-300; done`);
+      t.diagnostic('after the rebuild: ' + JSON.stringify({ status: rebuilt.session.status, error: rebuilt.session.error, lastError: rebuilt.session.lastError }) + '\n' + events);
+    }
+    assert.equal(rebuilt.session.status, 'ready');
+    assert.notEqual(rebuilt.session.remoteExecution.epoch, started.session.remoteExecution.epoch, 'a new owner has an epoch of its own');
+
+    // The Agent answers through the rebuilt owner.
+    const session = host.runtime.get(id);
+    const before = session.events.length;
+    await step('the Agent answering PONG', () => session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' }));
+    const text = session.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join('');
+    if (!/PONG/.test(text)) t.diagnostic('the rebuilt turn ended without that text: ' + JSON.stringify({ status: session.status, lastError: session.lastError,
+      events: session.events.slice(before).map(event => event.type + (event.subtype ? ':' + event.subtype : '') + (event.stopReason ? ':' + event.stopReason : '')) }));
+    assert.match(text, /PONG/);
+    t.diagnostic(`the Agent answered: ${JSON.stringify(text.trim().slice(0, 60))}`);
+
+    // Closed through the normal path, the owner ends with a record.
+    await step('closing the Session', () => host.api.acpClose({ id, dshSessionId: native.id, confirm: true }));
+    assert.equal(onHost(`ls "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*/terminal.json 2>/dev/null | wc -l`).trim(), '1');
+  });
+} else {
+  test('on a real host: skipped — name the host with DSH_REAL_HOST (and DSH_REAL_AGENT) to run it', { skip: true }, () => {});
+}

@@ -146,14 +146,15 @@ export class SessionClient {
   }
   ensureConnected() {return this.retryBlocked?Promise.resolve():this.connect();}
   // `mode` is 'retry' (the default: acquire the existing owner) or 'recreate'
-  // (the reader explicitly gave up on the lost owner after a persistence
-  // failure). Recreate is only meaningful when the binding carries a
-  // persistenceError; otherwise it degrades to an ordinary resume.
+  // (the reader explicitly gave up on the lost owner). Recreate is meaningful
+  // after a persistence failure, and when the Host answered that the original
+  // owner is gone without a record of how it ended: a retry of that is refused
+  // again. Otherwise it degrades to an ordinary resume.
   connect(mode) {
     if(this.disposed)return Promise.resolve();
     this.suspended=false;
     if (this.connecting) return this.connecting;
-    const recreate=mode==='recreate'&&!!this.state.binding?.remoteExecution?.persistenceError;
+    const recreate=mode==='recreate'&&!!(this.state.binding?.remoteExecution?.persistenceError||this.state.failure?.code==='remote_broker_lost');
     if(this.ready&&!this.state.failure&&this.state.binding?.status!=='error'&&!['error','disconnected','detached'].includes(this.state.binding?.transportState)){this.attach();return Promise.resolve();}
     this.retryBlocked=false;
     this.connecting = this.startConnection({recreate}).finally(() => { this.connecting = null; });

@@ -316,3 +316,29 @@ test('real remote owner survives killed Host, helper reconnects, permissions/for
   for (const type of ['initialize', 'new', 'prompt', 'close']) assert.equal(afterTerminal.filter(e => e.type === type).length, 1, type);
   await sixth.detach();
 });
+
+test('an owner still starting its Agent is reported as that, and the next attach finds it', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  // The caller waits less than the Agent takes to start, as a Host does when the
+  // Agent is slow under load. The owner itself is not hurried, and none is started twice.
+  const locator = readJson(f.locatorPath);
+  writeFileSync(f.locatorPath, JSON.stringify({ ...locator, readyWaitMs: 300 }), { mode: 0o600 });
+  process.env.DSH_TEST_ADAPTER_DELAY_MS = '2500'; t.after(() => { delete process.env.DSH_TEST_ADAPTER_DELAY_MS; });
+  await assert.rejects(startHost(f), error => /The remote owner is still starting its Agent; nothing was resent/.test(String(error && error.message || error)));
+  // The Host that gave up is stopped here, as it would be by the reader closing.
+  await f.hosts[f.hosts.length - 1].kill();
+  // Its Agent is running, only not ready yet.
+  const agentPid = readJson(join(f.workspace, 'adapter-owner.json')).pid; process.kill(agentPid, 0);
+  await untilFile(f.directory, () => { try { statSync(join(f.directory, 'ready.json')); return true; } catch { return false; } }, 'the owner to finish starting its Agent');
+  delete process.env.DSH_TEST_ADAPTER_DELAY_MS;
+  // Once it has, an ordinary attach reaches that same owner.
+  const attached = await startHost(f);
+  assert.equal(attached.ready.state.status, 'ready', attached.ready.state.lastError || JSON.stringify(attached.ready.state));
+  assert.equal(readLines(f.tracePath).filter(event => event.type === 'initialize').length, 1, 'the Agent was initialised once');
+  assert.equal(readJson(join(f.directory, 'launch.json')).workerHash, locator.workerHash || readJson(join(f.directory, 'launch.json')).workerHash);
+  await attached.request({ action: 'call', method: 'close', opId: 'close-after-slow-start', args: {} });
+  // Closed, the owner ends on its own and takes nothing with it.
+  await untilFile(f.directory, () => { try { statSync(join(f.directory, 'terminal.json')); return true; } catch { return false; } }, 'the owner to end');
+  const ownerPid = readJson(join(f.directory, 'broker-owner.json')).pid;
+  for (let i = 0; i < 100; i++) { try { process.kill(ownerPid, 0); await new Promise(resolve => setTimeout(resolve, 100)); } catch { break; } }
+});

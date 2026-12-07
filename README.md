@@ -2,13 +2,13 @@
 
 [English](./README_EN.md)
 
-在 DSH 中通过 SSH 使用远端 Claude Code / Codex / Pi。当前版本为 **3.0.0-rc.83**：只实现当前 DSH 接口和完整远端 ACP，不包含旧版兼容层。
+在 DSH 中通过 SSH 使用远端 Claude Code / Codex / Pi / TRAE CLI。当前版本为 **3.0.0-rc.83**：只实现当前 DSH 接口和完整远端 ACP，不包含旧版兼容层。
 
 > 源码与离线测试通过不代表已完成真实 GUI 验收；明暗主题、焦点与像素级观感仍需在浏览器中人工确认。
 
 ## 当前能力
 
-- **远端 Claude Code / Codex / Pi**：通过 SSH 或 Kerberos/GSSAPI 连接，在真实远端工作目录执行；本机 DSH 会话不被接管。
+- **远端 Claude Code / Codex / Pi / TRAE CLI**：通过 SSH 或 Kerberos/GSSAPI 连接，在真实远端工作目录执行；本机 DSH 会话不被接管。
 - **原生风格对话**：消息、工具行、输入区和附件展示采用 DSH 0.2.2-rc.5 分发源码的本地适配副本；紧凑显示操作名与路径，每轮仅在最终完成的助手回复上提供消息复制图标，在支持悬停的设备上随鼠标悬停或键盘焦点显示，无悬停能力设备保持可见。
 - **完整交互流程**：支持流式输出、权限与表单确认、模型及模式选择、发送/停止、历史加载、重连，以及远端会话重命名、置顶和分叉。
 - **附件与文件管理**：支持文本、图片及普通文件；普通文件在发送时上传并提供校验过的远端路径引用。另提供远端文件浏览、编辑、上传、下载和可选 Git worktree。
@@ -23,7 +23,7 @@
 ## 设计约束
 
 1. **执行在远端。** ACP adapter、CLI、cwd、skills 和 MCP 位于同一台远端机器；本机只负责连接、持久化与界面。
-2. **会话后端固定。** 工作区只保存连接与目录；在新会话中明确选择 Agent 和权限后持久化快照。同一工作区可分别创建 Claude / Codex / Pi 会话，已有绑定不变。
+2. **会话后端固定。** 工作区只保存连接与目录；在新会话中明确选择 Agent 和权限后持久化快照。同一工作区可分别创建 Claude / Codex / Pi / TRAE CLI 会话，已有绑定不变。
 3. **本机会话零接管。** 未确认、查询失败或无关远端数据异常，不替换原生 Chat。插件不修改 `ctx.fs`、原生文件引用、终端配置、其他插件 DOM 或全局 fetch。
 4. **真实生命周期。** 只在实际执行时记录原生 `turn/start + user/message`，完成后配对 `turn/end`；排队不冒充执行。原生新会话入口因此能区分已运行会话，不用占位消息或模拟点击。
 5. **用户授权不自动代答。** 权限、表单与依赖准备都遵循明确的操作边界；唯一模型工具 `remote_session_status` 只查询执行者当前会话状态，不能启动 Agent、批准权限、回答表单或改变后端。
@@ -36,7 +36,7 @@
 - 远端 Node.js 22+、npm、bash；文件和 worktree 功能需要 Python 3，worktree 需要 Git。
 - 远端 CLI 的账号、代理、模型网关和额度可用。发现可执行文件不等于已验证模型访问。
 
-运行环境使用固定版本：ACP SDK `2.9.1`、Claude adapter `0.109.1`、Codex adapter `2.9.0`、Pi adapter `pi-agent-acp 0.2.0`（从 GitHub tag 固定安装）。Pi 需要远端 Pi 1.6.1+。远端依赖只在确认安装计划后准备，默认目录 `~/.local/share/dsh-remote-acp/v1`，不使用 sudo、不修改 shell、不安装系统 Node。
+运行环境使用固定版本：ACP SDK `2.9.1`、Claude adapter `0.109.1`、Codex adapter `2.9.0`、Pi adapter `pi-agent-acp 0.2.0`（从 GitHub tag 固定安装）。Pi 需要远端 Pi 1.6.1+。TRAE CLI 自带 ACP（`traecli acp serve`），不安装适配器：需要远端已安装并登录 TRAE CLI（默认在 `~/.local/bin`），准备步骤只创建运行时目录。它的服务地址必须绕过公司代理，否则每次请求都会失败（996），处理办法见 CHANGELOG 的 3.0.0-rc.111。远端依赖只在确认安装计划后准备，默认目录 `~/.local/share/dsh-remote-acp/v1`，不使用 sudo、不修改 shell、不安装系统 Node。
 
 ## 使用流程
 
@@ -44,19 +44,19 @@
 
 1. **设置 → 远程 SSH**：新增 key/Kerberos 连接，或从 SSH config 选取配置后明确保存；测试连接。
 2. **添加工作区 → 远端工作区**：只选择连接、目录，以及可选的独立 worktree，不选择 Agent。
-3. 点击工作区的原生 **新会话**，在主会话页选择 **Claude Code / Codex / Pi** 和权限，再点击 **开始会话**。权限默认 Accept edits；Bypass 必须明确确认。未选择前不启动远端 Agent，也不绑定工作区默认值。
+3. 点击工作区的原生 **新会话**，在主会话页选择 **Claude Code / Codex / Pi / TRAE** 和权限，再点击 **开始会话**。权限默认 Accept edits（Pi 与 TRAE CLI 为其自身策略）；Bypass 必须明确确认。未选择前不启动远端 Agent，也不绑定工作区默认值。
 4. 缺少依赖时，查看「准备远端运行环境」计划并确认。错误留在对应远端页面，不偷偷改用本机 DSH 执行。
 
 已选 Agent 后，主会话页顶部也提供 **新建会话**，可在同一工作区重新选择 Agent，并保留当前会话。该入口始终创建独立会话，避免原生工作区入口复用尚未发送消息的空白会话。
 
-本机目录入口使用原生 DSH；远端工作区提供 Claude/Codex/Pi，不提供一个只能操作本机空目录的虚假 DSH 远端选项。本机目录选择仍调用 DSH 原生选择器。
+本机目录入口使用原生 DSH；远端工作区提供 Claude/Codex/Pi/TRAE CLI，不提供一个只能操作本机空目录的虚假 DSH 远端选项。本机目录选择仍调用 DSH 原生选择器。
 
 ### 对话与 Agent 能力
 
 - Enter / 主发送按钮使用 DSH 原生 `busyEnter` 偏好，运行中默认排队；Ctrl/Cmd+Enter 使用另一种模式（默认插队），Shift+Enter 换行。Host 确认接收后清空草稿。
 - 运行中主按钮会变为图标「停止」，代替原先的文字按钮；有待发送内容时主按钮仍用于发送/追加。
 - 模型、思考级别和模式按 adapter 的实际配置展示，Host 确认后生效。
-- 显式选择排队或原生插队；Codex 使用原生 `turn/steer`，Claude Code 使用 streaming input，Pi 使用原生 `steer`/`follow_up`，不用取消后重发模拟。Pi 的工具权限由 Pi 自身策略决定，插件权限选择不会限制 Pi 内置工具。原生样式队列可查看/撤回未执行消息；插队不支持或当前轮已结束时保留草稿，不悄悄改为排队。未知结果按原 ID/模式重试，详见[消息发送说明](<docs/MESSAGE_DELIVERY.md>)。
+- 显式选择排队或原生插队；Codex 使用原生 `turn/steer`，Claude Code 使用 streaming input，Pi 使用原生 `steer`/`follow_up`，TRAE CLI 使用原生 `_session/steering`，不用取消后重发模拟。Pi 的工具权限由 Pi 自身策略决定，插件权限选择不会限制 Pi 内置工具。TRAE CLI 的默认权限同样不替它设置模式，由它在修改前询问；切换到它的任一模式后，它便不再询问。原生样式队列可查看/撤回未执行消息；插队不支持或当前轮已结束时保留草稿，不悄悄改为排队。未知结果按原 ID/模式重试，详见[消息发送说明](<docs/MESSAGE_DELIVERY.md>)。
 - 停止取消执行及待提交队列，不删除会话历史。
 - 远端文件侧栏按 VS Code 风格显示语言/配置/图片图标；代码与配置默认语法高亮预览，Markdown 渲染、JSON 格式化，图片支持常见光栅格式，并可一键切回源码编辑。
 - 支持权限请求，以及含单选、多选、自由回答的 form elicitation（包括 AskUserQuestion）。不支持的 schema 明确拒绝；不声明 URL/OAuth elicitation 支持。
@@ -139,6 +139,12 @@ npm run build
 npm test
 ```
 
+`tests/real-host-rebuild.test.mjs` 默认跳过。指定一台真实主机后，它会用真实的 Host、运行时、SSH 和 Agent 在该主机上启动一个会话、结束其 owner、再重建，最后清除自己创建的内容：
+
+```bash
+DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli node --test tests/real-host-rebuild.test.mjs
+```
+
 浏览器产物为 `lib/client.js`，只有一个模块 factory；不要直接编辑生成文件。候选版可通过 DSH **插件 → 添加插件 → 本地目录**安装。Git 提交和版本标签不等于 npm 发布；安装前请确认包的实际来源与版本。
 
 当前候选版门禁：**1135/1135** 测试通过，手写新增可执行行覆盖 **82/82（100%）**。真实 247,133-event / 209.6 MB journal 的原生记录器 attach + flush 从 **179.32 s 降至 4.31 ms**，head-cursor HTTP attach 从 **1.403 s 降至 0.328 ms**；这些是本地 I/O 测量，不包含网络或模型耗时。缺少 durable native admission 的旧 turn 仅保留在 ACP 权威历史中，不再阻断连接或伪造原生 prompt。`acpAttach` 与 resume 共享 durable-owner 恢复能力，post-resume disconnect 不再产生 `acp_not_running` 启动弹窗。
@@ -148,7 +154,7 @@ HTTP 接口统一位于 `/remote-ssh/v3/`，仅使用单层 JSON 信封。它使
 ## 已知边界
 
 - 较早历史分页仍需要读取旧 journal，无自动永久删除策略；启动、热 attach 和已有原生历史的恢复使用有界 tail / 内存 suffix，不在每次连接时从头回放。
-- 远端机器重启、owner/adapter 崩溃及杀死整个登录 cgroup 的策略不属于本机断线恢复；缺失 owner 时明确未知，不重建任务。需要 user service/linger 的环境须另行配置，不会隐式启用。持久化故障或额度耗尽会安全关闭并报告未知，不能承诺无限资源或跨 owner 崩溃继续执行。
+- 远端机器重启、owner/adapter 崩溃及杀死整个登录 cgroup 的策略不属于本机断线恢复；缺失 owner 时明确报告未知，不自动重建；用户可以在界面中二次确认后重建远端执行，此时 Agent 新建会话、不保留原有上下文，本机保留的对话记录不变。需要 user service/linger 的环境须另行配置，不会隐式启用。持久化故障或额度耗尽会安全关闭并报告未知，不能承诺无限资源或跨 owner 崩溃继续执行。
 - 不支持密码认证、ACP 原生音频内容块、任意 URI 附件、旧版数据迁移或自动为每个会话分配 worktree。音视频文件可以作为普通文件上传，但不保证远端具备解析能力。
 - ACP 只上报 `used/size/cost`，没有原生的 system/tools/messages 上下文细分，也没有每轮 input/output/cache token、token/s 或 LLM/tool 耗时。界面展示当前上下文 token、单段占用比例、回合数与运行状态；会话时长位于统计详情，不冒充执行耗时。费用数据不在界面展示，不伪造缺失指标。
 - 没有公开的通用 Markdown Factory，正文使用插件自有安全 Markdown 子集（不执行 HTML、不内联可执行文档），不承诺完整 CommonMark。

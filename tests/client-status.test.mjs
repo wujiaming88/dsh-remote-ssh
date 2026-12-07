@@ -20,7 +20,7 @@ test('failure and loading states render a structured status card, not a bare dot
   assert.match(icon,/'aria-hidden': true, focusable: false/); // NativeIcon owns decorative SVG defaults
   assert.match(status,/h\(ui\.StateDot,\{state:'ongoing',size:28\}\)/);
   assert.match(status,/statusTitle\(code,t\)/);
-  assert.match(status,/onRetry\?h\(ui.Button,\{variant:needsPrepare\?'ghost':'primary'/);
+  assert.match(status,/onRetry\?h\(ui.Button,\{variant:needsPrepare\|\|rebuild\?'ghost':'primary'/);
   assert.match(status,/needsPrepare&&onPrepare/);
 });
 test('prepare dialog lists versions, directory and safety instead of dumping raw JSON',()=>{
@@ -52,4 +52,17 @@ test('status styles are calm, centered and theme-token only',async()=>{
   assert.equal((await transform(css,{loader:'css'})).warnings.length,0);
   const vars=[...css.matchAll(/var\((--[\w-]+)/g)].map(match=>match[1]);
   assert.ok(vars.every(name=>['--dsw-alias-','--dsw-radius-','--dsw-specific-input-major','--dsw-specific-selector','--dsw-elevation-soft','--dsw-specific-bubble','--dsw-specific-menu','--dsw-menu-backdrop-filter','--dsw-elevation-prominent','--dsw-font-','--ds-font-','--dsh-'].some(prefix=>name.startsWith(prefix))));
+});
+
+test('when the original remote owner is gone, the failure offers a separate rebuild that asks for confirmation',()=>{
+  // Retrying only asks for the same owner again, which the Host refuses again.
+  assert.match(status,/const rebuild=error&&code==='remote_broker_lost'&&!!onRecreate;/);
+  assert.match(status,/if\(!armed\)\{setArmed\(true\);return;\}onRecreate\(\);\}/);
+  assert.match(status,/t\(armed\?'status.recreateConfirm':'status.recreate'\)/);
+  // The reason is said before the action, and Retry stays for a failure that may pass.
+  assert.match(status,/rebuild\?h\('p',\{className:'rssh-status-note'\},t\('status.recreateHint'\)\):null/);
+  assert.match(status,/variant:needsPrepare\|\|rebuild\?'ghost':'primary'/);
+  assert.match(status,/'status.recreateConfirm':'确认放弃旧的远端状态并重建'/);
+  assert.match(status,/'status.recreateConfirm':'Confirm: discard the lost remote state and rebuild'/);
+  assert.match(chat,/onRecreate: \(\) => client\?\.connect\('recreate'\)/);
 });

@@ -28,7 +28,7 @@ const launchSpec = buildDurableLaunchSpec({
   remoteRuntimeDir: locator.runtime, identity: locator.identity,
   sessionOptions: locator.sessionOptions, create: !locator.identity.epoch,
   recover: locator.recover, workerSource: locator.workerSource,
-  eventBlockBytes: locator.eventBlockBytes, eventMaxSealBytes: locator.eventMaxSealBytes,
+  eventBlockBytes: locator.eventBlockBytes, eventMaxSealBytes: locator.eventMaxSealBytes, readyWaitMs: locator.readyWaitMs,
 });
 const link = createDurableLink({
   identity: locator.identity, launchSpec, afterSeq: locator.cursor,

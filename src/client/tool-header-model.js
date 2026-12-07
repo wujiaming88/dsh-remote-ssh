@@ -43,6 +43,13 @@ function locationPaths(locations) {
  * Keep original titles/raw inputs in expanded details, including when a read or
  * edit header uses its structured locations instead of its custom title.
  */
+// Where a tool acts, as its input names it: the first path-like field of the
+// input. Shared by the tool row and an approval, so both read the same way.
+export function toolInputPath(model = {}) {
+  const raw = model.rawInput && typeof model.rawInput === 'object' && !Array.isArray(model.rawInput) && !model.rawInput.truncated ? model.rawInput : {};
+  return firstText(raw.path, raw.file_path, raw.filePath);
+}
+
 export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
   const kind = text(model.kind).toLowerCase();
   const presentation = Object.hasOwn(KIND_PRESENTATIONS, kind) ? KIND_PRESENTATIONS[kind] : undefined;
@@ -50,7 +57,7 @@ export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
   const location = paths[0];
   const raw = model.rawInput && typeof model.rawInput === 'object' && !Array.isArray(model.rawInput) && !model.rawInput.truncated
     ? model.rawInput : {};
-  const rawPath = firstText(raw.path, raw.file_path, raw.filePath);
+  const rawPath = toolInputPath(model);
   const pathSummary = paths.length ? paths.map(value => value.pathLabel).join(' · ') : rawPath;
   const title = firstText(model.title, model.name);
   const description = firstText(model.description, raw.description);

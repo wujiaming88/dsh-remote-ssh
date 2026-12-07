@@ -193,8 +193,18 @@ function reduceReplayEvent(previous, event, context) {
     case 'tool_call': case 'tool_call_update':
       return { ...state, items: upsertTool(items,event,
         item => ({ key: item?.key || key, type: 'tool', tool: defined(item?.tool, event) }),context) };
-    case 'permission':
-      return event.autoResolved ? state : { ...state, permissions: [...state.permissions.filter(value => value.requestId !== event.requestId), event] };
+    case 'permission': {
+      if (event.autoResolved) return state;
+      // A request that does not say where it acts is about a call the
+      // transcript already holds, so that call's own report stands in for it.
+      const tool = event.tool || {};
+      const call = !tool.locations?.length && tool.rawInput === undefined && tool.toolCallId
+        && items.find(item => item.type === 'tool' && item.tool.toolCallId === tool.toolCallId && (!event.sessionId || !item.tool.sessionId || item.tool.sessionId === event.sessionId));
+      const request = call ? { ...event, tool: { ...tool,
+        ...(call.tool.locations?.length ? { locations: call.tool.locations } : {}),
+        ...(call.tool.rawInput !== undefined ? { rawInput: call.tool.rawInput } : {}) } } : event;
+      return { ...state, permissions: [...state.permissions.filter(value => value.requestId !== event.requestId), request] };
+    }
     case 'permission_resolved': case 'permission_cancelled': return resolveInteraction(state,event,'permission');
     case 'elicitation':
       return event.supported === false ? state : { ...state, elicitations: [...state.elicitations.filter(value => value.requestId !== event.requestId), event] };

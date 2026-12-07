@@ -2,13 +2,13 @@
 
 English | [中文](./README.md)
 
-Remote Claude Code / Codex / Pi conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.83** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
+Remote Claude Code / Codex / Pi / TRAE CLI conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.83** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
 
 > Offline tests are not GUI acceptance; dark/light theme, focus and pixel-level appearance still need manual verification in a browser.
 
 ## Current capabilities
 
-- **Remote Claude Code / Codex / Pi**: connect over SSH or Kerberos/GSSAPI and execute in the actual remote working directory, without taking over local DSH conversations.
+- **Remote Claude Code / Codex / Pi / TRAE CLI**: connect over SSH or Kerberos/GSSAPI and execute in the actual remote working directory, without taking over local DSH conversations.
 - **Native-style conversations**: locally adapt message, tool-row, composer and attachment views from distributed DSH 0.2.2-rc.5 source. Action names sit next to paths, and only the final reply of each authoritatively completed turn has a message-copy icon. Copy controls appear on hover or keyboard focus on hover-capable devices and stay visible on devices without hover support.
 - **Conversation controls**: streaming, permission and form requests, model/mode selection, send/stop, history loading, reconnect, and remote-session rename, pin and fork.
 - **Attachments and files**: text, images and ordinary files; ordinary files upload on Send and provide verified remote-path references. Remote file browsing, editing, upload/download and optional Git worktrees are also supported.
@@ -36,13 +36,13 @@ Version **3.0.0-rc.83** passes **1228 automated tests**, the **97-module client 
 - Remote Node.js 22+, npm and bash; Python 3 for files/worktrees and Git for worktrees.
 - Valid remote CLI authentication, proxy/model gateway and quota. Detecting an executable does not verify model access.
 
-Pinned remote dependencies: ACP SDK `2.9.1`, Claude adapter `0.109.1`, Codex adapter `2.9.0`, Pi adapter `pi-agent-acp 0.2.0` (pinned from a GitHub tag). Pi requires Pi 1.6.1+ on the remote host. Preparing them requires an explicit installation-plan confirmation. The default remote prefix is `~/.local/share/dsh-remote-acp/v1`; preparation uses no sudo, changes no shell configuration and does not install system Node.
+Pinned remote dependencies: ACP SDK `2.9.1`, Claude adapter `0.109.1`, Codex adapter `2.9.0`, Pi adapter `pi-agent-acp 0.2.0` (pinned from a GitHub tag). Pi requires Pi 1.6.1+ on the remote host. TRAE CLI speaks ACP itself (`traecli acp serve`), so no adapter is installed for it: it must be installed and logged in on the remote host (`~/.local/bin` by default), and preparing it only creates the runtime directory. Its services must bypass the company proxy, or every request fails (996); see CHANGELOG 3.0.0-rc.111. Preparing them requires an explicit installation-plan confirmation. The default remote prefix is `~/.local/share/dsh-remote-acp/v1`; preparation uses no sudo, changes no shell configuration and does not install system Node.
 
 ## Use
 
 1. In **Settings → Remote SSH**, create a key/Kerberos profile or select SSH config data and explicitly save it. Test the connection.
 2. In **Add workspace → Remote workspace**, select only a connection, directory and optional owned worktree, without choosing an Agent.
-3. Use the workspace's native **New Session** action. Choose **Claude Code / Codex / Pi** and permissions in the main conversation, then click **Start session**. Accept edits is the default permission; Bypass requires explicit confirmation. No remote Agent starts or workspace default binds before selection.
+3. Use the workspace's native **New Session** action. Choose **Claude Code / Codex / Pi / TRAE** and permissions in the main conversation, then click **Start session**. Accept edits is the default permission (Pi and TRAE CLI keep their own policy); Bypass requires explicit confirmation. No remote Agent starts or workspace default binds before selection.
 4. When dependencies are missing, inspect and confirm **Prepare remote runtime**. Errors remain explicit; the plugin does not intentionally switch a confirmed remote conversation to a local execution backend.
 
 After selecting an Agent, **New session** in the conversation header creates an independent session in the same workspace and lets you choose another Agent, preserving the current session. Unlike the native workspace entry, it does not reuse an already-selected blank that has not sent its first message.
@@ -54,7 +54,7 @@ Local directories use native DSH and its native directory picker. Remote workspa
 - Enter / the primary send button use DSH's native `busyEnter` preference: Queue by default while running. Ctrl/Cmd+Enter uses the other mode (Steer by default); Shift+Enter adds a newline. Drafts clear after Host acknowledgement.
 - While running, the primary button becomes an icon Stop instead of the text button; a non-empty draft keeps Send/Steer.
 - Model, reasoning and mode controls follow actual adapter capabilities and update after confirmation.
-- Explicit Queue uses the durable remote owner's FIFO; native Steer reaches Codex `turn/steer` or Claude Code streaming input without cancel-and-resend. The native-style queue supports viewing/removing unsubmitted messages. Unsupported or expired steering retains the draft rather than silently queueing; unknown outcomes retry the original ID/mode. See [delivery contracts](<docs/MESSAGE_DELIVERY.md>).
+- Explicit Queue uses the durable remote owner's FIFO; native Steer reaches Codex `turn/steer`, Claude Code streaming input or TRAE CLI `_session/steering` without cancel-and-resend. The native-style queue supports viewing/removing unsubmitted messages. Unsupported or expired steering retains the draft rather than silently queueing; unknown outcomes retry the original ID/mode. See [delivery contracts](<docs/MESSAGE_DELIVERY.md>).
 - Stop cancels execution/queued work without deleting history.
 - The remote file sidebar shows VS Code-style language/config/image glyphs. Code and config files open in a syntax-highlighted read-only preview, Markdown renders, JSON is formatted, common raster images preview inline, and every text file can switch back to source editing.
 - Permission requests and form elicitation support choices, multiple selection and custom answers, including AskUserQuestion. Unsupported schemas decline explicitly; URL/OAuth elicitation is not advertised.
@@ -125,6 +125,12 @@ npm run build
 npm test
 ```
 
+`tests/real-host-rebuild.test.mjs` is skipped unless a real host is named. It then starts a Session on that host with the real Host, runtime, SSH and Agent, ends its owner, rebuilds it, and removes what it created:
+
+```bash
+DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli node --test tests/real-host-rebuild.test.mjs
+```
+
 `lib/client.js` is generated with one module factory. Install a candidate using DSH **Plugins → Add plugin → Local directory**; Git commits and version tags do not imply an npm release; verify the actual package source and version before installation.
 
 HTTP routes live under `/remote-ssh/v3/` and use one JSON envelope, current DSH authentication and resource authorization. The namespace is owner-only; old URLs, anonymous authorization and LiveShare fallbacks are not registered.
@@ -132,7 +138,7 @@ HTTP routes live under `/remote-ssh/v3/` and use one JSON envelope, current DSH 
 ## Boundaries
 
 - Journal pages currently use sequential disk scans, without automatic permanent-history deletion.
-- SSH loss or a local Host restart does not cancel a durable remote owner. Remote machine reboot, owner/adapter crash, and login policies that kill an entire cgroup are different failures: an unknown owner is never automatically replaced. Same-UID/root processes remain trusted; no user service or linger setting is enabled implicitly. See [execution, recovery and resource limits](<docs/DURABLE_EXECUTION.md>).
+- SSH loss or a local Host restart does not cancel a durable remote owner. Remote machine reboot, owner/adapter crash, and login policies that kill an entire cgroup are different failures: an unknown owner is never replaced automatically; the reader can rebuild it as an explicit, confirmed action, which starts the Agent afresh and keeps the conversation kept here. Same-UID/root processes remain trusted; no user service or linger setting is enabled implicitly. See [execution, recovery and resource limits](<docs/DURABLE_EXECUTION.md>).
 - No password authentication, native ACP audio content blocks, arbitrary URI attachments, old-data migration or automatic per-session worktree allocation. Audio/video files can upload as ordinary files, but remote parsing capabilities are not guaranteed.
 - ACP reports only `used/size/cost`: no system/tools/messages context breakdown, per-turn input/output/cache tokens, tokens-per-second or LLM/tool timing. The UI shows current-context tokens, a single occupancy segment, turn count and running state; session age appears in statistics details, not as execution time. Cost data is not displayed, and missing native metrics are not fabricated.
 - There is no public general-purpose Markdown factory, so body text uses the plugin's own safe Markdown subset (no HTML execution, no inline executable documents); full CommonMark is not claimed.

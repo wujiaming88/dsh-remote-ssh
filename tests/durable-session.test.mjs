@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { AcpSession, createAcpRuntime } from '../lib/acp.js';
+import { AcpSession, AcpStore, createAcpRuntime } from '../lib/acp.js';
 import { createDurableSession } from '../lib/durable-session.js';
 import { createWorkspaces } from '../lib/workspaces.js';
 
@@ -303,4 +303,33 @@ test('confirmed close preserves readable history and forbids a new execution for
   await runtime.close(session.id, { preserveHistory: true });
   assert.equal(f.launches.length, starts); assert.equal(owner.closed, 1);
   await runtime.shutdown();
+});
+
+test('a Session whose owner the remote host reports gone keeps that through the writes that follow, until a new owner runs', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args);
+  await runtime.shutdown();
+  const restored = f.newRuntime(), resumed = await restored.resume(session.id), link = f.links.at(-1);
+  assert.equal(resumed.remoteExecution.outcome, undefined);
+  // The remote host reports the original owner gone without a record of how it ended.
+  link.options.onConnection({ state: 'failed', code: 'remote_broker_lost', message: 'The original remote owner is unavailable; its outcome is unknown and no prompt was resent' });
+  assert.equal(resumed.remoteExecution.outcome, 'unknown');
+  // It survives a later state of the owner and the Host letting go.
+  await link.reconnect();
+  assert.equal(resumed.remoteExecution.outcome, 'unknown');
+  assert.equal(resumed.state().remoteExecution.outcome, 'unknown', 'a Session the Host holds reports it, as it reports a persistence failure');
+  await restored.shutdown();
+  const kept = new AcpStore({ storePath: join(f.dir, 'sessions.json') }).get(session.id);
+  assert.equal(kept.remoteExecution.outcome, 'unknown', 'the record keeps it for the Host');
+  // A new owner has not failed: the rebuild clears it, and a persistence failure too.
+  // Neither may travel with the owner's identity and come back on its first frame.
+  new AcpStore({ storePath: join(f.dir, 'sessions.json') }).upsert({ ...kept, remoteExecution: { ...kept.remoteExecution, persistenceError: 'disk full' } });
+  const again = f.newRuntime(), rebuilt = await again.resume(session.id, { recreate: true });
+  assert.equal(rebuilt.remoteExecution.outcome, undefined); assert.equal(rebuilt.remoteExecution.persistenceError, undefined);
+  assert.ok(rebuilt.remoteExecution.epoch, 'the new owner has an epoch of its own');
+  // The Agent is started afresh, because nothing can say whether its earlier
+  // session survived the owner; the reader is told what that means.
+  assert.equal(f.launches.at(-1).sessionOptions.resumeSessionId, '');
+  const notices = rebuilt.events.filter(event => event.type === 'notice');
+  assert.equal(notices.length, 1); assert.equal(notices[0].severity, 'warning'); assert.match(notices[0].description, /does not remember what came before/);
+  await again.shutdown();
 });

@@ -9,6 +9,8 @@ export const messages = {
     'status.sessionMissing':'未找到对应的远端会话',
     'status.prepareHint':'需要安装固定版本依赖后才能启动。','status.nodeHint':'请在远端登录 shell 中启用 Node.js 22+，或准备运行环境。',
     'status.retry':'重试','status.retrying':'正在重试…','status.prepare':'准备运行环境',
+    'status.recreate':'重建远端执行','status.recreateConfirm':'确认放弃旧的远端状态并重建',
+    'status.recreateHint':'原来的远端进程已不在，重试无法接管它。可以放弃它未知的状态并重建远端执行。',
     'status.close':'取消','status.confirm':'确认安装依赖',
     'status.packages':'将安装的依赖','status.runtimeDir':'安装目录','status.nodeRequirement':'Node.js 要求',
     'status.safety':'不使用 sudo、不修改 shell 配置，Agent 凭据保留在远端。',
@@ -20,6 +22,8 @@ export const messages = {
     'status.sessionMissing':'The remote session was not found',
     'status.prepareHint':'Fixed-version dependencies must be installed first.','status.nodeHint':'Enable Node.js 22+ in the remote login shell, or prepare the runtime.',
     'status.retry':'Retry','status.retrying':'Retrying…','status.prepare':'Prepare runtime',
+    'status.recreate':'Rebuild the remote execution','status.recreateConfirm':'Confirm: discard the lost remote state and rebuild',
+    'status.recreateHint':'The original remote process is gone, so retrying cannot reattach to it. Its unknown state can be discarded and the remote execution rebuilt.',
     'status.close':'Cancel','status.confirm':'Install dependencies',
     'status.packages':'Packages to install','status.runtimeDir':'Install directory','status.nodeRequirement':'Node.js requirement',
     'status.safety':'No sudo, no shell changes; agent credentials stay on the remote host.',
@@ -37,20 +41,28 @@ function statusTitle(code,t) {
   }
 }
 
-export function ConversationStatus({kind,title,description,code,nodeMissing,needsPrepare,meta,onRetry,onPrepare,busy}) {
+export function ConversationStatus({kind,title,description,code,nodeMissing,needsPrepare,meta,onRetry,onPrepare,onRecreate,busy}) {
   const t=useT();
   const error=kind==='error';
+  // The original remote owner can be gone without a record of how it ended
+  // (the host restarted, the process was killed). Retrying cannot reattach to
+  // it; the way forward is to rebuild, which discards that unknown state, so
+  // it is a separate action and asks for a second click.
+  const [armed,setArmed]=React.useState(false);
+  const rebuild=error&&code==='remote_broker_lost'&&!!onRecreate;
   return h('section',{className:'rssh-status','data-kind':kind,role:error?'alert':'status'},
     error?h(WarningIcon):h('span',{className:'rssh-status-spinner',role:'img','aria-label':title||t('status.starting')},
       h(ui.StateDot,{state:'ongoing',size:28})),
     h('h2',{className:'rssh-status-title'},title||t(error?'status.failed':'status.starting')),
     error&&code?h('code',{className:'rssh-status-code'},code):null,
     error?h('p',{className:'rssh-status-description'},description||t('status.failed')):null,
+    rebuild?h('p',{className:'rssh-status-note'},t('status.recreateHint')):null,
     error&&needsPrepare?h('p',{className:'rssh-status-note'},t(nodeMissing?'status.nodeHint':'status.prepareHint')):null,
     !error?h('p',{className:'rssh-status-description'},meta||t('status.startingHint')):null,
     error?h('div',{className:'rssh-status-actions'},
       needsPrepare&&onPrepare?h(ui.Button,{variant:'primary',disabled:!!busy,onClick:onPrepare},t('status.prepare')):null,
-      onRetry?h(ui.Button,{variant:needsPrepare?'ghost':'primary',disabled:!!busy,onClick:onRetry},busy?t('status.retrying'):t('status.retry')):null):null);
+      onRetry?h(ui.Button,{variant:needsPrepare||rebuild?'ghost':'primary',disabled:!!busy,onClick:onRetry},busy?t('status.retrying'):t('status.retry')):null,
+      rebuild?h(ui.Button,{variant:'primary',disabled:!!busy,onClick:()=>{if(!armed){setArmed(true);return;}onRecreate();}},t(armed?'status.recreateConfirm':'status.recreate')):null):null);
 }
 
 export function PrepareRuntimeDialog({plan,onConfirm,onClose,busy}) {

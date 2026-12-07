@@ -309,3 +309,31 @@ test('a response that is not a page of this Session is not merged into it, and i
   assert.deepEqual(texts(bare.client.state),['hello','hi']);assert.equal(bare.client.ready,true);
 });
 
+
+test('an owner that is gone without a record is not retried forever: the reader can rebuild it explicitly',async t=>{
+  // No persistence failure here. The Host refused to attach because the
+  // original owner left no record of how it ended, and refuses every retry alike.
+  const {client,hold,methods,answers}=opened(t,{binding:recorded});
+  const refused={ok:false,code:'remote_broker_lost',error:'The original remote owner is unavailable; its outcome is unknown and no prompt was resent'};
+  const first=hold('acpResume');const opening=client.connect();await tick();
+  first.resolve(refused);await opening;
+  assert.equal(client.state.failure.code,'remote_broker_lost');
+  // The reader gives up on that owner: the rebuild is sent with its confirmation.
+  answers.acpEvents={...pageOf(),session:{...recorded,id:'acp-rebuilt'}};
+  const rebuilt=hold('acpRecreate');const second=client.connect('recreate');await tick();
+  assert.equal(methods().filter(method=>method==='acpRecreate').length,1);
+  rebuilt.resolve({ok:true,session:{...live,id:'acp-rebuilt'},recreated:true});await second;
+  assert.deepEqual(methods(),['acpEvents','acpResume','acpRecreate','acpEvents','acpAttach']);
+});
+
+test('another failure is not rebuilt by that action: it is an ordinary resume',async t=>{
+  const {client,hold,methods}=opened(t,{binding:recorded});
+  const refused={ok:false,code:'ssh_connection_failed',error:'SSH connection failed'};
+  const first=hold('acpResume');const opening=client.connect();await tick();
+  first.resolve(refused);await opening;
+  assert.equal(client.state.failure.code,'ssh_connection_failed');
+  const resumed=hold('acpResume');const second=client.connect('recreate');await tick();
+  resumed.resolve(refused);await second.catch(()=>{});
+  assert.equal(methods().includes('acpRecreate'),false);
+  assert.equal(methods().filter(method=>method==='acpResume').length,2);
+});

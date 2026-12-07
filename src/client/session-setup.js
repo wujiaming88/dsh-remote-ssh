@@ -1,3 +1,4 @@
+import { ACP_AGENT_IDS, ACP_AGENTS } from '../../lib/acp-agents.js';
 import React from 'react';
 import { api, useT, ui, formatError, NativeIcon, Select } from './shared.js';
 import { css as formCss } from './workspaces.js';
@@ -21,6 +22,9 @@ export const messages = {
     'session.setup.workspace': '远端工作区',
     'session.setup.pi.default': 'Pi 自主工具策略',
     'session.setup.piPermission': 'Pi 使用自身的工具策略；不提供 ACP 权限模式切换。',
+    'session.setup.traecli.default': 'TRAE 自身的审批策略 · 修改前询问',
+    'session.setup.traecli.plan': 'Plan · 只读规划',
+    'session.setup.traecli.bypass': '完全访问 · 跳过审批',
     'session.setup.codex.plan': '仅可查看',
     'session.setup.codex.acceptEdits': '工作区内修改',
     'session.setup.codex.bypass': '完全权限',
@@ -45,6 +49,9 @@ export const messages = {
     'session.setup.workspace': 'Remote workspace',
     'session.setup.pi.default': 'Pi tool policy',
     'session.setup.piPermission': 'Pi uses its own tool policy; ACP permission mode switching is not available.',
+    'session.setup.traecli.default': "TRAE's own approval policy · asks before changes",
+    'session.setup.traecli.plan': 'Plan · read-only planning',
+    'session.setup.traecli.bypass': 'Full Access · skips approvals',
     'session.setup.codex.plan': 'Read Only',
     'session.setup.codex.acceptEdits': 'Workspace Write',
     'session.setup.codex.bypass': 'Full access',
@@ -109,12 +116,12 @@ export function SessionSetup({ backend, onSelected }) {
     if (payload.error) { setError(t(payload.error === 'bypassConfirm' ? 'rssh.flow.bypassConfirm' : 'session.setup.invalid')); return; }
     clearError(); void controller.current?.submit(payload.value);
   }
-  const agents = [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'pi', label: 'Pi' }];
+  const agents = ACP_AGENT_IDS.map(id => ({ id, label: ACP_AGENTS[id].label }));
   const permissions = permissionValuesForAgent(form.type).map(value => ({ id: value, label: t(permissionMessageKey(form.type, value)) }));
   const invalidPermission = !!form.type && !permissions.some(option => option.id === form.permission);
   const permissionControl = invalidPermission
     ? h('div', { role: 'alert', className: 'rssh-flow-error' }, t('session.setup.invalid'))
-    : h(Select, { label: t('rssh.flow.permission'), value: form.permission, options: permissions, disabled: disabled || !form.type || form.type === 'pi', align: 'start', className: 'rssh-session-setup-permission', icon: h(NativeIcon, { name: 'permission', size: 16 }), onChange: choosePermission });
+    : h(Select, { label: t('rssh.flow.permission'), value: form.permission, options: permissions, disabled: disabled || permissionValuesForAgent(form.type).length < 2, align: 'start', className: 'rssh-session-setup-permission', icon: h(NativeIcon, { name: 'permission', size: 16 }), onChange: choosePermission });
   return h('section', { className: 'rssh-session-setup', 'aria-label': t('session.setup.title') },
     h('style', null, formCss + css),
     h('form', { className: 'rssh-flow rssh-session-setup-form', onSubmit: submit, 'aria-busy': status.busy },

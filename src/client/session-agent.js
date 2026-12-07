@@ -7,7 +7,9 @@ function paintAgentIcon(title,agent,preferred=null) {
   let icon=preferred|| (title.firstChild?.className==='rssh-agent-title-icon'?title.firstChild:null);
   if(!icon){icon=document.createElement('span');icon.className='rssh-agent-title-icon';icon.setAttribute('aria-hidden','true');}
   if(title.firstChild!==icon)title.insertBefore(icon,title.firstChild);
-  icon.style.maskImage=agentMask(agent);icon.style.webkitMaskImage=agentMask(agent);title.dataset.rsshAgent=agent;
+  // An agent without a mark shows none, never a blank block in its place.
+  const mask=agentMask(agent);icon.style.display=mask?'':'none';
+  icon.style.maskImage=mask;icon.style.webkitMaskImage=mask;title.dataset.rsshAgent=agent;
   return icon;
 }
 function sessionRow(root,sessionId) { return root.querySelector(`[data-row-key=${JSON.stringify(`session:${sessionId}`)}]`); }

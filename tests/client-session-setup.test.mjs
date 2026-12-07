@@ -1,3 +1,4 @@
+import {ACP_AGENTS} from '../lib/acp-agents.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -115,7 +116,9 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
 });
 test('Pi uses only its disclosed autonomous policy instead of fake Claude permissions', () => {
   const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
-  assert.match(source, /\{ id: 'pi', label: 'Pi' \}/);
+  // The agent list, Pi included, is read from the one catalog.
+  assert.match(source, /ACP_AGENT_IDS\.map\(id => \(\{ id, label: ACP_AGENTS\[id\]\.label \}\)\)/);
+  assert.equal(ACP_AGENTS.pi.label, 'Pi');
   assert.match(source, /session\.setup\.piPermission/);
   assert.match(source, /form\.type === 'pi'/);
   assert.match(source, /session\.setup\.pi\.default/);

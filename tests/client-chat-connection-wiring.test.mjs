@@ -39,10 +39,12 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   // The bar dispatches on the action mode: 'retry' re-acquires the existing owner,
   // 'recreate' is the explicit recovery for a persistence failure.
   assert.match(body,/h\(ConnectionStatusBar,\{presentation:connection,onRetry:mode=>client\.connect\(mode\),busy:state\.connecting,/);
-  // Recreate is only ever sent for a binding that carries a persistenceError, and
+  // Recreate is only ever sent for a binding that carries a persistenceError, or
+  // after the Host answered remote_broker_lost (the owner is gone and a retry
+  // would be refused again), and
   // it carries the explicit confirmation the Host requires.
   const sessionSource=readFileSync(new URL('../src/client/session.js',import.meta.url),'utf8');
-  assert.match(sessionSource,/recreate=mode==='recreate'&&!!this\.state\.binding\?\.remoteExecution\?\.persistenceError/);
+  assert.match(sessionSource,/recreate=mode==='recreate'&&!!\(this\.state\.binding\?\.remoteExecution\?\.persistenceError\|\|this\.state\.failure\?\.code==='remote_broker_lost'\)/);
   assert.match(sessionSource,/this\.request\('acpRecreate',\s*\{\s*id,\s*dshSessionId:\s*this\.backend\.sessionId,\s*confirm:\s*true\s*\}\)/);
   assert.match(body,/onReturnFocus:\(\)=>editorRef\.current\?\.focus\(\{preventScroll:true\}\)/,'focus returns to the editor when the bar unmounts');
 });

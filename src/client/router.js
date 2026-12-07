@@ -1,4 +1,5 @@
 import { formatError } from './api.js';
+import { ACP_AGENT_IDS } from '../../lib/acp-agents.js';
 
 export function knownRemoteBlank(session, workspaces) {
   if (session?.blank !== true || typeof session.cwd !== 'string' || !Array.isArray(workspaces)) return false;
@@ -12,7 +13,7 @@ export function knownRemoteBlank(session, workspaces) {
 
 // Metadata evidence may show a remote loading/error placeholder, never start an
 // Agent. Only the Host's answer authorizes the active conversation.
-const agents = ['claude', 'codex', 'pi'];
+const agents = ACP_AGENT_IDS;
 const isRemote = result => result.remote === true && result.workspace && agents.includes(result.backend?.type);
 const isSelection = result => result.remote === true && result.workspace && result.selectionRequired === true && result.backend === null;
 const phaseOf = result => isSelection(result) ? 'selection' : isRemote(result) ? 'remote' : 'native';

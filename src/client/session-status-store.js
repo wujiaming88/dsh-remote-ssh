@@ -1,4 +1,5 @@
 import {stream} from './api.js';
+import { isAcpAgent } from '../../lib/acp-agents.js';
 import {CompletionReceipts,validCompletionId} from './session-completion.js';
 
 const STATES=new Set(['running','waiting','idle','error','disconnected','completed','stopped']);
@@ -7,7 +8,7 @@ const TERMINAL_ERRORS=new Set([...AUTH_ERRORS,'api_not_found','http_404']);
 export function sessionStatusEntry(value) {
   if(!value||typeof value.sessionId!=='string'||!value.sessionId||value.sessionId.length>1024)return null;
   const entry={sessionId:value.sessionId,status:STATES.has(value.status)?value.status:'unknown'};
-  if(['claude','codex','pi'].includes(value.agent))entry.agent=value.agent;
+  if(isAcpAgent(value.agent))entry.agent=value.agent;
   if(entry.status==='waiting'&&['permission','elicitation'].includes(value.waitingFor))entry.waitingFor=value.waitingFor;
   if(entry.status==='completed'&&validCompletionId(value.completionId))entry.completionId=value.completionId;
   return entry;
