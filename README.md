@@ -154,7 +154,7 @@ npm test
 DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli node --test tests/real-host-rebuild.test.mjs
 ```
 
-`tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板渲染进真实的 DOM，像使用者一样点击「添加 / 启动 / 停止 / 删除」并填写表单；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
+`tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板渲染进真实的 DOM，像使用者一样从「添加」打开表单、填写并「保存」，再「启动」「停止」，以及从「⋯」菜单里删除；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
 
 ```bash
 npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@18 react-dom@18 jsdom

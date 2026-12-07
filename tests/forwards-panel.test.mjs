@@ -87,7 +87,7 @@ if (!installed || !uiDeps) {
   // The panel asks the Host again every 3 s on its own. A state that follows an action is required sooner
   // than that — within 1.5 s — so that only the action's own refresh can satisfy the wait, and a failure the
   // panel shows ends the wait at once: an action that failed while its result arrived by polling is a failure.
-  async function until(read, wanted, what, limitMs, failure) {
+  async function until(read, wanted, what, limitMs = 5000, failure) {
     const end = Date.now() + limitMs;
     for (;;) {
       if (failure) { const shown = failure(); if (shown) assert.fail(what + ': the panel showed a failure instead: ' + JSON.stringify(shown)); }
@@ -109,6 +109,12 @@ if (!installed || !uiDeps) {
   }
   async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
   const clickOn = element => use(element, new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  // Removing sits behind the page's "more" mark, as it does in the rows beside this panel.
+  async function removeForward(container) {
+    await clickOn(container.querySelector('button[aria-label^="更多操作"]'));
+    await until(() => container.querySelector('[data-menu-item-id="remove"]'), Boolean, "the row's other actions");
+    await clickOn(container.querySelector('[data-menu-item-id="remove"]'));
+  }
   async function typeInto(input, value) {
     await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
@@ -192,8 +198,8 @@ if (!installed || !uiDeps) {
   }
   async function addForward(page, listenPort, targetPort) {
     await clickOn(page.buttonNamed('添加'));
-    await until(() => page.field('监听端口'), Boolean, 'the form');
-    await typeInto(page.field('监听端口'), String(listenPort));
+    await until(() => page.field('本机监听端口'), Boolean, 'the form');
+    await typeInto(page.field('本机监听端口'), String(listenPort));
     await typeInto(page.field('目标端口'), String(targetPort));
     await page.submit();
     await until(page.text, value => value.includes('已停止'), 'the saved forward', 1500, page.alert);
@@ -216,13 +222,15 @@ if (!installed || !uiDeps) {
 
       // Add: the form opens from the toolbar's button, and is sent by its own.
       await clickOn(buttonNamed('添加'));
-      await until(() => field('监听端口'), Boolean, 'the form');
-      await typeInto(field('监听端口'), '30123');
+      await until(() => field('本机监听端口'), Boolean, 'the form');
+      await typeInto(field('本机监听端口'), '30123');
       await typeInto(field('目标端口'), '80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('已停止'), 'the saved forward', 1500, alert);
       assert.ok(text().includes('本机 → 远端'), text()); assert.ok(text().includes('127.0.0.1:30123 → 127.0.0.1:80'), text()); assert.ok(text().includes('box'), text());
       assert.equal(f.processes.length, 0, 'a saved forward is not started by itself');
+      assert.equal(container.querySelector('form'), null, 'the form closes once the forward is saved, so that it is not saved twice');
+      assert.equal(buttonNamed('添加').disabled, false, 'another can be added');
       const deep = await (await fetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/listForwards', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' }, body: '{}' })).json();
       assert.deepEqual(deep.forwards.map(forward => [forward.direction, forward.listenPort, forward.targetHost, forward.targetPort, forward.state]), [['local', 30123, '127.0.0.1', 80, 'stopped']]);
 
@@ -232,7 +240,7 @@ if (!installed || !uiDeps) {
       assert.equal(f.processes.length, 1); assert.equal(f.processes[0].file, 'ssh');
       assert.ok(f.processes[0].args.includes('127.0.0.1:30123:127.0.0.1:80'), f.processes[0].args.join(' '));
       assert.ok(f.processes[0].args.includes('-N'), 'a forward is ssh -N');
-      await until(() => buttonNamed('停止'), Boolean, 'the stop button', 1500, alert); assert.equal(buttonNamed('删除'), undefined, 'a running forward is not removed');
+      await until(() => buttonNamed('停止'), Boolean, 'the stop button', 1500, alert); assert.equal(container.querySelectorAll('button[aria-label^="更多操作"]').length, 0, 'a running forward is not removed');
 
       // Stop: what is shown is what became of the process.
       await clickOn(buttonNamed('停止'));
@@ -241,7 +249,7 @@ if (!installed || !uiDeps) {
       assert.equal(buttonNamed('启动')?.textContent.trim(), '启动', 'a forward that has ended can be started again');
 
       // Remove.
-      await clickOn(buttonNamed('删除'));
+      await removeForward(container);
       await until(text, value => value.includes('还没有端口转发'), 'the empty list again', 1500, alert);
       assert.match(text(), /还没有端口转发/); assert.doesNotMatch(text(), /30123/);
     } finally {
@@ -262,14 +270,14 @@ if (!installed || !uiDeps) {
       await act(async () => { root.render(React.createElement(ForwardsPanel, { profiles: [{ id: 'p1', name: 'box' }] })); });
       await until(text, value => value.includes('还没有端口转发'), 'the empty list', 5000);
       await clickOn(buttonNamed('添加'));
-      await until(() => field('监听端口'), Boolean, 'the form');
+      await until(() => field('本机监听端口'), Boolean, 'the form');
       // A port out of range is the panel's own refusal: nothing is asked of the Host.
-      await typeInto(field('监听端口'), '70000'); await typeInto(field('目标端口'), '80');
+      await typeInto(field('本机监听端口'), '70000'); await typeInto(field('目标端口'), '80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('请填写 1 到 65535 之间的端口'), 'the refusal');
       assert.equal(f.processes.length, 0);
       // A port ssh cannot bind: saved, started, and reported by what ssh said.
-      await typeInto(field('监听端口'), '30124');
+      await typeInto(field('本机监听端口'), '30124');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       const alert = () => { const shown = container.querySelector('[role="alert"]')?.textContent || ''; return shown === '请填写 1 到 65535 之间的端口' ? '' : shown; };
       await until(text, value => value.includes('已停止'), 'the saved forward', 1500, alert);
@@ -319,7 +327,7 @@ if (!installed || !uiDeps) {
       await until(page.text, value => value.includes('已退出（代码 0）'), 'the ended state', 1500, page.alert);
       assert.equal(await settles(through, value => value === null, 'the closed port', 5000), null);
       assert.equal(page.alert(), '');
-      await clickOn(page.buttonNamed('删除'));
+      await removeForward(page.container);
       await until(page.text, value => value.includes('还没有端口转发'), 'the empty list again', 1500, page.alert);
     } finally {
       await page.close(); await new Promise(resolve => f.server.close(resolve)); await f.close();
@@ -334,7 +342,7 @@ if (!installed || !uiDeps) {
     try {
       await until(page.text, value => value.includes('还没有端口转发'), 'the empty list', 5000, page.alert);
       await clickOn(page.buttonNamed('添加'));
-      await until(() => page.field('监听端口'), Boolean, 'the form');
+      await until(() => page.field('本机监听端口'), Boolean, 'the form');
       // The direction is chosen from the panel's own menu.
       const direction = () => page.container.querySelector('button[aria-label^="方向:"]');
       assert.equal(direction().getAttribute('aria-label'), '方向: 本机 → 远端');
@@ -342,7 +350,10 @@ if (!installed || !uiDeps) {
       await until(() => page.container.querySelector('[data-menu-item-id="reverse"]'), Boolean, 'the direction menu');
       await clickOn(page.container.querySelector('[data-menu-item-id="reverse"]'));
       await until(direction, button => button.getAttribute('aria-label') === '方向: 远端 → 本机', 'the chosen direction');
-      await typeInto(page.field('监听端口'), '30125'); await typeInto(page.field('目标端口'), '8080');
+      // The form's words follow the direction: each side's port by where it listens, the target by where it is.
+      await until(() => page.field('远端监听端口'), Boolean, 'the form of a reverse forward');
+      assert.ok(page.text().includes('目标（本机的服务）'), page.text());
+      await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标端口'), '8080');
       await page.submit();
       await until(page.text, value => value.includes('添加反向转发？'), 'the confirmation dialog', 1500, page.alert);
       // Before the box is ticked the confirmation cannot be given, and nothing is asked of the Host.
