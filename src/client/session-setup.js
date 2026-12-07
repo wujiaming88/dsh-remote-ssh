@@ -28,8 +28,8 @@ export const messages = {
     'session.setup.codex.plan': '仅可查看',
     'session.setup.codex.acceptEdits': '工作区内修改',
     'session.setup.codex.bypass': '完全权限',
-    'session.setup.codexRiskTitle': '确认启用完全权限？',
-    'session.setup.claudeRiskTitle': '确认启用 Bypass？',
+    // The mode is named as the Agent names it, which is what the selector and the checkbox say.
+    'session.setup.riskTitle': '确认启用「{mode}」？',
     'session.setup.confirmRisk': '确认启用',
     'session.setup.riskAcknowledge': '我理解风险，确认启用 {mode}',
   },
@@ -55,8 +55,7 @@ export const messages = {
     'session.setup.codex.plan': 'Read Only',
     'session.setup.codex.acceptEdits': 'Workspace Write',
     'session.setup.codex.bypass': 'Full access',
-    'session.setup.codexRiskTitle': 'Enable Full access?',
-    'session.setup.claudeRiskTitle': 'Enable Bypass?',
+    'session.setup.riskTitle': 'Enable "{mode}"?',
     'session.setup.confirmRisk': 'Enable',
     'session.setup.riskAcknowledge': 'I understand the risks and want to enable {mode}',
   },
@@ -113,7 +112,7 @@ export function SessionSetup({ backend, onSelected }) {
     event.preventDefault();
     if (disabled || confirmation) return;
     const payload = sessionBackendPayload(backend.sessionId, form);
-    if (payload.error) { setError(t(payload.error === 'bypassConfirm' ? 'rssh.flow.bypassConfirm' : 'session.setup.invalid')); return; }
+    if (payload.error) { setError(t(payload.error === 'bypassConfirm' ? 'session.setup.riskAcknowledge' : 'session.setup.invalid', payload.error === 'bypassConfirm' ? { mode: t(permissionMessageKey(form.type, 'bypass')) } : {})); return; }
     clearError(); void controller.current?.submit(payload.value);
   }
   const agents = ACP_AGENT_IDS.map(id => ({ id, label: ACP_AGENTS[id].label }));
@@ -141,7 +140,7 @@ export function SessionSetup({ backend, onSelected }) {
         h('div', { className: 'rssh-session-setup-actions' }, h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
           disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))),
       h(ui.Modal, { open: confirmation, onClose: cancelConfirmation,
-        title: t(form.type === 'codex' ? 'session.setup.codexRiskTitle' : 'session.setup.claudeRiskTitle'),
+        title: t('session.setup.riskTitle', { mode: t(permissionMessageKey(form.type, 'bypass')) }),
         description: t('rssh.flow.bypassWarning'), closeLabel: t('rssh.flow.close'),
         footer: h(React.Fragment, null,
           h(ui.Button, { type: 'button', variant: 'ghost', disabled: status.busy, onClick: cancelConfirmation }, t('rssh.flow.cancel')),

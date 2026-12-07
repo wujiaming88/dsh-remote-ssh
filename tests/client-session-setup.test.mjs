@@ -124,3 +124,34 @@ test('Pi uses only its disclosed autonomous policy instead of fake Claude permis
   assert.match(source, /session\.setup\.pi\.default/);
   assert.doesNotMatch(source, /\['plan', 'acceptEdits', 'bypass'\]\.map/);
 });
+
+test('The confirmation names the mode as its Agent does, and says only what the plugin does', () => {
+  const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
+  const workspace = readFileSync(new URL('../src/client/workspaces.js', import.meta.url), 'utf8');
+  // The title is built from the name the selector and the checkbox already show, not chosen between two Agents.
+  assert.match(source, /title: t\('session\.setup\.riskTitle', \{ mode: t\(permissionMessageKey\(form\.type, 'bypass'\)\) \}\)/);
+  assert.doesNotMatch(source, /form\.type === 'codex' \? 'session\.setup\.|claudeRiskTitle|codexRiskTitle|bypassConfirm'\s*\)/);
+  assert.match(source, /payload\.error === 'bypassConfirm' \? 'session\.setup\.riskAcknowledge'/);
+  // The messages as the reader holds them, in each language, read from the two files that define them.
+  const tables = text => { const zh = text.indexOf('zh: {'), en = text.indexOf('en: {'); assert.ok(zh >= 0 && en > zh);
+    const read = block => Object.fromEntries([...block.matchAll(/'([a-z]+(?:\.[a-zA-Z]+)+)':\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/g)].map(m => [m[1], m[2] ?? m[3]]));
+    return { zh: read(text.slice(zh, en)), en: read(text.slice(en)) }; };
+  const setup = tables(source), flow = tables(workspace);
+  const agents = Object.keys(ACP_AGENTS).filter(type => permissionValuesForAgent(type).includes('bypass'));
+  assert.deepEqual(agents, ['claude', 'codex', 'traecli']);
+  for (const type of agents) {
+    const key = permissionMessageKey(type, 'bypass');
+    for (const lang of ['zh', 'en']) {
+      const label = setup[lang][key] ?? flow[lang][key], title = setup[lang]['session.setup.riskTitle'];
+      assert.ok(label && title, `${type} ${lang}: a name for the permission and a title`);
+      const shown = title.replace('{mode}', label);
+      assert.ok(shown.includes(label), `${type} ${lang}: the title names the mode as this Agent does — ${shown}`);
+      // "Bypass" is the name of one Agent's mode; it is not put on another.
+      if (type !== 'claude') assert.doesNotMatch(shown, /Bypass/, `${type} ${lang}: ${shown}`);
+      assert.doesNotMatch(flow[lang]['rssh.flow.bypassWarning'], /Bypass/i, `${lang}: the description names no Agent's mode`);
+    }
+  }
+  // What the description does say is the plugin's own doing under this permission, the same for every Agent.
+  assert.match(flow.zh['rssh.flow.bypassWarning'], /审批请求由插件自动允许/);
+  assert.match(flow.en['rssh.flow.bypassWarning'], /approval requests from the Agent are allowed by the plugin/);
+});
