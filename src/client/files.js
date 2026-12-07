@@ -6,13 +6,15 @@ import {formatFileSize,fileEntryPath,fileDirectory,fileViewState} from './files-
 import {filePreviewKind} from './file-type-model.js';
 import {HIGHLIGHT_LIMIT,languageForFile} from './syntax-highlight.js';
 import {SyntaxPreview} from './syntax-preview.js';
+import { WorkspaceSearch } from './files-search.js';
+import { WorkspaceGit } from './files-git.js';
 export const messages = {
   zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '此目录为空', 'files.failed': '无法读取远端文件',
     'files.retry': '重试读取', 'files.modified': '未保存', 'files.saved': '已保存', 'files.items': '{count} 项',
-    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览' },
+    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动' },
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
-    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview' },
+    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes' },
 };
 function FileActionIcon({kind}) { return h(NativeIcon,{name:kind==='up'?'chevron-up':kind,size:15}); }
 const remoteFileEditors = new Map();
@@ -43,6 +45,8 @@ export function RemoteFilesSidebar(props) {
   var [busy, setBusy] = React.useState(false);
   var [error, setError] = React.useState("");
   var [uploadPending, setUploadPending] = React.useState(null);
+  // The page has three views of one workspace: its files, a search in it, and what Git says has changed.
+  var [pane, setPane] = React.useState('files');
   var generation = React.useRef(0);
   var fileRef = React.useRef(null);
   var operationRef = React.useRef("");
@@ -144,7 +148,16 @@ export function RemoteFilesSidebar(props) {
   }, h(FileActionIcon,{kind}));
   const empty = label => h('div',{className:'rssh-files-empty'},
     busy ? h(ui.StateDot,{state:'ongoing'}) : h(FileGlyph,{directory:!preview,name:preview?.path||dir}), h('p',null,label));
+  // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree.
+  const openFound = result => { setPane('files'); void load(result.path, true); };
+  const viewButton = (value, label) => h(ui.Button, { size:'sm', variant: pane===value?'primary':'ghost', role:'tab', 'aria-selected': pane===value,
+    disabled: busy || dirty, onClick: () => setPane(value) }, label);
   return h("section", { className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
+    h('div',{className:'rssh-ws-options rssh-files-views', role:'tablist', 'aria-label':t('files.views')},
+      viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git'))),
+    pane==='search' ? h(WorkspaceSearch, { key: 'search:'+sid, sessionId: sid, onOpen: openFound }) :
+    pane==='git' ? h(WorkspaceGit, { key: 'git:'+sid, sessionId: sid, onOpen: openFound }) :
+    h(React.Fragment, null,
     h('div',{className:'rssh-files-toolbar'},
       h('nav',{className:'rssh-files-location','aria-label':t('files.location')},
         h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-root',title:t('files.root'),'aria-label':t('files.root'),disabled:busy||dirty||location==='.',onClick:()=>load('.',false)},
@@ -200,5 +213,5 @@ export function RemoteFilesSidebar(props) {
         h(ui.Button, { variant: "outline", onClick: function () { setUploadPending(null); } }, t("acp.close")),
         h(ui.Button, { variant: "primary", onClick: function () { upload(uploadPending, true); } }, t("acp.overwriteFile")))
     }, uploadPending.name) : null
-  );
+    ));
 }
