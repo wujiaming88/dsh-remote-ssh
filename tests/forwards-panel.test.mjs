@@ -214,9 +214,10 @@ if (!installed || !uiDeps) {
   }
   async function addForward(page, listenPort, targetPort) {
     await clickOn(page.buttonNamed('添加'));
-    await until(() => page.field('本机监听端口'), Boolean, 'the form');
+    await until(() => page.container.querySelector('dialog.rssh-forwards-dialog'), Boolean, 'the dialog', 1500, page.alert);
+    await until(() => page.field('本机监听端口'), Boolean, 'the form', 1500, page.alert);
     await typeInto(page.field('本机监听端口'), String(listenPort));
-    await typeInto(page.field('目标'), '127.0.0.1:' + targetPort);
+    await typeInto(page.field('目标（远端可达的服务）'), '127.0.0.1:' + targetPort);
     await page.submit();
     await until(page.text, value => value.includes('已停止'), 'the saved forward', 1500, page.alert);
   }
@@ -239,18 +240,19 @@ if (!installed || !uiDeps) {
       // Add: the form opens from the toolbar's button, and is sent by its own.
       await clickOn(buttonNamed('添加'));
       await until(() => field('本机监听端口'), Boolean, 'the form');
-      // One row that does not wrap, in the app's own controls: two selects, two inputs and two buttons, and no label stacked above a field.
-      const form = container.querySelector('form.rssh-forwards-form');
-      assert.ok(forwardsCss.includes('.rssh-forwards-form{display:flex;flex-wrap:nowrap'), 'the form is told not to wrap');
-      assert.equal(form.querySelectorAll('select').length, 2, 'the connection and the direction are native selects');
-      assert.equal(form.querySelectorAll('input').length, 2, 'the port to listen on and the target are native inputs');
-      assert.equal(form.querySelectorAll('button').length, 2, 'saving and cancelling are native buttons');
-      assert.equal(form.querySelectorAll('.rssh-forwards-label').length, 0, 'no label stands above a field');
-      assert.equal(form.querySelector('button[aria-label^="连接"]'), null, 'no menu of the panel\'s own stands in for a select');
-      assert.equal(field('目标').value, '127.0.0.1:', 'the target starts on the address of the connection\'s own machine');
-      assert.ok(buttonNamed('添加') === undefined, 'the one action of the group gives way while the form is open');
+      // Adding is a dialog, as adding a workspace is: every field is named on a line of its own, in the app's own controls.
+      await until(() => container.querySelector('dialog.rssh-forwards-dialog'), Boolean, 'the dialog', 1500, alert);
+      const dialog = container.querySelector('dialog.rssh-forwards-dialog');
+      assert.equal(container.querySelectorAll('dialog').length, 1, 'one dialog');
+      assert.equal(dialog.querySelectorAll('select').length, 2, 'the connection and the direction are native selects');
+      assert.equal(dialog.querySelectorAll('input').length, 2, 'the port to listen on and the target are native inputs');
+      assert.deepEqual([...dialog.querySelectorAll('label.rssh-forwards-field > span:first-child')].map(span => span.textContent), ['连接', '方向', '本机监听端口', '目标（远端可达的服务）']);
+      assert.equal(container.querySelector('form.rssh-forwards-form'), null, 'no form stands in the page itself');
+      assert.equal(field('目标（远端可达的服务）').value, '', 'the target starts empty, with what it must look like as its hint');
+      assert.equal(buttonNamed('添加'), undefined, 'the one action of the group gives way while the dialog is open');
+      assert.equal(dialog.querySelector('.rssh-forwards-confirm'), null, 'nothing of a confirmation is asked for a local forward');
       await typeInto(field('本机监听端口'), '30123');
-      await typeInto(field('目标'), '127.0.0.1:80');
+      await typeInto(field('目标（远端可达的服务）'), '127.0.0.1:80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('已停止'), 'the saved forward', 1500, alert);
       assert.ok(text().includes('本机 → 远端'), text()); assert.ok(text().includes('127.0.0.1:30123 → 127.0.0.1:80'), text()); assert.ok(text().includes('box'), text());
@@ -298,12 +300,12 @@ if (!installed || !uiDeps) {
       await clickOn(buttonNamed('添加'));
       await until(() => field('本机监听端口'), Boolean, 'the form');
       // A target that is not written as an address is the panel's own refusal, and says what it must look like; nothing is asked of the Host.
-      await typeInto(field('本机监听端口'), '30124'); await typeInto(field('目标'), 'localhost');
+      await typeInto(field('本机监听端口'), '30124'); await typeInto(field('目标（远端可达的服务）'), 'localhost');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('目标要写成「主机:端口」'), 'what a target must look like', 1500);
       assert.equal(f.calls.filter(call => call.url.endsWith('/setForward')).length, 0, 'nothing was asked for a target without a port');
       // A port out of range is the panel's own refusal too.
-      await typeInto(field('本机监听端口'), '70000'); await typeInto(field('目标'), '127.0.0.1:80');
+      await typeInto(field('本机监听端口'), '70000'); await typeInto(field('目标（远端可达的服务）'), '127.0.0.1:80');
       await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
       await until(text, value => value.includes('请填写 1 到 65535 之间的端口'), 'the refusal');
       assert.equal(f.processes.length, 0);
@@ -372,7 +374,7 @@ if (!installed || !uiDeps) {
     }
   });
 
-  test('a reverse forward is saved only after its confirmation: the direction is chosen in the form\'s own select, the dialog\'s button stays unusable until the box is ticked, and the Host is asked with the confirmation', async () => {
+  test('a reverse forward is saved only after its confirmation: the direction is chosen in the dialog\'s own select, the dialog\'s button stays unusable until the box is ticked, and the Host is asked with the confirmation', async () => {
     const f = await start(); const page = await openPanel(f);
     try {
       await until(page.text, value => value.includes('还没有端口转发'), 'the empty list', 5000, page.alert);
@@ -382,24 +384,25 @@ if (!installed || !uiDeps) {
       const direction = () => page.container.querySelector('select[aria-label="方向"]');
       assert.equal(direction().value, 'local');
       await choose(direction(), 'reverse');
-      // The form's words follow the direction: the port to listen on is named by where it listens.
+      // The dialog's words follow the direction: the port to listen on by where it listens, the target by where it is.
       await until(() => page.field('远端监听端口'), Boolean, 'the form of a reverse forward', 1500, page.alert);
-      await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标'), '127.0.0.1:8080');
-      await page.submit();
-      await until(page.text, value => value.includes('添加反向转发？'), 'the confirmation dialog', 1500, page.alert);
-      // Before the box is ticked the confirmation cannot be given, and nothing is asked of the Host.
-      const confirm = () => page.buttonNamed('确认添加');
-      assert.equal(confirm().disabled, true);
-      await clickOn(confirm());
+      assert.ok(page.field('目标（本机的服务）'), page.text());
+      // A reverse forward opens a port on the remote host: the same dialog says so, and cannot save it until the box is ticked.
+      await until(() => page.container.querySelector('.rssh-forwards-confirm'), Boolean, 'the confirmation, in the dialog', 1500, page.alert);
+      assert.equal(page.container.querySelectorAll('dialog').length, 1, 'no second dialog is opened to ask');
+      await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标（本机的服务）'), '127.0.0.1:8080');
+      const save = () => page.buttonNamed('保存');
+      assert.equal(save().disabled, true, 'saving waits for the confirmation');
+      await clickOn(save());
       assert.equal(f.calls.filter(call => call.url.endsWith('/setForward')).length, 0, 'nothing is asked before the confirmation');
-      assert.ok(page.text().includes('添加反向转发？'), 'the dialog stays');
+      assert.ok(page.container.querySelector('dialog.rssh-forwards-dialog'), 'the dialog stays');
       await clickOn(page.container.querySelector('input[type="checkbox"]'));
-      await until(confirm, button => button.disabled === false, 'the confirmation enabled');
-      await clickOn(confirm());
-      await clickOn(confirm());
+      await until(save, button => button.disabled === false, 'the confirmation given');
+      await clickOn(save());
+      await clickOn(save());
       // The row of the saved forward is what is waited for; the form's own selector shows the direction's words too.
       await until(page.text, value => value.includes('127.0.0.1:30125 → 127.0.0.1:8080') && value.includes('已停止'), 'the saved reverse forward', 1500, page.alert);
-      assert.ok(page.text().includes('已停止'), page.text()); assert.doesNotMatch(page.text(), /添加反向转发？/, 'the dialog closes');
+      assert.ok(page.text().includes('已停止'), page.text()); assert.equal(page.container.querySelector('dialog'), null, 'the dialog closes once saved');
       // What was asked of the Host is the confirmation itself, not the panel's word for it.
       const asked = f.calls.filter(call => call.url.endsWith('/setForward')).map(call => JSON.parse(call.body));
       assert.deepEqual(asked, [{ profileId: 'p1', direction: 'reverse', listenPort: 30125, targetHost: '127.0.0.1', targetPort: 8080, confirm: true }]);
