@@ -154,6 +154,15 @@ npm test
 DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' DSH_REAL_AGENT=traecli node --test tests/real-host-rebuild.test.mjs
 ```
 
+`tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板渲染进真实的 DOM，像使用者一样从「添加」打开表单、填写并「保存」，再「启动」「停止」，以及从「⋯」菜单里删除；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
+
+```bash
+npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@18 react-dom@18 jsdom
+DSH_UI_DEPS=/tmp/ui-deps node --test tests/forwards-panel.test.mjs
+```
+
+再加上 `DSH_REAL_HOSTS=devbox`（或 `devbox2`、`devbox_sg`），其中一项会用真实的 ssh 进程：从面板添加并启动转发，从本机经隧道取回主机上的一个文件，从面板停止后确认端口已关闭，最后清除它在主机上创建的目录和服务。
+
 浏览器产物为 `lib/client.js`，只有一个模块 factory；不要直接编辑生成文件。候选版可通过 DSH **插件 → 添加插件 → 本地目录**安装。Git 提交和版本标签不等于 npm 发布；安装前请确认包的实际来源与版本。
 
 当前候选版门禁：**1135/1135** 测试通过，手写新增可执行行覆盖 **82/82（100%）**。真实 247,133-event / 209.6 MB journal 的原生记录器 attach + flush 从 **179.32 s 降至 4.31 ms**，head-cursor HTTP attach 从 **1.403 s 降至 0.328 ms**；这些是本地 I/O 测量，不包含网络或模型耗时。缺少 durable native admission 的旧 turn 仅保留在 ACP 权威历史中，不再阻断连接或伪造原生 prompt。`acpAttach` 与 resume 共享 durable-owner 恢复能力，post-resume disconnect 不再产生 `acp_not_running` 启动弹窗。

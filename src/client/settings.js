@@ -330,10 +330,8 @@ export function SettingsSection(props) {
         h('div',{className:'rssh-settings-actions'},
           h(SettingsMore,{name:workspace.remotePath,items:[{id:'unregister',label:t('rssh.settings.unregister')},...(workspace.worktree?.owned?[{id:'worktree',label:t('rssh.settings.removeWorktree')}]:[])],
             onAction:id=>setDialog({kind:id==='worktree'?'worktree':'workspace',target:workspace})}))))):null),
-    h('section', {className:'rssh-settings-group','aria-label':t('fw.title')},
-      h('div', { className: 'rssh-settings-header' },
-        h('div',{className:'rssh-settings-heading'},h('h2', null, t('fw.title')),h('p',{className:'rssh-settings-description'},t('fw.description')))),
-      h(ForwardsPanel, { profiles })),
+    // The port forwards group carries its own header: its one action opens the form the group holds.
+    h(ForwardsPanel, { profiles }),
     dialog?.kind === 'profile' ? h(ProfileEditor, { key: dialog.target?.id || 'new', profile: dialog.target, onClose: close, onSaved: saved }) : null,
     dialog?.kind === 'import' ? h(SshImporter, { onClose: close, onChoose: profile => setDialog({ kind: 'profile', target: profile }) }) : null,
     dialog && ['deleteProfile', 'workspace', 'worktree'].includes(dialog.kind) ? h(DeleteDialog, { key: dialog.kind + dialog.target.id, target: dialog.target, kind: dialog.kind === 'deleteProfile' ? 'profile' : dialog.kind,

@@ -1,0 +1,379 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { mkdtemp, realpath, mkdir } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { EventEmitter } from 'node:events';
+import { PassThrough, Readable } from 'node:stream';
+import { createServer } from 'node:http';
+import { spawnSync, spawn } from 'node:child_process';
+
+// The port forwards panel, used as a person uses it: rendered into a real DOM, its buttons clicked, its form
+// filled, and every request carried by the client's own `api()` to the plugin's own HTTP handler, which
+// answers from the Host. What is not real here is what surrounds a panel in the app — the window and its
+// styles, DSH's locale — and the ssh process a forward starts: a stand-in that stays up until it is told to
+// stop, as the real one was measured to (ssh -N on the devbox, stopped with SIGTERM: exit code 0).
+//
+// Opt in with two variables. DSH_UI_DEPS names a directory whose node_modules hold react, react-dom and
+// jsdom — this repository depends on neither, and the panel cannot be rendered without them:
+//   mkdir -p /tmp/ui-deps && npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@18 react-dom@18 jsdom
+// DSH_NODE_EXECUTABLE names the DSH's own Electron: the Host runs on its installed runtime.
+
+const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
+const uiDeps = process.env.DSH_UI_DEPS ? realpathSync(process.env.DSH_UI_DEPS) : '';
+if (installed && uiDeps) registerHooks({
+  // React and the DOM come from the directory named; DSH's own packages from the installation, as the other Host tests do.
+  resolve(specifier, context, next) {
+    if (specifier.endsWith('.css')) return next(specifier, context);
+    if (/^(react|react-dom|scheduler)(\/|$)/.test(specifier)) return next(specifier, { ...context, parentURL: pathToFileURL(join(uiDeps, 'package.json')).href });
+    return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
+  },
+  // A style sheet has nothing to give a test; the app loads them separately too.
+  load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
+});
+
+if (!installed || !uiDeps) {
+  test('the port forwards panel is used as a person uses it, rendered, through the real HTTP handler', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\'s Electron) and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 120000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);
+  });
+} else {
+  const requireDeps = createRequire(join(uiDeps, 'package.json'));
+  const { JSDOM } = requireDeps('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' });
+  // What a React root and the copied native controls read from the page.
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+    Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  // The panel's menus open with the browser's own popover. The DOM here has none of it; a menu's items are in
+  // the document whether or not it is shown, so the calls are made to do nothing.
+  for (const name of ['showPopover', 'hidePopover', 'togglePopover']) dom.window.HTMLElement.prototype[name] = function () {};
+  // Its dialogs open as modal dialogs of the browser, in the same way.
+  for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype[name] = function () {};
+
+  const [cordis, sessionModule, fsModule, configModule, hostModule] = await Promise.all([
+    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('../lib/config.js'), import('../lib/index.js')
+  ]);
+  const projectionModule = await import('@deepseek-ai/dsh-session-projection');
+  const installedRequire = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
+  const nativeListModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
+  const React = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { act } = await import('react-dom/test-utils');
+  const { ForwardsPanel, messages: forwardsMessages } = await import('../src/client/forwards.js');
+  const { messages: settingsMessages } = await import('../src/client/settings.js');
+  const { locale } = await import('../src/client/shared.js');
+  const { HTTP_BASE } = await import('../lib/protocol.js');
+
+  // The panel's words as the app shows them in Chinese: what the locale of DSH looks up, from the shipped tables.
+  const table = { ...settingsMessages.zh, ...forwardsMessages.zh };
+  locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+
+  // What the Host's turn recorder needs of a real Session store.
+  async function nativeProjections(root) {
+    await root.plugin(projectionModule.SessionProjectionRegistry);
+    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, agents: { get: () => undefined },
+      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+    await list.initialize(); return list;
+  }
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // The panel asks the Host again every 3 s on its own. A state that follows an action is required sooner
+  // than that — within 1.5 s — so that only the action's own refresh can satisfy the wait, and a failure the
+  // panel shows ends the wait at once: an action that failed while its result arrived by polling is a failure.
+  async function until(read, wanted, what, limitMs = 5000, failure) {
+    const end = Date.now() + limitMs;
+    for (;;) {
+      if (failure) { const shown = failure(); if (shown) assert.fail(what + ': the panel showed a failure instead: ' + JSON.stringify(shown)); }
+      const value = read();
+      if (wanted(value)) return value;
+      if (Date.now() > end) assert.fail(what + ' was not reached in time. The panel showed: ' + JSON.stringify(read(true)));
+      await act(async () => { await sleep(25); });
+    }
+  }
+  // For a reading that is itself a request — through the forward — every try is awaited before it is judged.
+  async function settles(read, wanted, what, limitMs) {
+    const end = Date.now() + limitMs;
+    for (;;) {
+      const value = await read();
+      if (wanted(value)) return value;
+      if (Date.now() > end) assert.fail(what + ' was not reached in time; the last answer was ' + JSON.stringify(value));
+      await sleep(200);
+    }
+  }
+  async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
+  const clickOn = element => use(element, new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  // Removing sits behind the page's "more" mark, as it does in the rows beside this panel.
+  async function removeForward(container) {
+    await clickOn(container.querySelector('button[aria-label^="更多操作"]'));
+    await until(() => container.querySelector('[data-menu-item-id="remove"]'), Boolean, "the row's other actions");
+    await clickOn(container.querySelector('[data-menu-item-id="remove"]'));
+  }
+  async function typeInto(input, value) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+
+  // A Host as the app's is, with its API route captured and served over HTTP, as the app's web server serves it.
+  // Who may call is answered by stand-ins that allow everything: whose call is allowed is DSH's own question,
+  // answered for this plugin by another test.
+  // With DSH_REAL_HOSTS naming a host, the forward is a real ssh process to it; without, a stand-in.
+  const REAL = { devbox: '10.37.91.120', devbox2: '10.37.34.107', devbox_sg: '10.251.254.29' };
+  const realHost = (process.env.DSH_REAL_HOSTS || '').split(',').map(name => name.trim()).find(name => REAL[name]);
+  async function start({ real = false } = {}) {
+    const live = real && realHost; const directory = await realpath(await mkdtemp(join(tmpdir(), 'dsh-forwards-panel-')));
+    const connection = live ? { id: 'p1', name: realHost, host: REAL[realHost], user: 'wujiaming.ai', port: 22, authMethod: 'kerberos', remoteRoot: '~' }
+      : { id: 'p1', name: 'box', host: '10.0.0.5', user: 'me', port: 22, authMethod: 'kerberos', remoteRoot: '~' };
+    const mirror = join(directory, 'workspaces', 'w1'); await mkdir(mirror, { recursive: true });
+    const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
+    await nativeProjections(root);
+    await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
+    const raw = { schemaVersion: 3, profiles: [connection],
+      workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: 'native-w1', worktree: { owned: false } }] };
+    const config = configModule.Config(raw);
+    root.provide('profileContext', { dir: directory });
+    root.provide('attachments', { admitPromptContent: async parts => parts });
+    root.provide('sessionController', { resolveAgent: async () => ({ agent: { session: null } }) });
+    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path, title, setTitle: async () => {} }), delete: async () => true });
+    root.provide('configEditor', { edit: async () => { throw new Error('the panel does not edit the configuration'); } });
+    root.provide('terminalController', { config: { shellCandidates: ['zsh'] } });
+    root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'panel-test' } } }) });
+    root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
+    const routes = []; root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
+    // The plugin also offers a tool of its own to Sessions, and shows a page of settings; neither is what is looked at here.
+    root.provide('tools', { register: () => () => {} });
+    // The stand-in for ssh: it stays up until it is told to stop, and then ends as the real one did (code 0) —
+    // or, when `failing` is set, says what ssh says of a port already taken and ends with 255, at once.
+    const processes = []; let failing = false;
+    // The plugin's own apply: it creates the Host and registers the routes the app's web server serves.
+    await hostModule.apply(root, config, {
+      runtimeFactory: () => ({ list: () => [], get: () => null, store: { get: () => null, list: () => [] }, shutdownSession: async () => {}, detachTransports: async () => {}, shutdown: async () => {} }),
+      sshFactory: () => ({ run: async () => ({ ok: true, exitCode: 0, stdout: '', stderr: '' }), shutdown() {} }),
+      sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
+      kerberosManagerFactory: () => ({ state: () => ({ enabled: false, managed: false, supported: true, phase: 'disabled' }), update: async () => {}, beforeSsh: async () => ({ enabled: false }), dispose() {} }),
+      // To a real host the process is the real one; nothing stands in for it.
+      ...(live ? {} : { forwardSpawn: (file, args) => {
+        const child = new EventEmitter(); child.stderr = new PassThrough(); const record = { file, args, child, told: [] }; processes.push(record);
+        child.kill = signal => { record.told.push(signal); setImmediate(() => child.emit('exit', 0, null)); return true; };
+        if (failing) setImmediate(() => { child.stderr.write('bind: Address already in use\n'); child.emit('exit', 255, null); });
+        return child;
+      } }),
+    });
+    const route = routes.find(route => route.path === HTTP_BASE + '/api'); assert.ok(route, 'the API route is registered');
+    // Every request the panel sends is kept as it was sent, for a test to read what the panel asked for.
+    const calls = [];
+    const server = createServer((request, response) => {
+      void (async () => {
+        const chunks = []; for await (const chunk of request) chunks.push(chunk);
+        const body = Buffer.concat(chunks).toString('utf8'); calls.push({ url: request.url, body });
+        const replay = Object.assign(Readable.from([Buffer.from(body)]), { method: request.method, url: request.url, headers: request.headers });
+        await route.handler(replay, response);
+      })().catch(error => { response.writeHead(500); response.end(String(error)); });
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    return { directory, processes, calls, route, server, port: server.address().port, name: connection.name, fail() { failing = true; }, async close() { await root.fiber.dispose(); } };
+  }
+
+  // A page holding the panel, with the client's requests carried to the Host's own route.
+  async function openPanel(f) {
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
+    const container = document.getElementById('root'); const root = createRoot(container);
+    await act(async () => { root.render(React.createElement(ForwardsPanel, { profiles: [{ id: 'p1', name: f.name }] })); });
+    const text = () => container.textContent;
+    const alert = () => container.querySelector('[role="alert"]')?.textContent || '';
+    const buttonNamed = label => [...container.querySelectorAll('button')].find(button => button.textContent.trim() === label);
+    const field = label => container.querySelector('input[aria-label="' + label + '"]');
+    const submit = () => use(container.querySelector('form'), new window.Event('submit', { bubbles: true, cancelable: true }));
+    return { container, root, text, alert, buttonNamed, field, submit,
+      async close() { await act(async () => { root.unmount(); }); globalThis.fetch = nativeFetch; } };
+  }
+  async function addForward(page, listenPort, targetPort) {
+    await clickOn(page.buttonNamed('添加'));
+    await until(() => page.field('本机监听端口'), Boolean, 'the form');
+    await typeInto(page.field('本机监听端口'), String(listenPort));
+    await typeInto(page.field('目标端口'), String(targetPort));
+    await page.submit();
+    await until(page.text, value => value.includes('已停止'), 'the saved forward', 1500, page.alert);
+  }
+
+  test('a forward is added, started, shown running, stopped, shown as it ended, and removed — each step through the panel, the real api() and the real route', async () => {
+    const f = await start();
+    const nativeFetch = globalThis.fetch;
+    // The page's own origin, which the app's web server gives to the client's relative URLs.
+    globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
+    const container = document.getElementById('root'); const root = createRoot(container);
+    const text = () => container.textContent;
+    const buttonNamed = label => [...container.querySelectorAll('button')].find(button => button.textContent.trim() === label);
+    const field = label => container.querySelector('input[aria-label="' + label + '"]');
+    try {
+      await act(async () => { root.render(React.createElement(ForwardsPanel, { profiles: [{ id: 'p1', name: 'box' }] })); });
+      const alert = () => container.querySelector('[role="alert"]')?.textContent || '';
+      await until(text, value => value.includes('还没有端口转发'), 'the empty list', 5000, alert);
+      assert.equal(alert(), ''); assert.doesNotMatch(text(), /undefined|null/, 'nothing is drawn that the Host has not said');
+
+      // Add: the form opens from the toolbar's button, and is sent by its own.
+      await clickOn(buttonNamed('添加'));
+      await until(() => field('本机监听端口'), Boolean, 'the form');
+      await typeInto(field('本机监听端口'), '30123');
+      await typeInto(field('目标端口'), '80');
+      await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+      await until(text, value => value.includes('已停止'), 'the saved forward', 1500, alert);
+      assert.ok(text().includes('本机 → 远端'), text()); assert.ok(text().includes('127.0.0.1:30123 → 127.0.0.1:80'), text()); assert.ok(text().includes('box'), text());
+      assert.equal(f.processes.length, 0, 'a saved forward is not started by itself');
+      assert.equal(container.querySelector('form'), null, 'the form closes once the forward is saved, so that it is not saved twice');
+      assert.equal(buttonNamed('添加').disabled, false, 'another can be added');
+      const deep = await (await fetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/listForwards', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' }, body: '{}' })).json();
+      assert.deepEqual(deep.forwards.map(forward => [forward.direction, forward.listenPort, forward.targetHost, forward.targetPort, forward.state]), [['local', 30123, '127.0.0.1', 80, 'stopped']]);
+
+      // Start.
+      await clickOn(buttonNamed('启动'));
+      await until(text, value => value.includes('运行中'), 'the running state', 1500, alert);
+      assert.equal(f.processes.length, 1); assert.equal(f.processes[0].file, 'ssh');
+      assert.ok(f.processes[0].args.includes('127.0.0.1:30123:127.0.0.1:80'), f.processes[0].args.join(' '));
+      assert.ok(f.processes[0].args.includes('-N'), 'a forward is ssh -N');
+      await until(() => buttonNamed('停止'), Boolean, 'the stop button', 1500, alert); assert.equal(container.querySelectorAll('button[aria-label^="更多操作"]').length, 0, 'a running forward is not removed');
+
+      // Stop: what is shown is what became of the process.
+      await clickOn(buttonNamed('停止'));
+      await until(text, value => value.includes('已退出（代码 0）'), 'the ended state', 1500, alert);
+      assert.deepEqual(f.processes[0].told, ['SIGTERM'], 'the process was told to stop, and ended as the real one did');
+      assert.equal(buttonNamed('启动')?.textContent.trim(), '启动', 'a forward that has ended can be started again');
+
+      // Remove.
+      await removeForward(container);
+      await until(text, value => value.includes('还没有端口转发'), 'the empty list again', 1500, alert);
+      assert.match(text(), /还没有端口转发/); assert.doesNotMatch(text(), /30123/);
+    } finally {
+      await act(async () => { root.unmount(); }); globalThis.fetch = nativeFetch;
+      await new Promise(resolve => f.server.close(resolve)); await f.close();
+    }
+  });
+
+  test('a forward that cannot be set up says what ssh said, in the panel; a port that is not a port is refused before anything is asked', async () => {
+    const f = await start(); f.fail();
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
+    const container = document.getElementById('root'); const root = createRoot(container);
+    const text = () => container.textContent;
+    const buttonNamed = label => [...container.querySelectorAll('button')].find(button => button.textContent.trim() === label);
+    const field = label => container.querySelector('input[aria-label="' + label + '"]');
+    try {
+      await act(async () => { root.render(React.createElement(ForwardsPanel, { profiles: [{ id: 'p1', name: 'box' }] })); });
+      await until(text, value => value.includes('还没有端口转发'), 'the empty list', 5000);
+      await clickOn(buttonNamed('添加'));
+      await until(() => field('本机监听端口'), Boolean, 'the form');
+      // A port out of range is the panel's own refusal: nothing is asked of the Host.
+      await typeInto(field('本机监听端口'), '70000'); await typeInto(field('目标端口'), '80');
+      await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+      await until(text, value => value.includes('请填写 1 到 65535 之间的端口'), 'the refusal');
+      assert.equal(f.processes.length, 0);
+      // A port ssh cannot bind: saved, started, and reported by what ssh said.
+      await typeInto(field('本机监听端口'), '30124');
+      await act(async () => { container.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+      const alert = () => { const shown = container.querySelector('[role="alert"]')?.textContent || ''; return shown === '请填写 1 到 65535 之间的端口' ? '' : shown; };
+      await until(text, value => value.includes('已停止'), 'the saved forward', 1500, alert);
+      await clickOn(buttonNamed('启动'));
+      // Starting succeeded — the process did; what it then did is the forward's state, not a failed action.
+      await until(text, value => value.includes('已退出（代码 255）'), 'the failed start', 1500, alert);
+      assert.ok(text().includes('bind: Address already in use'), text());
+    } finally {
+      await act(async () => { root.unmount(); }); globalThis.fetch = nativeFetch;
+      await new Promise(resolve => f.server.close(resolve)); await f.close();
+    }
+  });
+
+  test('to a real host, a forward added and started from the panel carries a request to a service of that host, and carries nothing once stopped from the panel', { skip: !realHost && 'name the host with DSH_REAL_HOSTS (devbox, devbox2 or devbox_sg) to run it' }, async () => {
+    const f = await start({ real: true });
+    const servicePort = 24000 + Math.floor(Math.random() * 8000);
+    const remoteDirectory = '/tmp/dsh-panel-' + process.pid.toString(36) + '-' + Date.now().toString(36);
+    const marker = 'through the panel ' + remoteDirectory;
+    const quoted = value => "'" + value.replace(/'/g, "'\\''") + "'";
+    // A command on the host, over the same connection the forward uses.
+    const onHost = async command => new Promise((resolve, reject) => {
+      const child = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', REAL[realHost] ? realHost : '', command], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '', err = ''; child.stdout.on('data', chunk => out += chunk); child.stderr.on('data', chunk => err += chunk);
+      child.once('exit', code => code === 0 ? resolve(out) : reject(new Error('ssh ' + realHost + ' ended ' + code + ': ' + err.trim().slice(0, 200))));
+    });
+    // A port of this machine that is free now: asked of the system, then given up for the forward to take.
+    const probe = createServer(); await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve)); const listenPort = probe.address().port; await new Promise(resolve => probe.close(resolve));
+    const through = () => fetch('http://127.0.0.1:' + listenPort + '/match.txt').then(response => response.text(), () => null);
+    const page = await openPanel(f);
+    try {
+      // A service of the host, in a directory of this test's own, listening on the host's loopback only.
+      const setup = 'mkdir -- ' + quoted(remoteDirectory) + ' && printf %s ' + quoted(marker) + ' > ' + quoted(remoteDirectory + '/match.txt') + ' && cd -- ' + quoted(remoteDirectory)
+        + ' && (nohup python3 -m http.server ' + servicePort + ' --bind 127.0.0.1 >/dev/null 2>&1 &) && sleep 1 && python3 -c ' + quoted("import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:" + servicePort + "/match.txt').read().decode())");
+      assert.equal((await onHost(setup)).trim(), marker, 'the service answers on the host');
+      assert.equal(await through(), null, 'nothing is listening on this machine before the forward');
+
+      await addForward(page, listenPort, servicePort);
+      assert.equal(await through(), null, 'a saved forward that is not started carries nothing');
+      await clickOn(page.buttonNamed('启动'));
+      await until(page.text, value => value.includes('运行中'), 'the running state', 1500, page.alert);
+      assert.ok(page.text().includes(realHost), page.text());
+      // What comes through is the host's own file, by way of the process the panel started.
+      const fetched = await settles(through, value => value !== null, 'the file through the forward', 20000);
+      assert.equal(fetched, marker); assert.equal(page.alert(), '');
+
+      await clickOn(page.buttonNamed('停止'));
+      await until(page.text, value => value.includes('已退出（代码 0）'), 'the ended state', 1500, page.alert);
+      assert.equal(await settles(through, value => value === null, 'the closed port', 5000), null);
+      assert.equal(page.alert(), '');
+      await removeForward(page.container);
+      await until(page.text, value => value.includes('还没有端口转发'), 'the empty list again', 1500, page.alert);
+    } finally {
+      await page.close(); await new Promise(resolve => f.server.close(resolve)); await f.close();
+      // What this test made on the host is removed by name: its directory, and the service it started there.
+      await onHost('pkill -f ' + quoted('http.server ' + servicePort + ' --bind 127.0.0.1')).catch(() => {});
+      await onHost('rm -rf -- ' + quoted(remoteDirectory)).catch(error => process.stderr.write('could not remove ' + remoteDirectory + ': ' + error.message + '\n'));
+    }
+  });
+
+  test('a reverse forward is saved only after its confirmation: the direction is chosen in the panel\'s menu, the dialog\'s button stays unusable until the box is ticked, and the Host is asked with the confirmation', async () => {
+    const f = await start(); const page = await openPanel(f);
+    try {
+      await until(page.text, value => value.includes('还没有端口转发'), 'the empty list', 5000, page.alert);
+      await clickOn(page.buttonNamed('添加'));
+      await until(() => page.field('本机监听端口'), Boolean, 'the form');
+      // The direction is chosen from the panel's own menu.
+      const direction = () => page.container.querySelector('button[aria-label^="方向:"]');
+      assert.equal(direction().getAttribute('aria-label'), '方向: 本机 → 远端');
+      await clickOn(direction());
+      await until(() => page.container.querySelector('[data-menu-item-id="reverse"]'), Boolean, 'the direction menu');
+      await clickOn(page.container.querySelector('[data-menu-item-id="reverse"]'));
+      await until(direction, button => button.getAttribute('aria-label') === '方向: 远端 → 本机', 'the chosen direction');
+      // The form's words follow the direction: each side's port by where it listens, the target by where it is.
+      await until(() => page.field('远端监听端口'), Boolean, 'the form of a reverse forward');
+      assert.ok(page.text().includes('目标（本机的服务）'), page.text());
+      await typeInto(page.field('远端监听端口'), '30125'); await typeInto(page.field('目标端口'), '8080');
+      await page.submit();
+      await until(page.text, value => value.includes('添加反向转发？'), 'the confirmation dialog', 1500, page.alert);
+      // Before the box is ticked the confirmation cannot be given, and nothing is asked of the Host.
+      const confirm = () => page.buttonNamed('确认添加');
+      assert.equal(confirm().disabled, true);
+      await clickOn(confirm());
+      assert.equal(f.calls.filter(call => call.url.endsWith('/setForward')).length, 0, 'nothing is asked before the confirmation');
+      assert.ok(page.text().includes('添加反向转发？'), 'the dialog stays');
+      await clickOn(page.container.querySelector('input[type="checkbox"]'));
+      await until(confirm, button => button.disabled === false, 'the confirmation enabled');
+      await clickOn(confirm());
+      await clickOn(confirm());
+      // The row of the saved forward is what is waited for; the form's own selector shows the direction's words too.
+      await until(page.text, value => value.includes('127.0.0.1:30125 → 127.0.0.1:8080') && value.includes('已停止'), 'the saved reverse forward', 1500, page.alert);
+      assert.ok(page.text().includes('已停止'), page.text()); assert.doesNotMatch(page.text(), /添加反向转发？/, 'the dialog closes');
+      // What was asked of the Host is the confirmation itself, not the panel's word for it.
+      const asked = f.calls.filter(call => call.url.endsWith('/setForward')).map(call => JSON.parse(call.body));
+      assert.deepEqual(asked, [{ profileId: 'p1', direction: 'reverse', listenPort: 30125, targetHost: '127.0.0.1', targetPort: 8080, confirm: true }]);
+      assert.equal(f.calls.some(call => call.url.endsWith('/startForward')), false, 'saving starts nothing');
+    } finally { await page.close(); await new Promise(resolve => f.server.close(resolve)); await f.close(); }
+  });
+}
+
