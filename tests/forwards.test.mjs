@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isAccepted } from '../src/client/api.js';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -49,9 +50,12 @@ test('A forward is saved, started as its own ssh process, and reported by what t
   const { forwards, spawned, stateFile } = fixture(t);
   await forwards.load();
   const saved = await forwards.set({ profileId: 'p1', direction: 'local', listenPort: 3000, targetPort: 3000 });
+  // Each answer is one the client's `api()` accepts; the first version of these was not, and read as a failure in the app.
+  assert.equal(isAccepted(saved), true, 'set');
   assert.equal(saved.state, 'stopped'); assert.equal(saved.id.length, 36);
   assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).forwards.length, 1); assert.equal(statSync(stateFile).mode & 0o777, 0o600);
   const started = await forwards.start({ id: saved.id });
+  assert.equal(isAccepted(started), true, 'start');
   assert.equal(started.state, 'running');
   assert.equal(spawned.length, 1); assert.equal(spawned[0].file, 'ssh');
   assert.deepEqual(spawned[0].args.slice(-4), ['-L', '127.0.0.1:3000:127.0.0.1:3000', '--', 'me@10.0.0.5']);
@@ -60,6 +64,7 @@ test('A forward is saved, started as its own ssh process, and reported by what t
   await assert.rejects(forwards.set({ ...saved, listenPort: 3001 }), { code: 'forward_running' });
   await assert.rejects(forwards.remove({ id: saved.id }), { code: 'forward_running' });
   const stopped = await forwards.stop({ id: saved.id });
+  assert.equal(isAccepted(stopped), true, 'stop');
   assert.equal(stopped.state, 'exited'); assert.deepEqual(spawned[0].child.signals, ['SIGTERM']); assert.equal(stopped.error, undefined, 'a forward that ended cleanly carries no error');
   assert.equal((await forwards.stop({ id: saved.id })).state, 'exited', 'stopping what is not running changes nothing');
   await assert.rejects(forwards.start({ id: '00000000-0000-4000-8000-000000000000' }), { code: 'forward_not_found' });

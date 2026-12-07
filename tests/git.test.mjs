@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isAccepted } from '../src/client/api.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync } from 'node:fs';
@@ -80,9 +81,11 @@ test('The Git view works on the Session workspace, through the profile it belong
   const ssh = { run: async (profile, command, options) => { ran.push({ profile: profile.id, command, options }); return { ok: true, exitCode: 0, stdout: 'branch main\n\n__dsh_remote_ssh_git__ unstaged\n\n__dsh_remote_ssh_git__ staged\n\n__dsh_remote_ssh_git__ status\n M a.txt\0', stderr: '' }; } };
   const git = createGit({ ssh, configuration, resolveSession });
   const status = await git.status({ sessionId: 's1' });
+  assert.equal(isAccepted(status), true, 'the answer is one the client\'s api() accepts');
   assert.equal(status.branch, 'main'); assert.deepEqual(status.unstaged, [{ path: 'a.txt', status: 'modified' }]); assert.equal(status.workspaceId, 'w1');
   assert.ok(ran[0].command.startsWith("cd -- ~/'proj' >/dev/null 2>&1"), ran[0].command); assert.equal(ran[0].profile, 'p1');
   const file = await git.file({ sessionId: 's1', path: 'a.txt', staged: true });
+  assert.equal(isAccepted(file), true);
   assert.equal(file.staged, true); assert.ok(ran[1].command.includes('git show "HEAD:$dsh_p"'), ran[1].command);
   await assert.rejects(git.status({ sessionId: 'local' }), { code: 'not_remote_workspace' });
   await assert.rejects(git.file({ sessionId: 's1', path: '../x' }), { code: 'invalid_path' });

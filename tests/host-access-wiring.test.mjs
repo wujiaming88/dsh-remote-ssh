@@ -8,6 +8,7 @@ import { mkdtemp, mkdir, realpath, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { isAccepted } from '../src/client/api.js';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -84,15 +85,17 @@ if (!installed) {
   test('port forwards are routes: saved, started as a process of their own, reported by what that process did, ended with the Host', async () => {
     const f = await fixture(); try {
       assert.deepEqual(await f.host.api.listForwards(), { ok: true, forwards: [], warning: '' });
+      // Every answer is one the client's `api()` accepts — the first version of the terminal and forward answers was not, and read as `HTTP 200` failures in the app.
       const saved = await f.host.api.setForward({ profileId: 'p1', direction: 'local', listenPort: 3000, targetPort: 4000 });
-      assert.equal(saved.state, 'stopped');
+      assert.equal(isAccepted(saved), true, 'setForward'); assert.equal(saved.state, 'stopped');
       await assert.rejects(f.host.api.setForward({ profileId: 'p1', direction: 'reverse', listenPort: 8080, targetPort: 80 }), { code: 'confirmation_required' });
       const started = await f.host.api.startForward({ id: saved.id });
-      assert.equal(started.state, 'exited'); assert.equal(started.exitCode, 255); assert.equal(started.error, 'bind: Address already in use');
+      assert.equal(isAccepted(started), true, 'startForward'); assert.equal(started.state, 'exited'); assert.equal(started.exitCode, 255); assert.equal(started.error, 'bind: Address already in use');
       assert.equal(f.spawned.length, 1); assert.equal(f.spawned[0].file, 'ssh'); assert.ok(f.spawned[0].args.includes('127.0.0.1:3000:127.0.0.1:4000'));
       const listed = await f.host.api.listForwards(); assert.deepEqual(listed.forwards.map(forward => [forward.state, forward.exitCode]), [['exited', 255]]);
       await assert.rejects(f.host.api.startForward({ id: '00000000-0000-4000-8000-000000000000' }), { code: 'forward_not_found' });
-      assert.equal((await f.host.api.removeForward({ id: saved.id })).removed, true);
+      const stopped = await f.host.api.stopForward({ id: saved.id }); assert.equal(isAccepted(stopped), true, 'stopForward'); assert.equal(stopped.state, 'exited');
+      assert.equal(isAccepted(await f.host.api.removeForward({ id: saved.id })), true, 'removeForward'); assert.equal((await f.host.api.removeForward({ id: '00000000-0000-4000-8000-000000000000' })).removed, false);
       assert.equal((await f.host.api.listForwards()).forwards.length, 0);
       assert.equal(JSON.parse(await readFile(join(dataDirectory(f.directory), 'forwards.json'), 'utf8')).forwards.length, 0, 'the saved list follows');
     } finally { await f.close(); }
@@ -107,7 +110,7 @@ if (!installed) {
       const before = await readFile(file, 'utf8');
       // Each ssh argument on its own, quoted; the remote directory inside the command, quoted in turn.
       assert.ok(before.includes("'--' 'me@10.0.0.5' 'if cd -- ~/'\\''proj'\\'' 2>/dev/null;") && before.includes("'-o' 'BatchMode=yes' -") === false && before.includes("'BatchMode=yes'"), before);
-      assert.equal((await f.host.api.remoteTerminal()).installed, true);
+      const terminal = await f.host.api.remoteTerminal(); assert.equal(isAccepted(terminal), true, 'remoteTerminal'); assert.equal(terminal.installed, true); assert.equal(terminal.launcher, f.host.terminal.status().launcher);
       // A connection's host cannot change once saved; a workspace registered through the route the settings page uses is followed by a file of its own.
       const created = await f.host.api.createRemoteWorkspace({ profileId: 'p1', remotePath: '~/other', title: 'other' });
       assert.equal(created.ok, true);

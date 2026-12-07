@@ -1,6 +1,7 @@
 
 import {useEffect} from 'react';
 import { api, h, ui, useT, locale, NAMESPACE } from './shared.js';
+import { isAccepted, formatError } from './api.js';
 import {watchSessionCompletion} from './session-completion.js';
 import { createBackendRouter, knownRemoteBlank } from './router.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
@@ -135,13 +136,14 @@ export function apply(ctx) {
     title: () => locale.t('agents.filesTitle'), keepMounted: true }));
   // The terminal of a Session's host is opened in DSH's own terminal panel, when DSH has one here; otherwise the entry is not offered.
   // Each way it can go wrong has its own words, and the reason DSH gave is passed on with them.
-  const TERMINAL_FAILURES = { terminal_unavailable: 'files.terminalUnavailable', launcher_not_offered: 'files.terminalNotOffered', terminal_service_failed: 'files.terminalServiceFailed',
+  const TERMINAL_FAILURES = { terminal_unavailable: 'files.terminalUnavailable', terminal_backend_failed: 'files.terminalBackendFailed', terminal_not_registered: 'files.terminalNotRegistered', launcher_not_offered: 'files.terminalNotOffered', terminal_service_failed: 'files.terminalServiceFailed',
     terminal_tab_failed: 'files.terminalTabFailed', terminal_not_started: 'files.terminalNotStarted' };
   const openTerminal = ctx.get('webTerminals') ? async (sessionId, report) => {
     const status = await api('remoteTerminal', {});
-    const result = status.ok && status.installed
-      ? await openRemoteTerminal({ webTerminals: ctx.get('webTerminals'), sidebarRight: ctx.sidebarRight, sessionId, launcher: status.launcher })
-      : { ok: false, code: 'terminal_unavailable', error: status.ok ? undefined : status.error };
+    // Three different things can be unavailable, and each is named: this plugin's own backend, the shell it registered with DSH, or DSH's terminal service.
+    const result = !isAccepted(status) ? { ok: false, code: 'terminal_backend_failed', error: formatError(status) }
+      : !status.installed ? { ok: false, code: 'terminal_not_registered' }
+      : await openRemoteTerminal({ webTerminals: ctx.get('webTerminals'), sidebarRight: ctx.sidebarRight, sessionId, launcher: status.launcher });
     if (!result.ok) {
       console.warn('[dsh-remote-ssh] remote terminal:', result.code, result.error ?? '');
       report(locale.t(TERMINAL_FAILURES[result.code] || 'files.terminalFailed') + (result.error ? '（' + result.error + '）' : ''));

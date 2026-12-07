@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isAccepted } from '../src/client/api.js';
 import assert from 'node:assert/strict';
 import { validateSearch, searchCommand, parseSearch, createSearch, SEARCH_LIMITS } from '../lib/search.js';
 
@@ -82,6 +83,7 @@ test('The search works on the Session workspace, through the profile it belongs 
   const ssh = { run: async (profile, command, options) => { ran.push({ profile: profile.id, command, options }); return { ok: true, exitCode: 0, stdout: match('./src/i.ts', 3, 'PONG here\n') + '\n', stderr: '' }; } };
   const { search } = createSearch({ ssh, configuration, resolveSession });
   const result = await search({ sessionId: 's1', query: 'PONG', caseSensitive: false });
+  assert.equal(isAccepted(result), true, 'the answer is one the client\'s api() accepts');
   assert.equal(ran.length, 1); assert.equal(ran[0].profile, 'p1');
   assert.ok(ran[0].command.includes("cd -- ~/'proj' >/dev/null 2>&1"), ran[0].command);
   assert.equal(ran[0].options.timeoutMs, SEARCH_LIMITS.timeoutMs);
