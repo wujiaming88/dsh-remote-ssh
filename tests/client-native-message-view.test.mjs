@@ -6,10 +6,13 @@ import {transform} from 'esbuild';
 const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
 const view=read('native-message-view.js'),css=read('native-message-view.css'),adapter=read('transcript.js');
 // Source/real CSS validation only: no React or DOM simulation.
-test('copied user content places attachments before the bubble and actions outside the stack',()=>{
+test('copied user content places attachments, then what the message quotes, before the bubble, and actions outside the stack',()=>{
   parse(view,{ecmaVersion:'latest',sourceType:'module'});
   const user=view.split('export function NativeUserMessage')[1].split('export function NativeAssistantMessage')[0];
-  assert.match(user,/h\('div',\{className:'rssh-native-user-stack'\},\s*attachments,\s*text\?h\('div'/);
+  // A quote is a card above the bubble; the marks of the text that make it one for the Agent are not shown in the bubble.
+  assert.match(user,/h\('div',\{className:'rssh-native-user-stack'\},\s*attachments,\s*quoted\.map\(\(part,index\)=>UserQuote\(part,index\)\),\s*own\?h\('div'/);
+  assert.match(user,/const own=quoted\.length\?/);
+  assert.match(view,/function UserQuote\(\{text,index\}\) ?\{[\s\S]*?h\('blockquote',\{key:'quote-'\+index,className:'rssh-native-user-quote',title:text\}/);
   assert.match(user,/delivery\):null\),\s*actions\)/);
   assert.match(user,/'data-pending-steering':pending\?'':undefined/);
   assert.match(adapter,/text:String\(item.text\|\|''\).trim\(\)\?item.text:''/);

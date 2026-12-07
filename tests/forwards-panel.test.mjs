@@ -73,6 +73,7 @@ if (!installed || !uiDeps) {
   const { ForwardsPanel, messages: forwardsMessages, css: forwardsCss } = await import('../src/client/forwards.js');
   const { messages: settingsMessages } = await import('../src/client/settings.js');
   const { RemoteWorkspaceFlow, messages: workspaceMessages } = await import('../src/client/workspaces.js');
+  const { NativeUserMessage } = await import('../src/client/native-message-view.js');
   const { locale } = await import('../src/client/shared.js');
   const { HTTP_BASE } = await import('../lib/protocol.js');
 
@@ -209,8 +210,8 @@ if (!installed || !uiDeps) {
     }
     // The app's theme is not here: its colours are given stand-ins close to the owner's screenshots, for seeing the layout by.
     const colours = { 'label-primary': '#1f2329', 'label-secondary': '#646a73', 'label-tertiary': '#8f959e', 'label-on-color': '#ffffff', 'bg-layer-1': '#f7f8fa', 'bg-layer-2': '#ffffff',
-      'border-l1': '#dee0e3', 'border-l2': '#e5e6eb', 'state-error-primary': '#f54a45', 'state-error-label': '#f54a45', 'state-warn-label': '#c47b00', 'fill-primary': '#1f2329', 'fill-secondary': '#f2f3f5' };
-    const tokens = ':root{' + Object.entries(colours).map(([name, value]) => '--dsw-alias-' + name + ':' + value).join(';') + '}--dsw-radius-panel:12px';
+      'border-l1': '#dee0e3', 'border-l2': '#e5e6eb', 'fill-l2': '#f2f3f5', 'state-error-primary': '#f54a45', 'state-error-label': '#f54a45', 'state-warn-label': '#c47b00', 'fill-primary': '#1f2329', 'fill-secondary': '#f2f3f5' };
+    const tokens = ':root{' + Object.entries(colours).map(([name, value]) => '--dsw-alias-' + name + ':' + value).join(';') + ';--dsw-radius-panel:12px;--dsw-specific-bubble:#eef1fb}';
     for (const dialog of document.querySelectorAll('dialog')) dialog.setAttribute('open', '');
     writeFileSync(file, '<!doctype html><html lang="zh"><head><meta charset="utf-8"><style>' + tokens + sheets.join('\n') + '</style></head><body style="margin:24px;background:#f2f3f5">' +
       document.body.innerHTML + '</body></html>');
@@ -505,6 +506,33 @@ if (!installed || !uiDeps) {
       await act(async () => { root.unmount(); }); page.remove(); globalThis.fetch = nativeFetch;
       await new Promise(resolve => f.server.close(resolve)); await f.close();
     }
+  });
+
+  test('a message that quotes shows what it quotes as a card above what its user wrote, and the marks of the text are not shown', async () => {
+    const page = document.createElement('div'); document.body.appendChild(page); const root = createRoot(page);
+    const render = async props => { await act(async () => { root.render(React.createElement(NativeUserMessage, { label: '你', ...props })); }); };
+    const cards = () => [...page.querySelectorAll('blockquote.rssh-native-user-quote')];
+    const bubble = () => page.querySelector('.rssh-native-user-bubble');
+    try {
+      // The owner's message, as the Agent reads it.
+      await render({ text: '> 建议：把阶段识别、雷达图格式化等确定性逻辑移到模型外；压缩 instruction（约 13KB）；开启流式输出；评估更快的模型。目标先降到 30s 内。\n\n这是什么意思' });
+      assert.deepEqual(cards().map(card => card.querySelector('.rssh-native-user-quoteText').textContent),
+        ['建议：把阶段识别、雷达图格式化等确定性逻辑移到模型外；压缩 instruction（约 13KB）；开启流式输出；评估更快的模型。目标先降到 30s 内。']);
+      assert.equal(bubble().textContent, '这是什么意思', 'the bubble holds what the user wrote, and nothing else');
+      assert.ok(cards()[0].compareDocumentPosition(bubble()) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'the card stands above the bubble');
+      assert.equal(page.textContent.includes('>'), false, 'the mark of the text is not shown');
+      assert.ok(cards()[0].title.includes('建议'), 'the whole quote is at hand for the asking');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-quote.html'));
+      // A message that quotes nothing is as it was.
+      await render({ text: 'a > b\n\nand c' });
+      assert.equal(cards().length, 0); assert.equal(bubble().textContent, 'a > b\n\nand c');
+      // What the user wrote between two quotes stays in the bubble, and nothing of the quotes does.
+      await render({ text: '> 一\n\n中间的话\n\n> 二' });
+      assert.deepEqual(cards().map(card => card.textContent), ['“一', '“二']); assert.equal(bubble().textContent, '中间的话');
+      // A message that is only a quote has no bubble.
+      await render({ text: '> 只有一段引用' });
+      assert.equal(cards().length, 1); assert.equal(bubble(), null);
+    } finally { await act(async () => { root.unmount(); }); page.remove(); }
   });
 }
 

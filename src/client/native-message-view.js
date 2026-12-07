@@ -5,6 +5,7 @@
 // Missing timestamps/fork capabilities are omitted, never synthesized. The
 // existing safe Markdown/CopyButton implementations supply their content slots.
 import React from 'react';
+import {quotedParts} from './quote-bridge.js';
 import {h,ui,NativeIcon} from './shared.js';
 import {turnUsageRows,turnUsageText} from './message-meta-model.js';
 import {dismissUsagePopover} from './usage.js';
@@ -42,13 +43,24 @@ export function NativeMessageTime({time,dateTime,label}) {
   return h('time',{className:'rssh-native-message-meta rssh-native-message-time',dateTime,
     title:label,'aria-label':label?`${label} ${time}`:undefined},time);
 }
+// What a message quotes is drawn as a card above what its user wrote, as it stood above the composer when it was sent;
+// the lines that mark it in the text, which the Agent reads as a quotation, are not shown.
+function UserQuote({text,index}) {
+  return h('blockquote',{key:'quote-'+index,className:'rssh-native-user-quote',title:text},
+    h('span',{className:'rssh-native-user-quoteMark','aria-hidden':true},'“'),
+    h('span',{className:'rssh-native-user-quoteText'},text));
+}
 export function NativeUserMessage({label,text,attachments,delivery,source,actions,latest=false,pending=false}) {
+  const quoted=quotedParts(text).filter(part=>part.quoted);
+  // A message that quotes nothing is shown as it was, as every message was before.
+  const own=quoted.length?quotedParts(text).filter(part=>!part.quoted).map(part=>part.text.trim()).join('\n\n'):text;
   return h('article',{className:'rssh-message rssh-native-user','aria-label':label,
     'data-actions-reveal':latest?'always':'hover','data-pending-steering':pending?'':undefined},
     source,
     h('div',{className:'rssh-native-user-stack'},
       attachments,
-      text?h('div',{className:'rssh-native-user-bubble','data-message-bubble':'','data-text-interaction-source':''},text):null,
+      quoted.map((part,index)=>UserQuote(part,index)),
+      own?h('div',{className:'rssh-native-user-bubble','data-message-bubble':'','data-text-interaction-source':''},own):null,
       delivery?h('span',{className:'rssh-message-delivery'},delivery):null),
     actions);
 }
