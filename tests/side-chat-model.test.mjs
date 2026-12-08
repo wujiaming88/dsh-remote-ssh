@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSideChatBridge, followsTail, sideChatFailureText } from '../src/client/side-chat-model.js';
+import { createSideChatBridge, followsTail, sideChatFailureText, createStartChoice, startConfiguration } from '../src/client/side-chat-model.js';
+import { sideChatInherits } from '../lib/side-chats.js';
 import { composerConfiguration } from '../src/client/native-composer-model.js';
 import { SIDE_BY_SIDE_COLUMN, surfaceOptions, openSurface, toggleFiles } from '../src/client/sidebar-placement.js';
 import { readFileSync } from 'node:fs';
@@ -129,4 +130,46 @@ test('the folder button shows the files — beside a side chat when there is roo
   assert.deepEqual(calls, []);
   toggleFiles(sidebarRight, { files: onScreen, sidebar: { clientWidth: 600 }, beside: onScreen });
   assert.deepEqual(calls, [], 'the same when the sidebar is too narrow for two columns, if both are showing somehow');
+});
+
+test('before a side chat has an Agent, its composer shows what the first message will be sent with: what the side chat starts with, and a choice made in place of it', () => {
+  const reported = { models: { configId: 'model', currentValue: 'm1', options: [{ value: 'm1', name: 'One' }, { value: 'm2', name: 'Two' }] }, mode: 'plan',
+    modes: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan' }, { id: 'default', name: 'Ask' }] }, sessionId: 'x' };
+  // Only what an Agent reported is passed on; anything else it holds is not, and a part it did not report is null.
+  assert.deepEqual(sideChatInherits(reported), { models: reported.models, reasoning: null, modes: reported.modes });
+  assert.equal(sideChatInherits(null), null);
+  assert.deepEqual(sideChatInherits({ modes: { currentModeId: 'x', availableModes: [] } }), { models: null, reasoning: null, modes: null });
+  const inherited = sideChatInherits(reported);
+  // Nothing chosen: the main conversation's current mode and model read as selected.
+  const none = composerConfiguration(startConfiguration(inherited, {}), t);
+  assert.deepEqual(none.permission, { label: 'acp.mode', value: 'plan', disabled: false, options: [{ id: 'plan', label: 'Plan' }, { id: 'default', label: 'Ask' }] });
+  assert.equal(none.modelSelection.value, 'm1');
+  // A choice made before the start reads as selected in its place; the lists are as they were.
+  const chosen = composerConfiguration(startConfiguration(inherited, { mode: 'default', model: 'm2' }), t);
+  assert.equal(chosen.permission.value, 'default');
+  assert.equal(chosen.modelSelection.value, 'm2');
+  assert.deepEqual(chosen.permission.options, none.permission.options);
+  assert.equal(startConfiguration(null, { mode: 'default' }), null, 'with nothing reported to start with, nothing is shown');
+});
+
+test('a choice made before the side chat starts is kept, shown, applied the moment the side chat runs — the mode first — and then forgotten', async () => {
+  const start = createStartChoice(), heard = [];
+  const stop = start.subscribe(() => heard.push(1));
+  assert.deepEqual(start.get(), {});
+  start.choose('acpSetConfig', { configId: 'model', value: 'm2' });
+  start.choose('acpSetMode', { modeId: 'default' });
+  start.choose('acpSetConfig', { configId: 'reasoning', value: 'high' });
+  assert.deepEqual(start.get(), { model: 'm2', mode: 'default', reasoning: 'high' });
+  assert.deepEqual(heard, [1, 1, 1], 'the composer is told each time, to show the choice');
+  const sent = [];
+  await start.apply(async (method, payload) => { sent.push([method, payload]); });
+  assert.deepEqual(sent, [['acpSetMode', { modeId: 'default' }], ['acpSetConfig', { configId: 'model', value: 'm2' }], ['acpSetConfig', { configId: 'reasoning', value: 'high' }]],
+    'the mode first, so that the rest is set in an Agent already in the mode it is to answer in');
+  start.clear();
+  assert.deepEqual(start.get(), {}); assert.deepEqual(heard, [1, 1, 1, 1], 'the composer is told that the choice is gone');
+  // With nothing chosen, nothing is asked of the Agent.
+  sent.length = 0; await start.apply(async (...args) => { sent.push(args); });
+  assert.deepEqual(sent, []);
+  stop(); start.choose('acpSetMode', { modeId: 'default' });
+  assert.deepEqual(heard, [1, 1, 1, 1], 'a composer that stopped listening is not told');
 });

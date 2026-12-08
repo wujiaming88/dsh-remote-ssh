@@ -680,7 +680,11 @@ test('a side conversation is opened through its main conversation, reached by th
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     // Looked for, it is not started. Beside a main conversation that has no message yet, none is opened, and the reason is that.
-    assert.deepEqual(await f.host.api.sideChatLookup({ dshSessionId: native.id }), { ok: true, sideChat: null });
+    // There is none, and nothing was started to find that out; the answer also says what one would start with.
+    const before = await f.host.api.sideChatLookup({ dshSessionId: native.id });
+    assert.deepEqual({ ok: before.ok, sideChat: before.sideChat }, { ok: true, sideChat: null });
+    assert.deepEqual(before.inherited.modes.availableModes.map(mode => mode.id), ['default', 'plan', 'acceptEdits', 'bypassPermissions'], 'the modes reported by the Agent of the main conversation');
+    assert.equal(before.inherited.modes.currentModeId, 'plan', 'with the mode that conversation is in chosen');
     await assert.rejects(f.host.api.sideChatOpen({ dshSessionId: native.id }), { code: 'side_chat_unstarted', message: 'The main conversation has not started' });
     await real.get(started.session.id).prompt('what was done before');
     // Opened, it is forked from the main conversation by identifier.
@@ -706,6 +710,9 @@ test('a side conversation is opened through its main conversation, reached by th
     assert.deepEqual(calls.find(call => call[0] === 'prompt' && call[1] === 1)[2], [{ type: 'text', text: sideChatModule.SIDE_CHAT_RULES }, { type: 'text', text: 'what is this?' }]);
     assert.ok(frames.some(frame => frame.type === 'user_message' && frame.text === 'what is this?'), 'the user is shown as having written only the question');
     // Ended — its panel left the screen — no process is held and nothing of it is kept; the next side chat is a new one.
+    const lookup = await f.host.api.sideChatLookup({ dshSessionId: native.id });
+    assert.equal(lookup.sideChat.id, side.id);
+    assert.equal(calls.filter(call => call[0] === 'fork').length, 1, 'looking starts nothing');
     assert.deepEqual(await f.host.api.sideChatEnd({ dshSessionId: native.id, id: side.id }), { ok: true, sideChat: null });
     assert.equal(real.get(side.id), null); assert.equal(real.store.get(side.id), null);
     assert.equal((await f.host.api.sideChatLookup({ dshSessionId: native.id })).sideChat, null);

@@ -50,6 +50,11 @@ test('on a real host: a side conversation is opened beside a busy conversation, 
     const modeOf = session => session.config?.modes?.currentModeId ?? null;
     assert.equal(modeOf(side), modeOf(main), 'the side conversation has the permission mode of the main one');
     assert.equal(side.config?.models?.currentValue ?? null, main.config?.models?.currentValue ?? null, 'and its model');
+    // What the panel shows before a side chat exists is the main conversation's own report: it holds what the composer's seats need.
+    const inherited = runtime.sideChats.inherited(main.id);
+    assert.equal(inherited.modes?.currentModeId ?? null, modeOf(main));
+    assert.equal(inherited.models?.currentValue ?? null, main.config?.models?.currentValue ?? null);
+    process.stdout.write(`  before a side chat starts, its composer can show ${inherited.modes?.availableModes.length ?? 0} permission modes and ${inherited.models?.options.length ?? 0} models\n`);
 
     await side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) });
     const answer = said(runtime.store, side.id);

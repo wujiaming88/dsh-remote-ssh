@@ -50,3 +50,46 @@ export function followsTail(viewport, threshold = 48) {
   if (!viewport) return true;
   return viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= threshold;
 }
+
+/**
+ * The configuration a side chat's composer shows before the side chat has an
+ * Agent of its own: what it starts with — its main conversation's reported
+ * modes and models — with whatever the person chose in place of that.
+ * @param inherited what the Host said a side chat starts with, or null
+ * @param choice    what was chosen before the side chat started, by `mode` and by config identifier
+ */
+export function startConfiguration(inherited, choice) {
+  if (!inherited) return null;
+  const chosen = choice || {};
+  const withChoice = (value, key) => value && chosen[key] !== undefined ? { ...value, currentValue: chosen[key] } : value;
+  return {
+    models: withChoice(inherited.models, inherited.models?.configId),
+    reasoning: withChoice(inherited.reasoning, inherited.reasoning?.configId),
+    modes: inherited.modes && chosen.mode !== undefined ? { ...inherited.modes, currentModeId: chosen.mode } : inherited.modes,
+  };
+}
+
+/**
+ * What a person chose in the composer before the side chat had an Agent to
+ * apply it to. Kept here, shown in place of the inherited value, and applied
+ * the moment the side chat starts — before its first message is sent.
+ */
+export function createStartChoice() {
+  let choice = {}, listener = null;
+  const changed = () => { if (listener) listener(); };
+  return {
+    get: () => choice,
+    subscribe(fn) { listener = fn; return () => { if (listener === fn) listener = null; }; },
+    /** Records one change made in the composer: `acpSetMode` with a mode, `acpSetConfig` with a config identifier. */
+    choose(method, payload) {
+      choice = { ...choice, [method === 'acpSetMode' ? 'mode' : payload.configId]: method === 'acpSetMode' ? payload.modeId : payload.value };
+      changed();
+    },
+    /** Applies it to a side chat that is running. The mode goes first, so that the rest is set in an Agent already in the mode it is to answer in. */
+    async apply(action) {
+      if (choice.mode !== undefined) await action('acpSetMode', { modeId: choice.mode });
+      for (const [configId, value] of Object.entries(choice)) if (configId !== 'mode') await action('acpSetConfig', { configId, value });
+    },
+    clear() { if (Object.keys(choice).length) { choice = {}; changed(); } },
+  };
+}

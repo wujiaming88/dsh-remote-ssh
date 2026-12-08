@@ -94,6 +94,16 @@ test('a side conversation is forked from its main conversation by identifier whi
 test('a main conversation has one side conversation. Asking again gives the same one; ended, nothing of it is kept, and the next one is a new conversation', async t => {
   const f = fixture(t);
   await started(f);
+  // What a side chat starts with is what its main conversation's Agent reported: its models, and the modes with that
+  // conversation's current one chosen.
+  const inherited = f.runtime.sideChats.inherited('main');
+  assert.equal(inherited.models.configId, 'model'); assert.equal(inherited.models.currentValue, 'm1');
+  assert.deepEqual(inherited.models.options.map(option => option.value), ['m1', 'm2']);
+  assert.equal(inherited.reasoning, null, 'a part the Agent did not report is not passed on');
+  assert.equal(inherited.modes.currentModeId, f.runtime.get('main').config.modes.currentModeId, 'the mode the main conversation is in now');
+  assert.deepEqual(inherited.modes.availableModes.map(mode => mode.id), ['default', 'plan', 'acceptEdits', 'bypassPermissions']);
+  assert.equal(f.runtime.sideChats.inherited('nobody'), null);
+  assert.equal(f.calls.filter(call => call[0] === 'fork').length, 0, 'asking what it starts with starts nothing');
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.equal((await f.runtime.sideChats.open({ sourceId: 'main' })).id, side.id);
   assert.equal(f.calls.filter(call => call[0] === 'fork').length, 1);

@@ -22,7 +22,7 @@ import { usageDetails } from './usage-model.js';
 import { ConversationStatus } from './status.js';
 import { ConnectionStatusBar } from './connection-status.js';
 import { connectionPresentation } from './stream-view-model.js';
-import { followsTail, sideChatFailureText } from './side-chat-model.js';
+import { followsTail, sideChatFailureText, createStartChoice, startConfiguration } from './side-chat-model.js';
 
 const NO_ITEMS = [], NO_PREFERENCES = {};
 /** What is read of a side chat that has not been started: nothing, and nothing changes. */
@@ -111,7 +111,7 @@ export function SideChatSidebar(props) {
     api('sideChatLookup', { dshSessionId }).then(result => {
       if (!current) return;
       setEntry(!result?.ok ? { phase: 'failed', code: result.code, error: formatError(result) }
-        : result.sideChat?.id ? { phase: 'open', id: String(result.sideChat.id) } : { phase: 'none' });
+        : result.sideChat?.id ? { phase: 'open', id: String(result.sideChat.id), inherited: result.inherited || null } : { phase: 'none', inherited: result.inherited || null });
     }, error => { if (current) setEntry({ phase: 'failed', error: error.message }); });
     return () => { current = false; };
   }, [dshSessionId, attempt]);
@@ -121,10 +121,10 @@ export function SideChatSidebar(props) {
   if (entry.phase === 'failed') return h('div', { className: 'rssh-side-chat-status' }, h(ConversationStatus, { kind: 'error', code: entry.code,
     description: sideChatFailureText(entry.code, t, entry.error), onRetry: () => retry(value => value + 1) }));
   return h(SideChatConversation, { key: dshSessionId, dshSessionId, id: entry.phase === 'open' ? entry.id : null,
-    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot, restart: () => retry(value => value + 1) });
+    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot, restart: () => retry(value => value + 1), inherited: entry.inherited });
 }
 
-function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot, restart }) {
+function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot, restart, inherited }) {
   // The side chat this panel is showing now, for the Host to end when the panel leaves the screen.
   const sideId = React.useRef(id); sideId.current = id;
   const t = useT(), labels = React.useMemo(() => acpBlockLabels(t), [t]);
@@ -164,9 +164,14 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
     if (viewport && atEnd.current) viewport.scrollTop = viewport.scrollHeight;
   }, [items, state?.running]);
 
+  // Before the side chat has an Agent of its own, what is chosen in its composer is kept here and applied the moment
+  // it starts, ahead of the first message: the first answer already runs with it.
+  const [start] = React.useState(createStartChoice);
+  const choice = React.useSyncExternalStore(start.subscribe, start.get, start.get);
   async function act(method, payload) {
     const current = clientRef.current;
-    if (!current || action) return;
+    if (!current) { if (method === 'acpSetMode' || method === 'acpSetConfig') start.choose(method, payload); return; }
+    if (action) return;
     setAction(method);
     try { await current.action(method, payload); }
     catch (error) { if (alive.current) setFailure({ message: error.message }); }
@@ -196,6 +201,8 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
       }
       await current.connect();
       if (!current.ready || current.state.failure) throw Object.assign(new Error(current.state.error || t('side.failed.other')), { code: current.state.failure?.code });
+      // What was chosen before there was an Agent to apply it to goes first.
+      await start.apply((method, payload) => current.action(method, payload)); start.clear();
       // One message at a time: while an answer is being written, the control offered is the one that stops it.
       if (!current.state.running) { atEnd.current = true; await current.sendDraft('queue'); }
     } catch (error) { if (alive.current) setFailure({ message: error.message }); }
@@ -223,7 +230,10 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // permission mode and the model of the main conversation, and a change made
   // here is made to the side chat alone. An Agent that reports no permission
   // modes has no seat for one.
-  const configuration = composerConfiguration(state?.config, t, !!action || draft.sending, state ? usageDetails(state).model : null);
+  // Until the side chat's own Agent has reported anything, the seats show what the first message will be sent with:
+  // what the side chat starts with — its main conversation's reported modes and models — with a choice made here in place of that.
+  const reported = state?.config && (state.config.modes || state.config.models || state.config.reasoning) ? state.config : null;
+  const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null);
   const { controls, modes } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
     h('header', { className: 'rssh-side-chat-header' },

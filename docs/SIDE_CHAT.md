@@ -57,6 +57,17 @@ Every rule below is enforced in one place.
    composer shows both the way the main conversation's does — they are built
    by one function, `composerSeats` — and a change made there is made to the
    side chat alone.
+   **Before it has an Agent.** A side chat starts with its first message, and
+   until then there is no Agent to report a mode or a model. Its composer
+   still shows what the first message will be sent with: the modes and models
+   its main conversation's Agent reported (`sideChatLookup` answers with them
+   as `inherited`), with that conversation's current ones chosen — which is
+   what the fork takes over. A choice made there is kept by the panel, shown
+   in place of the inherited value, and applied the moment the side chat
+   starts, after the fork's own inheritance and before the first message.
+   It is shown from a report, never made up: an Agent that reports no
+   permission modes has no seat for one before the start either (measured on
+   one host: Codex 4 modes and 6 models, Claude Code 5 and 5, Pi 0 and 269).
 
 4. **One main conversation has at most one side chat, and one side chat is
    running in the Host at a time.** Opening another ends the one before it,
@@ -150,7 +161,7 @@ app leaves moving tabs to a person (dragging, ⌘\). These rules are in
 | Route | Asked for | Answers |
 |---|---|---|
 | `sideChatOpen` | `{ id, dshSessionId }` | the running side chat of that main conversation |
-| `sideChatLookup` | `{ dshSessionId }` | `{ sideChat }` or `{ sideChat: null }`; starts nothing |
+| `sideChatLookup` | `{ dshSessionId }` | `{ sideChat }` or `{ sideChat: null }`, and `inherited`: what a side chat would start with; starts nothing |
 | `sideChatEnd` | `{ id?, dshSessionId }` | ends the main conversation's side chat: turn cancelled, Agent released, record and journal removed |
 | `acpResume`, `acpAttach`, `acpEvents`, `acpState`, `acpPrompt`, `acpCancel`, `acpPermission`, `acpSetMode` | `{ id: <side chat>, dshSessionId: <main> }` | the ordinary answers |
 

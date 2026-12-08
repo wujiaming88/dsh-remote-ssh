@@ -610,10 +610,29 @@ if (!installed || !uiDeps) {
       assert.ok(text().includes('只把它们当作参考'), 'what the Agent is told is said in words of the interface');
       assert.equal(agent.filter(call => call[0] === 'fork').length, 0, 'nothing is started by looking at the panel');
 
+      // Before the side chat has an Agent, its composer already shows what the first message will be sent with: the
+      // permission mode and the model of the main conversation, which a side chat starts with. A choice made here goes to
+      // nothing yet: it is applied the moment the side chat starts, ahead of the first message.
+      const seats = () => container.querySelector('.rssh-side-chat-composer');
+      const modeLabel = () => seats()?.querySelector('.rssh-permission-select .rssh-selector-label')?.textContent || '';
+      const option = name => [...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent.trim() === name);
+      assert.equal(modeLabel(), 'plan', 'the permission mode the side chat will start with: that of the main conversation');
+      assert.ok(seats().querySelector('.rssh-model-select')?.textContent.includes('glm-5-4-261123'), 'and its model');
+      await clickOn(seats().querySelector('.rssh-permission-select'));
+      await until(() => !!option('default'), value => value, 'the list of permission modes', 3000, alert);
+      await clickOn(option('default'));
+      await until(modeLabel, value => value === 'default', 'the seat showing the choice made before the start', 3000);
+      assert.equal(agent.some(call => call[0] === 'setMode' && call[1] === 1), false, 'nothing was asked of any Agent yet: there is none');
+
       // A question typed in the panel starts the side chat, and is answered.
       await type(composer(), '端口转发是什么？'); await send();
       await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the answer in the panel', 15000, alert);
       assert.deepEqual(agent.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main'], 'the side chat was forked from the main conversation');
+      // The choice made before the start was applied first, ahead of the first message: the first answer already ran with it.
+      const firstPrompt = agent.findIndex(call => call[0] === 'prompt' && call[1] === 1);
+      const setBefore = agent.slice(0, firstPrompt).filter(call => call[0] === 'setMode' && call[1] === 1);
+      assert.equal(setBefore[0]?.[2], 'plan', 'the side chat first takes the permission mode of the main conversation, as a fork does');
+      assert.equal(setBefore.at(-1)?.[2], 'default', 'and the mode chosen before the start is the last one set before the first message went out');
 
       // A thought of the turn opens in the panel: its body is drawn by the app's view of reasoning, and the panel stays.
       // The page is read in the detailed view, where a finished turn lists its thought with a toggle of its own.
@@ -647,14 +666,12 @@ if (!installed || !uiDeps) {
 
       // What the side chat runs with is shown where its message is written, as the main conversation shows it: the
       // permission mode and the model its Agent reports. Nothing is shown for what was not reported.
-      const seats = () => container.querySelector('.rssh-side-chat-composer');
-      const modeLabel = () => seats().querySelector('.rssh-permission-select .rssh-selector-label')?.textContent || '';
-      assert.equal(modeLabel(), 'plan', 'the permission mode of the side chat is that of the main conversation');
+      assert.equal(modeLabel(), 'default', 'the permission mode the side chat Agent reports: the one chosen before the start');
       assert.ok(seats().querySelector('.rssh-model-select')?.textContent.includes('glm-5-4-261123'), 'the model of the side chat');
       // A change made there goes to the side chat, and to nothing else.
       const mainModes = () => agent.filter(call => call[0] === 'setMode' && call[1] === 0).length, mainModesBefore = mainModes();
       await clickOn(seats().querySelector('.rssh-permission-select'));
-      const choice = () => [...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent.trim() === 'bypassPermissions');
+      const choice = () => option('bypassPermissions');
       await until(() => !!choice(), value => value, 'the list of permission modes', 3000, alert);
       await clickOn(choice());
       await until(() => agent.some(call => call[0] === 'setMode' && call[1] === 1 && call[2] === 'bypassPermissions'), value => value, 'the mode of the side conversation being changed', 5000, alert);
@@ -687,7 +704,9 @@ if (!installed || !uiDeps) {
       await until(() => runtime.get(sideId), value => value === null, 'the side chat ended after its panel left the screen');
       assert.ok(agent.some(call => call[0] === 'close' && call[1] === 1), 'its connection was closed');
       assert.equal(runtime.store.get(sideId), null, 'nothing of it is kept: no record');
-      assert.deepEqual(await request('sideChatLookup', { dshSessionId: native.id }), { ok: true, sideChat: null });
+      const after = await request('sideChatLookup', { dshSessionId: native.id });
+      assert.deepEqual({ ok: after.ok, sideChat: after.sideChat }, { ok: true, sideChat: null }, 'and there is none to find');
+      assert.ok(after.inherited.modes.availableModes.length > 0, 'what the next one starts with is still what the main conversation reported');
 
       // Opened again, it is a new side chat: nothing of the one before is shown, and its first message forks anew.
       const again = createRoot(container); opened.push(again);
