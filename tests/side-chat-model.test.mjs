@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSideChatBridge, followsTail, sideChatFailureText, createStartChoice, startConfiguration } from '../src/client/side-chat-model.js';
+import { createSideChatBridge, followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from '../src/client/side-chat-model.js';
 import { sideChatInherits } from '../lib/side-chats.js';
 import { composerConfiguration } from '../src/client/native-composer-model.js';
 import { SIDE_BY_SIDE_COLUMN, surfaceOptions, openSurface, toggleFiles } from '../src/client/sidebar-placement.js';
@@ -172,4 +172,11 @@ test('a choice made before the side chat starts is kept, shown, applied the mome
   assert.deepEqual(sent, []);
   stop(); start.choose('acpSetMode', { modeId: 'default' });
   assert.deepEqual(heard, [1, 1, 1, 1], 'a composer that stopped listening is not told');
+});
+
+test('the questions offered in place of an empty conversation are about the main conversation, or about text offered to the side chat', () => {
+  const t = key => key.replace('side.suggest.', '');
+  assert.deepEqual(sideChatStarters(t, false).map(question => question.text), ['progress', 'why', 'risks']);
+  assert.deepEqual(sideChatStarters(t, true).map(question => question.text), ['meaning', 'problem', 'relate']);
+  assert.deepEqual(sideChatStarters(t, false).map(question => question.key), ['progress', 'why', 'risks'], 'each has a key of its own, to be drawn by');
 });

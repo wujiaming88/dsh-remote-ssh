@@ -28,6 +28,17 @@ with one extra field:
 
 Every rule below is enforced in one place.
 
+## The panel
+
+The panel has no heading of its own: its tab names it. Before the first
+message it shows one invitation, in the middle of the space above the
+composer: a line on what a side chat is for, the instructions in one sentence,
+and three questions to start from — about the main conversation, or about text
+offered to the side chat. A question offered is asked as written when it is
+clicked. With the first message the invitation goes, and the conversation has
+the whole height. Nothing is read from anywhere to write the questions: they
+are the interface's own (`sideChatStarters`).
+
 ## Rules that always hold
 
 1. **A side chat never interrupts the main conversation.** It is a separate

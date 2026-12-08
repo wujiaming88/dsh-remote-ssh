@@ -22,7 +22,7 @@ import { usageDetails } from './usage-model.js';
 import { ConversationStatus } from './status.js';
 import { ConnectionStatusBar } from './connection-status.js';
 import { connectionPresentation } from './stream-view-model.js';
-import { followsTail, sideChatFailureText, createStartChoice, startConfiguration } from './side-chat-model.js';
+import { followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from './side-chat-model.js';
 
 const NO_ITEMS = [], NO_PREFERENCES = {};
 /** What is read of a side chat that has not been started: nothing, and nothing changes. */
@@ -54,9 +54,15 @@ class TranscriptBoundary extends React.Component {
 export const sideChatMessages = {
   zh: {
     'side.title': '侧边聊天',
-    'side.note': '关于当前工作的提问，与主对话同时进行，不会打断它。',
+    'side.startLead': '在旁边提问，不会打断主对话',
+    'side.suggestTitle': '点一下即可提问',
     'side.rules': 'Agent 能看到主对话中已完成的内容，但只把它们当作参考：不会继续主对话的任务，也不会修改文件，除非你在这里明确要求。',
-    'side.empty': '在这里提问。发出第一条消息时，侧边聊天才会启动。',
+    'side.suggest.progress': '主对话目前做到哪一步了？',
+    'side.suggest.why': '刚才那一步为什么要这样做？',
+    'side.suggest.risks': '有没有遗漏的风险或更好的做法？',
+    'side.suggest.meaning': '这段话是什么意思？',
+    'side.suggest.problem': '这段话有什么问题？',
+    'side.suggest.relate': '它和主对话的进展有什么关系？',
     'side.placeholder': '问一个关于主对话的问题',
     'side.history': '侧边聊天记录',
     'side.loading': '正在查找侧边聊天…',
@@ -73,9 +79,15 @@ export const sideChatMessages = {
   },
   en: {
     'side.title': 'Side chat',
-    'side.note': 'Questions about the work at hand, alongside the main conversation. Nothing here interrupts it.',
+    'side.startLead': 'Ask here. The main conversation goes on.',
+    'side.suggestTitle': 'Ask this question',
     'side.rules': "The Agent can see what was completed in the main conversation, and treats it as reference only: it will not continue that work or modify files unless you ask for that here.",
-    'side.empty': 'Ask here. The side chat starts with the first message you send.',
+    'side.suggest.progress': 'Where is the main conversation now?',
+    'side.suggest.why': 'Why was that step taken?',
+    'side.suggest.risks': 'What risks or better options were missed?',
+    'side.suggest.meaning': 'What does this passage mean?',
+    'side.suggest.problem': 'What is wrong with this passage?',
+    'side.suggest.relate': 'How does it relate to the work at hand?',
     'side.placeholder': 'Ask about the main conversation',
     'side.history': 'Side chat history',
     'side.loading': 'Looking for a side chat…',
@@ -185,6 +197,13 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
     catch (error) { if (alive.current) setFailure({ message: error.message }); }
     finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(key => key !== request.requestId))); }
   }
+  // A question offered in place of an empty conversation is asked as it is written.
+  function ask(text) {
+    if (opening || action) return;
+    composer.setDraft(text);
+    editorRef.current?.focus({ preventScroll: true });
+    void send();
+  }
   async function send() {
     const snapshot = composer.getSnapshot();
     if (opening || action || snapshot.sending || (!snapshot.draft.trim() && !snapshot.quotes.length)) return;
@@ -225,6 +244,8 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const running = !!state?.running;
   const quotes = draft.quotes || [];
   const hasVisibleContent = items.some(visibleTranscriptItem);
+  // Whether the invitation is what the panel shows: nothing said yet, and nothing being started or failing.
+  const starting = !hasVisibleContent && !running && !(state && (state.loading || !state.binding || state.failure));
   const connecting = state?.loading || opening;
   // What the side chat runs with, as its Agent reports it. A fork begins with the
   // permission mode and the model of the main conversation, and a change made
@@ -236,15 +257,10 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null);
   const { controls, modes } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
-    h('header', { className: 'rssh-side-chat-header' },
-      h('div', { className: 'rssh-side-chat-heading' }, h(NativeIcon, { name: 'message', size: 16 }), h('span', null, t('side.title'))),
-      h('p', { className: 'rssh-side-chat-note' }, t('side.note'))),
+    // The panel has no heading of its own: its tab names it.
     h('div', { className: 'rssh-side-chat-transcript', ref: viewportRef, tabIndex: 0, role: 'region', 'aria-label': t('side.history'),
         onScroll: event => { atEnd.current = followsTail(event.currentTarget); } },
-      h('div', { className: 'rssh-transcript-column' },
-        h('div', { className: 'rssh-side-chat-rules', role: 'note' },
-          h('span', { className: 'rssh-side-chat-rulesIcon' }, h(NativeIcon, { name: 'shield', size: 14 })),
-          h('span', null, t('side.rules'))),
+      h('div', { className: starting ? 'rssh-transcript-column rssh-side-chat-column--start' : 'rssh-transcript-column' },
         state && (state.loading || !state.binding || state.failure)
           ? h(ConversationStatus, { kind: state.loading ? 'loading' : 'error', title: state.loading ? t('side.starting') : undefined, meta: state.loading ? t('side.startingHint') : undefined,
               code: state.failure?.code, description: state.error || state.failure?.error, busy: !!action || opening,
@@ -253,7 +269,13 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
           : h(TranscriptBoundary, { t, resetKey: id },
               hasVisibleContent && state ? h(Transcript, { items, running, turns: state.turns, preferences, t, labels, openFile, renderFactorySlot,
                 rootSessionId: state.binding.sessionId, attachmentContext: { id: state.binding.id, dshSessionId, loadImage: client.imageLoader } }) : null,
-              !hasVisibleContent && !running ? h('div', { className: 'rssh-side-chat-empty' }, t('side.empty')) : null,
+              // Before the first message: an invitation where the conversation will be, in one sentence, with questions to start from.
+              !hasVisibleContent && !running ? h('div', { className: 'rssh-side-chat-start' },
+                h('p', { className: 'rssh-side-chat-startLead' }, t('side.startLead')),
+                h('p', { className: 'rssh-side-chat-startNote' }, t('side.rules')),
+                h('div', { className: 'rssh-side-chat-suggest' }, sideChatStarters(t, quotes.length > 0).map(question =>
+                  h('button', { key: question.key, type: 'button', className: 'rssh-side-chat-suggestion', disabled: opening || draft.sending,
+                    title: t('side.suggestTitle'), onClick: () => ask(question.text) }, question.text)))) : null,
               state ? h(RunningTail, { state, t }) : null))),
     state?.permissions?.length || state?.elicitations?.length ? h('div', { className: 'ra-acp-perms' },
       state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: !!action || pendingAnswers.has(request.requestId),

@@ -1,17 +1,21 @@
 /* The side chat panel (docs/SIDE_CHAT.md): a conversation about the main one, in the right sidebar. */
 
 .rssh-side-chat{display:flex;flex-direction:column;min-height:0;height:100%;color:var(--dsw-alias-label-primary,inherit);font-size:13px}
-.rssh-side-chat-header{flex:0 0 auto;padding:12px 12px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
-.rssh-side-chat-heading{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;line-height:1.4}
-.rssh-side-chat-note{margin:4px 0 0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
-
-.rssh-side-chat-transcript{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 12px 12px}
-/* What the Agent was told about this conversation, said once, where the conversation starts. */
-.rssh-side-chat-rules{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;align-items:start;margin:8px 0 12px;padding:8px 10px;
-  border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));border-radius:8px;background:var(--dsw-alias-fill-l2,rgba(0,0,0,.03));
-  font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}
-.rssh-side-chat-rulesIcon{display:flex;margin-top:2px;color:var(--dsw-alias-label-tertiary,inherit)}
-.rssh-side-chat-empty{padding:4px 0 16px;font-size:13px;line-height:1.6;color:var(--dsw-alias-label-secondary,inherit)}
+.rssh-side-chat-transcript{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px 12px 12px}
+/* Before the first message: an invitation where the conversation will be — in the middle of the space above the
+   composer, not at its top — in one sentence, with questions to start from. It goes with the first message. */
+.rssh-side-chat-column--start{justify-content:center}
+.rssh-side-chat-start{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:12px 0 20px}
+.rssh-side-chat-startLead{margin:0;font-size:15px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary,inherit)}
+.rssh-side-chat-startNote{margin:0;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary,inherit)}
+.rssh-side-chat-suggest{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;max-width:100%}
+.rssh-side-chat-suggestion{appearance:none;max-width:100%;margin:0;padding:7px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.12));border-radius:16px;
+  background:transparent;font:inherit;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit);text-align:left;cursor:pointer;
+  transition:border-color .15s ease,color .15s ease,background-color .15s ease}
+.rssh-side-chat-suggestion:hover,.rssh-side-chat-suggestion:focus-visible{border-color:var(--dsw-alias-label-tertiary,rgba(0,0,0,.4));
+  color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-fill-l2,rgba(0,0,0,.03))}
+.rssh-side-chat-suggestion:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary,rgba(0,0,0,.4));outline-offset:2px}
+.rssh-side-chat-suggestion:disabled{opacity:.6;cursor:default}
 
 .rssh-side-chat-composer{flex:0 0 auto;padding:6px 8px 10px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
 .rssh-side-chat-status{padding:12px}

@@ -93,3 +93,15 @@ export function createStartChoice() {
     clear() { if (Object.keys(choice).length) { choice = {}; changed(); } },
   };
 }
+
+/**
+ * Questions a person can start a side chat with, in words of the interface:
+ * about the main conversation, or — when text was offered to the side chat —
+ * about that text. They are the interface's own: nothing is read from anywhere
+ * to write them.
+ * @param t      the interface's words
+ * @param quoted whether text was offered to the side chat
+ */
+export function sideChatStarters(t, quoted) {
+  return (quoted ? ['meaning', 'problem', 'relate'] : ['progress', 'why', 'risks']).map(key => ({ key, text: t('side.suggest.' + key) }));
+}

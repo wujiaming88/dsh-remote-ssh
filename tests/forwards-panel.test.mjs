@@ -606,8 +606,15 @@ if (!installed || !uiDeps) {
 
       // Looked at, the panel has started nothing.
       await render();
-      await until(text, value => value.includes('在这里提问'), 'the panel of a conversation without a side chat');
-      assert.ok(text().includes('只把它们当作参考'), 'what the Agent is told is said in words of the interface');
+      await until(text, value => value.includes('在旁边提问'), 'the panel of a conversation without a side chat');
+      assert.ok(text().includes('只把它们当作参考'), 'what the Agent is told is said in words of the interface, once, in the invitation');
+      // The panel has no heading of its own — its tab names it — and no card above the conversation: before the first message
+      // there is one invitation, in the middle of the space above the composer, with questions to start from.
+      assert.equal(container.querySelectorAll('.rssh-side-chat-header, .rssh-side-chat-rules').length, 0, 'no heading and no card');
+      const starters = () => [...container.querySelectorAll('.rssh-side-chat-suggestion')].map(node => node.textContent);
+      assert.deepEqual(starters(), ['主对话目前做到哪一步了？', '刚才那一步为什么要这样做？', '有没有遗漏的风险或更好的做法？'], 'questions to start from');
+      assert.ok(container.querySelector('.rssh-transcript-column.rssh-side-chat-column--start'), 'the invitation stands in the middle of the space above the composer');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat-start.html'));
       assert.equal(agent.filter(call => call[0] === 'fork').length, 0, 'nothing is started by looking at the panel');
 
       // Before the side chat has an Agent, its composer already shows what the first message will be sent with: the
@@ -628,6 +635,7 @@ if (!installed || !uiDeps) {
       await type(composer(), '端口转发是什么？'); await send();
       await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the answer in the panel', 15000, alert);
       assert.deepEqual(agent.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main'], 'the side chat was forked from the main conversation');
+      assert.equal(container.querySelector('.rssh-side-chat-start'), null, 'the invitation went with the first message: the space is the conversation\'s now');
       // The choice made before the start was applied first, ahead of the first message: the first answer already ran with it.
       const firstPrompt = agent.findIndex(call => call[0] === 'prompt' && call[1] === 1);
       const setBefore = agent.slice(0, firstPrompt).filter(call => call[0] === 'setMode' && call[1] === 1);
@@ -711,11 +719,18 @@ if (!installed || !uiDeps) {
       // Opened again, it is a new side chat: nothing of the one before is shown, and its first message forks anew.
       const again = createRoot(container); opened.push(again);
       await act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
-      await until(text, value => value.includes('在这里提问'), 'the panel, empty', 15000, alert);
+      await until(text, value => value.includes('在旁边提问'), 'the panel, empty', 15000, alert);
       assert.equal(text().includes('它把远端的一个端口转到本地'), false, 'nothing of the side chat that ended is shown');
-      await type(composer(), '再问一个？'); await send();
+      // With text offered to it, the questions offered are about that text; one of them is asked as it is written, with the text quoted.
+      await act(async () => { bridge.offer(native.id, 'listen 8080'); });
+      await until(() => container.querySelector('.rssh-native-composer-quoteText')?.textContent, value => value === 'listen 8080', 'the offered text, quoted in the composer');
+      assert.deepEqual(starters(), ['这段话是什么意思？', '这段话有什么问题？', '它和主对话的进展有什么关系？'], 'questions about the text offered');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat-start-quoted.html'));
+      await clickOn(container.querySelectorAll('.rssh-side-chat-suggestion')[0]);
       await until(answers, count => count === 1, 'the answer of the new side chat', 15000, alert);
       assert.equal(agent.filter(call => call[0] === 'fork').length, 2, 'a new side chat was forked from the main conversation');
+      const offered = agent.filter(call => call[0] === 'prompt').at(-1)[2], asked = typeof offered === 'string' ? offered : offered.map(block => block.text).join('');
+      assert.ok(asked.includes('这段话是什么意思？') && asked.includes('listen 8080'), 'the question offered was asked as written, with the text offered: ' + asked);
       assert.equal(agent.some(call => call[0] === 'resume'), false, 'nothing is resumed: the one before is gone');
     } finally {
       for (const page of opened) await act(async () => { page.unmount(); });
