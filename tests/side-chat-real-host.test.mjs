@@ -45,6 +45,11 @@ test('on a real host: a side conversation is opened beside a busy conversation, 
     const forkMs = Date.now() - opened;
     assert.equal(side.side.sourceSessionId, main.sessionId);
     assert.equal(main.busy, true, 'the main conversation was not interrupted by the side conversation being opened');
+    // A fork begins with the permission mode of the main conversation. Measured for Codex, Claude Code and TRAE on one host,
+    // each after the main conversation was switched to a mode that is not the adapter's first; Pi reports no modes at all.
+    const modeOf = session => session.config?.modes?.currentModeId ?? null;
+    assert.equal(modeOf(side), modeOf(main), 'the side conversation has the permission mode of the main one');
+    assert.equal(side.config?.models?.currentValue ?? null, main.config?.models?.currentValue ?? null, 'and its model');
 
     await side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) });
     const answer = said(runtime.store, side.id);
@@ -62,7 +67,7 @@ test('on a real host: a side conversation is opened beside a busy conversation, 
     assert.equal(closed.running, false);
     assert.equal(runtime.get(side.id), null);
     assert.ok(runtime.store.get(side.id).sessionId, 'its record can bring it back');
-    process.stdout.write(`\n  ${agent} on ${profile.host}: opened beside a busy conversation in ${forkMs} ms; answered with the codeword; whole test ${Date.now() - began} ms\n`);
+    process.stdout.write(`\n  ${agent} on ${profile.host}: opened beside a busy conversation in ${forkMs} ms; mode ${modeOf(side) ?? 'none reported'}; answered with the codeword; whole test ${Date.now() - began} ms\n`);
   } finally {
     await runtime.shutdown();
     assert.equal(dir.startsWith(join(tmpdir(), 'dsh-side-chat-real-')), true);

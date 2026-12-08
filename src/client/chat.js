@@ -1,11 +1,11 @@
 import React from 'react';
 import { ACP_AGENTS } from '../../lib/acp-agents.js';
-import { h, ui, api, useT, Select, FileGlyph, formatError ,NativeIcon} from './shared.js';
+import { h, ui, api, useT, FileGlyph, formatError ,NativeIcon} from './shared.js';
 import {sessionClientKey} from './session-pool.js';
 import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
 import { dockState, foldTurnBoundaries, turnSignature } from './session-ledger-model.js';
-import { ComposerControls, AttachmentButton, PermissionIcon } from './composer-controls.js';
+import { ComposerControls, AttachmentButton } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
@@ -22,7 +22,7 @@ import {NativeComposerView} from './native-composer-view.js';
 import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
 import {composerConfiguration} from './native-composer-model.js';
-import {AcpModelSelect} from './acp-model-select.js';
+import {composerSeats} from './acp-model-select.js';
 import {formatFileSize,formatFileSizeOver} from './files-model.js';
 import {MAX_TEXT_BYTES} from './file-intake.js';
 
@@ -252,13 +252,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }
   // The adapter's resolved model rides the seat's tooltip, never its label.
   const configuration = composerConfiguration(state.config, t, !!busy || sending, usageDetails(state).model);
-  const configs = configuration.selectors.map(({key,configId,...props}) =>
-    h(Select, {...props,key,onChange:value=>action('acpSetConfig',{configId,value})}));
-  if(configuration.modelSelection)configs.unshift(h(AcpModelSelect,{...configuration.modelSelection,key:'model-selection',
-    onChange:(configId,value)=>action('acpSetConfig',{configId,value})}));
-  const permission = configuration.permission ? h(Select, {...configuration.permission,
-    className:'rssh-permission-select', align:'start', icon:h(PermissionIcon),
-    onChange:modeId=>action('acpSetMode',{modeId})}) : null;
+  // Built the one way every composer of the plugin builds them.
+  const {controls: configs, modes: permission} = composerSeats(configuration, action);
   const waiting = state.permissions.length || state.elicitations.length;
   const hasVisibleContent=state.items.some(visibleTranscriptItem);
   const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';

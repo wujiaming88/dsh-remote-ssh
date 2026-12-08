@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSideChatBridge, followsTail, sideChatFailureText } from '../src/client/side-chat-model.js';
+import { composerConfiguration } from '../src/client/native-composer-model.js';
+import { readFileSync } from 'node:fs';
+import { runInThisContext } from 'node:vm';
+
+// The seats are built by the module of the model select, which is executed here with its components stood in,
+// as the other tests of the interface do: what is checked is what it builds and sends, not how it is drawn.
+const seatsUrl = new URL('../src/client/acp-model-select.js', import.meta.url);
+const h = (type, props, ...children) => ({ type, props: { ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) } });
+Object.assign(globalThis, { h, NativeIcon: 'NativeIcon', ui: { Button: 'Button', Menu: 'Menu', IconChevronDownOutlineRegular: 'ChevronDown' }, Select: 'Select', PermissionIcon: 'PermissionIcon' });
+const seatsSource = readFileSync(seatsUrl, 'utf8').replace(/^import .*$/gm, row => ' '.repeat(row.length)).replace(/^export /gm, '       ') + '\n({ AcpModelSelect, composerSeats });';
+const { AcpModelSelect, composerSeats } = runInThisContext(seatsSource, { filename: seatsUrl.href });
 
 const t = key => ({ 'side.failed.unstarted': '主对话还没有开始。', 'side.failed.unsupported': '不支持。', 'side.failed.notRemote': '没有远程对话。' }[key] || key);
 
@@ -37,4 +48,32 @@ test('a transcript stays with its newest content only while its reader is at the
   viewport.scrollTop = 912;
   assert.equal(followsTail(viewport), true, 'within a line of the end still counts as the end');
   assert.equal(followsTail(null), true, 'with nothing to scroll, the newest content is what is shown');
+});
+
+test('the seats of a composer are built from what an Agent reports: a mode and a model where there are any, nothing where there are none, and a change goes to that conversation', () => {
+  const t = key => key;
+  const sent = [];
+  const action = (method, payload) => sent.push([method, payload]);
+  const codex = { modes: { currentModeId: 'workspace-write', availableModes: ['read-only', 'workspace-write'].map(id => ({ id, name: id })) },
+    models: { configId: 'model', currentValue: 'glm-5-4-261123', options: [{ value: 'glm-5-4-261123', name: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro', name: 'kimi-k3-1-pro' }] } };
+  const full = composerSeats(composerConfiguration(codex, t), action);
+  assert.equal(full.modes.type, 'Select', 'the permission mode has a seat');
+  assert.equal(full.modes.props.value, 'workspace-write', 'showing the mode the Agent reports');
+  assert.deepEqual(full.modes.props.options.map(option => option.id), ['read-only', 'workspace-write']);
+  assert.equal(full.controls.length, 1, 'the model has a seat');
+  assert.equal(full.controls[0].type, AcpModelSelect, 'the model is chosen with the model select, as in the main conversation');
+  assert.equal(full.controls[0].props.value, 'glm-5-4-261123');
+  full.modes.props.onChange('read-only'); full.controls[0].props.onChange('model', 'kimi-k3-1-pro');
+  assert.deepEqual(sent, [['acpSetMode', { modeId: 'read-only' }], ['acpSetConfig', { configId: 'model', value: 'kimi-k3-1-pro' }]]);
+
+  // Pi reports no permission modes, and a conversation that was not started reports nothing: no seat is made up for either.
+  const pi = composerSeats(composerConfiguration({ models: codex.models }, t), action);
+  assert.equal(pi.modes, null, 'an Agent without permission modes shows no mode');
+  assert.equal(pi.controls.length, 1);
+  const empty = composerSeats(composerConfiguration(undefined, t), action);
+  assert.equal(empty.modes, null); assert.deepEqual(empty.controls, []);
+
+  // Locked while a message is on its way: the seats are there, and cannot be changed.
+  const locked = composerSeats(composerConfiguration(codex, t, true), action);
+  assert.equal(locked.modes.props.disabled, true); assert.equal(locked.controls[0].props.disabled, true);
 });

@@ -679,8 +679,11 @@ test('a side conversation is opened through its main conversation, reached by th
     const native = f.root.sessions.create('side-fixture', { meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
-    // Looked for, it is not started; opened, it is forked from the main conversation by identifier.
+    // Looked for, it is not started. Beside a main conversation that has no message yet, none is opened, and the reason is that.
     assert.deepEqual(await f.host.api.sideChatLookup({ dshSessionId: native.id }), { ok: true, sideChat: null });
+    await assert.rejects(f.host.api.sideChatOpen({ dshSessionId: native.id }), { code: 'side_chat_unstarted', message: 'The main conversation has not started' });
+    await real.get(started.session.id).prompt('what was done before');
+    // Opened, it is forked from the main conversation by identifier.
     const side = (await f.host.api.sideChatOpen({ dshSessionId: native.id })).session;
     assert.equal(side.side.sourceId, started.session.id); assert.equal(side.side.sourceDshSessionId, native.id);
     assert.deepEqual(calls.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main']);
@@ -699,7 +702,8 @@ test('a side conversation is opened through its main conversation, reached by th
     for (let i = 0; i < 200 && !calls.some(call => call[0] === 'prompt'); i++) await new Promise(resolve => setImmediate(resolve));
     for (let i = 0; i < 200 && !res.writableEnded; i++) { await new Promise(resolve => setImmediate(resolve)); }
     close();
-    assert.deepEqual(calls.find(call => call[0] === 'prompt')[2], [{ type: 'text', text: sideChatModule.SIDE_CHAT_RULES }, { type: 'text', text: 'what is this?' }]);
+    // The side conversation's connection is the second one; the first prompt went to the main conversation.
+    assert.deepEqual(calls.find(call => call[0] === 'prompt' && call[1] === 1)[2], [{ type: 'text', text: sideChatModule.SIDE_CHAT_RULES }, { type: 'text', text: 'what is this?' }]);
     assert.ok(frames.some(frame => frame.type === 'user_message' && frame.text === 'what is this?'), 'the user is shown as having written only the question');
     // Closed, no process is held; asked for again, it is resumed and not forked again.
     await f.host.api.sideChatClose({ dshSessionId: native.id, id: side.id });

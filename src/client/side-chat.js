@@ -16,6 +16,9 @@ import { visibleTranscriptItem } from './transcript-model.js';
 import { AcpPermissionCard, AcpElicitationCard } from './cards.js';
 import { NativeComposerView } from './native-composer-view.js';
 import { ComposerControls } from './composer-controls.js';
+import { composerConfiguration } from './native-composer-model.js';
+import { composerSeats } from './acp-model-select.js';
+import { usageDetails } from './usage-model.js';
 import { ConversationStatus } from './status.js';
 import { ConnectionStatusBar } from './connection-status.js';
 import { connectionPresentation } from './stream-view-model.js';
@@ -188,6 +191,12 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const quotes = draft.quotes || [];
   const hasVisibleContent = items.some(visibleTranscriptItem);
   const connecting = state?.loading || opening;
+  // What the side chat runs with, as its Agent reports it. A fork begins with the
+  // permission mode and the model of the main conversation, and a change made
+  // here is made to the side chat alone. An Agent that reports no permission
+  // modes has no seat for one.
+  const configuration = composerConfiguration(state?.config, t, !!action || draft.sending, state ? usageDetails(state).model : null);
+  const { controls, modes } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
     h('header', { className: 'rssh-side-chat-header' },
       h('div', { className: 'rssh-side-chat-heading' }, h(NativeIcon, { name: 'message', size: 16 }), h('span', null, t('side.title'))),
@@ -231,6 +240,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
             if (composerEnterGesture(event) !== null) { event.preventDefault(); send(); }
           } },
         placeholder: t('side.placeholder'), showPlaceholder: !draft.draft && !quotes.length,
+        modes, controls,
         primary: h(ComposerControls, { running, draft: draft.draft, quotes, attachments: draft.attachments || [], sending: draft.sending,
           readingFiles: false, busy: action || opening, status: state?.binding?.status, mode: 'queue', pendingKind: draft.pendingKind,
           disabled: connecting || !!action, onStop: () => act('acpCancel'), onSend: send }) })));

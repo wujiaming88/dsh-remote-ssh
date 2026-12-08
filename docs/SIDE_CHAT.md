@@ -35,7 +35,11 @@ Every rule below is enforced in one place.
    (`lib/side-chats.js`, `open`).
 2. **A side chat exists only for a main conversation that has started.**
    Forking needs the main conversation's adapter session identifier, which
-   exists after its first `session/new` or `session/resume`.
+   exists after its first `session/new` or `session/resume`, and a message in
+   the main conversation: measured on one host, Pi and Codex both refuse to
+   fork a conversation that has none, and nothing can be asked beside work
+   that has not begun. The reason is given by the Host before the adapter is
+   asked, as `side_chat_unstarted`.
 3. **The standing instructions travel with the first prompt and with no
    other.** They are sent as a text block of their own, ahead of the user's
    message, and the user's message is recorded and sent unchanged
@@ -44,6 +48,15 @@ Every rule below is enforced in one place.
    of the interface language. Whether a message was sent is read at the start
    of the side chat's journal, where its first message is: an answer is many
    events, and would push that message out of any reading of the end.
+   **What it runs with.** A fork begins with the permission mode and the model
+   of the main conversation. Measured for Codex, Claude Code and TRAE on one
+   host, each after the main conversation had been switched to a mode that is
+   not the adapter's first: the fork reported that mode. Pi reports no
+   permission modes, so its side chat shows no seat for one. The side chat's
+   composer shows both the way the main conversation's does — they are built
+   by one function, `composerSeats` — and a change made there is made to the
+   side chat alone.
+
 4. **One main conversation has at most one side chat, and one side chat is
    running in the Host at a time.** Opening another ends the process of the
    one before it. Its journal stays.

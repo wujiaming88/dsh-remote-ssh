@@ -556,9 +556,14 @@ if (!installed || !uiDeps) {
       const controller = { async prompt(blocks) { agent.push(['prompt', n, blocks]);
           opts.onUpdate?.({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '它把远端的一个端口转到本地。' } }, {});
           return { stopReason: 'end_turn' }; },
-        async setMode() { return {}; }, async setConfig() { return {}; }, async cancel() { return true; }, async close() {}, async dispose() { agent.push(['dispose', n]); } };
+        async setMode(modeId) { agent.push(['setMode', n, modeId]); return {}; },
+        // A model set is confirmed the way an adapter confirms one: with the option as it now stands.
+        async setConfig(id, value) { agent.push(['setConfig', n, id, value]); return { configOptions: [{ id, category: 'model', type: 'select', currentValue: value, options: [{ value: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro' }] }] }; }, async cancel() { return true; }, async close() {}, async dispose() { agent.push(['dispose', n]); } };
       controller.ready = Promise.resolve().then(() => {
-        const response = sessionId => ({ sessionId, modes: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'plan' }] }, configOptions: [] });
+        // What an adapter reports of a conversation: its permission modes, and the model it runs with. A fork would start in the
+        // adapter's own first mode; the side conversation is given the permission mode of the main conversation instead.
+        const response = sessionId => ({ sessionId, modes: { currentModeId: 'default', availableModes: ['default', 'plan', 'bypassPermissions'].map(id => ({ id, name: id })) },
+          configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'glm-5-4-261123', options: [{ value: 'glm-5-4-261123', name: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro', name: 'kimi-k3-1-pro' }] }] });
         const initialize = { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {}, resume: {} } } };
         if (opts.forkSessionId) { agent.push(['fork', n, opts.forkSessionId]); const result = response('remote-side'); opts.onForkSubmitted?.(); opts.onForkResponse?.(result); return { sessionId: result.sessionId, sessionResponse: result, initialize, protocolCwd: '~/proj' }; }
         if (opts.resumeSessionId) { agent.push(['resume', n, opts.resumeSessionId]); return { sessionId: opts.resumeSessionId, sessionResponse: response(opts.resumeSessionId), initialize, protocolCwd: '~/proj' }; }
@@ -587,6 +592,10 @@ if (!installed || !uiDeps) {
     try {
       assert.equal((await request('selectSessionBackend', { sessionId: native.id, backend: { type: 'claude', permission: 'plan' } })).ok, true);
       assert.equal((await request('acpStart', { dshSessionId: native.id })).ok, true);
+      // The main conversation has begun: a side chat is asked beside work that has started, never beside an empty conversation.
+      const mainId = (await request('acpList', { dshSessionId: native.id })).sessions[0].id;
+      await (await nativeFetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/acpPrompt', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+        body: JSON.stringify({ id: mainId, dshSessionId: native.id, text: '先前做过的事' }) })).text();
 
       // Looked at, the panel has started nothing.
       await render();
@@ -598,7 +607,24 @@ if (!installed || !uiDeps) {
       await type(composer(), '端口转发是什么？'); await send();
       await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the answer in the panel', 15000, alert);
       assert.deepEqual(agent.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main'], 'the side chat was forked from the main conversation');
-      assert.deepEqual(agent.find(call => call[0] === 'prompt')[2], [{ type: 'text', text: SIDE_CHAT_RULES }, { type: 'text', text: '端口转发是什么？' }], 'the standing instructions went ahead of the question');
+
+      // What the side chat runs with is shown where its message is written, as the main conversation shows it: the
+      // permission mode and the model its Agent reports. Nothing is shown for what was not reported.
+      const seats = () => container.querySelector('.rssh-side-chat-composer');
+      const modeLabel = () => seats().querySelector('.rssh-permission-select .rssh-selector-label')?.textContent || '';
+      assert.equal(modeLabel(), 'plan', 'the permission mode of the side chat is that of the main conversation');
+      assert.ok(seats().querySelector('.rssh-model-select')?.textContent.includes('glm-5-4-261123'), 'the model of the side chat');
+      // A change made there goes to the side chat, and to nothing else.
+      const mainModes = () => agent.filter(call => call[0] === 'setMode' && call[1] === 0).length, mainModesBefore = mainModes();
+      await clickOn(seats().querySelector('.rssh-permission-select'));
+      const choice = () => [...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent.trim() === 'bypassPermissions');
+      await until(() => !!choice(), value => value, 'the list of permission modes', 3000, alert);
+      await clickOn(choice());
+      await until(() => agent.some(call => call[0] === 'setMode' && call[1] === 1 && call[2] === 'bypassPermissions'), value => value, 'the mode of the side conversation being changed', 5000, alert);
+      assert.equal(mainModes(), mainModesBefore, 'the main conversation was left as it was');
+      await until(modeLabel, value => value === 'bypassPermissions', 'the seat showing the mode the Agent now reports', 5000, alert);
+      // The side chat's own connection is the second one; the first belongs to the main conversation.
+      assert.deepEqual(agent.find(call => call[0] === 'prompt' && call[1] === 1)[2], [{ type: 'text', text: SIDE_CHAT_RULES }, { type: 'text', text: '端口转发是什么？' }], 'the standing instructions went ahead of the question');
       assert.ok(text().includes('端口转发是什么？'), 'the question is shown as it was written');
       assert.equal(text().includes('reference material only'), false, 'the instructions are not shown as something the user wrote');
       const sideId = (await request('sideChatLookup', { dshSessionId: native.id })).sideChat.id;
@@ -613,7 +639,7 @@ if (!installed || !uiDeps) {
       await send();
       await until(answers, count => count > before, 'the second answer', 15000, alert);
       // A message without the instructions goes as it was written: one piece of text.
-      const second = agent.filter(call => call[0] === 'prompt').at(-1)[2], sent = typeof second === 'string' ? second : second.map(block => block.text).join('');
+      const second = agent.filter(call => call[0] === 'prompt' && call[1] === 1).at(-1)[2], sent = typeof second === 'string' ? second : second.map(block => block.text).join('');
       assert.equal(sent.includes(SIDE_CHAT_RULES), false, 'the standing instructions go with the first message only');
       assert.ok(sent.includes('> listen 8080') && sent.includes('这句话什么意思'), 'the quoted text and the question went together: ' + sent);
       assert.ok([...container.querySelectorAll('blockquote.rssh-native-user-quote')].some(card => card.textContent.includes('listen 8080')), 'the quote is shown as a card');

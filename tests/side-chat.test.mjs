@@ -61,19 +61,26 @@ function fixture(t, { fork = true, forkError = null, chunks = 0 } = {}) {
 async function settled(read) { for (let i = 0; i < 200 && !read(); i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(read(), 'the expected state was not reached'); }
 const promptsTo = (calls, n) => calls.filter(call => call[0] === 'prompt' && call[1] === n).map(call => call[2]);
 const ask = (runtime, side, text) => side.prompt(text, { preamble: runtime.sideChats.preamble(side) });
+// A main conversation that has begun: an adapter session, and a message in it. Nothing is asked beside one before that.
+async function started(f) {
+  const main = await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await main.prompt('what was done before');
+  return main;
+}
 // Read from the start of the journal: an answer is many events, and the messages come before them.
 const userMessages = (store, id) => store.readEvents(id, { sinceSeq: 0, limit: 500 }).events.filter(event => event.type === 'user_message').map(event => event.text);
 
 test('a side conversation is forked from its main conversation by identifier while that conversation is busy, and nothing is sent to it', async t => {
   const f = fixture(t);
-  const main = await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  const main = await started(f);
   const gate = f.gates[0] = deferred();
   const turn = main.prompt('work in progress');
   await settled(() => main.busy);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
 
   assert.deepEqual(f.calls.find(call => call[0] === 'fork'), ['fork', 1, 'remote-0']);
-  assert.deepEqual(promptsTo(f.calls, 0), ['work in progress'], 'the main conversation received its own message and nothing else');
+  // The main conversation received its own two messages — never the side conversation's.
+  assert.deepEqual(promptsTo(f.calls, 0), ['what was done before', 'work in progress'], 'the main conversation received its own messages and nothing else');
   assert.equal(main.busy, true, 'the main conversation is still in its turn');
   assert.deepEqual(side.side, { sourceId: 'main', sourceSessionId: 'remote-0', sourceDshSessionId: 'd1', rules: SIDE_CHAT_RULES_VERSION, createdAt: side.side.createdAt });
   assert.equal(side.dshSessionId, '', 'a side conversation is no DSH Session');
@@ -86,7 +93,7 @@ test('a side conversation is forked from its main conversation by identifier whi
 
 test('a main conversation has one side conversation. Asking again gives the same one; closed, its process ends and its record brings it back', async t => {
   const f = fixture(t);
-  await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.equal((await f.runtime.sideChats.open({ sourceId: 'main' })).id, side.id);
   assert.equal(f.calls.filter(call => call[0] === 'fork').length, 1);
@@ -104,8 +111,7 @@ test('a main conversation has one side conversation. Asking again gives the same
 
 test('one side conversation runs at a time: opening another ends the process of the one before it and keeps its record', async t => {
   const f = fixture(t);
-  await f.runtime.create({ id: 'first', profile, remotePath: '/remote', dshSessionId: 'd1' });
-  await f.runtime.create({ id: 'second', profile, remotePath: '/remote', dshSessionId: 'd2' });
+  for (const id of ['first', 'second']) await (await f.runtime.create({ id, profile, remotePath: '/remote', dshSessionId: id })).prompt('what was done before');
   const one = await f.runtime.sideChats.open({ sourceId: 'first' });
   const two = await f.runtime.sideChats.open({ sourceId: 'second' });
   assert.notEqual(one.id, two.id);
@@ -119,7 +125,7 @@ test('one side conversation runs at a time: opening another ends the process of 
 test('the standing instructions go ahead of the first message of a side conversation and of no other; the message itself is recorded unchanged', async t => {
   // The answer is long, as a real one is: a hundred pieces of text, each its own journal event.
   const f = fixture(t, { chunks: 100 });
-  await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.equal(f.runtime.sideChats.preamble(side), SIDE_CHAT_RULES);
 
@@ -134,7 +140,7 @@ test('the standing instructions go ahead of the first message of a side conversa
 
 test('closing a side conversation while it answers ends its process after the answer, not before', async t => {
   const f = fixture(t);
-  await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   const gate = f.gates[1] = deferred();
   const answer = side.prompt('a slow answer');
@@ -152,7 +158,7 @@ test('closing a side conversation while it answers ends its process after the an
 
 test('a side conversation asked for again while its last answer is still being written stays', async t => {
   const f = fixture(t);
-  await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   const gate = f.gates[1] = deferred();
   const answer = side.prompt('a slow answer');
@@ -167,7 +173,7 @@ test('a side conversation asked for again while its last answer is still being w
 
 test('ending the main conversation ends its side conversation for good', async t => {
   const f = fixture(t);
-  await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.deepEqual(await f.runtime.sideChats.endOfSource('main'), [side.id]);
   assert.equal(f.runtime.get(side.id), null);
@@ -185,16 +191,22 @@ test('there is no side conversation of a main conversation that has not started,
   f.store.upsert({ ...f.store.get('cold'), sessionId: '' });
   await assert.rejects(f.runtime.sideChats.open({ sourceId: 'cold' }), code('side_chat_unstarted'));
   await assert.rejects(f.runtime.sideChats.open({ sourceId: 'nobody' }), code('session_not_found'));
+  // An adapter session with no message in it yet is not forked: Pi and Codex refuse that, and the reason is given before asking.
+  const f2 = fixture(t);
+  await f2.runtime.create({ id: 'quiet', profile, remotePath: '/remote', dshSessionId: 'd2' });
+  await assert.rejects(f2.runtime.sideChats.open({ sourceId: 'quiet' }), code('side_chat_unstarted'));
+  assert.equal(f2.calls.filter(call => call[0] === 'fork').length, 0, 'the adapter was not asked to fork');
 
   const g = fixture(t, { fork: false });
-  await g.runtime.create({ id: 'plain', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  const plain = await g.runtime.create({ id: 'plain', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await plain.prompt('what was done before');
   await assert.rejects(g.runtime.sideChats.open({ sourceId: 'plain' }), code('side_chat_unsupported'));
   assert.equal(g.calls.some(call => call[0] === 'fork'), false);
 });
 
 test('a side conversation whose fork fails leaves no record and nothing running behind', async t => {
   const f = fixture(t, { forkError: new Error('adapter refused the fork') });
-  await f.runtime.create({ id: 'main', profile, remotePath: '/remote', dshSessionId: 'd1' });
+  await started(f);
   const before = f.store.list().length;
   await assert.rejects(f.runtime.sideChats.open({ sourceId: 'main' }), /adapter refused the fork/);
   assert.equal(f.store.list().length, before);
