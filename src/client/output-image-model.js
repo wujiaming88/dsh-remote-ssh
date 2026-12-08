@@ -3,6 +3,7 @@
 // it becomes a scoped output-image request. Plain http(s) stays a remote image;
 // every other scheme (file:, javascript:, data:, blob:, mailto:, …) is refused.
 import { HTTP_BASE } from '../../lib/protocol.js';
+import { isPageAddress } from './attachments-model.js';
 import { text, safeHref } from './ui-pure.js';
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -118,11 +119,12 @@ const TOOL_IMAGE_PATH = HTTP_BASE + '/tool-image';
  * extra field, an external origin — is refused before it reaches an <img>.
  * The proof itself is checked on the server; this only stops other URLs.
  */
-export function isToolImageSource(source, origin = globalThis.location?.origin) {
+export function isToolImageSource(source, origin = globalThis.location?.href) {
   if (typeof source !== 'string' || !source || source.length > 8192) return false;
   try {
     const url = new URL(source, origin);
-    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin || url.username || url.password || url.hash) return false;
+    // The page's own address, over http(s) or the app's own scheme (an address of the page is one whose scheme and host are the page's).
+    if (!isPageAddress(url, origin) || url.username || url.password || url.hash) return false;
     if (url.pathname !== TOOL_IMAGE_PATH) return false;
     const entries = [...url.searchParams.keys()];
     if (entries.length !== TOOL_IMAGE_FIELDS.length) return false;

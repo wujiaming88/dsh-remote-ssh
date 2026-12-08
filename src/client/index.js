@@ -1,9 +1,10 @@
 
 import {useEffect} from 'react';
+import {guarded} from './guard.js';
 import { api, h, ui, useT, locale, NAMESPACE } from './shared.js';
 import { isAccepted, formatError } from './api.js';
 import {watchSessionCompletion} from './session-completion.js';
-import { createBackendRouter, knownRemoteBlank } from './router.js';
+import { createBackendRouter, knownRemoteBlank, displayedSession } from './router.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
 import { ChatPane } from './chat.js';
 import {SessionClientPool} from './session-pool.js';
@@ -50,6 +51,11 @@ import { createSideChatBridge } from './side-chat-model.js';
 import { openSurface, openSidebar, toggleFiles as showFiles } from './sidebar-placement.js';
 import sideChatCss from './side-chat.css';
 
+// What fails while the conversation is drawn is left out, and the rest stays. A failure this plugin cannot place
+// costs it the page for that conversation on purpose — the app then draws its own — so that the plugin never
+// believes it shows a page that it does not, and the next conversation is registered afresh.
+const ConversationEntry = guarded(RemoteConversation, (error, props) => { props.viewCrashed?.(props.sessionId); });
+
 function RemoteConversation(props) {
   const t = useT();
   const routing = props.useRemoteBackend(value => value);
@@ -59,6 +65,8 @@ function RemoteConversation(props) {
   const conversationSelected=props.usePanelInfo(info=>info.activePanelId===null);
   const viewing=conversationSelected&&routing.phase==='remote'&&routing.sessionId===props.sessionId;
   useEffect(()=>viewing?props.trackSessionView(props.sessionId):undefined,[viewing,props.sessionId,props.trackSessionView]);
+  // Told by the view itself which Session the app is showing through it, for as long as it is on screen.
+  useEffect(() => { props.viewShown?.(props.sessionId); return () => props.viewHidden?.(props.sessionId); }, [props.sessionId]);
   if (routing.sessionId !== props.sessionId) return null;
   return h('main', { className: 'rssh-conversation' },
     h('header', { className: 'rssh-conversation-header', 'data-window-drag': '' },
@@ -130,11 +138,11 @@ export function apply(ctx) {
   void loadCatalog();
   slots.inject('settings.section', () => slots.register({ name: 'settings.section', id: 'remote-ssh', order: 40,
     label: () => locale.t('rssh.settings.title'), locale: NAMESPACE,
-    inject: () => ({ onBackendChanged: changed }) }, SettingsSection));
+    inject: () => ({ onBackendChanged: changed }) }, guarded(SettingsSection)));
   // All three seats are declared by the current 0.2.2 Workspace implementation.
   for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']) {
     slots.inject(name, () => slots.register({ name, priority: -100, locale: NAMESPACE,
-      inject: () => ({ onBackendChanged: changed }) }, RemoteWorkspaceFlow));
+      inject: () => ({ onBackendChanged: changed }) }, guarded(RemoteWorkspaceFlow)));
   }
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/files', kind: 'remote-files',
     title: () => locale.t('agents.filesTitle'), keepMounted: true }));
@@ -154,7 +162,7 @@ export function apply(ctx) {
     }
   } : undefined;
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
-    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, RemoteFilesSidebar));
+    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, guarded(RemoteFilesSidebar)));
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-files', assertFileCloseAllowed));
   // A side chat ends when its tab is closed, and at no other time that it leaves the screen: the app asks here first.
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-side-chat', (sessionId) => { api('sideChatEnd', { dshSessionId: sessionId }).catch(() => {}); }));
@@ -179,30 +187,32 @@ export function apply(ctx) {
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
     inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles,
-      hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, SideChatSidebar));
+      hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, guarded(SideChatSidebar)));
 
   slots.inject('main.conversation', () => {
     let live = true;
     let disposeMain = null;
-    router = createBackendRouter({
-      load: sessionId => api('sessionBackend', { sessionId }),
-      show: active => {
+    // The Sessions the app is showing through this plugin's view right now.
+    const shown = new Set();
+    const show = active => {
         if (active && !disposeMain) disposeMain = slots.register({ name: 'main.conversation', priority: -100, locale: NAMESPACE,
-          inject: () => ({ clients, trackSessionView, hooks: { remoteBackend: router, chatPreferences:ctx.configForms.get('ui-chat'), conversationPreferences:ctx.configForms.get('ui-conversation') }, refreshBackend: () => router.refresh(),
+          inject: () => ({ clients, trackSessionView, viewCrashed: () => { const dispose = disposeMain; disposeMain = null; try { dispose?.(); } catch {} }, viewShown: id => { shown.add(String(id)); }, viewHidden: id => { shown.delete(String(id)); refreshRoute(false); }, hooks: { remoteBackend: router, chatPreferences:ctx.configForms.get('ui-chat'), conversationPreferences:ctx.configForms.get('ui-conversation') }, refreshBackend: () => router.refresh(),
             beginNavigation: () => ctx.layout.beginNavigation(),
             createRemoteSession: options => ctx.sessions.create(options),
             openSession: id => ctx.uiWorkspace.openSession(id),
             toggleFiles: () => showFiles(ctx.sidebarRight, { files: filesElement(), sidebar: sidebar(), beside: sideChatElement() }),
             openRemoteFile: openFiles,
-            askInSideChat }) }, RemoteConversation);
+            askInSideChat }) }, ConversationEntry);
         else if (!active && disposeMain) { const dispose = disposeMain; disposeMain = null; dispose(); }
-      },
-    });
+    };
+    router = createBackendRouter({
+      load: sessionId => api('sessionBackend', { sessionId }),
+      show });
     let identity = '', workspaceIdentity = '', projectionSource = null, disposeProjection = () => {};
     const current = ctx.uiSession.adapter.current;
     const refresh = force => {
       if (!live || !active) return;
-      const id = current.getSnapshot().key || '';
+      const id = displayedSession(current.getSnapshot().key, shown);
       const row = ctx.sessions.list.getSnapshot().byId[id];
       // Public SessionFace projection source: the same Host-computed value used
       // by the standard useProjection hook, not a DOM or private-journal guess.

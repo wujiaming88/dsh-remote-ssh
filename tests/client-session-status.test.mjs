@@ -89,8 +89,8 @@ test('every status has distinct Chinese and English remote-specific accessible c
 test('registration is declaration-aware, leading-only and shares the supplied observable', () => {
   const store = { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} };
   const component = () => { throw Error('No renderer is invoked by these tests'); };
-  const install = new Function('NAMESPACE', 'RemoteSessionStatus',
-    `${exported('installSessionStatus')}\nreturn installSessionStatus;`)('namespace', component);
+  const install = new Function('NAMESPACE', 'RemoteSessionStatus', 'guarded',
+    `${exported('installSessionStatus')}\nreturn installSessionStatus;`)('namespace', component, value => value);
   let callback, options, registeredComponent, disposed = 0;
   const unregister = () => { disposed++; };
   const ctx = { slots: {
@@ -113,7 +113,7 @@ test('registration is declaration-aware, leading-only and shares the supplied ob
 
 test('component uses owned themed status glyphs with textual accessible status', () => {
   const imports = ast.body.filter(node => node.type === 'ImportDeclaration');
-  assert.deepEqual(imports.map(node=>node.source.value), ['./shared.js']);
+  assert.deepEqual(imports.map(node=>node.source.value), ['./guard.js','./shared.js']);
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
   assert.match(css,/\.rssh-session-status-dot \{ width: 10px; height: 10px/);
   assert.match(css,/\.rssh-session-status-dot\[data-state=ongoing\] \{ width: 14px; height: 14px/);
@@ -129,6 +129,7 @@ test('component uses owned themed status glyphs with textual accessible status',
 
 test('decoration does not open streams, retain sessions, mutate native state or invent replacement slots', () => {
   assert.deepEqual(ast.body.filter(node => node.type === 'ImportDeclaration').map(node => node.source.value), [
+    './guard.js',
     './shared.js',
   ]);
   assert.doesNotMatch(source, /sidebar\.session\.row\.(?:trailing|status)|useSessionStatus|useSessions|useProjection/);

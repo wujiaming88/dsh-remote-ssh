@@ -1,3 +1,5 @@
+// The entry the plugin registers is drawn through its guard; what these tests look at is what that entry draws.
+const drawn=(entry,props)=>{const element=entry(props);if(element&&typeof element.type==='function'&&typeof element.type.prototype?.render==='function')return new element.type(element.props).render();return element&&!element.$$typeof&&element&&typeof element.type==='function'?element.type(element.props):element;};
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -23,7 +25,7 @@ registerHooks({resolve(specifier,context,next){
  return next(url,context);
 }});
 const {installSessionActions:install,messages}=await import('../src/client/session-actions.js?controller-tests');
-function renderDialog(component,dialog,overrides={}){const calls=[];const tree=component({useActionDialog:read=>read(dialog),dismissAction:()=>calls.push('dismiss'),submitAction:value=>calls.push(['submit',value]),openFork:()=>calls.push('open'),allowNewFork:value=>calls.push(['allow',value]),...overrides});return{tree,calls};}
+function renderDialog(component,dialog,overrides={}){const calls=[];const tree=drawn(component,{useActionDialog:read=>read(dialog),dismissAction:()=>calls.push('dismiss'),submitAction:value=>calls.push(['submit',value]),openFork:()=>calls.push('open'),allowNewFork:value=>calls.push(['allow',value]),...overrides});return{tree,calls};}
 function findNodes(node,type,found=[]){if(!node||typeof node!=='object')return found;if(node.type===type)found.push(node);for(const child of node.children||[])findNodes(child,type,found);for(const value of Object.values(node.props||{}))if(value&&typeof value==='object')findNodes(value,type,found);return found;}
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
@@ -430,12 +432,12 @@ test('fork dialog renders recovery, unknown consent, operation errors and comple
 test('fork trailing button renders running/recovery accessibility and stops row activation',t=>{
  const f=fixture(t),component=f.registration('sidebar.session.row.trailing').component,opened=[];
  for(const status of [{status:'running',operationId:'running'},{status:'recovery',recoveryKind:'unknown',operationId:'unknown'}]){
-  const tree=component({sessionId:'remote',useRemoteSessionForkStatuses:read=>read({byId:{remote:status}}),openForkStatus:id=>opened.push(id)});
+  const tree=drawn(component,{sessionId:'remote',useRemoteSessionForkStatuses:read=>read({byId:{remote:status}}),openForkStatus:id=>opened.push(id)});
   assert.equal(tree.type,'button');assert.match(tree.props['aria-label'],new RegExp('^'+(status.status==='running'?'session.forkStatusRunning':'session.forkStatusRecovery')+':'));assert.match(tree.props['aria-label'],status.status==='running'?/session.forkStatusRunningTitle/:/session.forkStatusRecoveryTitle/);
   let prevented=false,stopped=false;tree.props.onClick({preventDefault:()=>{prevented=true;},stopPropagation:()=>{stopped=true;}});
   assert.equal(prevented,true);assert.equal(stopped,true);
  }
- assert.deepEqual(opened,['remote','remote']);assert.equal(component({sessionId:'remote',useRemoteSessionForkStatuses:read=>read({byId:{}}),openForkStatus:()=>{}}),null);
+ assert.deepEqual(opened,['remote','remote']);assert.equal(drawn(component,{sessionId:'remote',useRemoteSessionForkStatuses:read=>read({byId:{}}),openForkStatus:()=>{}}),null);
 });
 
 test('fork dialog locale resources stay complete in Chinese and English',()=>{

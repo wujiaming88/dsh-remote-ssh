@@ -73,5 +73,5 @@ export function WorkspaceGit(props) {
     selected === null ? null : file.status === 'loading' ? h('p', { className: 'rssh-ws-note', role: 'status' }, h(ui.StateDot, { state: 'ongoing' }))
       : file.status === 'failed' ? h('p', { className: 'rssh-ws-error', role: 'alert' }, t('git.openFailed'), '：', file.error)
       : h('div', { className: 'rssh-ws-diff' }, diff.kind === 'diff' ? h(ui.DiffBlock, { diffs: diff.diffs }) : h('p', { className: 'rssh-ws-note' }, t(diff.reason === 'binary' ? 'git.binary' : diff.reason === 'tooLarge' ? 'git.tooLarge' : 'git.same')),
-        props.onOpen ? h('div', null, h(ui.Button, { size: 'sm', variant: 'ghost', onClick: () => props.onOpen({ path: selected }) }, t('git.openFile'))) : null));
+        h('div', null, h(ui.Button, { size: 'sm', variant: 'ghost', onClick: () => props.onOpen({ path: selected }) }, t('git.openFile')))));
 }

@@ -232,10 +232,13 @@ function kerberosStatusText(value, t) {
   if (value.phase === 'inspecting') return t('rssh.settings.kerberosChecking');
   if (value.phase === 'renewing') return t('rssh.settings.kerberosRenewing');
   if (value.phase === 'reacquiring') return t('rssh.settings.kerberosReacquiring');
+  // An expiry that cannot be read is not shown as an empty slot: the sentence that carries none says the same thing, or, for a
+  // credential said to be valid with no readable expiry, that it is still being checked.
   const expiry = localTime(value.expiresAt);
-  if (value.lastError?.code === 'kerberos_authentication_required') return t(value.credential === 'valid' ? 'rssh.settings.kerberosAuthRequiredValid' : 'rssh.settings.kerberosAuthRequired', { expiry });
-  if (value.lastError) return t(value.credential === 'valid' ? 'rssh.settings.kerberosRefreshFailedValid' : 'rssh.settings.kerberosRefreshFailed');
-  if (value.credential === 'valid') return t('rssh.settings.kerberosValid', { expiry });
+  const valid = expiry && value.credential === 'valid';
+  if (value.lastError?.code === 'kerberos_authentication_required') return t(valid ? 'rssh.settings.kerberosAuthRequiredValid' : 'rssh.settings.kerberosAuthRequired', { expiry });
+  if (value.lastError) return t(valid ? 'rssh.settings.kerberosRefreshFailedValid' : 'rssh.settings.kerberosRefreshFailed', { expiry });
+  if (value.credential === 'valid') return expiry ? t('rssh.settings.kerberosValid', { expiry }) : t('rssh.settings.kerberosChecking');
   return t('rssh.settings.kerberosChecking');
 }
 
@@ -270,7 +273,8 @@ export function SettingsSection(props) {
       if (!result?.ok) throw result;
       if (live.current) setPreventHostSleep(result.preventHostSleep !== false);
     } catch (error) {
-      if (live.current) { setPreventHostSleep(previous); setSleepError(formatError(error) || t('rssh.settings.preventSleepFailed')); }
+      // The Host's words when it gave any; otherwise this plugin's own sentence — never a bare status for a refusal.
+      if (live.current) { setPreventHostSleep(previous); setSleepError(formatError(error, '') || t('rssh.settings.preventSleepFailed')); }
     } finally { if (live.current) setSleepSaving(false); }
   }
   async function toggleKerberos(value) {
@@ -282,13 +286,15 @@ export function SettingsSection(props) {
       if (!result?.ok) throw result;
       if (live.current) { setKerberosAutoRefresh(result.kerberosAutoRefresh === true); setKerberos(result.kerberos || null); }
     } catch (error) {
-      if (live.current) { setKerberosAutoRefresh(previous); setKerberosError(formatError(error) || t('rssh.settings.kerberosFailed')); }
+      if (live.current) { setKerberosAutoRefresh(previous); setKerberosError(formatError(error, '') || t('rssh.settings.kerberosFailed')); }
     } finally { if (live.current) setKerberosSaving(false); }
   }
   React.useLayoutEffect(() => { live.current = true; return () => { live.current = false; loadGeneration.current++; }; }, []);
   React.useEffect(() => { load(); }, []);
   function saved(result) { setDialog(null); setStatus(t('rssh.settings.saved')); void load(); props.onBackendChanged?.(result); }
   const close = () => setDialog(null);
+  const kerberosStatus = kerberosStatusText(kerberos,t), lastRefresh = localTime(kerberos?.lastRefreshedAt);
+  // What cannot be read is not shown as an empty slot: a refresh time that is no date is left out.
   return h('section', { className: 'rssh-settings', 'aria-label': t('rssh.settings.title') }, h('style', null, css),
     h('section', {className:'rssh-settings-group','aria-label':t('rssh.settings.profiles')},
       h('div', { className: 'rssh-settings-header' },
@@ -315,8 +321,8 @@ export function SettingsSection(props) {
         h('div',{className:'rssh-settings-info'},
           h('div',{className:'rssh-settings-row-title'},t('rssh.settings.kerberosTitle')),
           h('div',{className:'rssh-settings-muted'},t('rssh.settings.kerberosDescription')),
-          kerberosAutoRefresh?h('div',{className:'rssh-settings-muted',role:'status'},kerberosStatusText(kerberos,t)):null,
-          kerberosAutoRefresh&&kerberos?.lastRefreshedAt?h('div',{className:'rssh-settings-muted'},t('rssh.settings.kerberosLastRefresh',{time:localTime(kerberos.lastRefreshedAt)})):null,
+          kerberosAutoRefresh?h('div',{className:'rssh-settings-muted',role:'status'},kerberosStatus):null,
+          kerberosAutoRefresh&&lastRefresh?h('div',{className:'rssh-settings-muted'},t('rssh.settings.kerberosLastRefresh',{time:lastRefresh})):null,
           kerberosError?h('div',{className:'rssh-settings-row-result','data-tone':'error',role:'alert'},kerberosError):null),
         h('div',{className:'rssh-settings-actions'},h(ui.Checkbox,{checked:kerberosAutoRefresh,disabled:loading||kerberosSaving,
           onChange:toggleKerberos,label:t('rssh.settings.kerberosEnable')})))),

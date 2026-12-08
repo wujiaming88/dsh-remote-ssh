@@ -115,7 +115,7 @@ export function AcpNoticeCard(props) {
 export function AcpNestedChildren(props) {
   var items=props.items||[];
   if(!items.length)return null;
-  return h('div',{className:'rssh-flow-children'},items.map(item=>h(AcpNestedItem,{...props,key:item.key||acpItemId(item),item})));
+  return h('div',{className:'rssh-flow-children'},items.filter(Boolean).map(item=>h(AcpNestedItem,{...props,key:item.key||acpItemId(item),item})));
 }
 export function AcpNestedItem(props) {
   var item=props.item;
@@ -168,7 +168,10 @@ export function AcpToolCard(props) {
   var tool=props.tool||{},t=props.t,model=toolFlowModel(tool),item=payloadItem(props,'tool',tool);
   // Which path could not be opened, if any: said here, beside the row, instead
   // of in the banner at the top of the pane where the click happened far away.
-  const [unopened,setUnopened]=React.useState(null);
+  const [unopened,setUnopened]=React.useState(null),[openFailure,setOpenFailure]=React.useState(null);
+  // Whether the details are open, once a notice about an output has taken them over; before that they are the
+  // disclosure's own. They stay taken over afterwards, so that closing them closes them.
+  const [opened,setOpened]=React.useState(undefined);
   var sub=tool.subagent&&typeof tool.subagent==='object'?acpSubagentFromTool(tool):null;
   var statusKey=toolRowStatus(model,tool),status=statusKey?t(statusKey):undefined;
   var header=toolHeaderPresentation({...model,rawInput:tool.rawInput},{subagent:!!sub});
@@ -180,11 +183,16 @@ export function AcpToolCard(props) {
   // Both of this row's links carry the proof, so the opener can tell an image
   // the agent read (which may sit outside the workspace) from any other path.
   // The native row takes a plain (path) => void, hence the bound wrapper.
+  // Asked for by a click: an output that could not be opened is said so here, with why — whether opening it threw
+  // or answered with a failure.
+  const sayOpenFailure=error=>{setOpenFailure(String(error?.message||error));setOpened(true);};
   const openOutput=path=>{
-    setUnopened(null);
-    Promise.resolve(props.onOpenOutput?.(path,props.toolProof)).then(outcome=>{
-      if(outcome==='outside')setUnopened(String(path));
-    },()=>{});
+    setUnopened(null); setOpenFailure(null);
+    let opening;
+    try{opening=props.onOpenOutput?.(path,props.toolProof);}catch(error){sayOpenFailure(error);return;}
+    Promise.resolve(opening).then(outcome=>{
+      if(outcome==='outside'){setUnopened(String(path));setOpened(true);}
+    },sayOpenFailure);
   };
   // The path is rendered as code, apart from the sentence around it, so it can
   // be read character by character and break on its own.
@@ -193,10 +201,17 @@ export function AcpToolCard(props) {
     h('span',null,t('acp.pathOutsideWorkspace'),
       h('code',null,unopened),
       t('acp.pathOutsideWorkspaceWhy'))):null;
+  const openFailureNotice=openFailure?h('div',{className:'rssh-tool-unopened',role:'alert'},
+    h(NativeIcon,{name:'warning',size:14}),
+    h('span',null,t('acp.openOutputFailed'),
+      h('code',null,openFailure))):null;
   return h(React.Fragment,null,h(Disclosure,{className:'rssh-tool-flow',icon:h(FlowIcon,{kind:header.icon}),title,
-    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,onOpenOutput:props.onOpenOutput&&openOutput,compact},children:()=>h(React.Fragment,null,
+    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,onOpenOutput:props.onOpenOutput&&openOutput,compact},
+    // A notice about opening an output is said inside the tool's details: they are opened for it, and closing them puts the notice away.
+    open:opened,onOpenChange:value=>{setOpened(value);if(!value){setUnopened(null);setOpenFailure(null);}},children:()=>h(React.Fragment,null,
       sub?h(AcpSubagentMeta,{...props,subagent:sub}):null,
       unopenedNotice,
+      openFailureNotice,
       originalTitles.map((value,index)=>/[\r\n]/.test(value)
         ?h(ui.TextBlock,{key:index,lang:'text',rows:value.split(/\r\n|\r|\n/).map(text=>({text})),copyText:value,labels:props.labels.read,maxLines:Number.MAX_SAFE_INTEGER})
         :h('div',{key:index,className:'rssh-flow-text'},value)),

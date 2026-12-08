@@ -97,5 +97,5 @@ test('blank bound rows receive their agent icon before any prompt and relinquish
 test('agent mark remains a trailing slot and never registers a leading cell',()=>{
   const calls=[],registrations=[];
   const dispose=installSessionAgentMark({slots:{inject(name,fn){calls.push(name);return fn();},register(options,component){registrations.push({options,component});return()=>{};}}},{});
-  assert.deepEqual(calls,['sidebar.session.row.trailing']);assert.equal(registrations[0].options.id,'remote-ssh.agent');assert.equal(registrations[0].options.order,-100);assert.equal(registrations[0].component,RemoteSessionAgentMark);assert.equal(typeof dispose,'function');
+  assert.deepEqual(calls,['sidebar.session.row.trailing']);assert.equal(registrations[0].options.id,'remote-ssh.agent');assert.equal(registrations[0].options.order,-100);const entry=registrations[0].component({});const drawn=typeof entry.type?.prototype?.render==='function'?new entry.type(entry.props).render():entry;assert.equal(drawn.type,RemoteSessionAgentMark,'the entry registered is the agent mark, drawn through the guard');assert.equal(typeof dispose,'function');
 });

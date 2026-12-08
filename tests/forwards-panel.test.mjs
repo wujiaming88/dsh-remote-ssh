@@ -749,4 +749,23 @@ if (!installed || !uiDeps) {
       f.server.closeAllConnections?.(); await new Promise(resolve => f.server.close(resolve));
     }
   });
+
+  test('a part that throws while it is drawn is left out, the rest of the page stays, and the failure is reported', async () => {
+    const { Guard, guarded } = await import('../src/client/guard.js');
+    const page = document.createElement('div'); document.body.appendChild(page); const root = createRoot(page);
+    const failures = [];
+    // The error measured in the owner's window on 2026-12-08.
+    const Broken = () => { throw new TypeError("Cannot read properties of null (reading 'attempt')"); };
+    const Kept = () => React.createElement('p', { className: 'kept' }, 'kept');
+    const Entry = guarded(Broken, (error, props) => failures.push([error.message, props.id]));
+    const Sound = guarded(Kept);
+    try {
+      await act(async () => { root.render(React.createElement('div', null, React.createElement(Guard, null, React.createElement(Broken)), React.createElement(Kept), React.createElement(Entry, { id: 'one' }), React.createElement(Sound))); });
+      assert.equal(page.querySelectorAll('.kept').length, 2, 'what stands outside the failing part, and a guarded part that does not fail, are drawn');
+      assert.deepEqual(failures, [["Cannot read properties of null (reading 'attempt')", 'one']], 'the failure, and the entry it belonged to, are reported');
+      // The same guard draws again once what it is about has changed.
+      await act(async () => { root.render(React.createElement(Guard, { resetKey: 'next' }, React.createElement(Kept))); });
+      assert.equal(page.querySelectorAll('.kept').length, 1, 'the guard that was reset draws again');
+    } finally { await act(async () => { root.unmount(); }); page.remove(); }
+  });
 }

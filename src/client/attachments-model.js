@@ -4,12 +4,23 @@ export const IMAGE_PREVIEW_LIMIT=2*1024*1024;
 const ownedPreviewURLs=new Set();
 // Only this view's live Blob resources or the authenticated durable-image route.
 // Metadata-provided external URLs, data URLs and unrelated same-origin APIs are not images.
-export function safeImagePreviewURL(source,origin=globalThis.location?.origin) {
+// The page's own address: over http(s) in a browser, and over the app's own scheme — dsh-app://app — in the desktop
+// app. Under that scheme a page's origin is opaque ("null"), so an address is known to be the page's own by its
+// scheme and host being the page's, not by an origin. (Insisting on http(s) left every sent image without a preview
+// in the desktop app; measured there on 2026-12-08.)
+const PAGE_SCHEMES=['http:','https:','dsh-app:'];
+export function isPageAddress(url,page=globalThis.location?.href) {
+  if(typeof page!=='string'||!page)return false;
+  try{const at=new URL(page);return PAGE_SCHEMES.includes(url.protocol)&&url.host!==''&&url.protocol===at.protocol&&url.host===at.host;}catch{return false;}
+}
+
+export function safeImagePreviewURL(source,origin=globalThis.location?.href) {
   if(typeof source!=='string'||!source||source.length>8192)return null;
   if(ownedPreviewURLs.has(source))return source;
   try {
     const url=new URL(source,origin);
-    if(!['http:','https:'].includes(url.protocol)||url.origin!==origin||url.username||url.password||url.hash||
+    // What keeps an address safe is unchanged: the page's own address, and exactly this plugin's route.
+    if(!isPageAddress(url,origin)||url.username||url.password||url.hash||
       url.pathname!=='/remote-ssh/v3/message-image')return null;
     const fields=['id','dshSessionId','turnId','index'];
     if([...url.searchParams.keys()].length!==fields.length||fields.some(key=>url.searchParams.getAll(key).length!==1||!url.searchParams.get(key)))return null;
@@ -21,13 +32,14 @@ export function safeImagePreviewURL(source,origin=globalThis.location?.origin) {
 // A sent image is one logical resource shared by its thumbnail and modal. Fetch
 // once with the same session credentials, then own/revoke a local Blob lifetime.
 export async function createRemoteAttachmentPreview(source,{
-  fetch:fetchImpl=globalThis.fetch,origin=globalThis.location?.origin,signal,
+  fetch:fetchImpl=globalThis.fetch,origin=globalThis.location?.href,signal,
   createURL=blob=>globalThis.URL.createObjectURL(blob),
   revokeURL=url=>globalThis.URL.revokeObjectURL(url),
 }={}) {
   const unavailable=()=>({status:'unavailable',dispose(){}});
   const safe=safeImagePreviewURL(source,origin);
-  if(!safe||!/^https?:/.test(safe)||typeof fetchImpl!=='function')return unavailable();
+  // `safe` is already the page's own origin and this plugin's route, whatever the page's scheme.
+  if(!safe||typeof fetchImpl!=='function')return unavailable();
   let url;
   try {
     const response=await fetchImpl(safe,{credentials:'same-origin',signal});

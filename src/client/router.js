@@ -32,6 +32,26 @@ export const isNoAnswer = code => code === 'network_error' || code === 'unauthen
 /** How many times the Host is asked again about a DSH Session it says is not there: a few, and not for long. */
 export const NOT_FOUND_ASKS = 3;
 
+/**
+ * The Session the plugin's view is about: the app's current one — unless the
+ * app is showing another one through this view still.
+ *
+ * `uiSession` keeps naming a Session only while a main view retains it, and
+ * otherwise names the first Session any main view retains. A remote
+ * conversation stops being retained a few seconds after it is opened while
+ * another Session is active (measured: 6 s, with another Session running),
+ * and the app's current Session then names that other one — while the remote
+ * conversation stays on screen. Following the app's current Session there
+ * would take the plugin's view off a conversation that is still being looked
+ * at, and leave it to the app's native view, without the Agent's replies.
+ * @param currentKey what the app names as current
+ * @param shown      the Sessions the app is showing through the plugin's view now
+ */
+export function displayedSession(currentKey, shown) {
+  const key = String(currentKey || '');
+  return !shown?.size || shown.has(key) ? key : [...shown][0];
+}
+
 export function createBackendRouter({ load, show, later = setTimeout, cancelTimer = clearTimeout, askAgainAfter = ASK_AGAIN_AFTER_MS, notFoundAsks = NOT_FOUND_ASKS }) {
   let state = { phase: 'native', sessionId: '', value: null, error: '' };
   let currentId = '', generation = 0, disposed = false, asking = null;

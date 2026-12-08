@@ -1,3 +1,4 @@
+import {guarded} from './guard.js';
 import React from 'react';
 import {api,h,ui,useT,formatError,NAMESPACE} from './shared.js';
 import {ensureRemoteSessionListed} from './session-list-refresh.js';
@@ -78,6 +79,6 @@ export function installSessionCopy(ctx) {
     observe:()=>[ctx.sessions.list,ctx.workspaces.list,ctx.locale],
     resolve:async(target,signal)=>{if(target.kind&&target.kind!=='session')return[];const info=await metadata(target,signal);return info.remote&&info.canCopy===true?[{id:'copy-to-new-session',label:t('session.copyToNew'),icon:{key:'workspace.copy'},run:()=>open(info),failureLabel:t('session.copyFailed')}]:[];}}));
   ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'remote-session.copy-to-new',locale:NAMESPACE,
-    inject:()=>({hooks:{copyDialog:source},dismissCopy:()=>{if(!disposed)publish(null);},submitCopy:start})},CopyDialog));
+    inject:()=>({hooks:{copyDialog:source},dismissCopy:()=>{if(!disposed)publish(null);},submitCopy:start})},guarded(CopyDialog)));
   ctx.effect(()=>()=>{disposed=true;clearProgress();current=null;tasks.clear();listeners.clear();});
 }

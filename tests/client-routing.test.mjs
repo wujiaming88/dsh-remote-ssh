@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createBackendRouter,knownRemoteBlank,isNoAnswer} from '../src/client/router.js';
+import {createBackendRouter,knownRemoteBlank,isNoAnswer,displayedSession} from '../src/client/router.js';
 const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve()};
 function setup(t){const pending=[],visible=[];const router=createBackendRouter({load:sessionId=>new Promise(resolve=>pending.push({sessionId,resolve})),show:value=>visible.push(value)});t.after(()=>router.dispose());return{router,pending,visible}}
 const remote=sessionId=>({ok:true,sessionId,remote:true,workspace:{id:'w'},backend:{type:'claude'}});
@@ -176,4 +176,20 @@ test('a recorded conversation the Host says is not there is taken back as soon a
   assert.equal(visible.at(-1),true);
   await fire();pending[1].resolve(remote('r'));await settle();
   assert.equal(router.getSnapshot().phase,'remote');assert.equal(visible.at(-1),true);
+});
+
+test("the Session the plugin's view is about is the app's current one, unless the app is showing another one through the view still",()=>{
+  assert.equal(displayedSession('a',new Set()),'a',"nothing is shown through the view: the app's current Session");
+  assert.equal(displayedSession('a',new Set(['a'])),'a');
+  assert.equal(displayedSession('b',new Set(['a'])),'a',"the app's current Session has moved to another while this one is still on screen");
+  assert.equal(displayedSession('',new Set(['a'])),'a','the app naming no Session at all is no reason to leave the one on screen');
+  assert.equal(displayedSession(undefined,new Set(['c','a'])),'c','otherwise the first one shown, in the order they were shown');
+  assert.equal(displayedSession('a',null),'a');
+});
+
+test("the view tells which Session the app is showing through it, and that is what decides while it is on screen",()=>{
+  const entry=readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8');
+  assert.match(entry,/const id = displayedSession\(current\.getSnapshot\(\)\.key, shown\);/);
+  assert.match(entry,/viewShown: id => \{[\s\S]*?shown\.add\(String\(id\)\); \}, viewHidden: id => \{[\s\S]*?shown\.delete\(String\(id\)\);/);
+  assert.match(entry,/useEffect\(\(\) => \{ props\.viewShown\?\.\(props\.sessionId\); return \(\) => props\.viewHidden\?\.\(props\.sessionId\); \}, \[props\.sessionId\]\);/);
 });

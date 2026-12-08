@@ -2,6 +2,13 @@ import {HTTP_BASE} from '../../lib/protocol.js';
 
 const IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp','image/gif']);
 export const isSentImage=file=>file?.type==='image';
+
+/**
+ * The URL to draw for a sent image: that of what was loaded, when it is what was asked for.
+ * Nothing before the loader reports — including for an image that has no address to ask for.
+ * @param resource what the loader has given so far, or nothing yet
+ */
+export const sentImagePreview=(resource,src,attempt,load)=>resource&&resource.src===src&&resource.attempt===attempt&&resource.load===load?resource.url:null;
 export function sentAttachmentKey(context,turnId) {
   return context?.id&&context?.dshSessionId&&turnId?
     JSON.stringify([String(context.id),String(context.dshSessionId),String(turnId)]):null;
