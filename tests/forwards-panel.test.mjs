@@ -59,6 +59,8 @@ if (!installed || !uiDeps) {
   for (const name of ['showPopover', 'hidePopover', 'togglePopover']) dom.window.HTMLElement.prototype[name] = function () {};
   // Its dialogs open as modal dialogs of the browser, in the same way.
   for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype[name] = function () {};
+  // What a disclosure tells the page is an event of the page: in a browser the one global CustomEvent is the page's own.
+  globalThis.CustomEvent = dom.window.CustomEvent;
 
   const [cordis, sessionModule, fsModule, configModule, hostModule] = await Promise.all([
     import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('../lib/config.js'), import('../lib/index.js')
@@ -554,6 +556,9 @@ if (!installed || !uiDeps) {
     const connectImpl = opts => {
       const n = agent.filter(call => call[0] === 'open').length; agent.push(['open', n]);
       const controller = { async prompt(blocks) { agent.push(['prompt', n, blocks]);
+          // A turn that thinks before it answers, as the Agents do.
+          // A thought is reported as a block of text, as the adapters report it.
+          opts.onUpdate?.({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '先想一想：端口转发是什么。' } }, {});
           opts.onUpdate?.({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '它把远端的一个端口转到本地。' } }, {});
           return { stopReason: 'end_turn' }; },
         async setMode(modeId) { agent.push(['setMode', n, modeId]); return {}; },
@@ -581,7 +586,9 @@ if (!installed || !uiDeps) {
     const nativeFetch = globalThis.fetch;
     globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
     const container = document.getElementById('root'); const opened = []; const root = createRoot(container); opened.push(root); const bridge = createSideChatBridge();
-    const render = () => act(async () => { root.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, useChatPreferences: select => select({ value: {} }) })); });
+    // What the app hands a surface for drawing a thought's body: it is passed to the page here, as the app passes it.
+    const factory = (name, props) => React.createElement('div', { 'data-factory': name }, props.text);
+    const render = () => act(async () => { root.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
     const native = f.root.sessions.create('side-panel', { meta: { cwd: f.mirror } });
     const request = async (method, args) => (await nativeFetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/' + method, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' }, body: JSON.stringify(args) })).json();
     const text = () => container.textContent;
@@ -607,6 +614,15 @@ if (!installed || !uiDeps) {
       await type(composer(), '端口转发是什么？'); await send();
       await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the answer in the panel', 15000, alert);
       assert.deepEqual(agent.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main'], 'the side chat was forked from the main conversation');
+
+      // A thought of the turn opens in the panel: its body is drawn by the app's view of reasoning, and the panel stays.
+      // The page is read in the detailed view, where a finished turn lists its thought with a toggle of its own.
+      const unfold = async () => { const summary = container.querySelector('button.rssh-turn-summary[aria-expanded="false"]'); if (summary) await clickOn(summary); };
+      await until(() => container.querySelector('.rssh-thought-toggle'), value => value, 'the thought of the turn, listed with its process', 3000, alert);
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      const openedThought = () => container.querySelector('[data-factory="conversation.chat.reasoning.content"]');
+      await until(() => openedThought()?.textContent, value => value.includes('先想一想：端口转发是什么。'), 'the body of the thought', 3000, alert);
+      assert.ok(text().includes('它把远端的一个端口转到本地'), 'the answer is still shown beside the opened thought');
 
       // What the side chat runs with is shown where its message is written, as the main conversation shows it: the
       // permission mode and the model its Agent reports. Nothing is shown for what was not reported.
@@ -653,8 +669,30 @@ if (!installed || !uiDeps) {
 
       // Opened again, the conversation is resumed with what was said before, and nothing is forked again.
       const again = createRoot(container); opened.push(again);
-      await act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, useChatPreferences: select => select({ value: {} }) })); });
+      // A view of reasoning that fails to draw takes nothing else with it: it is said where the conversation is, and the composer stays.
+      const show = renderFactorySlot => act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+      await show(() => { throw new Error('the view of reasoning failed'); });
       await until(text, value => value.includes('它把远端的一个端口转到本地') && value.includes('这句话什么意思'), 'the earlier conversation, back', 15000, alert);
+      await unfold();
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      // (Waited for without the page's alert as a reason to stop: the notice is itself an alert.)
+      await until(text, value => value.includes('有一部分内容没能显示'), 'the failure of that view, said in place of it', 3000);
+      assert.ok(composer(), 'the composer is still there to write in');
+      // Given a view that draws, and asked to try again, the conversation is back as if nothing had happened.
+      await show(factory);
+      await clickOn(container.querySelector('.rssh-side-chat-renderRetry'));
+      await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the conversation, shown again', 3000);
+      // What was closed is closed again, as on arrival: the thought is opened anew.
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      await until(() => container.querySelector('[data-factory="conversation.chat.reasoning.content"]')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought, drawn on the second attempt', 3000, alert);
+      assert.equal(container.querySelector('.rssh-side-chat-renderFailure'), null, 'the notice is gone once the conversation is shown');
+
+      // This page was given no view of reasoning: a thought then shows its words as the Agent wrote them, and nothing else changes.
+      await show(undefined);
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      await until(() => container.querySelector('.rssh-thought-plain')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought shown as it was written', 3000, alert);
+      assert.equal(container.querySelector('[data-factory]'), null, 'no view of reasoning was given to this page, and none was invented');
+      assert.ok(text().includes('它把远端的一个端口转到本地'), 'the conversation is still shown with the thought open');
       assert.ok(agent.some(call => call[0] === 'resume' && call[2] === 'remote-side'), 'it was resumed, not forked');
       assert.equal(agent.filter(call => call[0] === 'fork').length, 1);
     } finally {

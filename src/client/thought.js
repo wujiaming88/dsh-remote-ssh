@@ -17,5 +17,10 @@ export function AcpThought({item,t,running=false,showPreview=true,renderFactoryS
       !open&&summary&&(running||showPreview)?h(React.Fragment,null,h('span',{className:'rssh-thought-separator','aria-hidden':true}),
         h('span',{className:'rssh-thought-summary',title:summary},summary)):null,
       running?h('span',{className:'rssh-flow-status','data-active':''},t('acp.running')):null),
-    h('div',{id,hidden:!open,className:'rssh-thought-body'},open||mounted?renderFactorySlot('conversation.chat.reasoning.content',{text:item.text,running}):null));
+    // The body is drawn by the app's own view of reasoning. A surface that was not given that view — it is handed
+    // to a component by the app, and a surface can forget to pass it on — shows the words as the Agent wrote them:
+    // a thought that cannot be opened must not take the whole conversation down with it.
+    h('div',{id,hidden:!open,className:'rssh-thought-body'},open||mounted?
+      (typeof renderFactorySlot==='function'?renderFactorySlot('conversation.chat.reasoning.content',{text:item.text,running})
+        :h('div',{className:'rssh-native-markdown rssh-thought-plain'},item.text)):null));
 }

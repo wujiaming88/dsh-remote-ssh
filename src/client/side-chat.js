@@ -28,6 +28,27 @@ const NO_ITEMS = [], NO_PREFERENCES = {};
 /** What is read of a side chat that has not been started: nothing, and nothing changes. */
 const NO_CLIENT = { subscribe: () => () => {}, getSnapshot: () => null };
 
+/** What is said where a part of the conversation could not be drawn: said there, with a way to try again. */
+function RenderFailure({ message, onRetry, t }) {
+  return h('div', { className: 'rssh-side-chat-renderFailure', role: 'alert' },
+    h('p', null, message),
+    h('button', { type: 'button', className: 'rssh-side-chat-renderRetry', onClick: onRetry }, t('status.retry')));
+}
+
+// One entry that cannot be drawn must not take the whole panel with it: the
+// conversation is caught here, apart from the composer, so that a person can
+// still read what came before, write, and try again. An error boundary has to
+// be a class; there is no other way to catch a failure of drawing.
+class TranscriptBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidUpdate(previous) { if (this.state.failed && previous.resetKey !== this.props.resetKey) this.setState({ failed: false }); }
+  render() {
+    return this.state.failed ? h(RenderFailure, { message: this.props.t('side.renderFailed'), onRetry: () => this.setState({ failed: false }), t: this.props.t })
+      : this.props.children;
+  }
+}
+
 export const sideChatMessages = {
   zh: {
     'side.title': '侧边聊天',
@@ -38,6 +59,7 @@ export const sideChatMessages = {
     'side.history': '侧边聊天记录',
     'side.loading': '正在查找侧边聊天…',
     'side.starting': '正在启动侧边聊天…',
+    'side.renderFailed': '有一部分内容没能显示。你的对话记录都还在，可以重试。',
     'side.startingHint': '它分叉自主对话，把主对话到目前为止的内容带过来。',
     'side.failed.unstarted': '主对话还没有开始。先在主对话里发一条消息。',
     'side.failed.unsupported': '这个 Agent 的适配器不支持侧边聊天。',
@@ -56,6 +78,7 @@ export const sideChatMessages = {
     'side.history': 'Side chat history',
     'side.loading': 'Looking for a side chat…',
     'side.starting': 'Starting the side chat…',
+    'side.renderFailed': 'Part of this conversation could not be shown. Nothing of it was lost; you can try again.',
     'side.startingHint': 'It forks the main conversation, bringing along what has been said in it so far.',
     'side.failed.unstarted': 'The main conversation has not started. Send a message there first.',
     'side.failed.unsupported': "This Agent's adapter does not support side chats.",
@@ -96,10 +119,10 @@ export function SideChatSidebar(props) {
   if (entry.phase === 'failed') return h('div', { className: 'rssh-side-chat-status' }, h(ConversationStatus, { kind: 'error', code: entry.code,
     description: sideChatFailureText(entry.code, t, entry.error), onRetry: () => retry(value => value + 1) }));
   return h(SideChatConversation, { key: dshSessionId, dshSessionId, id: entry.phase === 'open' ? entry.id : null,
-    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile });
+    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot });
 }
 
-function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile }) {
+function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot }) {
   const t = useT(), labels = React.useMemo(() => acpBlockLabels(t), [t]);
   const composer = React.useMemo(() => new ComposerSession('side:' + dshSessionId), [dshSessionId]);
   const [client, setClient] = React.useState(() => (id ? sideChatClient(dshSessionId, { id }, composer) : null));
@@ -210,8 +233,8 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
         state && (state.loading || !state.binding || state.failure)
           ? h(ConversationStatus, { kind: state.loading ? 'loading' : 'error', title: state.loading ? t('side.starting') : undefined, meta: state.loading ? t('side.startingHint') : undefined,
               code: state.failure?.code, description: state.error || state.failure?.error, onRetry: () => client?.connect(), busy: !!action || opening })
-          : h(React.Fragment, null,
-              hasVisibleContent && state ? h(Transcript, { items, running, turns: state.turns, preferences, t, labels, openFile,
+          : h(TranscriptBoundary, { t, resetKey: id },
+              hasVisibleContent && state ? h(Transcript, { items, running, turns: state.turns, preferences, t, labels, openFile, renderFactorySlot,
                 rootSessionId: state.binding.sessionId, attachmentContext: { id: state.binding.id, dshSessionId, loadImage: client.imageLoader } }) : null,
               !hasVisibleContent && !running ? h('div', { className: 'rssh-side-chat-empty' }, t('side.empty')) : null,
               state ? h(RunningTail, { state, t }) : null))),

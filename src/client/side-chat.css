@@ -23,3 +23,8 @@
 .rssh-quote-selectionAction:hover,.rssh-quote-selectionAction:focus-visible{background:var(--dsw-alias-button-floating-hover,#f5f5f5)}
 .rssh-quote-selectionAction:focus-visible{outline:2px solid var(--dsw-alias-border-brand,#3370ff);outline-offset:1px}
 .rssh-quote-selectionDivider{width:1px;height:14px;background:var(--dsw-alias-border-l3,rgba(0,0,0,.12))}
+/* A part of the conversation that could not be drawn: said where it would have been, with the composer still usable below. */
+.rssh-side-chat-renderFailure{margin:12px 0;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2,#e5e6eb);border-radius:10px;color:var(--dsw-alias-label-secondary,#646a73);font-size:13px;line-height:1.6}
+.rssh-side-chat-renderFailure p{margin:0 0 8px}
+.rssh-side-chat-renderRetry{font:inherit;color:var(--dsw-alias-label-primary,#1f2329);background:var(--dsw-alias-button-floating-fill,#fff);border:1px solid var(--dsw-alias-border-l2,#e5e6eb);border-radius:8px;padding:3px 12px;cursor:pointer}
+.rssh-side-chat-renderRetry:hover{background:var(--dsw-alias-button-floating-hover,#f5f5f5)}
