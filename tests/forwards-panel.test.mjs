@@ -545,7 +545,7 @@ if (!installed || !uiDeps) {
   async function type(textarea, value) {
     await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, value); textarea.dispatchEvent(new window.Event('input', { bubbles: true })); });
   }
-  test("the side chat of a conversation is used from its panel: a typed question starts it and is answered, text offered by the selection toolbar is quoted with the next one, and leaving the screen ends it", async () => {
+  test("the side chat of a conversation is used from its panel: a typed question starts it and is answered, text offered by the selection toolbar is quoted with the next one, and it lasts until its tab is closed", async () => {
     const { AcpStore, createAcpRuntime } = await import('../lib/acp.js');
     const { SideChatSidebar } = await import('../src/client/side-chat.js');
     const { createSideChatBridge } = await import('../src/client/side-chat-model.js');
@@ -707,18 +707,28 @@ if (!installed || !uiDeps) {
       assert.ok([...container.querySelectorAll('blockquote.rssh-native-user-quote')].some(card => card.textContent.includes('listen 8080')), 'the quote is shown as a card');
       if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat.html'));
 
-      // Leaving the screen ends the side chat: its Agent is released at once, and nothing of it is kept.
+      // Leaving the screen — here for another Session — releases the side chat's Agent, and keeps what was said.
       await act(async () => { root.unmount(); });
-      await until(() => runtime.get(sideId), value => value === null, 'the side chat ended after its panel left the screen');
-      assert.ok(agent.some(call => call[0] === 'close' && call[1] === 1), 'its connection was closed');
-      assert.equal(runtime.store.get(sideId), null, 'nothing of it is kept: no record');
+      await until(() => runtime.get(sideId), value => value === null, 'the side chat released after its panel left the screen');
+      assert.ok(agent.some(call => call[0] === 'dispose' && call[1] === 1), 'its connection was closed');
+      assert.equal(runtime.store.get(sideId)?.sessionId, 'remote-side', 'what was said stays: its record is kept');
       const after = await request('sideChatLookup', { dshSessionId: native.id });
-      assert.deepEqual({ ok: after.ok, sideChat: after.sideChat }, { ok: true, sideChat: null }, 'and there is none to find');
-      assert.ok(after.inherited.modes.availableModes.length > 0, 'what the next one starts with is still what the main conversation reported');
+      assert.deepEqual({ id: after.sideChat?.id, running: after.sideChat?.running }, { id: sideId, running: false }, 'and there it is, not running');
 
-      // Opened again, it is a new side chat: nothing of the one before is shown, and its first message forks anew.
+      // Back in the Session, the panel shows the conversation as it was, and resumes it; nothing is forked again.
       const again = createRoot(container); opened.push(again);
       await act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+      await until(text, value => value.includes('它把远端的一个端口转到本地') && value.includes('这句话什么意思'), 'the earlier conversation, back', 15000, alert);
+      assert.equal(agent.filter(call => call[0] === 'fork').length, 1, 'not forked again');
+      assert.ok(agent.some(call => call[0] === 'resume' && call[2] === 'remote-side'), 'resumed');
+      await act(async () => { again.unmount(); });
+      await until(() => runtime.get(sideId), value => value === null, 'released again with the panel gone');
+
+      // Its tab closed, the side chat ends and nothing of it is kept: opened again, it is a new one.
+      assert.deepEqual(await request('sideChatEnd', { dshSessionId: native.id, id: sideId }), { ok: true, sideChat: null });
+      assert.equal(runtime.store.get(sideId), null, 'nothing of it is kept: no record');
+      const third = createRoot(container); opened.push(third);
+      await act(async () => { third.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
       await until(text, value => value.includes('在旁边提问'), 'the panel, empty', 15000, alert);
       assert.equal(text().includes('它把远端的一个端口转到本地'), false, 'nothing of the side chat that ended is shown');
       // With text offered to it, the questions offered are about that text; one of them is asked as it is written, with the text quoted.
@@ -731,7 +741,7 @@ if (!installed || !uiDeps) {
       assert.equal(agent.filter(call => call[0] === 'fork').length, 2, 'a new side chat was forked from the main conversation');
       const offered = agent.filter(call => call[0] === 'prompt').at(-1)[2], asked = typeof offered === 'string' ? offered : offered.map(block => block.text).join('');
       assert.ok(asked.includes('这段话是什么意思？') && asked.includes('listen 8080'), 'the question offered was asked as written, with the text offered: ' + asked);
-      assert.equal(agent.some(call => call[0] === 'resume'), false, 'nothing is resumed: the one before is gone');
+      assert.equal(agent.filter(call => call[0] === 'resume').length, 1, 'the new one is forked, not resumed: the one before is gone');
     } finally {
       for (const page of opened) await act(async () => { page.unmount(); });
       globalThis.fetch = nativeFetch; await f.close();

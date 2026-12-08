@@ -119,6 +119,46 @@ test('a main conversation has one side conversation. Asking again gives the same
   assert.equal(f.calls.some(call => call[0] === 'resume'), false, 'nothing is resumed');
 });
 
+test('leaving the screen releases a side conversation: no Agent is held for it, what was said stays, and its panel coming back resumes it without forking again', async t => {
+  const f = fixture(t);
+  await started(f);
+  const side = await f.runtime.sideChats.open({ sourceId: 'main' });
+  await ask(f.runtime, side, 'what does this function do?');
+  const journal = userMessages(f.store, side.id);
+
+  assert.deepEqual(await f.runtime.sideChats.release(side.id), { ok: true, id: side.id, running: false });
+  assert.equal(f.runtime.get(side.id), null, 'no process is held for a side conversation that is not on screen');
+  assert.equal(f.store.get(side.id).sessionId, side.sessionId, 'its record keeps the Agent session to come back to');
+  assert.deepEqual(userMessages(f.store, side.id), journal, 'what was said stays');
+  assert.deepEqual(f.runtime.sideChats.lookup('main'), { id: side.id, running: false, sourceId: 'main' });
+
+  const back = await f.runtime.sideChats.ensure(side.id);
+  assert.equal(back.id, side.id);
+  assert.deepEqual(f.calls.find(call => call[0] === 'resume'), ['resume', 2, side.sessionId]);
+  assert.equal(f.calls.filter(call => call[0] === 'fork').length, 1, 'coming back resumes, it does not fork again');
+  assert.equal(back.sideEndWhenIdle, undefined, 'and it is no longer marked to be released');
+});
+
+test('a side conversation released while it answers is left to finish, and its Agent is released when the answer is done', async t => {
+  const f = fixture(t);
+  await started(f);
+  const side = await f.runtime.sideChats.open({ sourceId: 'main' });
+  const gate = f.gates[1] = deferred();
+  const answer = side.prompt('a slow answer');
+  await settled(() => side.busy);
+
+  assert.deepEqual(await f.runtime.sideChats.release(side.id), { ok: true, id: side.id, running: true, releasesWhenIdle: true });
+  assert.equal(f.runtime.get(side.id)?.alive, true, 'the answer is being written');
+  assert.equal(f.calls.some(call => call[0] === 'close' && call[1] === 1), false, 'and it is not cut off');
+
+  gate.resolve();
+  await answer;
+  await settled(() => f.runtime.get(side.id) === null);
+  assert.equal(f.store.get(side.id).detachedReason, 'side-chat-hidden', 'released when the answer is done');
+  assert.equal(f.store.get(side.id).closedAt, undefined, 'and kept: it has not ended');
+  assert.deepEqual(f.runtime.sideChats.lookup('main'), { id: side.id, running: false, sourceId: 'main' });
+});
+
 test('one side conversation runs at a time: opening another ends the one before it, and nothing of it is kept', async t => {
   const f = fixture(t);
   for (const id of ['first', 'second']) await (await f.runtime.create({ id, profile, remotePath: '/remote', dshSessionId: id })).prompt('what was done before');
@@ -165,18 +205,20 @@ test('ending a side conversation while it answers cancels the answer, releases i
   assert.equal(side.busy, false);
 });
 
-test('a side conversation asked for again while its answer is still being written stays: only leaving the screen ends it', async t => {
+test('a side conversation asked for again while its answer is still being written stays, though it was to be released when the answer was done', async t => {
   const f = fixture(t);
   await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   const gate = f.gates[1] = deferred();
   const answer = side.prompt('a slow answer');
   await settled(() => side.busy);
+  await f.runtime.sideChats.release(side.id);
   assert.equal((await f.runtime.sideChats.ensure(side.id)).id, side.id);
   gate.resolve();
   await answer;
   await settled(() => !side.busy);
   assert.equal(f.runtime.get(side.id)?.alive, true, 'it was asked for again, so it is kept');
+  assert.equal(side.sideEndWhenIdle, undefined, 'and it is no longer marked to be released when the answer is done');
 });
 
 test('ending the main conversation ends its side conversation for good', async t => {

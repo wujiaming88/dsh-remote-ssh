@@ -156,6 +156,8 @@ export function apply(ctx) {
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, RemoteFilesSidebar));
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-files', assertFileCloseAllowed));
+  // A side chat ends when its tab is closed, and at no other time that it leaves the screen: the app asks here first.
+  ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-side-chat', (sessionId) => { api('sideChatEnd', { dshSessionId: sessionId }).catch(() => {}); }));
   // The side chat of the conversation on screen (docs/SIDE_CHAT.md). It is not kept mounted:
   // while its tab is closed, no Agent of its own is running anywhere.
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/side-chat', kind: 'remote-side-chat',

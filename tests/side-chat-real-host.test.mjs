@@ -67,7 +67,22 @@ test('on a real host: a side conversation is opened beside a busy conversation, 
     await main.cancel();
     await busy;
 
-    // Ended — as it is when its panel leaves the screen — no process of the side conversation is left on the host,
+    // Released — as it is when its panel leaves the screen — no process of the side conversation is left on the host;
+    // what was said stays, and asking for it again resumes it with its memory of the conversation.
+    const released = await runtime.sideChats.release(side.id);
+    assert.equal(released.running, false);
+    assert.equal(runtime.get(side.id), null, 'no process of the side conversation is left on the host');
+    assert.equal(runtime.store.get(side.id).sessionId, side.sessionId, 'its record is kept');
+    const backAt = Date.now();
+    const back = await runtime.sideChats.ensure(side.id);
+    const resumeMs = Date.now() - backAt;
+    assert.equal(back.id, side.id);
+    await back.prompt('Once more: reply with only the codeword you gave a moment ago in this conversation, nothing else.');
+    const again = said(runtime.store, back.id);
+    assert.ok(again.includes(codeword), 'the side conversation went on as it was; it answered: ' + again.slice(0, 200));
+    process.stdout.write(`  released with no process left on the host, resumed in ${resumeMs} ms, and it remembered the conversation\n`);
+
+    // Ended — as it is when its tab is closed — no process of the side conversation is left on the host,
     // and nothing of it is kept here.
     const ended = await runtime.sideChats.end(side.id);
     assert.equal(ended.ended, true);

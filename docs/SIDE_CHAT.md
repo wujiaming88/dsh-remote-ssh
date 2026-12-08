@@ -13,7 +13,7 @@ standing instructions**, not a second main conversation.
 | Shown in the session list | yes | never: it has no DSH Session |
 | Agent process | one per main conversation | at most **one** side chat is running in the whole Host |
 | Authorization | its DSH Session | the DSH Session of the main conversation it belongs to |
-| Lives as long as | its DSH Session | its panel is on screen: hidden, it has ended and is discarded |
+| Lives as long as | its DSH Session | until its tab is closed, or its main conversation ends; hidden, it is only released |
 | Survives a Host restart | yes (durable owner) | its process does not; if its panel is still open, the record left behind is resumed |
 | Recorded history | every event | only its own turns; the inherited turns are not copied |
 
@@ -83,16 +83,18 @@ are the interface's own (`sideChatStarters`).
 4. **One main conversation has at most one side chat, and one side chat is
    running in the Host at a time.** Opening another ends the one before it,
    and nothing of it is kept.
-5. **A side chat that is not on screen has ended.** Leaving the screen —
-   another tab of the right sidebar, a folded sidebar, another Session — ends
-   it: a turn being written is cancelled, its Agent is released at once, and
-   nothing of it is kept — no process, no connection, no record, no journal.
-   It is the end a conversation has when it is deleted. The next side chat is a
-   new conversation, forked anew from the main conversation as it stands then,
-   so it knows everything said in the main conversation so far. This is the
-   owner's decision: *侧边聊天被隐藏就等于结束会话，不需要再次打开时恢复*.
-   Because a hidden side chat is not a small thing, it is not hidden when the
-   sidebar has room for it and the files both: see [Beside the files](#beside-the-files).
+5. **A side chat ends when its tab is closed, or with the main conversation —
+   and at no other time.** Leaving the screen in any other way — another tab
+   of the right sidebar, a folded sidebar, another Session — only releases
+   its Agent: at once when it is idle, and when the answer is done when it is
+   answering. What was said stays. When its panel comes back, the conversation
+   is shown from its journal at once and resumed, without forking again. The
+   app asks the plugin before it closes a tab (`registerCloseHandler`); the
+   side chat is ended there, and only there. This is the owner's decision:
+   *侧边聊天应该保留，只要我主动关闭侧边聊天时才关闭*. In 3.0.0-rc.118 a side
+   chat ended whenever its panel left the screen, on the owner's decision of
+   that time; switching to another Session unmounts the panel too, which is
+   what the owner then found.
 6. **The inherited turns are never copied into the side chat's journal.**
    The transcript starts at the side chat's own first message.
 7. **A side chat is never a DSH Session.** It has no `dshSessionId`, so no
@@ -119,7 +121,8 @@ sideChatOpen { id: <main conversation>, dshSessionId }
 acpResume / acpAttach / acpPrompt … { id: <side chat>, dshSessionId: <main> }
         │  not running? → runtime.resume(id)  →  session/resume
         ▼
-panel leaves the screen → sideChatEnd → turn cancelled, Agent released, record and journal removed
+panel leaves the screen → sideChatRelease → Agent released (at once, or when the answer is done); record and journal kept
+tab closed → sideChatEnd → turn cancelled, Agent released, record and journal removed
 main conversation ended or archived → its side chat ended the same way
 Host stops → every side chat process ends
 ```
@@ -129,8 +132,8 @@ Host stops → every side chat process ends
 The side chat and the files of a conversation are two surfaces of the same
 work, and a person reading one often needs the other: the file an answer names,
 or a question about what a file says. The right sidebar has one column. Left
-alone, opening one hides the other — and as a hidden side chat has ended
-(rule 5), that would end a conversation every time a file was opened.
+alone, opening one hides the other — and a side chat that is hidden is
+released, and has to be resumed when its panel returns (rule 5).
 
 So, when the sidebar has room for two columns — 720 px or more, two of
 `SIDE_BY_SIDE_COLUMN` (360 px, the narrowest column in which either is still
@@ -158,11 +161,13 @@ app leaves moving tabs to a person (dragging, ⌘\). These rules are in
 - **Remote host.** One running side chat is one more Agent. Measured on one
   host after a single turn: Pi 194 MB, TRAE 221 MB, Claude Code 424 MB,
   Codex 1519 MB (sum of the adapter's process tree). Rule 4 and rule 5 are
-  what keep that cost to at most one Agent, only while it is on screen.
+  what keep that cost to at most one Agent, and to none at all for a side
+  chat that is not on screen once its answer is done.
 - **Host.** A side chat's journal is bounded by the same event ceiling as any
   Session (`maxEvents`), and holds only its own turns. Nothing is read from
   the main conversation's journal to build a side chat. Nothing accumulates:
-  an ended side chat leaves no record and no journal in the store.
+  a main conversation has at most one side chat, and an ended one leaves no
+  record and no journal in the store.
 - **Browser.** The panel owns one `SessionClient`, released when the panel is
   unmounted. It is not part of the session pool, so it never evicts a main
   conversation's client.
@@ -173,7 +178,8 @@ app leaves moving tabs to a person (dragging, ⌘\). These rules are in
 |---|---|---|
 | `sideChatOpen` | `{ id, dshSessionId }` | the running side chat of that main conversation |
 | `sideChatLookup` | `{ dshSessionId }` | `{ sideChat }` or `{ sideChat: null }`, and `inherited`: what a side chat would start with; starts nothing |
-| `sideChatEnd` | `{ id?, dshSessionId }` | ends the main conversation's side chat: turn cancelled, Agent released, record and journal removed |
+| `sideChatRelease` | `{ id?, dshSessionId }` | its panel left the screen: the Agent is released, at once or when the answer is done; the record and the journal stay |
+| `sideChatEnd` | `{ id?, dshSessionId }` | its tab was closed: the side chat ends — turn cancelled, Agent released, record and journal removed |
 | `acpResume`, `acpAttach`, `acpEvents`, `acpState`, `acpPrompt`, `acpCancel`, `acpPermission`, `acpSetMode` | `{ id: <side chat>, dshSessionId: <main> }` | the ordinary answers |
 
 The ordinary routes recognize a side chat by its identifier; that is the only
@@ -187,7 +193,9 @@ branch they have (`record`, `ensureRunning`, `preparePrompt`).
   is that entry.
 - Keeping a side chat's process alive across a Host restart, and the per-Agent
   differences in what a fork inherits from a turn that is still running.
-- A side chat that stays alive while its panel is hidden. The owner ruled it
-  out: a hidden side chat has ended (rule 5).
+- Keeping a hidden side chat's Agent alive. Its conversation is kept; its
+  Agent is not, and coming back costs a reconnection (measured on one host:
+  2.3 s with Pi, 2.4 s with Codex), during which the conversation is already
+  readable.
 - Moving a tab into the column beside the other surface when both already share
   one; the app does that by hand.
