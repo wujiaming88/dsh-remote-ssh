@@ -49,6 +49,8 @@ export default {
   "acp.hero": "Remote Agent",
   "acp.removeQuote": "Remove quote",
   "acp.quoteSelection": "Quote text",
+  "acp.askInSideChat": "Ask in side chat",
+  "acp.selectionActions": "Actions for the selected text",
   "acp.messageHistory": "Conversation messages",
   "acp.historyScrollHint": "Scroll up for earlier messages",
   "acp.historyLoading": "Loading earlier messages…",

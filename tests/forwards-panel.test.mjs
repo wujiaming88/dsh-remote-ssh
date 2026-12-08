@@ -59,6 +59,8 @@ if (!installed || !uiDeps) {
   for (const name of ['showPopover', 'hidePopover', 'togglePopover']) dom.window.HTMLElement.prototype[name] = function () {};
   // Its dialogs open as modal dialogs of the browser, in the same way.
   for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype[name] = function () {};
+  // What a disclosure tells the page is an event of the page: in a browser the one global CustomEvent is the page's own.
+  globalThis.CustomEvent = dom.window.CustomEvent;
 
   const [cordis, sessionModule, fsModule, configModule, hostModule] = await Promise.all([
     import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('../lib/config.js'), import('../lib/index.js')
@@ -78,7 +80,10 @@ if (!installed || !uiDeps) {
   const { HTTP_BASE } = await import('../lib/protocol.js');
 
   // The panel's words as the app shows them in Chinese: what the locale of DSH looks up, from the shipped tables.
-  const table = { ...settingsMessages.zh, ...forwardsMessages.zh, ...workspaceMessages.zh };
+  const { default: baseMessages } = await import('../src/client/zh.js');
+  const { sideChatMessages } = await import('../src/client/side-chat.js');
+  const { messages: flowMessages } = await import('../src/client/transcript.js');
+  const table = { ...baseMessages, ...settingsMessages.zh, ...forwardsMessages.zh, ...workspaceMessages.zh, ...sideChatMessages.zh, ...flowMessages.zh };
   locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
 
   // What the Host's turn recorder needs of a real Session store.
@@ -137,7 +142,7 @@ if (!installed || !uiDeps) {
   // With DSH_REAL_HOSTS naming a host, the forward is a real ssh process to it; without, a stand-in.
   const REAL = { devbox: '10.37.91.120', devbox2: '10.37.34.107', devbox_sg: '10.251.254.29' };
   const realHost = (process.env.DSH_REAL_HOSTS || '').split(',').map(name => name.trim()).find(name => REAL[name]);
-  async function start({ real = false, sshRun } = {}) {
+  async function start({ real = false, sshRun, runtimeFactory } = {}) {
     const live = real && realHost; const directory = await realpath(await mkdtemp(join(tmpdir(), 'dsh-forwards-panel-')));
     const connection = live ? { id: 'p1', name: realHost, host: REAL[realHost], user: 'wujiaming.ai', port: 22, authMethod: 'kerberos', remoteRoot: '~' }
       : { id: 'p1', name: 'box', host: '10.0.0.5', user: 'me', port: 22, authMethod: 'kerberos', remoteRoot: '~' };
@@ -171,7 +176,8 @@ if (!installed || !uiDeps) {
       // The app's loader marks each plugin scope with its entry; a change of the configuration is written under that mark.
       ctx.fiber.entry = { id: 'panel-entry' };
       await hostModule.apply(ctx, config, {
-      runtimeFactory: () => ({ list: () => [], get: () => null, store: { get: () => null, list: () => [] }, shutdownSession: async () => {}, detachTransports: async () => {}, shutdown: async () => {} }),
+      // The Session runtime is a stand-in, unless the test brings the real one with a stood-in Agent.
+      runtimeFactory: runtimeFactory || (() => ({ list: () => [], get: () => null, store: { get: () => null, list: () => [] }, shutdownSession: async () => {}, detachTransports: async () => {}, shutdown: async () => {} })),
       // What the connections answer: nothing, unless the test gives its own answers.
       sshFactory: () => ({ run: sshRun || (async () => ({ ok: true, exitCode: 0, stdout: '', stderr: '' })), shutdown() {} }),
       sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
@@ -196,7 +202,7 @@ if (!installed || !uiDeps) {
       })().catch(error => { response.writeHead(500); response.end(String(error)); });
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    return { directory, processes, calls, route, server, port: server.address().port, name: connection.name, fail() { failing = true; }, async close() { await root.fiber.dispose(); } };
+    return { directory, mirror, root, processes, calls, route, server, port: server.address().port, name: connection.name, fail() { failing = true; }, async close() { await root.fiber.dispose(); } };
   }
 
   // A page holding the panel, with the client's requests carried to the Host's own route.
@@ -534,5 +540,203 @@ if (!installed || !uiDeps) {
       assert.equal(cards().length, 1); assert.equal(bubble(), null);
     } finally { await act(async () => { root.unmount(); }); page.remove(); }
   });
-}
 
+  // A textarea is written to as a browser lets one be: its value is set, and the input is told.
+  async function type(textarea, value) {
+    await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, value); textarea.dispatchEvent(new window.Event('input', { bubbles: true })); });
+  }
+  test("the side chat of a conversation is used from its panel: a typed question starts it and is answered, text offered by the selection toolbar is quoted with the next one, and leaving the screen ends it", async () => {
+    const { AcpStore, createAcpRuntime } = await import('../lib/acp.js');
+    const { SideChatSidebar } = await import('../src/client/side-chat.js');
+    const { createSideChatBridge } = await import('../src/client/side-chat-model.js');
+    const { SIDE_CHAT_RULES } = await import('../lib/side-chats.js');
+    // The Session runtime is the real one. Every connection to an Agent is a new stand-in that answers
+    // every question with the same sentence, and says when it was asked to fork, to resume or to go away.
+    const agent = [];
+    const connectImpl = opts => {
+      const n = agent.filter(call => call[0] === 'open').length; agent.push(['open', n]);
+      const controller = { async prompt(blocks) { agent.push(['prompt', n, blocks]);
+          // A turn that thinks before it answers, as the Agents do.
+          // A thought is reported as a block of text, as the adapters report it.
+          opts.onUpdate?.({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '先想一想：端口转发是什么。' } }, {});
+          opts.onUpdate?.({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '它把远端的一个端口转到本地。' } }, {});
+          return { stopReason: 'end_turn' }; },
+        async setMode(modeId) { agent.push(['setMode', n, modeId]); return {}; },
+        // A model set is confirmed the way an adapter confirms one: with the option as it now stands.
+        async setConfig(id, value) { agent.push(['setConfig', n, id, value]); return { configOptions: [{ id, category: 'model', type: 'select', currentValue: value, options: [{ value: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro' }] }] }; }, async cancel() { return true; }, async close() { agent.push(['close', n]); }, async dispose() { agent.push(['dispose', n]); } };
+      controller.ready = Promise.resolve().then(() => {
+        // What an adapter reports of a conversation: its permission modes, and the model it runs with. A fork would start in the
+        // adapter's own first mode; the side conversation is given the permission mode of the main conversation instead.
+        const response = sessionId => ({ sessionId, modes: { currentModeId: 'default', availableModes: ['default', 'plan', 'bypassPermissions'].map(id => ({ id, name: id })) },
+          configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'glm-5-4-261123', options: [{ value: 'glm-5-4-261123', name: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro', name: 'kimi-k3-1-pro' }] }] });
+        const initialize = { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { fork: {}, resume: {} } } };
+        if (opts.forkSessionId) { agent.push(['fork', n, opts.forkSessionId]); const result = response('remote-side'); opts.onForkSubmitted?.(); opts.onForkResponse?.(result); return { sessionId: result.sessionId, sessionResponse: result, initialize, protocolCwd: '~/proj' }; }
+        if (opts.resumeSessionId) { agent.push(['resume', n, opts.resumeSessionId]); return { sessionId: opts.resumeSessionId, sessionResponse: response(opts.resumeSessionId), initialize, protocolCwd: '~/proj' }; }
+        const result = response('remote-main'); return { sessionId: result.sessionId, sessionResponse: result, initialize, protocolCwd: '~/proj' };
+      });
+      return controller;
+    };
+    const directory = await realpath(await mkdtemp(join(tmpdir(), 'dsh-side-chat-panel-')));
+    const runtime = createAcpRuntime({ store: new AcpStore({ storePath: join(directory, 'sessions.json') }), connectImpl, startTimeoutMs: 1000,
+      getProfile: async () => ({ id: 'p1', name: 'box', host: '10.0.0.5', user: 'me', port: 22, authMethod: 'kerberos', remoteRoot: '~' }) });
+    // Nothing leaves this machine: the main conversation's start-up check is answered, not asked.
+    runtime.probeRemote = async () => ({ cwd: '~/proj', ok: true }); runtime.prepareRemote = async () => ({ ok: true });
+    const f = await start({ runtimeFactory: () => runtime });
+    // The page's own requests are carried to the Host's route, as they are in the app.
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
+    const container = document.getElementById('root'); const opened = []; const root = createRoot(container); opened.push(root); const bridge = createSideChatBridge();
+    // What the app hands a surface for drawing a thought's body: it is passed to the page here, as the app passes it.
+    const factory = (name, props) => React.createElement('div', { 'data-factory': name }, props.text);
+    const render = () => act(async () => { root.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+    const native = f.root.sessions.create('side-panel', { meta: { cwd: f.mirror } });
+    const request = async (method, args) => (await nativeFetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/' + method, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' }, body: JSON.stringify(args) })).json();
+    const text = () => container.textContent;
+    const alert = () => container.querySelector('[role="alert"]')?.textContent || '';
+    const composer = () => container.querySelector('textarea.rssh-native-composer-input');
+    const send = () => clickOn(container.querySelector('.rssh-native-composer-primary'));
+    const answers = () => [...container.querySelectorAll('.rssh-native-assistant-body')].filter(node => node.textContent.includes('它把远端的一个端口转到本地')).length;
+    try {
+      assert.equal((await request('selectSessionBackend', { sessionId: native.id, backend: { type: 'claude', permission: 'plan' } })).ok, true);
+      assert.equal((await request('acpStart', { dshSessionId: native.id })).ok, true);
+      // The main conversation has begun: a side chat is asked beside work that has started, never beside an empty conversation.
+      const mainId = (await request('acpList', { dshSessionId: native.id })).sessions[0].id;
+      await (await nativeFetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/acpPrompt', { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' },
+        body: JSON.stringify({ id: mainId, dshSessionId: native.id, text: '先前做过的事' }) })).text();
+
+      // Looked at, the panel has started nothing.
+      await render();
+      await until(text, value => value.includes('在旁边提问'), 'the panel of a conversation without a side chat');
+      assert.ok(text().includes('只把它们当作参考'), 'what the Agent is told is said in words of the interface, once, in the invitation');
+      // The panel has no heading of its own — its tab names it — and no card above the conversation: before the first message
+      // there is one invitation, in the middle of the space above the composer, with questions to start from.
+      assert.equal(container.querySelectorAll('.rssh-side-chat-header, .rssh-side-chat-rules').length, 0, 'no heading and no card');
+      const starters = () => [...container.querySelectorAll('.rssh-side-chat-suggestion')].map(node => node.textContent);
+      assert.deepEqual(starters(), ['主对话目前做到哪一步了？', '刚才那一步为什么要这样做？', '有没有遗漏的风险或更好的做法？'], 'questions to start from');
+      assert.ok(container.querySelector('.rssh-transcript-column.rssh-side-chat-column--start'), 'the invitation stands in the middle of the space above the composer');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat-start.html'));
+      assert.equal(agent.filter(call => call[0] === 'fork').length, 0, 'nothing is started by looking at the panel');
+
+      // Before the side chat has an Agent, its composer already shows what the first message will be sent with: the
+      // permission mode and the model of the main conversation, which a side chat starts with. A choice made here goes to
+      // nothing yet: it is applied the moment the side chat starts, ahead of the first message.
+      const seats = () => container.querySelector('.rssh-side-chat-composer');
+      const modeLabel = () => seats()?.querySelector('.rssh-permission-select .rssh-selector-label')?.textContent || '';
+      const option = name => [...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent.trim() === name);
+      assert.equal(modeLabel(), 'plan', 'the permission mode the side chat will start with: that of the main conversation');
+      assert.ok(seats().querySelector('.rssh-model-select')?.textContent.includes('glm-5-4-261123'), 'and its model');
+      await clickOn(seats().querySelector('.rssh-permission-select'));
+      await until(() => !!option('default'), value => value, 'the list of permission modes', 3000, alert);
+      await clickOn(option('default'));
+      await until(modeLabel, value => value === 'default', 'the seat showing the choice made before the start', 3000);
+      assert.equal(agent.some(call => call[0] === 'setMode' && call[1] === 1), false, 'nothing was asked of any Agent yet: there is none');
+
+      // A question typed in the panel starts the side chat, and is answered.
+      await type(composer(), '端口转发是什么？'); await send();
+      await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the answer in the panel', 15000, alert);
+      assert.deepEqual(agent.find(call => call[0] === 'fork'), ['fork', 1, 'remote-main'], 'the side chat was forked from the main conversation');
+      assert.equal(container.querySelector('.rssh-side-chat-start'), null, 'the invitation went with the first message: the space is the conversation\'s now');
+      // The choice made before the start was applied first, ahead of the first message: the first answer already ran with it.
+      const firstPrompt = agent.findIndex(call => call[0] === 'prompt' && call[1] === 1);
+      const setBefore = agent.slice(0, firstPrompt).filter(call => call[0] === 'setMode' && call[1] === 1);
+      assert.equal(setBefore[0]?.[2], 'plan', 'the side chat first takes the permission mode of the main conversation, as a fork does');
+      assert.equal(setBefore.at(-1)?.[2], 'default', 'and the mode chosen before the start is the last one set before the first message went out');
+
+      // A thought of the turn opens in the panel: its body is drawn by the app's view of reasoning, and the panel stays.
+      // The page is read in the detailed view, where a finished turn lists its thought with a toggle of its own.
+      const unfold = async () => { const summary = container.querySelector('button.rssh-turn-summary[aria-expanded="false"]'); if (summary) await clickOn(summary); };
+      await until(() => container.querySelector('.rssh-thought-toggle'), value => value, 'the thought of the turn, listed with its process', 3000, alert);
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      const openedThought = () => container.querySelector('[data-factory="conversation.chat.reasoning.content"]');
+      await until(() => openedThought()?.textContent, value => value.includes('先想一想：端口转发是什么。'), 'the body of the thought', 3000, alert);
+      assert.ok(text().includes('它把远端的一个端口转到本地'), 'the answer is still shown beside the opened thought');
+      // A view of reasoning that fails to draw takes nothing else with it: it is said where the conversation is, and the composer stays.
+      const show = renderFactorySlot => act(async () => { root.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+      await show(() => { throw new Error('the view of reasoning failed'); });
+      // (Waited for without the page's alert as a reason to stop: the notice is itself an alert.)
+      await until(text, value => value.includes('有一部分内容没能显示'), 'the failure of that view, said in place of it', 3000);
+      assert.ok(composer(), 'the composer is still there to write in');
+      // Given a view that draws, and asked to try again, the conversation is back as if nothing had happened.
+      await show(factory);
+      await clickOn(container.querySelector('.rssh-side-chat-renderRetry'));
+      await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the conversation, shown again', 3000);
+      // What was closed is closed again, as on arrival: the thought is opened anew.
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      await until(() => container.querySelector('[data-factory="conversation.chat.reasoning.content"]')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought, drawn on the second attempt', 3000, alert);
+      assert.equal(container.querySelector('.rssh-side-chat-renderFailure'), null, 'the notice is gone once the conversation is shown');
+      // This page was given no view of reasoning: a thought then shows its words as the Agent wrote them, and nothing else changes.
+      await show(undefined);
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      await until(() => container.querySelector('.rssh-thought-plain')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought shown as it was written', 3000, alert);
+      assert.equal(container.querySelector('[data-factory]'), null, 'no view of reasoning was given to this page, and none was invented');
+      assert.ok(text().includes('它把远端的一个端口转到本地'), 'the conversation is still shown with the thought open');
+      await show(factory);
+
+      // What the side chat runs with is shown where its message is written, as the main conversation shows it: the
+      // permission mode and the model its Agent reports. Nothing is shown for what was not reported.
+      assert.equal(modeLabel(), 'default', 'the permission mode the side chat Agent reports: the one chosen before the start');
+      assert.ok(seats().querySelector('.rssh-model-select')?.textContent.includes('glm-5-4-261123'), 'the model of the side chat');
+      // A change made there goes to the side chat, and to nothing else.
+      const mainModes = () => agent.filter(call => call[0] === 'setMode' && call[1] === 0).length, mainModesBefore = mainModes();
+      await clickOn(seats().querySelector('.rssh-permission-select'));
+      const choice = () => option('bypassPermissions');
+      await until(() => !!choice(), value => value, 'the list of permission modes', 3000, alert);
+      await clickOn(choice());
+      await until(() => agent.some(call => call[0] === 'setMode' && call[1] === 1 && call[2] === 'bypassPermissions'), value => value, 'the mode of the side conversation being changed', 5000, alert);
+      assert.equal(mainModes(), mainModesBefore, 'the main conversation was left as it was');
+      await until(modeLabel, value => value === 'bypassPermissions', 'the seat showing the mode the Agent now reports', 5000, alert);
+      // The side chat's own connection is the second one; the first belongs to the main conversation.
+      assert.deepEqual(agent.find(call => call[0] === 'prompt' && call[1] === 1)[2], [{ type: 'text', text: SIDE_CHAT_RULES }, { type: 'text', text: '端口转发是什么？' }], 'the standing instructions went ahead of the question');
+      assert.ok(text().includes('端口转发是什么？'), 'the question is shown as it was written');
+      assert.equal(text().includes('reference material only'), false, 'the instructions are not shown as something the user wrote');
+      const sideId = (await request('sideChatLookup', { dshSessionId: native.id })).sideChat.id;
+      assert.ok(runtime.get(sideId)?.alive, 'the side chat is running while its panel is open');
+
+      // Text the selection toolbar offered waits in the composer, and is quoted with the next question.
+      await act(async () => { bridge.offer(native.id, 'listen 8080'); });
+      await until(() => container.querySelector('.rssh-native-composer-quoteText')?.textContent, value => value === 'listen 8080', 'the offered text, quoted in the composer');
+      const before = answers();
+      await type(composer(), '这句话什么意思');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat-draft.html'));
+      await send();
+      await until(answers, count => count > before, 'the second answer', 15000, alert);
+      // A message without the instructions goes as it was written: one piece of text.
+      const second = agent.filter(call => call[0] === 'prompt' && call[1] === 1).at(-1)[2], sent = typeof second === 'string' ? second : second.map(block => block.text).join('');
+      assert.equal(sent.includes(SIDE_CHAT_RULES), false, 'the standing instructions go with the first message only');
+      assert.ok(sent.includes('> listen 8080') && sent.includes('这句话什么意思'), 'the quoted text and the question went together: ' + sent);
+      assert.ok([...container.querySelectorAll('blockquote.rssh-native-user-quote')].some(card => card.textContent.includes('listen 8080')), 'the quote is shown as a card');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat.html'));
+
+      // Leaving the screen ends the side chat: its Agent is released at once, and nothing of it is kept.
+      await act(async () => { root.unmount(); });
+      await until(() => runtime.get(sideId), value => value === null, 'the side chat ended after its panel left the screen');
+      assert.ok(agent.some(call => call[0] === 'close' && call[1] === 1), 'its connection was closed');
+      assert.equal(runtime.store.get(sideId), null, 'nothing of it is kept: no record');
+      const after = await request('sideChatLookup', { dshSessionId: native.id });
+      assert.deepEqual({ ok: after.ok, sideChat: after.sideChat }, { ok: true, sideChat: null }, 'and there is none to find');
+      assert.ok(after.inherited.modes.availableModes.length > 0, 'what the next one starts with is still what the main conversation reported');
+
+      // Opened again, it is a new side chat: nothing of the one before is shown, and its first message forks anew.
+      const again = createRoot(container); opened.push(again);
+      await act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+      await until(text, value => value.includes('在旁边提问'), 'the panel, empty', 15000, alert);
+      assert.equal(text().includes('它把远端的一个端口转到本地'), false, 'nothing of the side chat that ended is shown');
+      // With text offered to it, the questions offered are about that text; one of them is asked as it is written, with the text quoted.
+      await act(async () => { bridge.offer(native.id, 'listen 8080'); });
+      await until(() => container.querySelector('.rssh-native-composer-quoteText')?.textContent, value => value === 'listen 8080', 'the offered text, quoted in the composer');
+      assert.deepEqual(starters(), ['这段话是什么意思？', '这段话有什么问题？', '它和主对话的进展有什么关系？'], 'questions about the text offered');
+      if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat-start-quoted.html'));
+      await clickOn(container.querySelectorAll('.rssh-side-chat-suggestion')[0]);
+      await until(answers, count => count === 1, 'the answer of the new side chat', 15000, alert);
+      assert.equal(agent.filter(call => call[0] === 'fork').length, 2, 'a new side chat was forked from the main conversation');
+      const offered = agent.filter(call => call[0] === 'prompt').at(-1)[2], asked = typeof offered === 'string' ? offered : offered.map(block => block.text).join('');
+      assert.ok(asked.includes('这段话是什么意思？') && asked.includes('listen 8080'), 'the question offered was asked as written, with the text offered: ' + asked);
+      assert.equal(agent.some(call => call[0] === 'resume'), false, 'nothing is resumed: the one before is gone');
+    } finally {
+      for (const page of opened) await act(async () => { page.unmount(); });
+      globalThis.fetch = nativeFetch; await f.close();
+      // This test's page held streams to the Host, as the app's does. They are let go of here so that this test's own server can close.
+      f.server.closeAllConnections?.(); await new Promise(resolve => f.server.close(resolve));
+    }
+  });
+}

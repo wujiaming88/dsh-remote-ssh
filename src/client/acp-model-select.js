@@ -1,7 +1,8 @@
 // ACP adaptation of native ModelSelect: one model+effort trigger and a two-pane
 // menu. Protocol configIds stay independent; only the presentation is combined.
 import React from 'react';
-import {h,ui,NativeIcon} from './shared.js';
+import {h,ui,NativeIcon,Select} from './shared.js';
+import {PermissionIcon} from './composer-controls.js';
 
 // `resolvedModel` is the model the adapter says is actually answering, when that
 // differs from the selected option's name. Claude Code offers a single option
@@ -44,4 +45,22 @@ export function AcpModelSelect({label,configId,value,options,reasoning,disabled,
       else if(pane==='reasoning')onChange(reasoning.configId,id);
       close();
     }});
+}
+
+// The two seats of a composer that show, and let be changed, what a conversation
+// runs with: its permission mode and its model, with whatever else the adapter
+// lets be chosen beside them. Every composer of the plugin is given them from
+// here — a conversation's own and a side chat's — so they are built one way.
+// What the adapter did not report has no seat: an Agent without permission
+// modes shows none, rather than a mode made up for it.
+//   action(method, payload) sends a change to the Host for that conversation.
+export function composerSeats(configuration, action) {
+  const controls = configuration.selectors.map(({key, configId, ...props}) =>
+    h(Select, {...props, key, onChange:value=>action('acpSetConfig',{configId,value})}));
+  if (configuration.modelSelection) controls.unshift(h(AcpModelSelect, {...configuration.modelSelection, key: 'model-selection',
+    onChange:(configId,value)=>action('acpSetConfig',{configId,value})}));
+  const modes = configuration.permission ? h(Select, {...configuration.permission,
+    className: 'rssh-permission-select', align: 'start', icon: h(PermissionIcon),
+    onChange:modeId=>action('acpSetMode',{modeId})}) : null;
+  return { controls, modes };
 }

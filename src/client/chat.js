@@ -1,11 +1,11 @@
 import React from 'react';
 import { ACP_AGENTS } from '../../lib/acp-agents.js';
-import { h, ui, api, useT, Select, FileGlyph, formatError ,NativeIcon} from './shared.js';
+import { h, ui, api, useT, FileGlyph, formatError ,NativeIcon} from './shared.js';
 import {sessionClientKey} from './session-pool.js';
 import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
 import { dockState, foldTurnBoundaries, turnSignature } from './session-ledger-model.js';
-import { ComposerControls, AttachmentButton, PermissionIcon } from './composer-controls.js';
+import { ComposerControls, AttachmentButton } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
@@ -22,7 +22,7 @@ import {NativeComposerView} from './native-composer-view.js';
 import {NativeQueueView} from './native-queue-view.js';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from './composer-delivery-model.js';
 import {composerConfiguration} from './native-composer-model.js';
-import {AcpModelSelect} from './acp-model-select.js';
+import {composerSeats} from './acp-model-select.js';
 import {formatFileSize,formatFileSizeOver} from './files-model.js';
 import {MAX_TEXT_BYTES} from './file-intake.js';
 
@@ -49,7 +49,7 @@ export function ChatPane({backend,clients,...props}) {
   return client?h(ConnectedChatPane,{...props,key:client.viewKey,backend,client}):h(ConversationStatus,{kind:binding.error?'error':'loading',
     title:t(binding.error?'session.setup.loadFailed':'session.setup.loading'),description:binding.error?.message,onRetry:binding.error?binding.retry:undefined});
 }
-function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions }) {
+function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions, askInSideChat }) {
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
@@ -252,13 +252,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }
   // The adapter's resolved model rides the seat's tooltip, never its label.
   const configuration = composerConfiguration(state.config, t, !!busy || sending, usageDetails(state).model);
-  const configs = configuration.selectors.map(({key,configId,...props}) =>
-    h(Select, {...props,key,onChange:value=>action('acpSetConfig',{configId,value})}));
-  if(configuration.modelSelection)configs.unshift(h(AcpModelSelect,{...configuration.modelSelection,key:'model-selection',
-    onChange:(configId,value)=>action('acpSetConfig',{configId,value})}));
-  const permission = configuration.permission ? h(Select, {...configuration.permission,
-    className:'rssh-permission-select', align:'start', icon:h(PermissionIcon),
-    onChange:modeId=>action('acpSetMode',{modeId})}) : null;
+  // Built the one way every composer of the plugin builds them.
+  const {controls: configs, modes: permission} = composerSeats(configuration, action);
   const waiting = state.permissions.length || state.elicitations.length;
   const hasVisibleContent=state.items.some(visibleTranscriptItem);
   const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';
@@ -406,9 +401,17 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
         dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
       }))),
-    quoteSelection?h('button',{type:'button',className:'rssh-quote-selection','data-quote-fallback':'',
-      style:{left:`${quoteSelection.left}px`,top:`${quoteSelection.top}px`},
-      onPointerDown:event=>event.preventDefault(),
-      onClick:()=>{if(insertQuote(quoteSelection.text)){window.getSelection()?.removeAllRanges();setQuoteSelection(null);}}},
-      t('acp.quoteSelection')):null);
+    // Two things can be done with selected text: quote it in this conversation,
+    // or ask about it beside the conversation (docs/SIDE_CHAT.md). One floating
+    // toolbar, kept inside the window however wide it is.
+    quoteSelection?h('div',{className:'rssh-quote-selection','data-quote-fallback':'',role:'toolbar','aria-label':t('acp.selectionActions'),
+      style:{left:`${Math.min(Math.max(quoteSelection.left,130),Math.max(130,(typeof window!=='undefined'?window.innerWidth:260)-130))}px`,top:`${quoteSelection.top}px`},
+      onPointerDown:event=>event.preventDefault()},
+      h('button',{type:'button',className:'rssh-quote-selectionAction',
+        onClick:()=>{if(insertQuote(quoteSelection.text)){window.getSelection()?.removeAllRanges();setQuoteSelection(null);}}},
+        t('acp.quoteSelection')),
+      h('span',{className:'rssh-quote-selectionDivider','aria-hidden':'true'}),
+      h('button',{type:'button',className:'rssh-quote-selectionAction',
+        onClick:()=>{if(askInSideChat?.(quoteSelection.text)){window.getSelection()?.removeAllRanges();setQuoteSelection(null);}}},
+        t('acp.askInSideChat'))):null);
 }

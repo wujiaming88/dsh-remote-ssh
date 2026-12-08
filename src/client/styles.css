@@ -983,6 +983,8 @@ button.rssh-stat-pill { cursor: pointer; }
 .rssh-thought-body .rssh-native-markdown :is(p, ul, ol, blockquote) { margin: 4px 0; }
 .rssh-thought-body .rssh-native-markdown li:not(:first-child) { margin-top: 2px; }
 .rssh-thought-body .rssh-native-markdown li > p { margin: 4px 0; }
+/* Reasoning shown as it was written, where no view of reasoning was provided: its line breaks kept. */
+.rssh-thought-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
 .rssh-thought-body .rssh-native-markdown li::marker { line-height: inherit; color: inherit; }
 .rssh-session-action-dialog {
   display: flex;

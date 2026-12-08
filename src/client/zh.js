@@ -49,6 +49,8 @@ export default {
   "acp.hero": "远端 Agent",
   "acp.removeQuote": "移除引用",
   "acp.quoteSelection": "引用文本",
+  "acp.askInSideChat": "在侧边聊天中提问",
+  "acp.selectionActions": "针对选中文字的操作",
   "acp.messageHistory": "会话消息",
   "acp.historyScrollHint": "向上滚动查看更早的消息",
   "acp.historyLoading": "正在加载更早的消息…",

@@ -507,6 +507,8 @@ export class SessionClient {
     this.imageLoader.dispose();
     this.suspended = false;
     this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);
+    // A standby probe planned before disposal has nothing left to stand by for.
+    this.cancelTimer(this.probeTimer);this.probeTimer=null;this.probeController?.abort();this.probeController=null;
     for (const controller of this.controllers) controller.abort();
     this.controllers.clear();
     this.listeners.clear();

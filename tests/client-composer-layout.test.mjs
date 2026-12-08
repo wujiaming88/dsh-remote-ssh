@@ -8,7 +8,7 @@ import {normalizeSessionConfig} from '../lib/acp-config.js';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
 const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
-const chat=read('chat.js'),css=read('native-composer-view.css'),view=read('native-composer-view.js'),controls=read('composer-controls.js');
+const chat=read('chat.js'),seats=read('acp-model-select.js'),css=read('native-composer-view.css'),view=read('native-composer-view.js'),controls=read('composer-controls.js');
 const rule=name=>[...css.matchAll(new RegExp('\\.rssh-native-composer-'+name+' \\{([^}]+)\\}','g'))].map(match=>match[1]).join('\n');
 
 test('InputBar and DraftEditor trees are copied as explicit props-only presentation seats',()=>{
@@ -54,9 +54,11 @@ test('pure selector adapter preserves advertised config IDs, values and mode wit
   assert.equal(locked.permission.disabled,true);assert.equal(locked.modelSelection.disabled,true);assert.equal(locked.modelSelection.reasoning.disabled,true);
   const reasoningOnly=composerConfiguration({reasoning:config.reasoning},key=>key);
   assert.equal(reasoningOnly.modelSelection,null);assert.equal(reasoningOnly.selectors[0].configId,'thought-level');
-  assert.match(chat,/onChange:\(configId,value\)=>action\('acpSetConfig',\{configId,value\}\)/);
-  assert.match(chat,/onChange:value=>action\('acpSetConfig',\{configId,value\}\)/);
-  assert.match(chat,/onChange:modeId=>action\('acpSetMode',\{modeId\}\)/);
+  // Both seats are built in one place for every composer of the plugin: the conversation's own and a side chat's.
+  assert.match(chat,/composerSeats\(configuration, action\)/);
+  assert.match(seats,/onChange:\(configId,value\)=>action\('acpSetConfig',\{configId,value\}\)/);
+  assert.match(seats,/onChange:value=>action\('acpSetConfig',\{configId,value\}\)/);
+  assert.match(seats,/onChange:modeId=>action\('acpSetMode',\{modeId\}\)/);
 });
 test('Codex effort and Claude thought_level normalize into the same combined model seat',()=>{
   const cases=[
@@ -75,7 +77,7 @@ test('Codex effort and Claude thought_level normalize into the same combined mod
 });
 
 test('combined model seat follows native width, effort priority and two-pane menu geometry',()=>{
-  assert.match(chat,/configs\.unshift\(h\(AcpModelSelect/);
+  assert.match(seats,/controls\.unshift\(h\(AcpModelSelect/);
   assert.match(css,/\.rssh-native-composer-row \.rssh-model-select \{ gap: 4px; max-width: min\(360px, 100%\)/);
   assert.match(css,/\.rssh-model-select-effort \{[^}]*flex-shrink: 1000/s);
   assert.match(css,/\.rssh-model-select-menu \{ min-width: min\(240px, calc\(100vw - 24px\)\); max-width: min\(420px, calc\(100vw - 24px\)\)/);
