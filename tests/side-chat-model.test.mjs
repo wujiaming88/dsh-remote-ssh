@@ -180,3 +180,11 @@ test('the questions offered in place of an empty conversation are about the main
   assert.deepEqual(sideChatStarters(t, true).map(question => question.text), ['meaning', 'problem', 'relate']);
   assert.deepEqual(sideChatStarters(t, false).map(question => question.key), ['progress', 'why', 'risks'], 'each has a key of its own, to be drawn by');
 });
+
+test('a side chat ends when its tab is closed and only then among the ways it leaves the screen: the app asks the plugin first, and the panel itself only releases', () => {
+  const entry = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8');
+  assert.match(entry, /registerCloseHandler\('remote-side-chat', \(sessionId\) => \{ api\('sideChatEnd', \{ dshSessionId: sessionId \}\)/);
+  const panel = readFileSync(new URL('../src/client/side-chat.js', import.meta.url), 'utf8');
+  assert.match(panel, /api\('sideChatRelease', \{ dshSessionId, id: sideId\.current \}\)/, 'the panel releases its side chat as it leaves the screen');
+  assert.doesNotMatch(panel, /api\('sideChatEnd'/, 'and never ends it there');
+});

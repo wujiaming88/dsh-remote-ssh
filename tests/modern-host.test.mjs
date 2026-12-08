@@ -709,7 +709,18 @@ test('a side conversation is opened through its main conversation, reached by th
     // The side conversation's connection is the second one; the first prompt went to the main conversation.
     assert.deepEqual(calls.find(call => call[0] === 'prompt' && call[1] === 1)[2], [{ type: 'text', text: sideChatModule.SIDE_CHAT_RULES }, { type: 'text', text: 'what is this?' }]);
     assert.ok(frames.some(frame => frame.type === 'user_message' && frame.text === 'what is this?'), 'the user is shown as having written only the question');
-    // Ended — its panel left the screen — no process is held and nothing of it is kept; the next side chat is a new one.
+    // Its panel left the screen: no process is held, what was said stays, and its panel coming back resumes it.
+    assert.deepEqual(await f.host.api.sideChatRelease({ dshSessionId: native.id, id: side.id }), { ok: true });
+    assert.equal(real.get(side.id), null); assert.equal(real.store.get(side.id).sessionId, 'remote-side');
+    assert.deepEqual((await f.host.api.sideChatLookup({ dshSessionId: native.id })).sideChat, { id: side.id, running: false, sourceId: side.side.sourceId });
+    const resumed = await f.host.api.acpResume({ id: side.id, dshSessionId: native.id });
+    assert.equal(resumed.session.id, side.id);
+    assert.deepEqual(calls.find(call => call[0] === 'resume'), ['resume', 2, 'remote-side']);
+    assert.equal(calls.filter(call => call[0] === 'fork').length, 1, 'resumed, not forked again');
+    // Asked for by another conversation's panel, a release is not that panel's to make.
+    await f.host.api.sideChatRelease({ dshSessionId: 'someone-else', id: side.id });
+    assert.equal(real.get(side.id)?.alive, true, 'still running');
+    // Ended — its tab was closed — no process is held and nothing of it is kept; the next side chat is a new one.
     const lookup = await f.host.api.sideChatLookup({ dshSessionId: native.id });
     assert.equal(lookup.sideChat.id, side.id);
     assert.equal(calls.filter(call => call[0] === 'fork').length, 1, 'looking starts nothing');
@@ -720,7 +731,7 @@ test('a side conversation is opened through its main conversation, reached by th
     const next = (await f.host.api.sideChatOpen({ dshSessionId: native.id })).session;
     assert.notEqual(next.id, side.id);
     assert.equal(calls.filter(call => call[0] === 'fork').length, 2, 'the next one is forked anew from the main conversation');
-    assert.equal(calls.some(call => call[0] === 'resume'), false, 'nothing is resumed');
+    assert.equal(calls.filter(call => call[0] === 'resume').length, 1, 'the next one is forked, not resumed: there is nothing left to resume');
   } finally { await f.close(); }
 });
 }

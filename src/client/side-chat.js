@@ -137,7 +137,7 @@ export function SideChatSidebar(props) {
 }
 
 function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot, restart, inherited }) {
-  // The side chat this panel is showing now, for the Host to end when the panel leaves the screen.
+  // The side chat this panel is showing now, for the Host to release when the panel leaves the screen.
   const sideId = React.useRef(id); sideId.current = id;
   const t = useT(), labels = React.useMemo(() => acpBlockLabels(t), [t]);
   const composer = React.useMemo(() => new ComposerSession('side:' + dshSessionId), [dshSessionId]);
@@ -156,12 +156,13 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const items = state?.items || NO_ITEMS;
 
   React.useEffect(() => { if (client) void client.ensureConnected(); }, [client]);
-  // Rule 5: a side chat that is not on screen has ended. Leaving the screen —
-  // another tab, a folded sidebar, another Session — ends it: the Host cancels a
-  // turn being written, releases its Agent at once and keeps nothing of it.
+  // Rule 5: a side chat lasts until its tab is closed — that is told to the plugin's entry, which ends it — or until
+  // its main conversation ends. Leaving the screen — another tab, a folded sidebar, another Session — only releases
+  // its Agent, at once when it is idle and when its answer is done otherwise. What was said stays, and the side chat
+  // is taken up again when its panel comes back.
   React.useEffect(() => () => {
     clientRef.current?.dispose();
-    api('sideChatEnd', { dshSessionId, id: sideId.current }).catch(() => {});
+    api('sideChatRelease', { dshSessionId, id: sideId.current }).catch(() => {});
   }, [dshSessionId]);
   // Text offered by the selection toolbar of the main conversation.
   React.useEffect(() => {
@@ -213,7 +214,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
       if (!current) {
         // The first message is what starts the side chat: before it there is nothing to run.
         const opened = await api('sideChatOpen', { dshSessionId });
-        if (!alive.current) { api('sideChatEnd', { dshSessionId, id: opened.session.id }).catch(() => {}); return; }
+        if (!alive.current) { api('sideChatRelease', { dshSessionId, id: opened.session.id }).catch(() => {}); return; }
         if (!opened?.ok) throw Object.assign(new Error(sideChatFailureText(opened?.code, t, formatError(opened))), { code: opened?.code });
         current = sideChatClient(dshSessionId, opened.session, composer);
         sideId.current = opened.session.id; clientRef.current = current; setClient(current);

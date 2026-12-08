@@ -2,8 +2,8 @@
 // beside each other when the right sidebar has room for two columns, instead of
 // one taking the other's place. A person who asks a question beside a file, or
 // opens the file an answer names, wants to see both; and a side chat that is
-// hidden has ended (docs/SIDE_CHAT.md, rule 5), so hiding one is not a small
-// thing. What "room" is, is written here and nowhere else.
+// hidden is released, and has to be resumed when its panel returns
+// (docs/SIDE_CHAT.md, rule 5). What "room" is, is written here and nowhere else.
 
 /** The narrowest column in which a side chat or a file is still worth reading. */
 export const SIDE_BY_SIDE_COLUMN = 360;
@@ -57,9 +57,9 @@ export function openSurface(sidebarRight, kind, { sidebar, beside, params }) {
  * app's own button folds the sidebar when the files are what it shows, and shows
  * them otherwise. Here the files are shown beside a side chat when there is room,
  * rather than in its place; and the sidebar is folded only when the files are all
- * it shows, because folding it would take a side chat off the screen — and a
- * side chat that leaves the screen has ended. Beside a side chat, the way to
- * remove the files is to close their tab.
+ * it shows, because folding it would take a side chat off the screen, to be
+ * released and resumed on its return. Beside a side chat, the way to remove the
+ * files is to close their tab.
  * @param sidebarRight  the app's right sidebar
  * @param files         the element of the files surface, if it is mounted
  * @param sidebar       the open sidebar's root element, or null
