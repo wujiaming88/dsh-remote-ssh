@@ -47,6 +47,7 @@ import outputImageCss from './output-image.css';
 import connectionCss from './connection-status.css';
 import { SideChatSidebar, sideChatMessages } from './side-chat.js';
 import { createSideChatBridge } from './side-chat-model.js';
+import { openSurface, openSidebar, toggleFiles as showFiles } from './sidebar-placement.js';
 import sideChatCss from './side-chat.css';
 
 function RemoteConversation(props) {
@@ -160,16 +161,22 @@ export function apply(ctx) {
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/side-chat', kind: 'remote-side-chat',
     title: () => locale.t('side.title') }));
   const sideChatBridge = createSideChatBridge();
+  // The side chat and the files of a conversation are shown beside each other when the sidebar has room for two
+  // columns, and one at a time otherwise (src/client/sidebar-placement.js).
+  const sidebar = () => openSidebar(globalThis.document);
+  const sideChatElement = () => globalThis.document?.querySelector('.rssh-side-chat') || null;
+  const filesElement = () => globalThis.document?.querySelector('.rssh-session-files') || null;
+  const openFiles = path => openSurface(ctx.sidebarRight, 'remote-files', { sidebar: sidebar(), beside: sideChatElement(), ...(path ? { params: { path } } : {}) });
   // Text selected in a remote conversation is asked about beside that conversation.
   const askInSideChat = text => {
     const dshSessionId = ctx.uiSession.adapter.current.getSnapshot().key || '';
     if (!sideChatBridge.offer(dshSessionId, text)) return false;
-    ctx.sidebarRight.openTab('remote-side-chat');
+    openSurface(ctx.sidebarRight, 'remote-side-chat', { sidebar: sidebar(), beside: filesElement() });
     return true;
   };
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
-    inject: () => ({ bridge: sideChatBridge, openRemoteFile: path => ctx.sidebarRight.openTab('remote-files', { params: { path } }),
+    inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles,
       hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, SideChatSidebar));
 
   slots.inject('main.conversation', () => {
@@ -183,8 +190,8 @@ export function apply(ctx) {
             beginNavigation: () => ctx.layout.beginNavigation(),
             createRemoteSession: options => ctx.sessions.create(options),
             openSession: id => ctx.uiWorkspace.openSession(id),
-            toggleFiles: () => ctx.sidebarRight.isExpanded() ? ctx.sidebarRight.toggleExpanded() : ctx.sidebarRight.openTab('remote-files'),
-            openRemoteFile: path => ctx.sidebarRight.openTab('remote-files', { params: { path } }),
+            toggleFiles: () => showFiles(ctx.sidebarRight, { files: filesElement(), sidebar: sidebar(), beside: sideChatElement() }),
+            openRemoteFile: openFiles,
             askInSideChat }) }, RemoteConversation);
         else if (!active && disposeMain) { const dispose = disposeMain; disposeMain = null; dispose(); }
       },

@@ -62,11 +62,12 @@ test('on a real host: a side conversation is opened beside a busy conversation, 
     await main.cancel();
     await busy;
 
-    // Closed, no process of the side conversation is left on the host.
-    const closed = await runtime.sideChats.close(side.id);
-    assert.equal(closed.running, false);
+    // Ended — as it is when its panel leaves the screen — no process of the side conversation is left on the host,
+    // and nothing of it is kept here.
+    const ended = await runtime.sideChats.end(side.id);
+    assert.equal(ended.ended, true);
     assert.equal(runtime.get(side.id), null);
-    assert.ok(runtime.store.get(side.id).sessionId, 'its record can bring it back');
+    assert.equal(runtime.store.get(side.id), null, 'nothing of it is kept: no record');
     process.stdout.write(`\n  ${agent} on ${profile.host}: opened beside a busy conversation in ${forkMs} ms; mode ${modeOf(side) ?? 'none reported'}; answered with the codeword; whole test ${Date.now() - began} ms\n`);
   } finally {
     await runtime.shutdown();

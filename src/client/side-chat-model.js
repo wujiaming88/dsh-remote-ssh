@@ -37,6 +37,8 @@ export function sideChatFailureText(code, t, fallback) {
     fork_config_unconfirmed: 'side.failed.unconfirmed',
     session_archived: 'side.failed.archived',
     session_closed: 'side.failed.ended',
+    // Ended and discarded — it is not in the store any more.
+    acp_not_found: 'side.failed.ended',
     // The conversation on screen has no remote conversation to be beside.
     binding_mismatch: 'side.failed.notRemote',
   }[code];

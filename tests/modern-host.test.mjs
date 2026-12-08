@@ -705,13 +705,15 @@ test('a side conversation is opened through its main conversation, reached by th
     // The side conversation's connection is the second one; the first prompt went to the main conversation.
     assert.deepEqual(calls.find(call => call[0] === 'prompt' && call[1] === 1)[2], [{ type: 'text', text: sideChatModule.SIDE_CHAT_RULES }, { type: 'text', text: 'what is this?' }]);
     assert.ok(frames.some(frame => frame.type === 'user_message' && frame.text === 'what is this?'), 'the user is shown as having written only the question');
-    // Closed, no process is held; asked for again, it is resumed and not forked again.
-    await f.host.api.sideChatClose({ dshSessionId: native.id, id: side.id });
-    assert.equal(real.get(side.id), null); assert.equal(real.store.get(side.id).sessionId, 'remote-side');
-    const resumed = await f.host.api.acpResume({ id: side.id, dshSessionId: native.id });
-    assert.equal(resumed.session.id, side.id);
-    assert.deepEqual(calls.find(call => call[0] === 'resume'), ['resume', 2, 'remote-side']);
-    assert.equal(calls.filter(call => call[0] === 'fork').length, 1);
+    // Ended — its panel left the screen — no process is held and nothing of it is kept; the next side chat is a new one.
+    assert.deepEqual(await f.host.api.sideChatEnd({ dshSessionId: native.id, id: side.id }), { ok: true, sideChat: null });
+    assert.equal(real.get(side.id), null); assert.equal(real.store.get(side.id), null);
+    assert.equal((await f.host.api.sideChatLookup({ dshSessionId: native.id })).sideChat, null);
+    await assert.rejects(f.host.api.acpState({ id: side.id, dshSessionId: native.id }), { code: 'acp_not_found' });
+    const next = (await f.host.api.sideChatOpen({ dshSessionId: native.id })).session;
+    assert.notEqual(next.id, side.id);
+    assert.equal(calls.filter(call => call[0] === 'fork').length, 2, 'the next one is forked anew from the main conversation');
+    assert.equal(calls.some(call => call[0] === 'resume'), false, 'nothing is resumed');
   } finally { await f.close(); }
 });
 }

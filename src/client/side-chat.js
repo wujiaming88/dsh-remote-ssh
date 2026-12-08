@@ -27,6 +27,8 @@ import { followsTail, sideChatFailureText } from './side-chat-model.js';
 const NO_ITEMS = [], NO_PREFERENCES = {};
 /** What is read of a side chat that has not been started: nothing, and nothing changes. */
 const NO_CLIENT = { subscribe: () => () => {}, getSnapshot: () => null };
+/** What the Host says of a side chat that is no more. */
+const ENDED = new Set(['session_closed', 'acp_not_found']);
 
 /** What is said where a part of the conversation could not be drawn: said there, with a way to try again. */
 function RenderFailure({ message, onRetry, t }) {
@@ -65,7 +67,7 @@ export const sideChatMessages = {
     'side.failed.unsupported': '这个 Agent 的适配器不支持侧边聊天。',
     'side.failed.unconfirmed': '主对话的权限模式还没有确定，稍后再试。',
     'side.failed.archived': '主对话已归档，无法使用侧边聊天。',
-    'side.failed.ended': '主对话已结束，它的侧边聊天也随之结束。',
+    'side.failed.ended': '这个侧边聊天已经结束。主对话结束时，它的侧边聊天也随之结束。',
     'side.failed.notRemote': '这个会话没有远程对话，无法使用侧边聊天。',
     'side.failed.other': '侧边聊天无法打开。',
   },
@@ -84,7 +86,7 @@ export const sideChatMessages = {
     'side.failed.unsupported': "This Agent's adapter does not support side chats.",
     'side.failed.unconfirmed': "The main conversation's permission mode is not settled yet. Try again shortly.",
     'side.failed.archived': 'The main conversation is archived, so it has no side chat.',
-    'side.failed.ended': 'The main conversation has ended, and so has its side chat.',
+    'side.failed.ended': 'This side chat has ended. A side chat ends with its main conversation.',
     'side.failed.notRemote': 'This Session has no remote conversation, so it has no side chat.',
     'side.failed.other': 'The side chat could not be opened.',
   },
@@ -119,10 +121,12 @@ export function SideChatSidebar(props) {
   if (entry.phase === 'failed') return h('div', { className: 'rssh-side-chat-status' }, h(ConversationStatus, { kind: 'error', code: entry.code,
     description: sideChatFailureText(entry.code, t, entry.error), onRetry: () => retry(value => value + 1) }));
   return h(SideChatConversation, { key: dshSessionId, dshSessionId, id: entry.phase === 'open' ? entry.id : null,
-    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot });
+    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot, restart: () => retry(value => value + 1) });
 }
 
-function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot }) {
+function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot, restart }) {
+  // The side chat this panel is showing now, for the Host to end when the panel leaves the screen.
+  const sideId = React.useRef(id); sideId.current = id;
   const t = useT(), labels = React.useMemo(() => acpBlockLabels(t), [t]);
   const composer = React.useMemo(() => new ComposerSession('side:' + dshSessionId), [dshSessionId]);
   const [client, setClient] = React.useState(() => (id ? sideChatClient(dshSessionId, { id }, composer) : null));
@@ -140,11 +144,12 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const items = state?.items || NO_ITEMS;
 
   React.useEffect(() => { if (client) void client.ensureConnected(); }, [client]);
-  // A side chat that is not on screen holds no Agent process (rule 5). An answer
-  // being written is left to finish: the Host ends the process after that turn.
+  // Rule 5: a side chat that is not on screen has ended. Leaving the screen —
+  // another tab, a folded sidebar, another Session — ends it: the Host cancels a
+  // turn being written, releases its Agent at once and keeps nothing of it.
   React.useEffect(() => () => {
     clientRef.current?.dispose();
-    api('sideChatClose', { dshSessionId }).catch(() => {});
+    api('sideChatEnd', { dshSessionId, id: sideId.current }).catch(() => {});
   }, [dshSessionId]);
   // Text offered by the selection toolbar of the main conversation.
   React.useEffect(() => {
@@ -184,10 +189,10 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
       if (!current) {
         // The first message is what starts the side chat: before it there is nothing to run.
         const opened = await api('sideChatOpen', { dshSessionId });
-        if (!alive.current) { api('sideChatClose', { dshSessionId }).catch(() => {}); return; }
+        if (!alive.current) { api('sideChatEnd', { dshSessionId, id: opened.session.id }).catch(() => {}); return; }
         if (!opened?.ok) throw Object.assign(new Error(sideChatFailureText(opened?.code, t, formatError(opened))), { code: opened?.code });
         current = sideChatClient(dshSessionId, opened.session, composer);
-        clientRef.current = current; setClient(current);
+        sideId.current = opened.session.id; clientRef.current = current; setClient(current);
       }
       await current.connect();
       if (!current.ready || current.state.failure) throw Object.assign(new Error(current.state.error || t('side.failed.other')), { code: current.state.failure?.code });
@@ -232,7 +237,9 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
           h('span', null, t('side.rules'))),
         state && (state.loading || !state.binding || state.failure)
           ? h(ConversationStatus, { kind: state.loading ? 'loading' : 'error', title: state.loading ? t('side.starting') : undefined, meta: state.loading ? t('side.startingHint') : undefined,
-              code: state.failure?.code, description: state.error || state.failure?.error, onRetry: () => client?.connect(), busy: !!action || opening })
+              code: state.failure?.code, description: state.error || state.failure?.error, busy: !!action || opening,
+              // One that ended elsewhere — with its main conversation — is not brought back: the panel starts over, empty.
+              onRetry: ENDED.has(state.failure?.code) && restart ? restart : () => client?.connect() })
           : h(TranscriptBoundary, { t, resetKey: id },
               hasVisibleContent && state ? h(Transcript, { items, running, turns: state.turns, preferences, t, labels, openFile, renderFactorySlot,
                 rootSessionId: state.binding.sessionId, attachmentContext: { id: state.binding.id, dshSessionId, loadImage: client.imageLoader } }) : null,

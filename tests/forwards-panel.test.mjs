@@ -545,7 +545,7 @@ if (!installed || !uiDeps) {
   async function type(textarea, value) {
     await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, value); textarea.dispatchEvent(new window.Event('input', { bubbles: true })); });
   }
-  test("the side chat of a conversation is used from its panel: a typed question starts it and is answered, text offered by the selection toolbar is quoted with the next one, and closing the panel releases the Agent", async () => {
+  test("the side chat of a conversation is used from its panel: a typed question starts it and is answered, text offered by the selection toolbar is quoted with the next one, and leaving the screen ends it", async () => {
     const { AcpStore, createAcpRuntime } = await import('../lib/acp.js');
     const { SideChatSidebar } = await import('../src/client/side-chat.js');
     const { createSideChatBridge } = await import('../src/client/side-chat-model.js');
@@ -563,7 +563,7 @@ if (!installed || !uiDeps) {
           return { stopReason: 'end_turn' }; },
         async setMode(modeId) { agent.push(['setMode', n, modeId]); return {}; },
         // A model set is confirmed the way an adapter confirms one: with the option as it now stands.
-        async setConfig(id, value) { agent.push(['setConfig', n, id, value]); return { configOptions: [{ id, category: 'model', type: 'select', currentValue: value, options: [{ value: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro' }] }] }; }, async cancel() { return true; }, async close() {}, async dispose() { agent.push(['dispose', n]); } };
+        async setConfig(id, value) { agent.push(['setConfig', n, id, value]); return { configOptions: [{ id, category: 'model', type: 'select', currentValue: value, options: [{ value: 'glm-5-4-261123' }, { value: 'kimi-k3-1-pro' }] }] }; }, async cancel() { return true; }, async close() { agent.push(['close', n]); }, async dispose() { agent.push(['dispose', n]); } };
       controller.ready = Promise.resolve().then(() => {
         // What an adapter reports of a conversation: its permission modes, and the model it runs with. A fork would start in the
         // adapter's own first mode; the side conversation is given the permission mode of the main conversation instead.
@@ -623,6 +623,27 @@ if (!installed || !uiDeps) {
       const openedThought = () => container.querySelector('[data-factory="conversation.chat.reasoning.content"]');
       await until(() => openedThought()?.textContent, value => value.includes('先想一想：端口转发是什么。'), 'the body of the thought', 3000, alert);
       assert.ok(text().includes('它把远端的一个端口转到本地'), 'the answer is still shown beside the opened thought');
+      // A view of reasoning that fails to draw takes nothing else with it: it is said where the conversation is, and the composer stays.
+      const show = renderFactorySlot => act(async () => { root.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+      await show(() => { throw new Error('the view of reasoning failed'); });
+      // (Waited for without the page's alert as a reason to stop: the notice is itself an alert.)
+      await until(text, value => value.includes('有一部分内容没能显示'), 'the failure of that view, said in place of it', 3000);
+      assert.ok(composer(), 'the composer is still there to write in');
+      // Given a view that draws, and asked to try again, the conversation is back as if nothing had happened.
+      await show(factory);
+      await clickOn(container.querySelector('.rssh-side-chat-renderRetry'));
+      await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the conversation, shown again', 3000);
+      // What was closed is closed again, as on arrival: the thought is opened anew.
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      await until(() => container.querySelector('[data-factory="conversation.chat.reasoning.content"]')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought, drawn on the second attempt', 3000, alert);
+      assert.equal(container.querySelector('.rssh-side-chat-renderFailure'), null, 'the notice is gone once the conversation is shown');
+      // This page was given no view of reasoning: a thought then shows its words as the Agent wrote them, and nothing else changes.
+      await show(undefined);
+      await clickOn(container.querySelector('.rssh-thought-toggle'));
+      await until(() => container.querySelector('.rssh-thought-plain')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought shown as it was written', 3000, alert);
+      assert.equal(container.querySelector('[data-factory]'), null, 'no view of reasoning was given to this page, and none was invented');
+      assert.ok(text().includes('它把远端的一个端口转到本地'), 'the conversation is still shown with the thought open');
+      await show(factory);
 
       // What the side chat runs with is shown where its message is written, as the main conversation shows it: the
       // permission mode and the model its Agent reports. Nothing is shown for what was not reported.
@@ -661,40 +682,22 @@ if (!installed || !uiDeps) {
       assert.ok([...container.querySelectorAll('blockquote.rssh-native-user-quote')].some(card => card.textContent.includes('listen 8080')), 'the quote is shown as a card');
       if (process.env.DSH_PANEL_SNAPSHOT) await snapshot(process.env.DSH_PANEL_SNAPSHOT.replace(/\.html$/, '-side-chat.html'));
 
-      // Closing the panel releases the Agent, and keeps the conversation.
+      // Leaving the screen ends the side chat: its Agent is released at once, and nothing of it is kept.
       await act(async () => { root.unmount(); });
-      await until(() => runtime.get(sideId), value => value === null, 'the side chat released after its panel closed');
-      assert.ok(agent.some(call => call[0] === 'dispose' && call[1] === 1), 'its connection was closed');
-      assert.equal((await request('sideChatLookup', { dshSessionId: native.id })).sideChat.running, false);
+      await until(() => runtime.get(sideId), value => value === null, 'the side chat ended after its panel left the screen');
+      assert.ok(agent.some(call => call[0] === 'close' && call[1] === 1), 'its connection was closed');
+      assert.equal(runtime.store.get(sideId), null, 'nothing of it is kept: no record');
+      assert.deepEqual(await request('sideChatLookup', { dshSessionId: native.id }), { ok: true, sideChat: null });
 
-      // Opened again, the conversation is resumed with what was said before, and nothing is forked again.
+      // Opened again, it is a new side chat: nothing of the one before is shown, and its first message forks anew.
       const again = createRoot(container); opened.push(again);
-      // A view of reasoning that fails to draw takes nothing else with it: it is said where the conversation is, and the composer stays.
-      const show = renderFactorySlot => act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
-      await show(() => { throw new Error('the view of reasoning failed'); });
-      await until(text, value => value.includes('它把远端的一个端口转到本地') && value.includes('这句话什么意思'), 'the earlier conversation, back', 15000, alert);
-      await unfold();
-      await clickOn(container.querySelector('.rssh-thought-toggle'));
-      // (Waited for without the page's alert as a reason to stop: the notice is itself an alert.)
-      await until(text, value => value.includes('有一部分内容没能显示'), 'the failure of that view, said in place of it', 3000);
-      assert.ok(composer(), 'the composer is still there to write in');
-      // Given a view that draws, and asked to try again, the conversation is back as if nothing had happened.
-      await show(factory);
-      await clickOn(container.querySelector('.rssh-side-chat-renderRetry'));
-      await until(text, value => value.includes('它把远端的一个端口转到本地'), 'the conversation, shown again', 3000);
-      // What was closed is closed again, as on arrival: the thought is opened anew.
-      await clickOn(container.querySelector('.rssh-thought-toggle'));
-      await until(() => container.querySelector('[data-factory="conversation.chat.reasoning.content"]')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought, drawn on the second attempt', 3000, alert);
-      assert.equal(container.querySelector('.rssh-side-chat-renderFailure'), null, 'the notice is gone once the conversation is shown');
-
-      // This page was given no view of reasoning: a thought then shows its words as the Agent wrote them, and nothing else changes.
-      await show(undefined);
-      await clickOn(container.querySelector('.rssh-thought-toggle'));
-      await until(() => container.querySelector('.rssh-thought-plain')?.textContent, value => !!value && value.includes('先想一想：端口转发是什么。'), 'the thought shown as it was written', 3000, alert);
-      assert.equal(container.querySelector('[data-factory]'), null, 'no view of reasoning was given to this page, and none was invented');
-      assert.ok(text().includes('它把远端的一个端口转到本地'), 'the conversation is still shown with the thought open');
-      assert.ok(agent.some(call => call[0] === 'resume' && call[2] === 'remote-side'), 'it was resumed, not forked');
-      assert.equal(agent.filter(call => call[0] === 'fork').length, 1);
+      await act(async () => { again.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
+      await until(text, value => value.includes('在这里提问'), 'the panel, empty', 15000, alert);
+      assert.equal(text().includes('它把远端的一个端口转到本地'), false, 'nothing of the side chat that ended is shown');
+      await type(composer(), '再问一个？'); await send();
+      await until(answers, count => count === 1, 'the answer of the new side chat', 15000, alert);
+      assert.equal(agent.filter(call => call[0] === 'fork').length, 2, 'a new side chat was forked from the main conversation');
+      assert.equal(agent.some(call => call[0] === 'resume'), false, 'nothing is resumed: the one before is gone');
     } finally {
       for (const page of opened) await act(async () => { page.unmount(); });
       globalThis.fetch = nativeFetch; await f.close();

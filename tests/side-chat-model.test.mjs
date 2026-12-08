@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSideChatBridge, followsTail, sideChatFailureText } from '../src/client/side-chat-model.js';
 import { composerConfiguration } from '../src/client/native-composer-model.js';
+import { SIDE_BY_SIDE_COLUMN, surfaceOptions, openSurface, toggleFiles } from '../src/client/sidebar-placement.js';
 import { readFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 
@@ -76,4 +77,56 @@ test('the seats of a composer are built from what an Agent reports: a mode and a
   // Locked while a message is on its way: the seats are there, and cannot be changed.
   const locked = composerSeats(composerConfiguration(codex, t, true), action);
   assert.equal(locked.modes.props.disabled, true); assert.equal(locked.controls[0].props.disabled, true);
+});
+
+test('a conversation\'s side chat and its files open beside each other when the sidebar has room for two columns, and one at a time otherwise', () => {
+  // Only an element with boxes is on screen; one kept mounted but hidden has none.
+  const onScreen = { getClientRects: () => [{}] }, offScreen = { getClientRects: () => [] };
+  assert.equal(SIDE_BY_SIDE_COLUMN, 360);
+  // Exactly room: two columns of the narrowest width that is still worth reading.
+  assert.deepEqual(surfaceOptions({ sidebar: { clientWidth: 720 }, showing: onScreen }), { preferNewPane: true });
+  // One pixel short of room, or nothing showing to be beside: the app shows one at a time.
+  assert.deepEqual(surfaceOptions({ sidebar: { clientWidth: 719 }, showing: onScreen }), {});
+  assert.deepEqual(surfaceOptions({ sidebar: { clientWidth: 2000 }, showing: offScreen }), {});
+  assert.deepEqual(surfaceOptions({ sidebar: { clientWidth: 2000 }, showing: null }), {});
+  // A folded sidebar has no root to measure: nothing is beside anything.
+  assert.deepEqual(surfaceOptions({ sidebar: null, showing: onScreen }), {});
+  // The column is a parameter: with a wider one asked for, more sidebar is needed.
+  assert.deepEqual(surfaceOptions({ sidebar: { clientWidth: 1000 }, showing: onScreen, column: 480 }), { preferNewPane: true });
+  assert.deepEqual(surfaceOptions({ sidebar: { clientWidth: 900 }, showing: onScreen, column: 480 }), {});
+
+  // What reaches the app: the options, with the tab's own parameters kept.
+  const opened = [];
+  const sidebarRight = { openTab: (kind, options) => opened.push([kind, options]) };
+  openSurface(sidebarRight, 'remote-files', { sidebar: { clientWidth: 1200 }, beside: onScreen, params: { path: 'a/b.md' } });
+  openSurface(sidebarRight, 'remote-side-chat', { sidebar: { clientWidth: 500 }, beside: onScreen });
+  assert.deepEqual(opened, [['remote-files', { params: { path: 'a/b.md' }, preferNewPane: true }], ['remote-side-chat', {}]]);
+});
+
+test('the folder button shows the files — beside a side chat when there is room — and folds the sidebar only when the files are all it shows', () => {
+  const calls = [];
+  const state = { expanded: false };
+  const sidebarRight = { isExpanded: () => state.expanded, toggleExpanded: () => calls.push(['toggle']), openTab: (kind, options) => calls.push(['open', kind, options]) };
+  const onScreen = { getClientRects: () => [{}] }, offScreen = { getClientRects: () => [] };
+  const sidebar = { clientWidth: 1200 };
+  // Folded: the files are opened.
+  state.expanded = false;
+  toggleFiles(sidebarRight, { files: offScreen, sidebar, beside: offScreen });
+  assert.deepEqual(calls.pop(), ['open', 'remote-files', {}]);
+  // Open with a side chat showing and room: the files open beside it, and the sidebar stays.
+  state.expanded = true;
+  toggleFiles(sidebarRight, { files: offScreen, sidebar, beside: onScreen });
+  assert.deepEqual(calls.pop(), ['open', 'remote-files', { preferNewPane: true }]);
+  // Open with a side chat showing and no room: the files take its place (the side chat then ends, as any hidden one does).
+  toggleFiles(sidebarRight, { files: offScreen, sidebar: { clientWidth: 600 }, beside: onScreen });
+  assert.deepEqual(calls.pop(), ['open', 'remote-files', {}]);
+  // Open, the files all it shows: the button folds the sidebar, as the app's own button does.
+  toggleFiles(sidebarRight, { files: onScreen, sidebar, beside: offScreen });
+  assert.deepEqual(calls.pop(), ['toggle']);
+  // Open, the files beside a side chat: the sidebar stays. Folding it would take the side chat off the screen,
+  // and a side chat that leaves the screen has ended; the files are removed by closing their tab.
+  toggleFiles(sidebarRight, { files: onScreen, sidebar, beside: onScreen });
+  assert.deepEqual(calls, []);
+  toggleFiles(sidebarRight, { files: onScreen, sidebar: { clientWidth: 600 }, beside: onScreen });
+  assert.deepEqual(calls, [], 'the same when the sidebar is too narrow for two columns, if both are showing somehow');
 });

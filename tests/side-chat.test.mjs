@@ -91,25 +91,25 @@ test('a side conversation is forked from its main conversation by identifier whi
   await turn;
 });
 
-test('a main conversation has one side conversation. Asking again gives the same one; closed, its process ends and its record brings it back', async t => {
+test('a main conversation has one side conversation. Asking again gives the same one; ended, nothing of it is kept, and the next one is a new conversation', async t => {
   const f = fixture(t);
   await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.equal((await f.runtime.sideChats.open({ sourceId: 'main' })).id, side.id);
   assert.equal(f.calls.filter(call => call[0] === 'fork').length, 1);
 
-  assert.deepEqual(await f.runtime.sideChats.close(side.id), { ok: true, id: side.id, running: false });
+  assert.deepEqual(await f.runtime.sideChats.end(side.id), { ok: true, id: side.id, ended: true });
   assert.equal(f.runtime.get(side.id), null, 'no process is held for a side conversation that is not on screen');
-  assert.equal(f.store.get(side.id).sessionId, side.sessionId, 'its record keeps the Agent session to come back to');
-  assert.deepEqual(f.runtime.sideChats.lookup('main'), { id: side.id, running: false, sourceId: 'main' });
+  assert.equal(f.store.get(side.id), null, 'and nothing of it is kept: no record');
+  assert.equal(f.runtime.sideChats.lookup('main'), null);
 
-  const again = await f.runtime.sideChats.open({ sourceId: 'main' });
-  assert.equal(again.id, side.id);
-  assert.deepEqual(f.calls.find(call => call[0] === 'resume'), ['resume', 2, side.sessionId]);
-  assert.equal(f.calls.filter(call => call[0] === 'fork').length, 1, 'coming back resumes, it does not fork again');
+  const next = await f.runtime.sideChats.open({ sourceId: 'main' });
+  assert.notEqual(next.id, side.id);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'fork').map(call => call[2]), ['remote-0', 'remote-0'], 'the next one is forked anew from the main conversation');
+  assert.equal(f.calls.some(call => call[0] === 'resume'), false, 'nothing is resumed');
 });
 
-test('one side conversation runs at a time: opening another ends the process of the one before it and keeps its record', async t => {
+test('one side conversation runs at a time: opening another ends the one before it, and nothing of it is kept', async t => {
   const f = fixture(t);
   for (const id of ['first', 'second']) await (await f.runtime.create({ id, profile, remotePath: '/remote', dshSessionId: id })).prompt('what was done before');
   const one = await f.runtime.sideChats.open({ sourceId: 'first' });
@@ -117,8 +117,8 @@ test('one side conversation runs at a time: opening another ends the process of 
   assert.notEqual(one.id, two.id);
   assert.equal(f.runtime.get(one.id), null);
   const firstConnection = f.calls.find(call => call[0] === 'fork' && call[2] === 'remote-0')[1];
-  assert.ok(f.calls.some(call => call[0] === 'dispose' && call[1] === firstConnection), 'the connection of the first side conversation was released');
-  assert.equal(f.store.get(one.id).detachedReason, 'side-chat-replaced');
+  assert.ok(f.calls.some(call => call[0] === 'close' && call[1] === firstConnection), 'the connection of the first side conversation was closed, as that of a deleted conversation');
+  assert.equal(f.store.get(one.id), null, 'nothing of the one before is kept');
   assert.equal(f.runtime.get(two.id)?.alive, true);
 });
 
@@ -138,32 +138,30 @@ test('the standing instructions go ahead of the first message of a side conversa
   assert.equal(promptsTo(f.calls, 1)[1], 'and who calls it?', 'a later message goes as it was written');
 });
 
-test('closing a side conversation while it answers ends its process after the answer, not before', async t => {
+test('ending a side conversation while it answers cancels the answer, releases its Agent at once and keeps nothing of it', async t => {
   const f = fixture(t);
   await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
-  const gate = f.gates[1] = deferred();
   const answer = side.prompt('a slow answer');
   await settled(() => side.busy);
 
-  assert.deepEqual(await f.runtime.sideChats.close(side.id), { ok: true, id: side.id, running: true, endsWhenIdle: true });
-  assert.equal(f.runtime.get(side.id)?.alive, true, 'the answer is being written');
-  assert.equal(f.calls.some(call => call[0] === 'cancel' && call[1] === 1), false, 'and it is not cut off');
-
-  gate.resolve();
+  assert.deepEqual(await f.runtime.sideChats.end(side.id), { ok: true, id: side.id, ended: true });
+  assert.equal(f.runtime.get(side.id), null, 'its Agent is released at once, with the answer unfinished');
+  assert.ok(f.calls.some(call => call[0] === 'close' && call[1] === 1), 'the adapter was told to close the side conversation');
+  assert.equal(f.store.get(side.id), null, 'and nothing of it is kept');
+  // The turn that was running ends with the conversation; it does not go on to an answer.
   await answer;
-  await settled(() => f.runtime.get(side.id) === null);
-  assert.equal(f.store.get(side.id).detachedReason, 'side-chat-closed');
+  assert.equal(side.closed, true);
+  assert.equal(side.busy, false);
 });
 
-test('a side conversation asked for again while its last answer is still being written stays', async t => {
+test('a side conversation asked for again while its answer is still being written stays: only leaving the screen ends it', async t => {
   const f = fixture(t);
   await started(f);
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   const gate = f.gates[1] = deferred();
   const answer = side.prompt('a slow answer');
   await settled(() => side.busy);
-  await f.runtime.sideChats.close(side.id);
   assert.equal((await f.runtime.sideChats.ensure(side.id)).id, side.id);
   gate.resolve();
   await answer;
@@ -177,9 +175,9 @@ test('ending the main conversation ends its side conversation for good', async t
   const side = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.deepEqual(await f.runtime.sideChats.endOfSource('main'), [side.id]);
   assert.equal(f.runtime.get(side.id), null);
-  assert.ok(f.store.get(side.id).closedAt > 0);
+  assert.equal(f.store.get(side.id), null, 'nothing of it is kept');
   assert.equal(f.runtime.sideChats.lookup('main'), null);
-  await assert.rejects(f.runtime.sideChats.ensure(side.id), code('session_closed'));
+  await assert.rejects(f.runtime.sideChats.ensure(side.id), code('session_not_found'));
   const next = await f.runtime.sideChats.open({ sourceId: 'main' });
   assert.notEqual(next.id, side.id, 'a later side conversation is a new one');
 });
