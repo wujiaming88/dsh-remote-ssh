@@ -3,13 +3,98 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 
+// The header is a component of its own (src/client/conversation-header.js); the conversation's entry hands it what the
+// Session reports and what can be done. Both are read here as a contract on how they are joined.
+const entry=readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8');
+const header=readFileSync(new URL('../src/client/conversation-header.js',import.meta.url),'utf8');
+
 test('remote header begins with its title and retains only the requested right-side controls',()=>{
-  const source=readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8');
-  parse(source,{ecmaVersion:'latest',sourceType:'module'});
-  assert.match(source,/h\('header', \{ className: 'rssh-conversation-header', 'data-window-drag': '' \},\s*h\('span', \{ className: 'rssh-conversation-title' \}/);
-  assert.doesNotMatch(source,/toggleNavigation|IconSidebarOutlineRegular|acp\.navigation/);
-  assert.match(source,/h\(NewRemoteSession/);
-  assert.match(source,/renderFactorySlot\('contextMenu.button'/);
-  assert.match(source,/onClick: props.toggleFiles/);
-  assert.match(source,/beginNavigation: \(\) => ctx.layout.beginNavigation\(\)/);
+  parse(entry,{ecmaVersion:'latest',sourceType:'module'});
+  parse(header,{ecmaVersion:'latest',sourceType:'module'});
+  // The entry draws the header in place of the one it drew itself, and gives it the title, the Session, whether it is on screen, and the app's terminal where the app has one.
+  assert.match(entry,/h\(ConversationBar, \{ key: props\.sessionId, title: title \|\| t\('acp\.hero'\), sessionId: props\.sessionId, active: viewing,/);
+  assert.match(entry,/useRemoteSessionStatuses: props\.useRemoteSessionStatuses, useSessions: props\.useSessions,/);
+  assert.match(entry,/onTerminal: props\.openTerminal, onFiles: props\.toggleFiles,/);
+  assert.doesNotMatch(entry,/h\('header', \{ className: 'rssh-conversation-header'/,'the entry no longer draws a header of its own');
+  // The header begins with the title, is still the area the window is dragged by, and holds no navigation control.
+  assert.match(header,/h\('header', \{ className: 'rssh-conversation-header', 'data-window-drag': '' \},\s*h\('span', \{ className: 'rssh-conversation-title'/);
+  assert.doesNotMatch(header,/toggleNavigation|IconSidebarOutlineRegular|acp\.navigation/);
+  // What can be done, from the left: a terminal only where the app has one, the files, then what the entry gives — a new conversation in the same place and the menu the app gives a Session.
+  // Each is one of the app's own header controls: a compact button with an icon and its name, and no words.
+  assert.match(header,/onTerminal \? h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t\('header\.terminal'\), title: t\('header\.terminal'\)/);
+  assert.match(header,/h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t\('header\.files'\), title: t\('header\.files'\), onClick: onFiles \}/);
+  assert.match(header,/newSession, moreMenu\)\);/);
+  assert.doesNotMatch(header,/rssh-header-divider/,'no divider: the app\u2019s own header parts its controls by one gap');
+  // The new conversation is started by the app's own mark for it, named as before for what cannot see the mark.
+  const newSession=readFileSync(new URL('../src/client/new-session.js',import.meta.url),'utf8');
+  assert.match(newSession,/className: 'rssh-header-control', 'aria-label': t\('session\.setup\.new'\)/);
+  assert.match(newSession,/h\(NativeIcon, \{ name: 'new-session'/);
+  assert.doesNotMatch(newSession,/\}, t\('session\.setup\.new'\)\)/,'the control has no words of its own');
+  assert.match(entry,/size:'sm',className:'rssh-header-control'\}/,'the menu the app gives a Session is drawn to the same size');
+  assert.match(entry,/h\(NewRemoteSession,/);
+  assert.match(entry,/renderFactorySlot\('contextMenu\.button', \{target:\{kind:'remote-agent-session'/);
+  assert.match(entry,/beginNavigation: \(\) => ctx\.layout\.beginNavigation\(\)/);
+});
+
+test('what the header states is handed to it by functions that leave out whatever was not reported',()=>{
+  // No number, name or moment is worked out in the header itself: each comes from the model beside it, or is not drawn.
+  for (const name of ['headerStatus','runningSubagents','metricsItems','timeAgo','moment','readingExpiresAt']) assert.match(header,new RegExp('\\b'+name+'\\('),name+' is asked of the model');
+  // The state is the app's mark with its word as the mark's name; what is running, each part of the host that was read, and the moment are each an item of their own.
+  assert.match(header,/status \? h\('span', \{ className: 'rssh-header-status', role: 'img', 'aria-label': statusLabel, title: statusLabel \},\s*status\.dot \? h\(ui\.StateDot, \{ state: status\.dot \}\) : h\(NativeIcon, \{ name: status\.icon, size: 14 \}\)/);
+  assert.match(header,/running\.subagents\.length \? h\(Fact,/);
+  assert.match(header,/running\.background\.length \? h\(Fact,/);
+  assert.match(header,/host\.map\(item => h\(Fact, \{ key: item\.key, item: item\.key, icon: item\.icon, title: item\.detail \}, item\.label\)\)/);
+  assert.match(header,/active \? h\('div', \{ className: 'rssh-header-group', 'data-group': 'time'/);
+  // The groups are in one order, each named, and nothing else lies between the title and the actions.
+  assert.deepEqual([...header.matchAll(/'data-group': '(state|host|time)'/g)].map(match=>match[1]),['state','host','time']);
+  // The host is read only while the conversation is looked at and has something to run on.
+  assert.match(header,/useHostMetrics\(\{ sessionId, active: !!\(active && backend\), timing \}\)/);
+});
+
+test('the header is laid out on the app’s own measures — one spacing scale, one separator, the app’s title and secondary text, its compact controls — and gives up its facts from the right when it is narrow', () => {
+  const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
+  const rule = selector => { const found = css.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}')); assert.ok(found, selector); return found[1].replace(/\s+/g, ' '); };
+  // 4 px between an item's icon and its value; 8 px everywhere else: the row, the groups, the actions.
+  for (const selector of ['.rssh-conversation-header', '.rssh-header-facts', '.rssh-header-group', '.rssh-header-actions']) assert.match(rule(selector), /[\s;]gap: 8px;/, selector);
+  assert.match(rule('.rssh-header-fact'), /[\s;]gap: 4px;/);
+  // One separator, a hairline before each group but the first, and no other: no divider among the controls.
+  assert.deepEqual(css.match(/::before \{[^}]*\}/g), ["::before { content: ''; flex: none; width: 1px; height: 12px; margin: 0 8px; background: var(--dsw-alias-border-l2); }"]);
+  assert.match(css, /\.rssh-header-group \+ \.rssh-header-group::before/);
+  assert.doesNotMatch(css, /rssh-header-divider/);
+  // The app's title style (14px/20px, medium, primary): as wide as the title is up to a maximum, then an ellipsis; never a column of a fixed width.
+  const title = rule('.rssh-conversation-title');
+  assert.match(title, /flex: 0 1 auto;/); assert.match(title, /min-width: 0;/); assert.match(title, /max-width: 320px;/); assert.match(title, /text-overflow: ellipsis;/);
+  assert.doesNotMatch(title, /min-width: 120px|max-width: 40%/);
+  // The app's secondary text for the facts, in figures that do not move; they never wrap.
+  const facts = rule('.rssh-header-facts');
+  assert.match(facts, /font-size: 12px; line-height: 18px;/); assert.match(facts, /color: var\(--dsw-alias-label-secondary\);/);
+  assert.match(facts, /font-variant-numeric: tabular-nums;/); assert.match(facts, /white-space: nowrap;/);
+  // The room the facts have is their own measure, after the title and the actions have taken theirs.
+  assert.match(facts, /container: rssh-header-facts \/ inline-size;/);
+  // The app's own header control: its compact button, 28 px square, a 15 px mark in the secondary colour.
+  assert.match(rule('.rssh-header-control'), /width: 28px; padding: 0; color: var\(--dsw-alias-label-secondary\);/);
+  assert.match(css, /\.rssh-header-control > svg, \.rssh-header-control \.rssh-native-button-icon > svg \{ width: 15px; height: 15px; \}/);
+  // The state's mark sits in a slot as wide as its widest mark, in the app's own status colour where it is an icon.
+  assert.match(rule('.rssh-header-status'), /width: 16px; height: 18px; color: var\(--dsw-alias-state-idle-primary\);/);
+});
+
+test('when the header is too narrow the time is left out first, then the host’s items from the right; what the Agent has running goes last, and the state stays', () => {
+  const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
+  const steps = css.split('\n').filter(line => line.startsWith('@container rssh-header-facts')).map(line => ({
+    px: Number(line.match(/\(max-width: (\d+)px\)/)[1]), running: line.includes(':has('),
+    leaves: [...new Set([...line.matchAll(/data-(?:group|item)='(\w+)'\](?=, | \{ display: none)/g)].map(match => match[1]))],
+  }));
+  // In the order of the file: four for a Session with nothing running, four with something running (marked by what they look for), and two for what is left then.
+  const [plain, running, rest] = [steps.slice(0, 4), steps.slice(4, 8), steps.slice(8)];
+  assert.deepEqual(steps.map(step => step.running), [false, false, false, false, true, true, true, true, false, false]);
+  // Without anything running: the time, the disk, the memory, and with it the rest of the host — each left out below the room what is shown needs.
+  assert.deepEqual(plain.map(step => [step.px, ...step.leaves]), [[429, 'time'], [320, 'disk'], [235, 'memory'], [129, 'host']]);
+  // With something running, which takes room of its own and is kept the longest: the same, further out.
+  assert.deepEqual(running.map(step => [step.px, ...step.leaves]), [[690, 'time'], [575, 'disk'], [490, 'memory'], [380, 'host']]);
+  // And once the host is gone, what is running leaves from the right too; the state's mark is never left out.
+  assert.deepEqual(rest.map(step => [step.px, ...step.leaves]), [[270, 'background'], [128, 'subagents', 'background']]);
+  assert.equal(steps.some(step => step.leaves.includes('state') || step.px < 128), false);
+  // No two rules turn at the same width, so each step can be told from the one before it.
+  assert.equal(new Set(steps.map(step => step.px)).size, steps.length);
+  assert.ok(running.every((step, index) => step.px > plain[index].px), 'something running needs more room, so each of its thresholds is further out');
 });

@@ -954,6 +954,80 @@ export const NATIVE_ICON_DATA = freeze({
       ]
     ]
   ],
+  // COPY: installed index-Ciz7DZxv.js:129, new-chat-outline symbol (size 16): the app's own mark for starting a conversation.
+  "new-chat-outline": [
+    "svg",
+    {
+      "xmlns": "http://www.w3.org/2000/svg",
+      "viewBox": "0 0 16 16",
+      "fill": "none",
+      "strokeWidth": "$stroke"
+    },
+    [
+      [
+        "path",
+        {
+          "d": "M2.37091 11.2501C1.58745 9.89288 1.32067 8.29835 1.61969 6.76006C1.91872 5.22177 2.76342 3.8433 3.99826 2.87846C5.2331 1.91362 6.77494 1.42737 8.33988 1.50925C9.90482 1.59113 11.3875 2.23562 12.5149 3.32406C13.6425 4.41269 14.3387 5.87206 14.4754 7.4334C14.612 8.99474 14.18 10.5529 13.2587 11.8209C12.3375 13.0888 10.9891 13.9813 9.46194 14.3337C8.18691 14.628 6.85895 14.5294 5.64989 14.0605C5.1712 13.8748 4.76962 13.4932 4.26534 13.3967C3.67413 13.2835 2.95257 13.5598 2.03794 14.3337",
+          "stroke": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M8 5V11",
+          "stroke": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M5 8H11",
+          "stroke": "currentColor"
+        },
+        []
+      ]
+    ]
+  ],
+  // COPY: installed index-Ciz7DZxv.js:129, layers-outline symbol (size 16): the app's stack mark, for the memory of a host.
+  "layers-outline": [
+    "svg",
+    {
+      "xmlns": "http://www.w3.org/2000/svg",
+      "viewBox": "0 0 16 16",
+      "fill": "none",
+      "strokeWidth": "$stroke",
+      "strokeLinecap": "round",
+      "strokeLinejoin": "round"
+    },
+    [
+      [
+        "path",
+        {
+          "d": "M8.481371 2.304371 a1.159971 1.159971 0 0 0-.962742 0 L2.547971 4.566371 a.580029 .580029 0 0 0 0 1.0614 l4.9764 2.267829 a1.159971 1.159971 0 0 0 .962829 0 l4.9764-2.262 a.580029 .580029 0 0 0 0-1.0614Z",
+          "stroke": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M2.199971 8 a.580029 .580029 0 0 0 .336429 .527829 l4.987971 2.267742 a1.159971 1.159971 0 0 0 .957 0 l4.9764-2.262 A.580029 .580029 0 0 0 13.800029 8",
+          "stroke": "currentColor"
+        },
+        []
+      ],
+      [
+        "path",
+        {
+          "d": "M2.199971 10.899971 a.580029 .580029 0 0 0 .336429 .527829 l4.987971 2.267829 a1.159971 1.159971 0 0 0 .957 0 l4.9764-2.262 A.580029 .580029 0 0 0 13.800029 10.899971",
+          "stroke": "currentColor"
+        },
+        []
+      ]
+    ]
+  ],
   "pause-outline": [
     "svg",
     {
@@ -1838,6 +1912,12 @@ export const NATIVE_ICON_SOURCES = freeze({
   "queue": {"key": "queue-outline", "symbol": "IconQueueOutlineRegular / ICON_SYMBOLS[queue-outline]", "compiled": "index-Ciz7DZxv.js / rV / M", "line": 129, "note": "Native QueueDock lead; original symbol size 14, regular stroke 1 / medium 1.3. Same installed artifact SHA-256 as NATIVE_ICON_SOURCE_SHA256."},
   "read": {"key": "browse-outline", "symbol": "ICON_SYMBOLS[dsw-icon-browse-outline-regular]", "compiled": "Vw / M (RU)", "line": 17312},
   "terminal": {"key": "api-outline", "symbol": "ICON_SYMBOLS[dsw-icon-api-outline-regular]", "compiled": "Vw / M (IF)", "line": 17312},
+  "new-session": {"key": "new-chat-outline", "symbol": "IconNewChatOutlineRegular (ZR)", "compiled": "index-Ciz7DZxv.js ICON_SYMBOLS[new-chat-outline], regular stroke 1", "line": 129, "note": "The app's own mark for starting a conversation: its window-chrome New Session control, its Sidebar's new-session row and the workspace row's new-session control all draw it."},
+  // What the host of a Session is using, one mark for each: the app has no glyph for a processor, a memory or a disk, so each item takes the app's own mark whose meaning is nearest — its activity
+  // pill's gauge for the processor's use, its stack of layers (drawn for jobs) for the memory, and its usage pill's database for the disk.
+  "host-cpu": {"key": "gauge-outline", "symbol": "ICON_SYMBOLS[dsw-icon-gauge-outline-regular] (IconGaugeOutlineRegular)", "compiled": "index-Ciz7DZxv.js:129; drawn by the app's StatsPills activity pill", "line": 129},
+  "host-memory": {"key": "layers-outline", "symbol": "ICON_SYMBOLS[dsw-icon-layers-outline-regular] (IconLayersOutlineRegular)", "compiled": "index-Ciz7DZxv.js:129; drawn by the app's job-list action", "line": 129},
+  "host-disk": {"key": "database-outline", "symbol": "ICON_SYMBOLS[dsw-icon-database-outline-regular] (IconDatabaseOutlineRegular)", "compiled": "index-Ciz7DZxv.js:129; drawn by the app's StatsPills usage pill", "line": 129},
   "composer-add": {"key": "plus-outline", "symbol": "IconPlusOutlineMedium", "compiled": "Vw / M", "line": 17312, "note": "InputBar plus uses weight medium (1.3)."},
   "attachment-remove": {"key": "close-fill", "symbol": "IconCloseFillRegular", "compiled": "Vw / M", "line": 17312},
   "composer-send": {"key": "composer-send", "symbol": "InputBar send SVG", "compiled": "InputBar.tsx", "line": 586},

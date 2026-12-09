@@ -14,6 +14,7 @@ import {installSessionStatus,messages as sessionStatusMessages} from './session-
 import {installSessionAgentMark,installBlankSessionAgentMarks} from './session-agent.js';
 import { SessionSetup, messages as setupMessages } from './session-setup.js';
 import { NewRemoteSession } from './new-session.js';
+import { ConversationBar, messages as headerMessages } from './conversation-header.js';
 import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } from './files.js';
 import filesCss from './files.css';
 import { messages as searchMessages, css as searchCss } from './files-search.js';
@@ -69,12 +70,13 @@ function RemoteConversation(props) {
   useEffect(() => { props.viewShown?.(props.sessionId); return () => props.viewHidden?.(props.sessionId); }, [props.sessionId]);
   if (routing.sessionId !== props.sessionId) return null;
   return h('main', { className: 'rssh-conversation' },
-    h('header', { className: 'rssh-conversation-header', 'data-window-drag': '' },
-      h('span', { className: 'rssh-conversation-title' }, title || t('acp.hero')),
-      routing.value?.workspace?.shellWorkspaceId && routing.value.backend ? h(NewRemoteSession, { key: props.sessionId,
-        workspaceId: routing.value.workspace.shellWorkspaceId, createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null,
-      routing.value?.backend ? props.renderFactorySlot('contextMenu.button', {target:{kind:'remote-agent-session',value:{sessionId:props.sessionId}},label:t('session.more'),size:'sm'}) : null,
-      h(ui.Button, { size: 'sm', variant: 'ghost', 'aria-label': t('acp.sidebar'), onClick: props.toggleFiles }, h(ui.IconFolderOpenOutline16, { size: 16 }))),
+    // What the Session is, what it is doing, and what can be done with it (src/client/conversation-header.js).
+    h(ConversationBar, { key: props.sessionId, title: title || t('acp.hero'), sessionId: props.sessionId, active: viewing,
+      backend: routing.phase === 'remote' ? routing.value : null, clients: props.clients, useRemoteSessionStatuses: props.useRemoteSessionStatuses, useSessions: props.useSessions,
+      onTerminal: props.openTerminal, onFiles: props.toggleFiles,
+      newSession: routing.value?.workspace?.shellWorkspaceId && routing.value.backend ? h(NewRemoteSession, { workspaceId: routing.value.workspace.shellWorkspaceId,
+        createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null,
+      moreMenu: routing.value?.backend ? props.renderFactorySlot('contextMenu.button', {target:{kind:'remote-agent-session',value:{sessionId:props.sessionId}},label:t('session.more'),size:'sm',className:'rssh-header-control'}) : null }),
     routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat })
       : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
       : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
@@ -96,8 +98,8 @@ export function apply(ctx) {
     return()=>document.removeEventListener('visibilitychange',onVisible);
   });
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
-    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh, ...sideChatMessages.zh },
-    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en, ...sideChatMessages.en },
+    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...headerMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh, ...sideChatMessages.zh },
+    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...headerMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en, ...sideChatMessages.en },
   }));
   locale.t = ctx.locale.bind(NAMESPACE);
   locale.subscribe = listener => ctx.locale.subscribe(listener);
@@ -196,7 +198,7 @@ export function apply(ctx) {
     const shown = new Set();
     const show = active => {
         if (active && !disposeMain) disposeMain = slots.register({ name: 'main.conversation', priority: -100, locale: NAMESPACE,
-          inject: () => ({ clients, trackSessionView, viewCrashed: () => { const dispose = disposeMain; disposeMain = null; try { dispose?.(); } catch {} }, viewShown: id => { shown.add(String(id)); }, viewHidden: id => { shown.delete(String(id)); refreshRoute(false); }, hooks: { remoteBackend: router, chatPreferences:ctx.configForms.get('ui-chat'), conversationPreferences:ctx.configForms.get('ui-conversation') }, refreshBackend: () => router.refresh(),
+          inject: () => ({ clients, trackSessionView, viewCrashed: () => { const dispose = disposeMain; disposeMain = null; try { dispose?.(); } catch {} }, viewShown: id => { shown.add(String(id)); }, viewHidden: id => { shown.delete(String(id)); refreshRoute(false); }, hooks: { remoteBackend: router, remoteSessionStatuses: sessionStatuses, chatPreferences:ctx.configForms.get('ui-chat'), conversationPreferences:ctx.configForms.get('ui-conversation') }, openTerminal, refreshBackend: () => router.refresh(),
             beginNavigation: () => ctx.layout.beginNavigation(),
             createRemoteSession: options => ctx.sessions.create(options),
             openSession: id => ctx.uiWorkspace.openSession(id),

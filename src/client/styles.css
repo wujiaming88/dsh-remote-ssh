@@ -173,21 +173,70 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 16px;
+  padding: 0 12px 0 16px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
-.rssh-new-session { display: flex; flex-direction: column; align-items: flex-end; max-width: 220px; min-width: 0; }
-.rssh-new-session-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; overflow-wrap: anywhere; }
+/* One spacing scale, the app's: 4 px between an item's icon and its value; 8 px between items, before the first fact, on each side of the one rule that parts the groups, and around the actions. */
+/* The app's own title style (the title of its header and of a Session's row): 14px/20px, medium, primary. As wide as the title is, up to as much as a long title needs to be read; beyond that an ellipsis. Never a column of a fixed width. */
 .rssh-conversation-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
+  color: var(--dsw-alias-label-primary);
 }
+/* What the Session reports: the app's secondary text, in figures that do not move as they change. It takes the room the title and the actions leave, and that room is its own measure (a size container): what does not fit is left out from the right by the rules below, never wrapped. The last 28 px hold the fade for whatever still overflows. */
+.rssh-header-facts {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 28px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary);
+  container: rssh-header-facts / inline-size;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.rssh-header-group { display: flex; align-items: center; gap: 8px; flex: none; }
+/* The one separator of the header: a hairline before each group but the first. It belongs to the group that follows it, so a group that is not drawn takes its rule with it. */
+.rssh-header-group + .rssh-header-group::before { content: ''; flex: none; width: 1px; height: 12px; margin: 0 8px; background: var(--dsw-alias-border-l2); }
+.rssh-header-fact { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.rssh-header-fact > svg { flex: none; color: var(--dsw-alias-label-tertiary); }
+/* The Session's state: the app's own mark for it (its StateDot, or an icon of its icon set where it has no dot), in a slot as wide as its widest mark, so that a change of state moves nothing. Its colour is the app's own status colour; the word is the mark's name, on hover and for what cannot see it. */
+.rssh-header-status { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 18px; color: var(--dsw-alias-state-idle-primary); }
+.rssh-header-status > svg { flex: none; }
+/* Too narrow for everything. Left out from the right, where the least pressing thing is: the time first, then the host's items from its right — the disk, the memory, and with them the rest of the host — and, last of all, what the Agent has running; the state stays. Each width is the room the facts themselves have (their own box, not the window's) below which what is shown would no longer fit: the widest the words of the plugin make of it, in either language and with the largest value each item can show, counted with the gaps and the rules between the groups, and 10 px more. */
+/* Nothing of the Agent's running. All of it needs 419; without the time 310; without the disk too 225; without the memory too 119. */
+@container rssh-header-facts (max-width: 429px) { .rssh-header-group[data-group='time'] { display: none; } }
+@container rssh-header-facts (max-width: 320px) { .rssh-header-fact[data-item='disk'] { display: none; } }
+@container rssh-header-facts (max-width: 235px) { .rssh-header-fact[data-item='memory'] { display: none; } }
+@container rssh-header-facts (max-width: 129px) { .rssh-header-group[data-group='host'] { display: none; } }
+/* With what the Agent has running, which comes first and is kept the longest. Figured with both of its items, as the wider case, as it lays out: all of it needs 682; without the time 565; without the disk too 480; without the memory too 375; without the host 265; without the background tasks 123. */
+@container rssh-header-facts (max-width: 690px) { .rssh-header-facts:has([data-item='subagents']) .rssh-header-group[data-group='time'], .rssh-header-facts:has([data-item='background']) .rssh-header-group[data-group='time'] { display: none; } }
+@container rssh-header-facts (max-width: 575px) { .rssh-header-facts:has([data-item='subagents']) .rssh-header-fact[data-item='disk'], .rssh-header-facts:has([data-item='background']) .rssh-header-fact[data-item='disk'] { display: none; } }
+@container rssh-header-facts (max-width: 490px) { .rssh-header-facts:has([data-item='subagents']) .rssh-header-fact[data-item='memory'], .rssh-header-facts:has([data-item='background']) .rssh-header-fact[data-item='memory'] { display: none; } }
+@container rssh-header-facts (max-width: 380px) { .rssh-header-facts:has([data-item='subagents']) .rssh-header-group[data-group='host'], .rssh-header-facts:has([data-item='background']) .rssh-header-group[data-group='host'] { display: none; } }
+@container rssh-header-facts (max-width: 270px) { .rssh-header-fact[data-item='background'] { display: none; } }
+@container rssh-header-facts (max-width: 128px) { .rssh-header-fact[data-item='subagents'], .rssh-header-fact[data-item='background'] { display: none; } }
+/* What can be done: the app's own header controls. One kind and one size — its compact button, 28 px square, with a 15 px mark in the secondary colour, named for what it does and with that name on hover; no words, no dividers, as in the app's own header. */
+.rssh-header-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.rssh-header-control { flex: none; width: 28px; padding: 0; color: var(--dsw-alias-label-secondary); }
+.rssh-header-control > svg, .rssh-header-control .rssh-native-button-icon > svg { width: 15px; height: 15px; }
+.rssh-header-notice { flex: none; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-state-error-primary); }
+.rssh-new-session { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; max-width: 220px; min-width: 0; }
+.rssh-new-session-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; overflow-wrap: anywhere; }
 .rssh-conversation > .ra-acp-view {
   flex: 1;
   height: auto;

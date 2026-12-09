@@ -26,7 +26,7 @@ function walk(node, visit) {
 // Tests inspect syntax and plain SVG data only. No React/DOM emulation, bundle
 // execution, or connected-page access is used.
 
-const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'remove', 'chevron-down', 'chevron-right', 'chevron-up', 'folder', 'folder-open', 'sidebar', 'file', 'code', 'image', 'copy', 'check', 'wrap', 'nowrap', 'tool', 'process', 'agent', 'subagent', 'state-check', 'plan', 'message', 'native', 'source', 'thought', 'lightbulb', 'running', 'clock', 'pause', 'refresh', 'upload', 'download', 'more', 'warning', 'shield', 'permission', 'usage', 'stats', 'activity', 'skill', 'command'];
+const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'remove', 'chevron-down', 'chevron-right', 'chevron-up', 'folder', 'folder-open', 'sidebar', 'file', 'code', 'image', 'copy', 'check', 'wrap', 'nowrap', 'tool', 'process', 'agent', 'subagent', 'state-check', 'plan', 'message', 'native', 'source', 'thought', 'lightbulb', 'running', 'clock', 'pause', 'refresh', 'upload', 'download', 'more', 'warning', 'shield', 'permission', 'usage', 'stats', 'activity', 'skill', 'command', 'new-session', 'host-cpu', 'host-memory', 'host-disk'];
 
 // The roles whose glyph is NOT a DSH symbol. Each must say where it is from
 // and under what licence, because the table's default promise is "copied native
@@ -36,11 +36,12 @@ const OPEN_SOURCE = ['command'];
 test('all requested icon roles point to documented copied native shapes', () => {
   assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.2.2-rc.5');
   assert.equal(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), '65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b');
-  assert.equal(Object.keys(data).length, 59);
+  // 59 before the conversation header took the app's new-conversation mark for its control and its stack mark for a host's memory.
+  assert.equal(Object.keys(data).length, 61);
   // Roles and structures are counted separately: a role points at a structure,
   // and several roles may share one. Both counts were misreported once by
   // hand, so both are pinned.
-  assert.equal(Object.keys(sources).length, 65);
+  assert.equal(Object.keys(sources).length, 69);
   // every structure is reachable from some role, and no role dangles
   const pointed = new Set(Object.values(sources).map(source => source.key));
   for (const key of Object.keys(data)) assert.ok(pointed.has(key), 'unreferenced icon structure: ' + key);
@@ -69,8 +70,11 @@ test('all requested icon roles point to documented copied native shapes', () => 
 test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   const {'queue-outline': queue, 'checklist-outline': checklist, 'browse-outline': read, 'api-outline': terminal, sparkle,
     'close-fill': close, 'composer-send': send, 'composer-stop': stop, 'composer-sending': sending, 'database-outline': database,
-    'skill-outline': skill, 'bolt-fill': bolt, ...previousShapes} = data;
+    'skill-outline': skill, 'bolt-fill': bolt, 'new-chat-outline': newChat, 'layers-outline': layers, ...previousShapes} = data;
   assert.ok(read && terminal && sparkle && close && send && stop && sending);
+  // The two marks the conversation header took from the same release file are pinned path for path below; the rest keep
+  // the hash they were reviewed under.
+  assert.ok(newChat && layers);
   assert.ok(checklist && queue);
   // bolt-fill is the one open-source glyph: Radix Icons' lightning bolt
   // (@radix-ui/react-icons 1.3.2, MIT, Copyright (c) 2022 WorkOS), chosen for
@@ -169,6 +173,18 @@ test('tool variants use the exact native browse/api/edit/search/sparkle geometry
   assert.equal(sources.tool.key, 'sparkle');
   assert.deepEqual(data['browse-outline'][2], data['reference-file'][2]);
   assert.deepEqual(data['api-outline'][2].map(node => node[1].d), ['M3 4L7 8L3 12', 'M9 12H13']);
+  // The new-conversation mark the header's control draws is the app's own, path for path (index-Ciz7DZxv.js:129).
+  assert.deepEqual(data['new-chat-outline'][1], {xmlns:'http://www.w3.org/2000/svg',viewBox:'0 0 16 16',fill:'none',strokeWidth:'$stroke'});
+  assert.deepEqual(data['new-chat-outline'][2].map(node => node[1].d), [
+    'M2.37091 11.2501C1.58745 9.89288 1.32067 8.29835 1.61969 6.76006C1.91872 5.22177 2.76342 3.8433 3.99826 2.87846C5.2331 1.91362 6.77494 1.42737 8.33988 1.50925C9.90482 1.59113 11.3875 2.23562 12.5149 3.32406C13.6425 4.41269 14.3387 5.87206 14.4754 7.4334C14.612 8.99474 14.18 10.5529 13.2587 11.8209C12.3375 13.0888 10.9891 13.9813 9.46194 14.3337C8.18691 14.628 6.85895 14.5294 5.64989 14.0605C5.1712 13.8748 4.76962 13.4932 4.26534 13.3967C3.67413 13.2835 2.95257 13.5598 2.03794 14.3337',
+    'M8 5V11',
+    'M5 8H11']);
+  // The stack mark the header draws for a host's memory is the app's own, path for path.
+  assert.deepEqual(data['layers-outline'][1], {xmlns:'http://www.w3.org/2000/svg',viewBox:'0 0 16 16',fill:'none',strokeWidth:'$stroke',strokeLinecap:'round',strokeLinejoin:'round'});
+  assert.deepEqual(data['layers-outline'][2].map(node => node[1].d), [
+    'M8.481371 2.304371 a1.159971 1.159971 0 0 0-.962742 0 L2.547971 4.566371 a.580029 .580029 0 0 0 0 1.0614 l4.9764 2.267829 a1.159971 1.159971 0 0 0 .962829 0 l4.9764-2.262 a.580029 .580029 0 0 0 0-1.0614Z',
+    'M2.199971 8 a.580029 .580029 0 0 0 .336429 .527829 l4.987971 2.267742 a1.159971 1.159971 0 0 0 .957 0 l4.9764-2.262 A.580029 .580029 0 0 0 13.800029 8',
+    'M2.199971 10.899971 a.580029 .580029 0 0 0 .336429 .527829 l4.987971 2.267829 a1.159971 1.159971 0 0 0 .957 0 l4.9764-2.262 A.580029 .580029 0 0 0 13.800029 10.899971']);
   assert.equal(data.sparkle[2].length, 3);
   assert.equal(data.sparkle[2][0][1].d, 'M5.875 3C5.875 6.33333 7.54167 8 10.875 8C7.54167 8 5.875 9.66667 5.875 13C5.875 9.66667 4.20833 8 0.875 8C4.20833 8 5.875 6.33333 5.875 3Z');
   assert.ok(['read','terminal','edit','search','tool'].every(role => sources[role].key !== 'code-outline'));
