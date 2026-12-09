@@ -16,7 +16,7 @@ const body=ast.body.filter(n=>n.type!=='ImportDeclaration').map(n=>{
   const declaration=n.type==='ExportNamedDeclaration'?n.declaration:n;
   return source.slice(declaration.start,declaration.end);
 }).join('\n');
-const create=new Function('React','h','ui','api','useT','formatError','FileGlyph','fileParentTarget','formatFileSize','fileEntryPath','fileDirectory','fileViewState','filePreviewKind','HIGHLIGHT_LIMIT','languageForFile','SyntaxPreview','HTTP_BASE','window','fetch','transferFile',body+';return {RemoteFilesSidebar,assertFileCloseAllowed,messages};');
+const create=new Function('React','h','ui','api','useT','formatError','FileGlyph','fileParentTarget','formatFileSize','fileEntryPath','fileDirectory','fileViewState','filePreviewKind','HIGHLIGHT_LIMIT','languageForFile','SyntaxPreview','HTTP_BASE','window','fetch','transferFile','writeDownload',body+';return {RemoteFilesSidebar,assertFileCloseAllowed,messages};');
 const flat=node=>!node||typeof node!=='object'?[]:[node,...node.children.flatMap(flat)];
 const text=node=>typeof node==='string'?node:node?.children?.map(text).join('')||'';
 function fixture(t,path){
@@ -26,7 +26,7 @@ function fixture(t,path){
   const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(c=>c!==null&&c!==undefined&&c!==false)});
   const api=(method,args)=>new Promise(resolve=>requests.push({method,args,resolve}));
   const window={addEventListener:(type,fn)=>events.set(type,fn),removeEventListener:type=>events.delete(type)};
-  const {RemoteFilesSidebar,assertFileCloseAllowed,messages}=create(React,h,{Button:'Button',Modal:'Modal',StateDot:'StateDot'},api,()=> (key,args)=>key+(args?':'+args.count:''),formatError,'Glyph',fileParentTarget,formatFileSize,fileEntryPath,fileDirectory,fileViewState,filePreviewKind,HIGHLIGHT_LIMIT,languageForFile,'SyntaxPreview','/remote',window,()=>{throw Error('Unexpected request')},()=>{throw Error('Unexpected upload or download')});
+  const {RemoteFilesSidebar,assertFileCloseAllowed,messages}=create(React,h,{Button:'Button',Modal:'Modal',StateDot:'StateDot'},api,()=> (key,args)=>key+(args?':'+args.count:''),formatError,'Glyph',fileParentTarget,formatFileSize,fileEntryPath,fileDirectory,fileViewState,filePreviewKind,HIGHLIGHT_LIMIT,languageForFile,'SyntaxPreview','/remote',window,()=>{throw Error('Unexpected request')},()=>{throw Error('Unexpected upload or download')},()=>{throw Error('Unexpected download into a chosen file')});
   const props={sessionId:'s1',useTabInfo:()=>({tab:{id:'files',navigation:{revision:1,params:{path}}}})};
   function render(){let limit=20;do{changed=false;cursor=0;tree=RemoteFilesSidebar(props);while(effects.length)effects.shift()();assert.ok(--limit>0,'hook render converges');}while(changed);return tree;}
   t.after(()=>{for(const hook of hooks)hook?.cleanup?.();});
