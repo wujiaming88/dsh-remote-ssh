@@ -11,14 +11,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, realpath, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, realpath, chmod, open } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import { Readable } from 'node:stream';
-import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { HTTP_BASE } from '../lib/protocol.js';
+import { HTTP_BASE, TRANSFER_RECEIPT_BYTES } from '../lib/protocol.js';
+import { spawnShim } from './helpers/ssh-shim.mjs';
 
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (!installed) {
@@ -125,29 +128,54 @@ if (!installed) {
     root.provide('remoteAccess', { decide: () => { access.decisions++; return access.decisions <= access.allowed ? { kind: 'allow' } : { kind: 'deny' }; } });
     // Each remote command runs here, through the shell the ssh executor would use.
     const commands = [];
+    // A file moves through real pipes: the stand-in for ssh is the one the plain tests use (tests/helpers/ssh-shim.mjs),
+    // which can be told to misbehave (`faults.open`) the way a connection can.
+    const faults = { open: '' }; const transfers = [];
     const ssh = { run: async (_profile, command, options = {}) => {
       commands.push(command);
       await onCommand?.(command);
       const result = spawnSync('bash', ['-c', command], { input: options.input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       return { ok: result.status === 0, exitCode: result.status, stdout: result.stdout, stderr: result.stderr, ...(result.status ? { code: 'ssh_failed', error: result.stderr.trim() || 'SSH command exited ' + result.status } : {}) };
+    }, async open(_profile, command, { signal } = {}) {
+      commands.push(command); await onCommand?.(command);
+      const child = spawnShim(command, { fault: faults.open }); transfers.push(child); let stderr = '';
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      const done = new Promise(resolve => child.on('close', code => resolve({ ok: code === 0, exitCode: code, stderr, ...(code ? { code: 'ssh_command_failed', error: stderr.trim() || 'SSH command exited ' + code } : {}) })));
+      // As the executor does: a transfer cancelled through its signal has its ssh killed.
+      signal?.addEventListener('abort', () => child.kill('SIGKILL'), { once: true });
+      return { stdin: child.stdin, stdout: child.stdout, done, touched() {}, cancel() { child.kill('SIGKILL'); } };
     }, shutdown() {} };
     const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'host-d-entry' } }) });
     await hostModule.apply(pluginContext, config, { runtimeFactory: () => runtime, sshFactory: () => ssh,
       sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
       kerberosManagerFactory: () => ({ state: () => ({ enabled: false, managed: false, supported: true, phase: 'disabled', credential: 'unknown' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }) });
     const route = suffix => { const found = routes.find(item => item.path === HTTP_BASE + suffix); assert.ok(found, 'route ' + suffix); return found; };
-    /** A request to a route, as the browser sends one, and what the route answers. */
-    async function call(path, { method = 'POST', body: value, bytes = null, headers = { 'x-requested-with': 'XMLHttpRequest' }, aborted = false } = {}) {
-      const request = Readable.from(bytes ? [bytes] : [Buffer.from(JSON.stringify(value ?? {}))]);
+    /** What a route answers with: written to as a stream is, and read back as what the browser would have received. */
+    class Answer extends EventEmitter {
+      constructor({ backpressure = false, leaveAfter = null } = {}) { super(); this.slow = backpressure; this.leaveAfter = leaveAfter; this.headersSent = false; this.destroyed = false; this.status = null; this.headers = null; this.writes = []; }
+      writeHead(status, values) { this.status = status; this.headers = values; this.headersSent = true; }
+      write(chunk) {
+        this.writes.push(Buffer.from(chunk));
+        if (this.writes.length === this.leaveAfter) setImmediate(() => this.destroy());
+        if (!this.slow) return true; this.slow = false; setImmediate(() => this.emit('drain')); return false;
+      }
+      end(data) { if (data !== undefined && data !== null) this.write(data); this.ended = true; }
+      destroy() { this.destroyed = true; this.emit('close'); }
+      get body() { return this.writes.length ? Buffer.concat(this.writes) : null; }
+      get payload() { return this.headers?.['content-type']?.startsWith('application/json') && this.body ? JSON.parse(this.body.toString('utf8')) : null; }
+    }
+    /** A request to a route, as the browser sends one, and what the route answers. `chunks` sends a body in several parts, `abortAfter` loses the page after that many of them,
+     * `leaveAfter` loses it while the answer is being written, after that many writes. */
+    async function call(path, { method = 'POST', body: value, bytes = null, chunks = null, abortAfter = null, headers = { 'x-requested-with': 'XMLHttpRequest' }, aborted = false, backpressure = false, leaveAfter = null } = {}) {
+      const parts = chunks || (bytes ? [bytes] : [Buffer.from(JSON.stringify(value ?? {}))]);
+      const request = Readable.from((async function* () { for (const [index, part] of parts.entries()) { yield part; if (index + 1 === abortAfter) request.destroy(new Error('The page went away')); } })());
       Object.assign(request, { method, url: HTTP_BASE + path, headers, aborted });
-      const response = { headersSent: false, destroyed: false, status: null, headers: null, payload: null, body: null,
-        writeHead(status, values) { this.status = status; this.headers = values; this.headersSent = true; },
-        end(data) { this.body = data ?? null; this.payload = typeof data === 'string' ? JSON.parse(data) : null; } };
+      const response = new Answer({ backpressure, leaveAfter });
       await (path.startsWith('/api/') ? route('/api') : route(path.split('?')[0])).handler(request, response);
       return response;
     }
     const post = async (method, body) => { const response = await call('/api/' + method, { body }); return { status: response.status, ...response.payload }; };
-    return { directory, mirror, gate: dirname(mirror), root, config, raw, runtime, agent: agentSide, access, post, call, commands, route,
+    return { directory, mirror, gate: dirname(mirror), root, config, raw, runtime, agent: agentSide, access, post, call, commands, route, faults, transfers,
       native: (title, meta = {}) => root.sessions.create(title, { meta: { cwd: mirror, ...meta } }),
       /** A remote conversation started for a native Session through the API. */
       async start(title) {
@@ -456,7 +484,8 @@ if (!installed) {
       assert.equal(f.agent.connections.flatMap(connection => connection.calls.prompts).length, 1, 'nothing was sent to either owner');
       // Files of the workspace itself: up, down, and never over what is there unless asked to.
       const transfer = (route, query, options) => f.call('/session-' + route + '?sessionId=' + native.id + '&' + query, options);
-      const put = (query, text) => transfer('upload', query, { bytes: Buffer.from(text) });
+      // The page states the size of what it sends; the remote program waits for exactly that.
+      const put = (query, text) => transfer('upload', query + '&size=' + Buffer.byteLength(text), { bytes: Buffer.from(text) });
       await mkdir(join(remote, 'docs'));
       const storedPlan = await put('path=docs%2Fplan.md', '# plan\n');
       assert.deepEqual([storedPlan.status, storedPlan.payload.ok, storedPlan.payload.size, storedPlan.payload.path, storedPlan.payload.sessionId], [200, true, 7, join(f.mirror, 'docs', 'plan.md'), native.id]);
@@ -468,14 +497,73 @@ if (!installed) {
       const replaced = await put('path=docs%2Fplan.md&overwrite=true', '# plan, revised\n');
       assert.equal(replaced.payload.ok, true);
       const fetched = await transfer('download', 'path=docs%2Fplan.md', { method: 'GET', bytes: Buffer.alloc(0) });
-      assert.deepEqual([fetched.status, fetched.body.toString('utf8'), fetched.headers['content-type'], fetched.headers['content-disposition']], [200, '# plan, revised\n', 'application/octet-stream', "attachment; filename*=UTF-8''plan.md"]);
+      assert.deepEqual([fetched.status, fetched.body.toString('utf8'), fetched.headers['content-type'], fetched.headers['content-disposition'], fetched.headers['content-length']], [200, '# plan, revised\n', 'application/octet-stream', "attachment; filename*=UTF-8''plan.md", 16]);
       const missing = await transfer('download', 'path=docs%2Fmissing.md', { method: 'GET', bytes: Buffer.alloc(0) });
       assert.deepEqual([missing.status, missing.payload.ok, missing.payload.error.code], [400, false, 'file_io_error']);
       const outside = await put('path=..%2Fescape.md', 'no');
       assert.deepEqual([outside.status, outside.payload.error.code, await readdir(remote).then(names => names.includes('escape.md'))], [400, 'path_outside_workspace', false]);
       const noDirectory = await put('path=nowhere%2Ffile.md', 'no');
       assert.deepEqual([noDirectory.status, noDirectory.payload.ok, /No such file or directory/.test(noDirectory.payload.error.message)], [400, false, true]);
+      // An upload whose body is shorter than the page said, or that comes without a size at all.
+      const short = await transfer('upload', 'path=docs%2Fplan.md&size=100&overwrite=true', { bytes: Buffer.from('too short') });
+      assert.deepEqual([short.status, short.payload.error.code, await readFile(join(remote, 'docs', 'plan.md'), 'utf8')], [400, 'upload_interrupted', '# plan, revised\n']);
+      assert.deepEqual((await transfer('upload', 'path=docs%2Fother.md', { bytes: Buffer.from('no size') })).payload.error.code, 'invalid_size');
       assert.deepEqual([(await transfer('download', 'path=docs%2Fplan.md', { bytes: Buffer.alloc(0) })).status], [405]);
+    } finally { await f.close(); }
+  });
+
+  test('through the routes, a file far larger than 64 MiB moves to and from the workspace byte for byte: a download is streamed under its length and can end with a receipt the page checks; what does not arrive intact is never passed off as the file', { timeout: 180_000 }, async t => {
+    const remote = await realpath(await mkdtemp(join(tmpdir(), 'host-d-remote-')));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    const f = await fixture(t, { remotePath: remote });
+    try {
+      const { native } = await f.start('large transfers');
+      const SIZE = 96 * 1024 * 1024;
+      // The remote file: 96 MiB written a chunk at a time, its digest taken from the same bytes.
+      const source = join(remote, 'big.bin'); const hash = createHash('sha256'); const handle = await open(source, 'wx');
+      for (let written = 0; written < SIZE; written += 4 * 1024 * 1024) { const chunk = randomBytes(4 * 1024 * 1024); hash.update(chunk); await handle.write(chunk); }
+      await handle.close(); const version = 'sha256:' + hash.digest('hex');
+      const transfer = (route, query, options) => f.call('/session-' + route + '?sessionId=' + native.id + '&' + query, options);
+      const sha = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+      // Down, to a page that takes its time: the route waits for it, and the whole file arrives under the length it promised.
+      const down = await transfer('download', 'path=big.bin&receipt=1', { method: 'GET', bytes: Buffer.alloc(0), backpressure: true });
+      const file = down.body.subarray(0, down.body.length - TRANSFER_RECEIPT_BYTES);
+      assert.deepEqual([down.status, String(down.headers['content-length']), down.body.length, sha(file)], [200, String(SIZE + TRANSFER_RECEIPT_BYTES), SIZE + TRANSFER_RECEIPT_BYTES, version]);
+      assert.deepEqual(JSON.parse(down.body.subarray(SIZE).toString('utf8')), { ok: true, version }, 'the receipt says the Host checked what it forwarded');
+      // As a link or an image takes it: the file and nothing after it.
+      const plain = await transfer('download', 'path=big.bin', { method: 'GET', bytes: Buffer.alloc(0) });
+      assert.deepEqual([plain.body.length, String(plain.headers['content-length']), sha(plain.body)], [SIZE, String(SIZE), version]);
+      // Up: the same 96 MiB in the parts a request arrives in.
+      const bytes = await readFile(source); const parts = []; for (let at = 0; at < SIZE; at += 3 * 1024 * 1024) parts.push(bytes.subarray(at, at + 3 * 1024 * 1024));
+      const up = await transfer('upload', 'path=copy.bin&size=' + SIZE, { chunks: parts });
+      assert.deepEqual([up.status, up.payload.ok, up.payload.size, up.payload.version], [200, true, SIZE, version]);
+      let copy = createHash('sha256'); for await (const part of createReadStream(join(remote, 'copy.bin'))) copy.update(part);
+      assert.equal('sha256:' + copy.digest('hex'), version, 'what the remote host holds is what the page sent, byte for byte');
+      // A download whose bytes are changed on the way: with a receipt asked for, all of it arrives and the receipt says it is not the file; without one, the response is cut.
+      f.faults.open = 'corrupt-down';
+      const corrupt = await transfer('download', 'path=big.bin&receipt=1', { method: 'GET', bytes: Buffer.alloc(0) });
+      assert.equal(corrupt.body.length, SIZE + TRANSFER_RECEIPT_BYTES);
+      assert.deepEqual([JSON.parse(corrupt.body.subarray(SIZE).toString('utf8')).ok, JSON.parse(corrupt.body.subarray(SIZE).toString('utf8')).code, sha(corrupt.body.subarray(0, SIZE)) === version], [false, 'transfer_mismatch', false]);
+      const cut = await transfer('download', 'path=big.bin', { method: 'GET', bytes: Buffer.alloc(0) });
+      assert.deepEqual([cut.status, cut.destroyed, cut.body.length < SIZE], [200, true, true]);
+      // An upload whose bytes are changed on the way: said so, and the file that was there is still the one there.
+      await mkdir(join(remote, 'docs')); await writeFile(join(remote, 'docs', 'plan.md'), 'as it was');
+      f.faults.open = 'corrupt-up';
+      const altered = await transfer('upload', 'path=docs%2Fplan.md&size=' + SIZE + '&overwrite=true', { chunks: parts });
+      assert.deepEqual([altered.status, altered.payload.error.code, await readFile(join(remote, 'docs', 'plan.md'), 'utf8')], [400, 'transfer_mismatch', 'as it was']);
+      // The page goes away while a download is being sent, and while an upload is still coming: ssh is stopped, and no temporary file is left.
+      f.faults.open = '';
+      const leaving = transfer('download', 'path=big.bin', { method: 'GET', bytes: Buffer.alloc(0), leaveAfter: 2 });
+      assert.equal((await leaving).destroyed, true);
+      // The transfer's own process is the one started last; it is waited for, and it was killed.
+      const stopped = f.transfers.at(-1); if (stopped.exitCode === null && stopped.signalCode === null) await once(stopped, 'close');
+      assert.deepEqual([stopped.exitCode, stopped.signalCode], [null, 'SIGKILL']);
+      const lost = await transfer('upload', 'path=copy.bin&size=' + SIZE + '&overwrite=true', { chunks: parts, abortAfter: 1 });
+      assert.equal(lost.status, 400);
+      const names = async () => (await readdir(remote)).concat(await readdir(join(remote, 'docs')));
+      for (let tries = 0; tries < 200 && (await names()).some(name => name.startsWith('.dsh-upload-')); tries++) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.deepEqual((await names()).filter(name => name.startsWith('.dsh-upload-')), [], 'no temporary file is left behind');
+      assert.equal(sha(await readFile(join(remote, 'copy.bin'))), version, 'and the file that was uploaded before is as it was');
     } finally { await f.close(); }
   });
 

@@ -86,6 +86,10 @@
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
 }
+/* A file on its way: its name, how far it has got (a bar and the bytes, only when both are known), and the way to stop it. */
+.rssh-files-footer > progress { flex: 0 1 120px; min-width: 48px; height: 4px; margin: 0 2px; }
+.rssh-files-transfer-counts { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rssh-files-transfer-stop { flex: none; margin-left: auto; }
 .rssh-files-feedback {
   flex: 0 0 auto;
   display: flex;

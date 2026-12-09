@@ -98,16 +98,21 @@ function Fact({ icon, item, title, label, children }) {
  */
 export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, moreMenu, timing = {} }) {
   const t = useT();
-  // The header looks again at what it states every quarter minute, so that the words of a moment keep up.
-  const [now, setNow] = React.useState(Date.now);
-  React.useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(timer); }, []);
+  // The header looks again at what it states every quarter minute, so that the words of a moment keep up, and once more at
+  // the moment a reading of the host grows too old. Each look reads the clock as it is then (`now` below): the time is never
+  // kept from the look before. A reading is dated the moment its host answered, which is mostly between two looks; judged
+  // against the time of the last look, it was taken for one dated ahead of this page and left out until the next look, so
+  // the host's group vanished for a few seconds at reading after reading while the host answered every time.
+  const [, look] = React.useState(0);
+  React.useEffect(() => { const timer = setInterval(() => look(value => value + 1), 15000); return () => clearInterval(timer); }, []);
   // A reading of the host leaves at the moment it grows too old, not at the next quarter-minute.
   const expiresAt = readingExpiresAt(metrics, timing.maxAge);
   React.useEffect(() => {
     if (expiresAt === null) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, expiresAt - Date.now()) + 1);
+    const timer = setTimeout(() => look(value => value + 1), Math.max(0, expiresAt - Date.now()) + 1);
     return () => clearTimeout(timer);
   }, [expiresAt]);
+  const now = Date.now();
   const status = headerStatus(statusEntry, sessionId);
   const running = runningSubagents(snapshot?.items);
   const host = metricsItems(metrics, t, now, timing.maxAge);

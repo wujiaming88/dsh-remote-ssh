@@ -24,6 +24,11 @@
 - **Renders nothing until a provider reports.** 数据没到、读取失败、或无法确认它是完整的，就不渲染：不显示半截，不显示推测出来的值。
 - **Missing capabilities are omitted, never synthesized.** agent 没有上报的 bytes、增删行数、耗时、进度等，一律不生成。
 
+### 测试与覆盖率
+
+- **行覆盖率不低于 98%。** 每个源码文件的行覆盖率都不低于 98%。
+- **变更行单测覆盖率不低于 98%。** 每次改动中新增或修改的行，单测行覆盖率不低于 98%。
+
 ## 既有惯例
 
 ### 提交与 PR

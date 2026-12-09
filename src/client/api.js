@@ -52,6 +52,29 @@ export async function uploadFileAttachment(sessionId, attachment, signal, reques
     size: value.size, remotePath: value.remotePath};
 }
 
+// A file moves as itself, in either direction. The browser carries the bytes and counts how far they have got, which is
+// all that `onProgress` is told: `{ loaded, total }`, with `total` 0 while the size is not known. Nothing of the file is
+// read into this code. A transfer is stopped by aborting `signal`. Resolves with `{ ok, status, response }`; rejects
+// with `code: 'cancelled'` when it was stopped, and with `code: 'network_error'` when the connection failed or the
+// answer was cut short.
+export function transferFile(url, { method = 'GET', body, responseType = 'json', headers = {}, onProgress, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const failed = (code, message) => reject(Object.assign(new Error(message), { code }));
+    signal?.addEventListener('abort', () => request.abort(), { once: true });
+    request.open(method, url);
+    request.responseType = responseType;
+    for (const [name, value] of Object.entries(headers)) request.setRequestHeader(name, value);
+    const progress = event => onProgress?.({ loaded: event.loaded, total: event.total });
+    request.upload.onprogress = progress;
+    request.onprogress = progress;
+    request.onerror = () => failed('network_error', 'The connection to the Host failed');
+    request.onabort = () => failed('cancelled', 'Stopped');
+    request.onload = () => resolve({ ok: request.status >= 200 && request.status < 300, status: request.status, response: request.response });
+    request.send(body);
+  });
+}
+
 export async function stream(method, args, signal, onEvent) {
   const response = await fetch(`${HTTP_BASE}/api/${method}`, {
     method: 'POST', signal,
