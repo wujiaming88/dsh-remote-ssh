@@ -2,6 +2,7 @@ import {HTTP_BASE,TRANSFER_RECEIPT_BYTES} from '../../lib/protocol.js';
 import React from "react";
 import {h,ui,api,useT,formatError,FileGlyph,NativeIcon} from "./shared.js";
 import {transferFile} from "./api.js";
+import {writeDownload} from "./file-download.js";
 import {fileParentTarget} from './ui-pure.js';
 import {formatFileSize,fileEntryPath,fileDirectory,fileViewState} from './files-model.js';
 import {filePreviewKind} from './file-type-model.js';
@@ -20,7 +21,8 @@ export const messages = {
     'files.uploading': '正在上传 {name}…', 'files.downloading': '正在下载 {name}…', 'files.transferProgress': '传输进度',
     'files.uploadStopped': '已停止上传，远端文件没有更改。', 'files.downloadStopped': '已停止下载，没有保存任何文件。',
     'files.uploadInterrupted': '上传中断，远端文件没有更改。请重试。', 'files.downloadInterrupted': '下载中断，没有保存任何文件。请重试。',
-    'files.downloadUnverified': '下载的文件未通过校验，没有保存。', 'files.downloadUnavailable': '无法在此保存下载的文件。' },
+    'files.downloadUnverified': '下载的文件未通过校验，没有保存。', 'files.downloadUnavailable': '无法在此保存下载的文件。',
+    'files.downloadNotWritten': '无法写入所选的文件，同名文件没有更改：{reason}', 'files.downloadFallback': '这里无法先选择保存位置：文件下载并校验完成后，才会由浏览器询问保存到哪里。' },
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
     'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes', 'files.openTerminal': 'Remote terminal', 'files.openingTerminal': 'Opening…',
@@ -31,7 +33,9 @@ export const messages = {
     'files.uploading': 'Uploading {name}…', 'files.downloading': 'Downloading {name}…', 'files.transferProgress': 'Transfer progress',
     'files.uploadStopped': 'The upload was stopped. Nothing was written to the remote file.', 'files.downloadStopped': 'The download was stopped. Nothing was saved.',
     'files.uploadInterrupted': 'The upload was interrupted. Nothing was written to the remote file. Try again.', 'files.downloadInterrupted': 'The download was interrupted. Nothing was saved. Try again.',
-    'files.downloadUnverified': 'The downloaded file could not be verified, so it was not saved.', 'files.downloadUnavailable': 'The downloaded file could not be saved here.' },
+    'files.downloadUnverified': 'The downloaded file could not be verified, so it was not saved.', 'files.downloadUnavailable': 'The downloaded file could not be saved here.',
+    'files.downloadNotWritten': 'The chosen file could not be written, so a file of that name is as it was: {reason}',
+    'files.downloadFallback': 'A place to save cannot be chosen first here: the file is downloaded and checked, and only then does the browser ask where to save it.' },
 };
 // What the Host wrote after a download: its verdict on what it forwarded, or nothing if the answer was cut short.
 async function readReceipt(blob) {
@@ -81,7 +85,7 @@ export function RemoteFilesSidebar(props) {
   var [busy, setBusy] = React.useState(false);
   var [error, setError] = React.useState("");
   var [uploadPending, setUploadPending] = React.useState(null);
-  // A file on its way: its kind, and how far it has got once the browser has said. The request is kept to be stopped.
+  // A file on its way: its kind, and how far it has got — an upload once the browser has counted, a download from the bytes written. The request is kept to be stopped.
   var [transfer, setTransfer] = React.useState(null);
   var transferRef = React.useRef(null);
   // A word about the page itself, such as why the remote terminal did not open: its own line, not a failed directory listing.
@@ -199,36 +203,76 @@ export function RemoteFilesSidebar(props) {
       if (err.code === "cancelled") setNotice(t("files.uploadStopped")); else setError(err.code === "network_error" ? t("files.uploadInterrupted") : String(err.message || err));
     });
   }
+  // How a download that saved nothing is said: one that was stopped on its own line, the others as failures — in the words of the
+  // Host or of its receipt, of the browser on the file it could not write, or else of the page.
+  function downloadFailed(failure) {
+    if (failure.code === "cancelled") setNotice(t("files.downloadStopped"));
+    else if (failure.code === "interrupted") setError(t("files.downloadInterrupted"));
+    else if (failure.code === "unavailable") setError(t("files.downloadNotWritten", { reason: failure.error }));
+    else setError(formatError(failure, t("files.downloadUnverified")));
+  }
   function download() {
     if (!preview || operationRef.current) return;
     operationRef.current = "download";
     var version = ++generation.current;
     var controller = new AbortController(); transferRef.current = controller;
     var name = preview.path.slice(preview.path.lastIndexOf('/') + 1);
+    var url = remoteFileUrl(sid, preview.path, false) + "&receipt=1";
     // The size of the file is the length of the answer without the receipt that follows it; both are the browser's own count.
     var size = function (total) { return Math.max(total - TRANSFER_RECEIPT_BYTES, 0); };
-    setBusy(true); setError(""); setNotice(""); setTransfer({ kind: "download", name: name, loaded: null, total: null });
-    transferFile(remoteFileUrl(sid, preview.path, false) + "&receipt=1", {
-      responseType: "blob", signal: controller.signal,
-      onProgress: function (progress) {
-        if (transferRef.current === controller) setTransfer({ kind: "download", name: name, loaded: Math.min(progress.loaded, size(progress.total)), total: size(progress.total) });
-      }
-    }).then(async function (result) {
-      // The conversation shown may have changed while the file was on its way; a download that was asked for is still saved.
-      // A refusal is the Host's own words, small; a file is answered with the receipt after it.
-      const refused = result.ok ? null : await readJson(result.response);
-      const receipt = result.ok ? await readReceipt(result.response) : null;
-      if (version === generation.current) transferEnded();
-      if (refused || !receipt || receipt.ok !== true) {
-        if (version === generation.current) setError(formatError(refused || receipt, t("files.downloadUnverified")));
-        return;
-      }
-      if (!saveBlob(result.response.slice(0, result.response.size - TRANSFER_RECEIPT_BYTES), name) && version === generation.current) setError(t("files.downloadUnavailable"));
-    }).catch(function (err) {
+    setBusy(true); setError(""); setNotice("");
+    // Where the browser cannot ask where to save first, the file is fetched by the page, checked against what the Host read, and
+    // only then handed to the browser to save — a download that still works and is still checked. That no place is chosen first
+    // is said, as it is not what was asked for.
+    function takeWhole() {
+      setNotice(t("files.downloadFallback"));
+      setTransfer({ kind: "download", name: name, loaded: null, total: null });
+      transferFile(url, {
+        responseType: "blob", signal: controller.signal,
+        onProgress: function (progress) {
+          if (transferRef.current === controller) setTransfer({ kind: "download", name: name, loaded: Math.min(progress.loaded, size(progress.total)), total: size(progress.total) });
+        }
+      }).then(async function (result) {
+        // The conversation shown may have changed while the file was on its way; a download that was asked for is still saved.
+        // A refusal is the Host's own words, small; a file is answered with the receipt after it.
+        const refused = result.ok ? null : await readJson(result.response);
+        const receipt = result.ok ? await readReceipt(result.response) : null;
+        if (version === generation.current) transferEnded();
+        if (refused || !receipt || receipt.ok !== true) {
+          if (version === generation.current) setError(formatError(refused || receipt, t("files.downloadUnverified")));
+          return;
+        }
+        if (!saveBlob(result.response.slice(0, result.response.size - TRANSFER_RECEIPT_BYTES), name) && version === generation.current) setError(t("files.downloadUnavailable"));
+      }).catch(function (err) {
+        if (version !== generation.current) return;
+        transferEnded();
+        // A transfer that was stopped is said as that; one that broke is a failure.
+        if (err.code === "cancelled") setNotice(t("files.downloadStopped")); else setError(t("files.downloadInterrupted"));
+      });
+    }
+    // Where to save is asked for first, in the click's own call stack — a browser shows its dialog only to a person's click —
+    // and no byte of the file is asked for until a place is chosen.
+    if (typeof window.showSaveFilePicker !== "function") return takeWhole();
+    window.showSaveFilePicker({ suggestedName: name }).then(function (handle) {
+      if (version === generation.current) setTransfer({ kind: "download", name: name, loaded: null, total: null });
+      return writeDownload(url, handle, {
+        signal: controller.signal,
+        // How far the file has got is counted from the bytes written to it, never from the bytes that have merely arrived.
+        onProgress: function (progress) {
+          if (transferRef.current === controller) setTransfer({ kind: "download", name: name, loaded: progress.loaded, total: progress.total });
+        }
+      }).then(function (result) {
+        if (version === generation.current) transferEnded();
+        // A download that was asked for is still written when the conversation shown changes meanwhile; what came of it is said
+        // where it was asked for.
+        if (!result.ok && version === generation.current) downloadFailed(result);
+      });
+    }, function (refusal) {
       if (version !== generation.current) return;
-      transferEnded();
-      // A transfer that was stopped is said as that; one that broke is a failure.
-      if (err.code === "cancelled") setNotice(t("files.downloadStopped")); else setError(t("files.downloadInterrupted"));
+      // The dialog was closed without choosing a place: nothing is downloaded, which is said as a download that was stopped is.
+      if (refusal?.name === "AbortError") { transferEnded(); setNotice(t("files.downloadStopped")); return; }
+      // The browser would not ask where to save (by its own policy, for instance): the file is taken whole and saved by the browser as before.
+      takeWhole();
     });
   }
   function stopTransfer() { transferRef.current?.abort(); }
@@ -313,7 +357,7 @@ export function RemoteFilesSidebar(props) {
             t(sourceMode?'files.preview':'files.edit')) : null,
           !preview.binary ? h(ui.Button,{variant:dirty?'primary':'ghost',size:'sm',disabled:busy||!dirty,onClick:save},t('acp.saveFile')) : null,
           dirty ? h(ui.Button,{variant:'ghost',size:'sm',disabled:busy,onClick:()=>setContent(preview.content)},t('acp.discardFile')) : null,
-          // The file is fetched by the page, checked against what the Host read, and only then handed to the browser to save.
+          // Where to save is asked for first; the file is then written there as it arrives and kept only if what the Host read says it arrived intact.
           h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-tool',disabled:busy,onClick:download,title:t('agents.download'),'aria-label':t('agents.download')},h(FileActionIcon,{kind:'download'})))),
       preview.binary
         ? (!preview.tooLarge && fileKind === 'image'

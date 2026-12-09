@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.0-rc.124 — a download asks where to save before it starts, and is written to that place as it arrives
+
+The owner wrote, with a screenshot of a large zip taken while the footer still said 「正在下载 …」: *下载时，应该是先选择目录，再下载，现在搞反了*.
+
+- **Before.** Since 3.0.0-rc.123 the page took the whole file first, checked it, and only then handed it to the browser to save — so the browser asked where to save after the download had finished, and the page held the whole file in its memory meanwhile. The check was right; the order was not.
+- **What it is now.** Clicking 「下载」 opens the browser's own dialog for the place to save, with the file's name. Nothing is requested until a place is chosen; a cancelled dialog downloads nothing. Then the file is fetched in parts and each part is written to the chosen file before the next is read, so the page holds one part at a time whatever the file's size. The footer shows the bytes written against the size the Host states, once both are known, and 「停止」 ends both the fetch and the write.
+- **The check stays, at the end.** The last 512 bytes are the receipt the Host appends; they are never written to the file. The write is completed — which puts the file in place — only when the answer had exactly the length the Host stated and the receipt says the transfer was verified. Otherwise the write is abandoned: no half file is left, and a file of that name that existed is not replaced. The notice says what happened: the receipt's own words; that the file did not pass its check; that the transfer was interrupted; or, when the chosen file could not be written, that and the browser's reason.
+- **Where the browser cannot ask for a place first** — it has no `showSaveFilePicker`, or refuses it — the page does what it did before, taking the file whole, checking it and handing it to the browser, and says so: 「这里无法先选择保存位置：文件下载并校验完成后，才会由浏览器询问保存到哪里。」 It never says a file was written to a chosen place when it was not.
+- **The trade-off.** A download that succeeds says nothing, as before. A cancelled dialog is said as a stopped download, not as an error.
+- **Coverage, by the rules.** The lines this change adds: 143 executable lines, all covered by tests.
+- Tests: 1820 passing with the app's UI environment set (2 skipped, both needing a real remote host), 10 more than 3.0.0-rc.123.
+- **Existing tests changed.** One had pinned the old order on purpose — take the file, check it, then save. It now describes the fallback where the browser cannot ask first, and every one of its assertions runs with the same expected values.
+- **Not verified.** Nothing was seen in the app's window. The dialog, the writing to the chosen file and the streamed fetch were driven through stand-ins in a real DOM: no byte was written to a real file this way in a test. Whether the app's window offers `showSaveFilePicker` is not known; the app registers the scheme its pages are served from as secure, standard and streaming (read from the installed app), which is what the browser requires for it — and where it is not offered, the page takes the fallback and says so. The two new notices are drawn in the notice line, whose colour is the error's; how that reads was not seen. No real remote host was used.
+
 ## 3.0.0-rc.123 — files of any size move to and from the remote workspace, and the header's reading of the host no longer comes and goes
 
 The owner asked: *不要限制上传和下载的大小行不行*, and then set two rules for the tests, now written into `AGENTS.md`: *行覆盖率不低于98%* and *变更行单测覆盖率不低于98%*.

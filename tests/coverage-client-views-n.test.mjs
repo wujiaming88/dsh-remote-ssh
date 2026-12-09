@@ -8,12 +8,12 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 // The files of a conversation's remote workspace (src/client/files.js), used as a person uses them: rows clicked, text
-// edited, a file chosen for upload, a tab closed — drawn into a real DOM, with every request carried by the client's own
-// `api()` to a stand-in for the Host's API that answers from a table each test writes. What is looked at is what is drawn
-// at each step, what is asked of the Host, and what closing the tab does. What is not real here is what surrounds the
-// page in the app — the window and its styles, DSH's locale — and the Host itself. This DOM lays nothing out and draws no
-// picture: the one call the page makes to scroll a line into view is recorded in its place, and an image is told it failed
-// to load by the test, as a browser would tell it.
+// edited, a file chosen for upload, a file downloaded into a place chosen first, a tab closed — drawn into a real DOM, with
+// every request carried by the client's own `api()` to a stand-in for the Host's API that answers from a table each test writes.
+// What is looked at is what is drawn at each step, what is asked of the Host, and what closing the tab does. What is not real
+// here is what surrounds the page in the app — the window and its styles, DSH's locale — and the Host itself. This DOM lays
+// nothing out and draws no picture: the one call the page makes to scroll a line into view is recorded in its place, and an
+// image is told it failed to load by the test, as a browser would tell it.
 //
 // Opt in with two variables, as tests/forwards-panel.test.mjs does. DSH_UI_DEPS names a directory whose node_modules
 // hold react, react-dom and jsdom; DSH_NODE_EXECUTABLE names the DSH's own Electron, whose Node runs them.
@@ -57,8 +57,16 @@ if (!installed || !uiDeps) {
   const requests = [];
   let answers = {};
   const HTTP_BASE = '/remote-ssh/v3';
+  const downloads = [];
   globalThis.fetch = async (url, init = {}) => {
     const address = String(url);
+    // A file the page reads for a download is answered by what the test prepared for it (below, under "A download").
+    if (address.startsWith(HTTP_BASE + '/session-download')) {
+      requests.push({ method: 'session-download', url: address, args: {}, signal: init.signal });
+      const next = downloads.shift(); if (!next) throw new Error('No answer was prepared for this download');
+      next.body?.watch(init.signal);
+      return next;
+    }
     const method = address.slice(address.lastIndexOf('/') + 1); const body = init.body ? JSON.parse(init.body) : {};
     requests.push({ method, args: body, signal: init.signal });
     const answer = answers[method]; const value = typeof answer === 'function' ? await answer(body, init) : answer;
@@ -91,7 +99,60 @@ if (!installed || !uiDeps) {
   dom.window.HTMLAnchorElement.prototype.click = function () { Object.assign(saved.find(item => item.url === this.href) || {}, { name: this.download, clicked: true }); };
   const downloadButton = page => page.control(t('agents.download'));
   const asked = method => requests.filter(request => request.method === method).map(request => request.args);
-  beforeEach(() => { requests.length = 0; answers = {}; scrolledIntoView.length = 0; transfers.length = 0; saved.length = 0; });
+  const fetched = () => requests.filter(request => request.method === 'session-download').length;
+
+  // ---- A download ----
+  // Where the browser offers its own dialog for where to save (`showSaveFilePicker`), a test puts a stand-in in its place: it
+  // records that it was asked and with which name, and answers with a handle for the file the person chose. The writable the page
+  // is given records what is done to that file on `disk`, the files that exist where the person saves: `write` holds a part back
+  // while `gate` is set, as a slow disk would; `close` puts the file in place over what was there of that name; `abort` leaves what
+  // was there. `offerSavePicker` takes what the dialog does: a handle (by default one named as suggested), an error it fails
+  // with, or a function of the suggested name that returns either.
+  const bytes = text => new TextEncoder().encode(text);
+  const concat = parts => { const out = new Uint8Array(parts.reduce((size, part) => size + part.byteLength, 0)); let at = 0; for (const part of parts) { out.set(part, at); at += part.byteLength; } return out; };
+  const disk = new Map(), picks = [], writables = [];
+  class FakeWritable {
+    constructor(name) { this.name = name; this.parts = []; this.closed = false; this.aborted = false; this.gate = null; this.failure = null; writables.push(this); }
+    async write(part) { if (this.gate) await this.gate.promise; if (this.failure) throw this.failure; this.parts.push(part.slice()); }
+    async close() { this.closed = true; disk.set(this.name, concat(this.parts)); }
+    async abort() { this.aborted = true; }
+  }
+  function offerSavePicker(respond = name => ({ name })) {
+    window.showSaveFilePicker = options => {
+      picks.push({ name: options.suggestedName });
+      return Promise.resolve().then(() => typeof respond === 'function' ? respond(options.suggestedName) : respond).then(chosen => {
+        if (chosen instanceof Error) throw chosen;
+        // A handle may bring the `createWritable` a test wrote for it; one that brings none writes to a file of the disk above.
+        return chosen.createWritable ? chosen : { name: chosen.name, createWritable: async () => new FakeWritable(chosen.name) };
+      });
+    };
+  }
+  // What the browser's fetch gives the page for a download: the length the Host states in its headers, and a body the test hands
+  // over part by part — `send` for what the Host sends next, `end` for the end of the answer, `fail` for a connection that
+  // broke — which is read one part at a time, as the page reads it, and no further once the page stops reading.
+  class FakeAnswer {
+    constructor(length) { this.length = length; this.parts = []; this.waiting = []; this.reads = 0; this.ended = false; this.failure = null; this.cancelled = false; }
+    // As the browser does when the page stops a request: what is still to be read fails from then on.
+    watch(signal) { signal?.addEventListener('abort', () => this.fail(signal.reason)); }
+    getReader() {
+      const answer = this;
+      return { read() {
+        answer.reads++;
+        if (!answer.failure && answer.parts.length) return Promise.resolve({ value: answer.parts.shift(), done: false });
+        return new Promise((resolve, reject) => { answer.failure ? reject(answer.failure) : answer.ended ? resolve({ done: true }) : answer.waiting.push({ resolve, reject }); });
+      }, async cancel() { answer.cancelled = true; answer.end(); } };
+    }
+    send(...parts) { this.parts.push(...parts); if (this.waiting.length && this.parts.length) this.waiting.shift().resolve({ value: this.parts.shift(), done: false }); }
+    end() { this.ended = true; for (const waiting of this.waiting.splice(0)) waiting.resolve({ done: true }); }
+    fail(error) { this.failure = error; for (const waiting of this.waiting.splice(0)) waiting.reject(error); }
+  }
+  // What the next download is answered with: the Host states `length` (the file and its receipt; none when null) and sends
+  // what the test hands over; or it refuses before any byte with `status` and `value`.
+  const willSend = length => { const answer = new FakeAnswer(length); downloads.push({ ok: true, status: 200, headers: { get: name => name === 'content-length' && length !== null ? String(length) : null }, body: answer }); return answer; };
+  const willRefuse = (status, value) => downloads.push({ ok: false, status, headers: { get: () => 'application/json' }, json: async () => value });
+  const receipt = value => bytes(JSON.stringify(value).padEnd(TRANSFER_RECEIPT_BYTES - 1) + '\n');
+  const progress = page => [$('progress', page.container)?.value ?? null, $('.rssh-files-transfer-counts', page.container)?.textContent ?? null];
+  beforeEach(() => { requests.length = 0; answers = {}; scrolledIntoView.length = 0; transfers.length = 0; saved.length = 0; downloads.length = 0; picks.length = 0; writables.length = 0; disk.clear(); delete window.showSaveFilePicker; });
   const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
   const React = await import('react');
@@ -99,7 +160,7 @@ if (!installed || !uiDeps) {
   const { flushSync } = await import('react-dom');
   const { act } = await import('react');
   const { ui, locale } = await import('../src/client/shared.js');
-  const { HTTP_BASE: BASE } = await import('../lib/protocol.js');
+  const { HTTP_BASE: BASE, TRANSFER_RECEIPT_BYTES } = await import('../lib/protocol.js');
   const { RemoteFilesSidebar, assertFileCloseAllowed, remoteFileUrl, messages: fileMessages } = await import('../src/client/files.js');
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
@@ -131,6 +192,9 @@ if (!installed || !uiDeps) {
   const settle = async (ms = 15) => { await act(async () => { await sleep(ms); }); };
   async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
   const clickOn = element => use(element, new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  // A click whose immediate effect is looked at: `see` is read as soon as the event has been dispatched, before anything the
+  // click started can have run on its own — so it shows what the click itself did.
+  async function clickNow(element, see) { let seen; await act(async () => { element.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); seen = see(); }); return seen; }
   // A value typed into a controlled field as a browser does: through the field's own value, then the input event.
   async function typeInto(field, value) {
     await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(field, value); field.dispatchEvent(new window.Event('input', { bubbles: true })); });
@@ -596,18 +660,21 @@ if (!installed || !uiDeps) {
     } catch (error) { await page.unmount().catch(() => {}); throw error; }
   });
 
-  test('a download is fetched by the page with how far it has got, checked against the Host\u2019s word on what it forwarded, and only then handed to the browser to save; it can be stopped', async () => {
-    const file = new TextEncoder().encode('# a plan\nwith two lines\n');
+  test('where the browser cannot ask where to save first, a download is fetched by the page with how far it has got, checked against the Host\u2019s word on what it forwarded, and only then handed to the browser to save \u2014 which is said; it can be stopped', async () => {
+    const file = bytes('# a plan\nwith two lines\n');
     answer('sessionFiles', args => args.action === 'read' ? readFile('# a plan\nwith two lines\n', { remotePath: '/home/me/proj/docs/plan.md' }) : listing([entry('plan.md', 'file', file.length)]));
     const page = await openFiles();
     try {
       await settle(); await clickOn(page.row('plan.md')); await settle();
       // The answer carries the receipt the Host adds after the file: 512 bytes, which the page knows to leave out.
-      const whole = new Blob([file, JSON.stringify({ ok: true, version: 'sha256:1' }).padEnd(512 - 1) + '\n']);
+      const whole = new Blob([file, receipt({ ok: true, version: 'sha256:1' })]);
       await clickOn(downloadButton(page)); await settle();
       const fetching = transfers.at(-1);
       assert.deepEqual([fetching.method, fetching.url, fetching.responseType], ['GET', BASE + '/session-download?sessionId=s1&path=plan.md&receipt=1', 'blob']);
       assert.equal(page.files().getAttribute('aria-busy'), 'true'); assert.equal(page.footer(), t('files.downloading', { name: 'plan.md' }) + t('acp.stop'));
+      // This browser has no way to ask where to save first: that the browser asks only once the file has arrived is said, and no
+      // chosen place is claimed.
+      assert.deepEqual([typeof window.showSaveFilePicker, fetched(), page.notice()?.textContent.trim()], ['undefined', 0, t('files.downloadFallback')]);
       assert.equal($('progress', page.container), null, 'no number before the browser has counted');
       await answered(() => fetching.progress(12, whole.size));
       assert.deepEqual([$('progress', page.container)?.max, $('progress', page.container)?.value, text('.rssh-files-transfer-counts', page.container)], [file.length, 12, '12 B / ' + file.length + ' B'], 'the bytes of the file, not counting the receipt');
@@ -616,6 +683,7 @@ if (!installed || !uiDeps) {
       assert.deepEqual(saved.map(item => [item.name, item.clicked, item.blob.size]), [['plan.md', true, file.length]]);
       assert.deepEqual(new Uint8Array(await saved[0].blob.arrayBuffer()), file, 'the file as it was, without the receipt');
       assert.equal(page.files().getAttribute('aria-busy'), 'false'); assert.equal(page.alert(), ''); assert.equal($('progress', page.container), null);
+      assert.equal(page.notice()?.textContent.trim(), t('files.downloadFallback'), 'the word about it stays until something else is asked');
       // The Host could not verify what it forwarded: its word is shown, and nothing is saved.
       await clickOn(downloadButton(page)); await settle();
       await answered(() => transfers.at(-1).answer(200, new Blob([file, JSON.stringify({ ok: false, code: 'transfer_mismatch', error: 'The file did not arrive intact' }).padEnd(511) + '\n'])));
@@ -647,6 +715,204 @@ if (!installed || !uiDeps) {
       await clickOn(page.control(t('acp.stop'))); await settle();
       assert.deepEqual([stopping.aborted, page.notice()?.textContent.trim(), page.files().getAttribute('aria-busy'), saved.length], [true, t('files.downloadStopped'), 'false', 1]);
       assert.equal(closeTab(page), 'closed');
+      // A browser that has the dialog but will not show it \u2014 by its own policy \u2014 is as one that has none: the file is taken
+      // whole and saved by the browser, and that is said.
+      offerSavePicker(Object.assign(new Error('File System Access API is blocked by policy'), { name: 'NotAllowedError' }));
+      await clickOn(downloadButton(page)); await settle();
+      assert.deepEqual([picks.length, fetched(), transfers.length, page.notice()?.textContent.trim()], [1, 0, 8, t('files.downloadFallback')]);
+      await answered(() => transfers.at(-1).answer(200, whole));
+      assert.deepEqual([saved.length, page.alert()], [2, '']);
+      assert.equal(page.notice()?.textContent.trim(), t('files.downloadFallback'), 'never said to have been written to a chosen place');
+    } finally { await page.unmount(); }
+  });
+
+  // A file opened on the page, ready to be downloaded, with where the browser offers its save dialog.
+  async function openedForDownload(file) {
+    answer('sessionFiles', args => args.action === 'read' ? readFile('# a plan\nwith two lines\n', { remotePath: '/home/me/proj/docs/plan.md' }) : listing([entry('plan.md', 'file', file.length)]));
+    const page = await openFiles();
+    await settle(); await clickOn(page.row('plan.md')); await settle();
+    return page;
+  }
+
+  test('where the browser can ask where to save first, the click asks for the place before any byte of the file is requested, and the file is written to it as it arrives \u2014 each byte once, with how far it has got counted from what is written \u2014 and put in place only on the Host\u2019s good receipt', async () => {
+    const file = bytes(('# a plan\n' + 'with two lines\n'.repeat(100)).slice(0, 1500));
+    assert.equal(file.length, 1500);
+    const choosing = deferred();
+    offerSavePicker(() => choosing.promise);
+    disk.set('plan.md', 'what was there');
+    const sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+    const page = await openedForDownload(file);
+    try {
+      // In the click's own call stack the browser is asked where to save, by the file's name; nothing is requested until a place is chosen.
+      assert.deepEqual(await clickNow(downloadButton(page), () => [picks.map(pick => pick.name), fetched(), transfers.length]), [['plan.md'], 0, 0]);
+      assert.deepEqual([fetched(), transfers.length, page.files().getAttribute('aria-busy'), $('progress', page.container)], [0, 0, 'true', null], 'and nothing while the place is being chosen');
+      await answered(() => choosing.resolve({ name: 'plan.md' }));
+      assert.deepEqual([fetched(), requests.find(request => request.method === 'session-download').url, writables.length], [1, BASE + '/session-download?sessionId=s1&path=plan.md&receipt=1', 1], 'only then is the file asked for, to be written to the chosen file');
+      const writing = writables[0];
+      assert.deepEqual([page.footer(), page.alert(), page.notice(), progress(page)], [t('files.downloading', { name: 'plan.md' }) + t('acp.stop'), '', null, [null, null]], 'nothing is said of how far it has got before a byte is written');
+      // The Host sends the file in parts and the receipt last. What is held back is never more than a receipt's length: those bytes may
+      // turn out to be its.
+      await answered(() => sending.send(file.subarray(0, 600)));
+      assert.deepEqual([concat(writing.parts), progress(page)], [file.subarray(0, 88), [88, '88 B / 1.5 KiB']]);
+      // A slow disk: while a part is being written the next is not read, and how far the file has got is still what was written before.
+      const gate = deferred(); writing.gate = gate;
+      await answered(() => sending.send(file.subarray(600, 1300)));
+      assert.deepEqual([progress(page), sending.reads, writing.parts.length], [[88, '88 B / 1.5 KiB'], 2, 1], '700 bytes have arrived, and are not counted: they are not written yet');
+      await answered(() => gate.resolve());
+      assert.deepEqual([concat(writing.parts), progress(page)], [file.subarray(0, 788), [788, '788 B / 1.5 KiB']]);
+      await answered(() => sending.send(file.subarray(1300, 1450), file.subarray(1450)));
+      assert.deepEqual([concat(writing.parts), progress(page), writing.parts.map(part => part.byteLength)], [file.subarray(0, 988), [988, '988 B / 1.5 KiB'], [88, 700, 150, 50]], 'each part is written once, in order');
+      assert.deepEqual([disk.get('plan.md'), writing.closed, writing.aborted], ['what was there', false, false], 'nothing is put in place before the Host has said the file arrived intact');
+      // The receipt itself releases the last of the file, and is not written.
+      await answered(() => sending.send(receipt({ ok: true, version: 'sha256:1' })));
+      assert.deepEqual([concat(writing.parts), progress(page)], [file, [1500, '1.5 KiB / 1.5 KiB']]);
+      assert.deepEqual([writing.closed, disk.get('plan.md')], [false, 'what was there'], 'and still nothing before the answer has ended');
+      await answered(() => sending.end());
+      assert.deepEqual([writing.closed, writing.aborted, disk.get('plan.md')], [true, false, file], 'closed: the file is in the chosen place, and the receipt is not in it');
+      assert.deepEqual([page.files().getAttribute('aria-busy'), page.alert(), page.notice(), $('progress', page.container), downloadButton(page).disabled, page.footer()], ['false', '', null, null, false, t('files.saved')]);
+      assert.equal(closeTab(page), 'closed');
+    } finally { await page.unmount(); }
+  });
+
+  test('closing the save dialog without choosing a place downloads nothing: no byte is requested and nothing is written, and it is said as a download that was stopped, not as a failure', async () => {
+    offerSavePicker(Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }));
+    willSend(1000);
+    const page = await openedForDownload(bytes('x'.repeat(488)));
+    try {
+      await clickOn(downloadButton(page)); await settle();
+      assert.deepEqual([picks.length, fetched(), transfers.length, writables.length], [1, 0, 0, 0]);
+      assert.deepEqual([page.files().getAttribute('aria-busy'), page.alert(), page.notice()?.textContent.trim(), $('progress', page.container), downloadButton(page).disabled], ['false', '', t('files.downloadStopped'), null, false]);
+      assert.equal(page.notice().getAttribute('role'), 'status');
+      assert.equal(closeTab(page), 'closed');
+    } finally { await page.unmount(); }
+  });
+
+  test('a download into the chosen file can be stopped from the page \u2014 the request is ended, the write is abandoned, a file of that name is as it was, and it is said on its own line \u2014 and a page closed while the file is being written ends it the same way', async () => {
+    const file = bytes('x'.repeat(3000));
+    offerSavePicker();
+    disk.set('plan.md', 'what was there');
+    const first = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+    const page = await openedForDownload(file);
+    try {
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => first.send(file.subarray(0, 2000)));
+      assert.equal(progress(page)[0], 1488);
+      assert.throws(() => closeTab(page), /Save or discard/);
+      await clickOn(page.control(t('acp.stop'))); await settle();
+      const request = requests.find(item => item.method === 'session-download');
+      assert.deepEqual([request.signal.aborted, first.failure?.name, writables[0].aborted, writables[0].closed, disk.get('plan.md')], [true, 'AbortError', true, false, 'what was there']);
+      assert.deepEqual([page.notice()?.textContent.trim(), page.alert(), page.files().getAttribute('aria-busy'), $('progress', page.container)], [t('files.downloadStopped'), '', 'false', null]);
+      assert.equal(closeTab(page), 'closed');
+      assert.equal(downloadButton(page).disabled, false);
+      // A page closed while a file is being written ends the transfer itself: nothing half written is kept.
+      const second = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => second.send(file.subarray(0, 1000)));
+      await page.unmount();
+      assert.deepEqual([second.failure?.name, writables[1].aborted, writables[1].closed, disk.get('plan.md')], ['AbortError', true, false, 'what was there']);
+    } catch (error) { await page.unmount().catch(() => {}); throw error; }
+  });
+
+  test('what the Host says decides whether a file is put in place: a receipt that does not verify the transfer abandons the write and is shown in its words, as an answer without a receipt or a connection that broke or was cut short is said by the page, and a refusal before any byte writes nothing; a file of that name is as it was after each', async () => {
+    const file = bytes('x'.repeat(3000));
+    offerSavePicker();
+    disk.set('plan.md', 'what was there');
+    const page = await openedForDownload(file);
+    try {
+      // The Host could not verify what it forwarded: its word is shown.
+      let sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => sending.send(file, receipt({ ok: false, code: 'transfer_mismatch', error: 'The file did not arrive intact' })));
+      await answered(() => sending.end());
+      assert.deepEqual([page.alert(), writables[0].closed, writables[0].aborted, disk.get('plan.md'), page.notice()], ['The file did not arrive intact', false, true, 'what was there', null]);
+      // An answer with no readable word at its end is not taken for a checked file.
+      sending = willSend(null);
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => sending.send(file)); await answered(() => sending.end());
+      assert.deepEqual([page.alert(), writables[1].aborted, writables[1].closed, disk.get('plan.md')], [t('files.downloadUnverified'), true, false, 'what was there']);
+      // The connection broke while the file was coming.
+      sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => sending.send(file.subarray(0, 1000)));
+      await answered(() => sending.fail(new TypeError('network error')));
+      assert.deepEqual([page.alert(), writables[2].aborted, writables[2].closed, disk.get('plan.md')], [t('files.downloadInterrupted'), true, false, 'what was there']);
+      // The answer ended before all the length the Host stated had arrived.
+      sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => sending.send(file.subarray(0, 1000))); await answered(() => sending.end());
+      assert.deepEqual([page.alert(), writables[3].aborted, writables[3].closed, disk.get('plan.md')], [t('files.downloadInterrupted'), true, false, 'what was there']);
+      // The Host refuses before any byte, in its own words: the file is gone, for instance. Nothing is opened for writing.
+      willRefuse(400, { ok: false, error: { code: 'file_io_error', message: 'No such file or directory' } });
+      await clickOn(downloadButton(page)); await settle();
+      assert.deepEqual([page.alert(), writables.length], ['No such file or directory', 4]);
+      // The chosen file could not be written: what the browser said of it is shown, and the rest of the answer is no longer read.
+      sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(downloadButton(page)); await settle();
+      const failing = writables.at(-1);
+      failing.failure = Object.assign(new Error('The disk is full'), { name: 'QuotaExceededError' });
+      await answered(() => sending.send(file.subarray(0, 1000)));
+      assert.deepEqual([page.alert(), failing.aborted, failing.closed, sending.cancelled, disk.get('plan.md')], [t('files.downloadNotWritten', { reason: 'QuotaExceededError: The disk is full' }), true, false, true, 'what was there']);
+      // Nor can a file be written that the browser will not open for writing at all.
+      offerSavePicker(name => ({ name, createWritable: async () => { throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }); } }));
+      sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(downloadButton(page)); await settle();
+      assert.deepEqual([page.alert(), sending.reads], [t('files.downloadNotWritten', { reason: 'NotAllowedError: Permission denied' }), 0]);
+      assert.deepEqual([page.files().getAttribute('aria-busy'), downloadButton(page).disabled, page.footer()], ['false', false, t('files.saved')]);
+    } finally { await page.unmount(); }
+  });
+
+  test('a download that was asked for is still written to the chosen file when the conversation shown changes meanwhile — while the place is being chosen, or while the file is being written — and the page of the conversation shown now says nothing of it', async () => {
+    const file = bytes('x'.repeat(3000));
+    const choosing = deferred();
+    offerSavePicker(() => choosing.promise);
+    const first = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+    const page = await openedForDownload(file);
+    try {
+      assert.equal(await clickNow(downloadButton(page), () => picks.length), 1);
+      // The tab is moved to another conversation while the save dialog is open.
+      const moved = sessionId => page.rerender(RemoteFilesSidebar, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) });
+      await moved('s2'); await settle();
+      assert.deepEqual([page.rows().map(row => row.title), page.files().getAttribute('aria-busy')], [['plan.md'], 'false'], 'the new conversation is not held back');
+      await answered(() => choosing.resolve({ name: 'plan.md' }));
+      assert.equal(fetched(), 1, 'the file that was asked for is still requested');
+      await answered(() => first.send(file.subarray(0, 1000)));
+      assert.deepEqual([$('progress', page.container), page.footer()], [null, t('files.items', { count: 1 })], 'and its progress is not shown here');
+      await answered(() => first.send(file.subarray(1000), receipt({ ok: true, version: 'sha256:1' })));
+      await answered(() => first.end());
+      assert.deepEqual([writables[0].closed, disk.get('plan.md'), page.alert(), page.notice()], [true, file, '', null]);
+      // The same while the file is being written.
+      offerSavePicker();
+      const second = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+      await clickOn(page.row('plan.md')); await settle();
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => second.send(file.subarray(0, 1000)));
+      assert.equal(progress(page)[0], 488);
+      await moved('s3'); await settle();
+      assert.deepEqual([page.files().getAttribute('aria-busy'), $('progress', page.container)], ['false', null]);
+      await answered(() => second.send(file.subarray(1000), receipt({ ok: true, version: 'sha256:1' })));
+      await answered(() => second.end());
+      assert.deepEqual([writables[1].closed, disk.get('plan.md'), page.alert(), page.notice()], [true, file, '', null]);
+    } finally { await page.unmount(); }
+  });
+
+  test('where the browser cannot ask where to save first, a download that was asked for is still saved when the conversation shown changes meanwhile, and neither its saving nor its ending is said on the page of the conversation shown now', async () => {
+    const file = bytes('x'.repeat(488));
+    const page = await openedForDownload(file);
+    try {
+      await clickOn(downloadButton(page)); await settle();
+      const saving = transfers.at(-1);
+      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await answered(() => saving.progress(100, 1000));
+      assert.equal($('progress', page.container), null, 'its progress is not shown here');
+      await answered(() => saving.answer(200, new Blob([file, receipt({ ok: true, version: 'sha256:1' })])));
+      assert.deepEqual([saved.map(item => [item.name, item.clicked]), page.alert()], [[['plan.md', true]], '']);
+      // A request that ends after the tab has moved on is not spoken of either.
+      await clickOn(page.row('plan.md')); await settle();
+      await clickOn(downloadButton(page)); await settle();
+      const ending = transfers.at(-1);
+      await page.rerender(RemoteFilesSidebar, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await answered(() => ending.abort());
+      assert.deepEqual([page.alert(), page.files().getAttribute('aria-busy'), saved.length], ['', 'false', 1]);
     } finally { await page.unmount(); }
   });
 
