@@ -73,11 +73,26 @@ export const METRICS_INTERVAL_MS = 10000;
 export const METRICS_MAX_AGE_MS = 45000;
 /**
  * The longest that passes before a host that could not be reached is asked again.
- * Shorter than the time a reading stays on screen less one interval (35 s), so
- * that a host that answers again is asked while its last reading is still there
- * to be replaced: the header of a reachable host never empties for a wait.
+ * Shorter than the time a reading stays on screen less one interval (35 s). That
+ * alone does not keep a reading on screen through two failures in a row — the
+ * second ask would come 50 s after the reading — so the poller also asks early
+ * enough for an answer to replace a reading that is still shown
+ * (createMetricsPoller).
  */
 export const METRICS_RETRY_MAX_MS = 30000;
+/**
+ * What an answer of the host is given beyond the time the last one took, when the
+ * next ask is placed so that its answer replaces a reading before that grows too
+ * old: a margin of two seconds for an answer that comes slower than the last.
+ * The owner's three hosts answered in 1.0 s, 1.0–1.7 s and 2.2–2.8 s.
+ */
+export const METRICS_ANSWER_MARGIN_MS = 2000;
+/**
+ * The time an answer is given when none has been timed on this look at the
+ * conversation — the reading shown was remembered from an earlier look: the
+ * slowest answer measured on the owner's hosts, rounded up.
+ */
+export const METRICS_ANSWER_DEFAULT_MS = 3000;
 
 /**
  * When the next reading of the host is taken, after `failures` in a row.
@@ -164,33 +179,59 @@ export function createReadingsMemory({ now = Date.now, maxAge = METRICS_MAX_AGE_
  * interval, whoever asks or however often the conversation is left and looked at
  * again: the next ask is due one interval after the last. A host that cannot be
  * reached is asked again later and later (nextMetricsDelay), until a reading
- * comes back. A page that is hidden asks nothing: it waits to be looked at again.
- * @param ask     reads the host; a promise of what the Host's route answers, `{ ok, metrics }` or `{ ok: false }`
- * @param report  told every reading that is to be shown
- * @param memory  what each Session's host last said, shared with other looks at the same Session
+ * comes back — with one exception: while its last reading is still shown, the
+ * ask that follows a failure is also placed early enough for its answer to
+ * replace that reading before it grows too old, and never more often than the
+ * interval. Without it, two failures in a row emptied the header of a host that
+ * was about to answer (a reading at 0 s, failures answering at 10 s and 30 s,
+ * the next ask at 60 s, the reading leaving at 45 s). An ask that could only
+ * start once the reading has left is not hurried: the back-off stands, and a
+ * host that stays unreachable is asked no more often than before.
+ * A page that is hidden asks nothing: it waits to be looked at again.
+ * @param ask          reads the host; a promise of what the Host's route answers, `{ ok, metrics }` or `{ ok: false }`
+ * @param report       told every reading that is to be shown
+ * @param memory       what each Session's host last said, shared with other looks at the same Session
+ * @param maxAge       how old a reading may be and still be shown
+ * @param answerMs     the time an answer is given when none has been timed on this look (METRICS_ANSWER_DEFAULT_MS)
+ * @param marginMs     what an answer is given beyond the time the last one took (METRICS_ANSWER_MARGIN_MS)
  */
 export function createMetricsPoller({ ask, report, delay = nextMetricsDelay, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now,
-  memory = null, hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden' }) {
-  let timer = null, failures = 0, running = false, inFlight = null, sessionId = null, lastAt = 0;
+  memory = null, hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden', maxAge = METRICS_MAX_AGE_MS,
+  answerMs: untimedAnswerMs = METRICS_ANSWER_DEFAULT_MS, marginMs = METRICS_ANSWER_MARGIN_MS }) {
+  let timer = null, failures = 0, running = false, inFlight = null, sessionId = null, lastAt = 0, reading = null, answerMs = null;
   const cancel = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
+  // When the next ask is due: after the answer that came at `at` — a reading or a failure.
+  function nextAskAt(at) {
+    const back = at + delay(failures);
+    if (!failures || !reading) return back;
+    const expiresAt = readingExpiresAt(reading, maxAge);
+    if (expiresAt === null) return back;
+    // Early enough for an answer that takes what the last one took, and a margin, to arrive before the reading leaves; but no earlier than one interval after the failure.
+    const hurried = at + Math.max(METRICS_INTERVAL_MS, Math.min(delay(failures), expiresAt - (answerMs ?? untimedAnswerMs) - marginMs - at));
+    // Hurried only while that ask, made then or now — whichever is later — still starts before the reading leaves.
+    return Math.max(hurried, now()) < expiresAt ? hurried : back;
+  }
   async function tick() {
     timer = null;
     // Only a page that is looked at asks its host.
     if (!running || hidden()) return;
     const controller = new AbortController(); inFlight = controller;
+    const askedAt = now();
     let result;
     try { result = await ask(controller.signal); } catch (error) { result = { ok: false, error }; }
     inFlight = null;
     // Stopped while the answer was on its way (the controller was aborted): it is no one's answer now, neither a reading nor a failure.
     if (!running) return;
     lastAt = now();
-    if (result?.ok && result.metrics) { failures = 0; memory?.keep(sessionId, result.metrics); report(result.metrics); }
-    else failures++;
-    timer = setTimer(tick, delay(failures));
+    if (result?.ok && result.metrics) {
+      failures = 0; answerMs = Math.max(0, lastAt - askedAt); reading = result.metrics;
+      memory?.keep(sessionId, result.metrics); report(result.metrics);
+    } else failures++;
+    timer = setTimer(tick, nextAskAt(lastAt) - lastAt);
   }
   // Asks at once unless the host was asked too recently for the interval; then when the interval has passed.
   function schedule() {
-    const wait = delay(failures) - (now() - lastAt);
+    const wait = nextAskAt(lastAt) - now();
     if (wait > 0) { cancel(); timer = setTimer(tick, wait); } else void tick();
   }
   return {
@@ -199,7 +240,7 @@ export function createMetricsPoller({ ask, report, delay = nextMetricsDelay, set
       running = true; sessionId = id;
       // What the host said last is shown at once while it is still fresh, and stands for an ask as recent as it is.
       const remembered = memory?.recall(id);
-      if (remembered) report(remembered);
+      if (remembered) { reading = remembered; report(remembered); }
       lastAt = Math.max(lastAt, remembered?.at ?? 0);
       schedule();
     },

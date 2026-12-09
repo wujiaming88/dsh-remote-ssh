@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runningSubagents, subagentName, headerStatus, timeAgo, moment, formatBytes, metricsItems, nextMetricsDelay, readingIsFresh, readingExpiresAt,
-  createReadingsMemory, createMetricsPoller, METRICS_INTERVAL_MS, METRICS_MAX_AGE_MS, METRICS_RETRY_MAX_MS, headerMessages } from '../src/client/conversation-header-model.js';
+  createReadingsMemory, createMetricsPoller, METRICS_INTERVAL_MS, METRICS_MAX_AGE_MS, METRICS_RETRY_MAX_MS, METRICS_ANSWER_MARGIN_MS, METRICS_ANSWER_DEFAULT_MS, headerMessages } from '../src/client/conversation-header-model.js';
 
 const words = headerMessages.zh;
 const t = (key, params = {}) => (words[key] || key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
@@ -165,17 +165,126 @@ test('what the host last said stays on the screen while it is fresh, whatever it
   fails = true;
   for (let i = 0; i < 8; i++) { await c.advance(30000); }
   const waits = askedAt.slice(1).map((at, index) => at - askedAt[index]);
-  // The first two waits are the interval, before and up to the first failure; from there: 20 s, then 30 s each.
-  assert.deepEqual(waits.slice(2, 6), [20000, 30000, 30000, 30000], 'asked again later and later, down to once every 30 s');
-  assert.ok(waits.slice(3).every(wait => wait === 30000), 'and never later: ' + waits.join(','));
+  // The first two waits are the interval, before and up to the first failure. From there: 20 s after the first failure; then, while the
+  // reading taken at 10 s is still shown (until 55 s), early enough for an answer to replace it before it leaves — at 53 s, 13 s after the
+  // second failure. (The old rule waited 30 s there, until 70 s: the header was empty from 55 s to 70 s.) Once that reading has left, 30 s each.
+  assert.deepEqual(waits.slice(2, 6), [20000, 13000, 30000, 30000], 'asked again later and later, down to once every 30 s');
+  assert.ok(waits.slice(4).every(wait => wait === 30000), 'and never later: ' + waits.join(','));
   assert.equal(shown.length, 2, 'a failure reports nothing: the last reading is not taken off the screen');
   assert.ok(metricsItems(shown.at(-1), t, c.now()) === null, 'and being four minutes old, it is too old to be drawn');
-  // It answers again: read at the interval again.
-  fails = false; await c.advance(30000);
+  // It answers again: read at the interval again. (Advanced to the ask that is already planned, wherever the loop above stopped.)
+  fails = false; await c.advance(askedAt.at(-1) + 30000 - c.now());
   assert.equal(shown.length, 3, 'the new reading is shown'); assert.equal(shown.at(-1).at, askedAt.at(-1));
   const before = askedAt.length;
   await c.advance(9999); assert.equal(askedAt.length, before, 'the interval again: not before ten seconds');
   await c.advance(1); assert.equal(askedAt.at(-1) - askedAt.at(-2), 10000, 'the interval again');
+  poller.stop();
+});
+
+// A poller whose host answers with a reading dated when the answer comes, `answerMs` after the ask, or fails `failMs` after it, as `fails` says.
+function hostThat(c, { fails = () => false, answerMs = 0, failMs = 0, memory = null, hidden = () => false } = {}) {
+  const shown = [], askedAt = [];
+  const poller = createMetricsPoller({ ask: async () => {
+    askedAt.push(c.now()); const failed = fails();
+    return new Promise(resolve => c.setTimer(() => resolve(failed ? { ok: false, code: 'ssh_timeout' } : { ok: true, metrics: { at: c.now(), cpu: { percent: 7 } } }), failed ? failMs : answerMs));
+  }, report: value => shown.push(value), setTimer: c.setTimer, clearTimer: c.clearTimer, now: c.now, memory, hidden });
+  return { poller, shown, askedAt };
+}
+// Moves the clock tenth of a second by tenth of a second over `ms`, running `before` each time, and tells the tenths at which nothing fresh would be drawn.
+async function tenthsWithout(c, shown, ms, before = () => {}) {
+  const absent = [];
+  for (let tenth = 0; tenth < ms / 100; tenth++) { before(); await c.advance(100); if (!metricsItems(shown.at(-1), t, c.now())) absent.push(c.now()); }
+  return absent;
+}
+
+test('two failures in a row do not empty the header: the ask after the second failure comes early enough for its answer to replace the last reading before it is 45 s old', async () => {
+  const c = clock(); let failing = false, from = 0;
+  const { poller, shown, askedAt } = hostThat(c, { fails: () => failing });
+  from = c.now();
+  poller.start('s1'); await settle();
+  assert.deepEqual(askedAt.map(at => at - from), [0], 'a reading at 0 s');
+  // The host fails the ask due at 10 s and the next one, 20 s later at 30 s; from then on it answers.
+  const absent = await tenthsWithout(c, shown, 70000, () => { failing = c.now() - from < 30000; });
+  // Asked at 10 s, at 30 s, and then 13 s after that failure — before the reading taken at 0 s is 45 s old, leaving what an answer takes
+  // (the last one took nothing on this clock) and a margin of 2 s. The old rule asked next at 60 s, and the header was empty from 45 s to 60 s.
+  assert.deepEqual(askedAt.slice(0, 4).map(at => at - from), [0, 10000, 30000, METRICS_MAX_AGE_MS - METRICS_ANSWER_MARGIN_MS]);
+  assert.deepEqual(shown.map(reading => reading.at - from), [0, 43000, 53000, 63000], 'the reading that came at 43 s replaced the first before it left; then one interval after each answer');
+  assert.deepEqual(absent, [], 'at no tenth of a second is there nothing fresh to draw');
+  poller.stop();
+});
+
+test('with one failure the next ask is 20 s after it, as before', async () => {
+  const c = clock();
+  const { poller, askedAt } = hostThat(c, { fails: () => askedAt.length === 2 });
+  const from = c.now();
+  poller.start('s1'); await settle();
+  await c.advance(40000);
+  assert.deepEqual(askedAt.map(at => at - from), [0, 10000, 30000, 40000], 'the ask at 10 s fails; the next is 20 s after it, which leaves the reading taken at 0 s 15 s of life; then the interval again');
+  poller.stop();
+});
+
+test('a host that stays unreachable is asked no more often than before once its last reading has left: after the one ask that could have replaced it, the asks come 30 s apart', async () => {
+  const c = clock();
+  const { poller, shown, askedAt } = hostThat(c, { fails: () => askedAt.length > 1 });
+  poller.start('s1'); await settle();
+  await c.advance(200000);
+  const waits = askedAt.slice(1).map((at, index) => at - askedAt[index]);
+  // 10 s to the first ask and 20 s after its failure, as before; then the early ask, 13 s after the second failure and before the reading
+  // taken at 0 s leaves at 45 s. That one fails too: the reading is gone, and the back-off stands — 30 s after each failure from then on.
+  assert.deepEqual(waits.slice(0, 5), [10000, 20000, 13000, 30000, 30000]);
+  const from = askedAt[0];
+  assert.ok(askedAt[3] - from < METRICS_MAX_AGE_MS && askedAt[4] - from >= METRICS_MAX_AGE_MS, 'the early ask is the last one made while the reading is shown: ' + askedAt.slice(3, 5).map(at => at - from).join(', ') + ' ms');
+  assert.ok(waits.slice(3).every(wait => wait === METRICS_RETRY_MAX_MS), 'and never sooner: ' + waits.join(','));
+  assert.equal(shown.length, 1, 'nothing is estimated in its place');
+  poller.stop();
+});
+
+test('an answer is given what the last one took and a margin — or, when none was timed on this look, as after a remembered reading, 3 s and the margin', async () => {
+  // The owner's host: an answer takes 1.03 s. The reading is dated 1.03 s and leaves at 46.03 s.
+  const c = clock(); let failing = false;
+  const { poller, shown, askedAt } = hostThat(c, { fails: () => failing, answerMs: 1030 });
+  const from = c.now();
+  poller.start('s1'); await settle();
+  await c.advance(1030);
+  assert.deepEqual(shown.map(reading => reading.at - from), [1030], 'the reading is dated when the answer came');
+  failing = true; await c.advance(30000 + 11970);
+  assert.deepEqual(askedAt.map(at => at - from), [0, 11030, 31030, 43000], 'one interval after the answer, 20 s after the first failure, then early enough to leave 1.03 s and 2 s before the reading leaves');
+  poller.stop();
+  assert.equal(METRICS_ANSWER_DEFAULT_MS, 3000);
+  // A reading remembered from an earlier look of the conversation: no answer was timed on this look, so 3 s is given, and the margin.
+  const again = clock();
+  const memory = createReadingsMemory({ now: again.now }); memory.keep('s1', { at: again.now(), cpu: { percent: 7 } });
+  const remembered = hostThat(again, { fails: () => true, memory });
+  remembered.poller.start('s1'); await settle();
+  assert.deepEqual(remembered.shown.map(reading => reading.at - again.now()), [0], 'the remembered reading is shown at once');
+  await again.advance(70000);
+  assert.deepEqual(remembered.askedAt.map(at => at - again.now() + 70000), [10000, 30000, 40000, 70000], '10 s and 20 s as before, then the early ask — 45 s − 3 s − 2 s − 30 s, and not less than one interval after the failure; then the reading has left: 30 s');
+  remembered.poller.stop();
+});
+
+test('looked at again after its reading has left, a page is not asked at once for the early ask it had planned while the reading was still shown', async () => {
+  const c = clock(); let isHidden = false;
+  const { poller, askedAt } = hostThat(c, { fails: () => askedAt.length > 1, hidden: () => isHidden });
+  const from = c.now();
+  poller.start('s1'); await settle();
+  // The host fails at 10 s and at 30 s; the early ask is planned for 43 s. The page is hidden at 35 s and looked at again at 46 s, once the reading has left.
+  await c.advance(35000);
+  isHidden = true; await c.advance(11000);
+  isHidden = false; poller.resume(); await settle();
+  assert.deepEqual(askedAt.map(at => at - from), [0, 10000, 30000], 'not at once: the reading has left, and the back-off stands');
+  await c.advance(14000);
+  assert.deepEqual(askedAt.map(at => at - from), [0, 10000, 30000, 60000], 'asked 30 s after the last failure');
+  poller.stop();
+});
+
+test('a reading the Host did not date is hurried for by nothing: it has no moment to leave, and the back-off stands after a failure', async () => {
+  const c = clock(); const askedAt = []; let answers = true;
+  const poller = createMetricsPoller({ ask: async () => { askedAt.push(c.now()); return answers ? { ok: true, metrics: { at: NaN, cpu: { percent: 7 } } } : { ok: false, code: 'ssh_timeout' }; },
+    report: () => {}, setTimer: c.setTimer, clearTimer: c.clearTimer, now: c.now, hidden: () => false });
+  const from = c.now();
+  poller.start('s1'); await settle();
+  answers = false; await c.advance(70000);
+  assert.deepEqual(askedAt.map(at => at - from), [0, 10000, 30000, 60000], 'one interval, then 20 s and 30 s: nothing is placed early for a reading that is never drawn');
   poller.stop();
 });
 
