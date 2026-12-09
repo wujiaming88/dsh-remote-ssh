@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, symlink, stat } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 import { quote, quotePath, remotePath, validateProfile, sshArgs, classifySshFailure, createSshExecutor, listSshConfigHosts } from '../lib/ssh.js';
-import { inside, createFiles, TEXT_LIMIT, TRANSFER_LIMIT } from '../lib/files.js';
+import { inside, createFiles, TEXT_LIMIT } from '../lib/files.js';
 import { createWorkspaces, requireBypassConfirmation } from '../lib/workspaces.js';
 import { CONFIG_VERSION, normalizeBackend, normalizeRemoteBackend, normalizeWorktreeRecord, validateWorkspace, publicProfile, createConfiguration } from '../lib/config.js';
 
@@ -350,7 +350,7 @@ test('Files reject symlink reads/writes and canonical directory escapes without 
   assert.equal(await readFile(join(outside, 'secret'), 'utf8'), 'outside-fixture-only');
 });
 
-test('Files bound reads/writes/transfers and reject binary attachments and archived writes', async t => {
+test('Files bound reads and writes, and reject binary attachments and archived writes', async t => {
   const f = await filesFixture(t);
   await writeFile(join(f.remoteRoot, 'large'), Buffer.alloc(TEXT_LIMIT + 1, 65));
   assert.equal((await f.request('read', 'large')).code, 'file_too_large');
@@ -360,18 +360,24 @@ test('Files bound reads/writes/transfers and reject binary attachments and archi
     const result = await f.request('read', name); assert.equal(result.binary, true); assert.equal(result.content, '');
     await assert.rejects(f.files.snapshotAttachment({ sessionId: 'session', path: name }), code('attachment_unsupported'));
   }
-  await assert.rejects(f.files.upload({ sessionId: 'session', path: 'huge' }, { length: TRANSFER_LIMIT + 1 }), code('file_too_large'));
+  await assert.rejects(f.files.upload({ sessionId: 'session', path: 'new' }, Readable.from([Buffer.from('x')])), code('invalid_size'));
   f.binding.archived = true;
   await assert.rejects(f.request('write', 'new', { content: 'x' }), code('session_archived'));
-  await assert.rejects(f.files.upload({ sessionId: 'session', path: 'new' }, Buffer.from('x')), code('session_archived'));
+  await assert.rejects(f.files.upload({ sessionId: 'session', path: 'new', size: 1 }, Readable.from([Buffer.from('x')])), code('session_archived'));
 });
 
+// A download as a route reads it: what the Host says of the file, then its bytes, then the digest both sides agreed on.
+async function collect(files, args) {
+  const parts = []; for await (const part of files.download(args)) parts.push(part);
+  return { ...parts[0], data: Buffer.concat(parts.filter(Buffer.isBuffer)), version: parts.at(-1).version };
+}
 test('Files raw upload/download preserve bytes and image inline is opt-in', async t => {
   const f = await filesFixture(t); const bytes = Buffer.from([0, 255, 128, 1]);
-  const uploaded = await f.files.upload({ sessionId: 'session', path: 'sample.png' }, bytes); assert.equal(uploaded.ok, true);
-  const downloaded = await f.files.download({ sessionId: 'session', path: 'sample.png', inline: true });
+  const uploaded = await f.files.upload({ sessionId: 'session', path: 'sample.png', size: bytes.length }, Readable.from([bytes])); assert.equal(uploaded.ok, true);
+  const downloaded = await collect(f.files, { sessionId: 'session', path: 'sample.png', inline: true });
   assert.deepEqual(downloaded.data, bytes); assert.equal(downloaded.mime, 'image/png'); assert.equal(downloaded.inline, true);
-  assert.equal((await f.files.download({ sessionId: 'session', path: 'sample.png' })).inline, false);
+  assert.equal(downloaded.version, uploaded.version); assert.equal(downloaded.name, 'sample.png');
+  assert.equal((await collect(f.files, { sessionId: 'session', path: 'sample.png' })).inline, false);
 });
 
 test('Worktree creation records owned identity, omits parent backend, and clean removal preserves the branch', async t => {

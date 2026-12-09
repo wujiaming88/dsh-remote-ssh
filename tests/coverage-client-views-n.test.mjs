@@ -59,13 +59,6 @@ if (!installed || !uiDeps) {
   const HTTP_BASE = '/remote-ssh/v3';
   globalThis.fetch = async (url, init = {}) => {
     const address = String(url);
-    // An upload is not JSON: the file itself is the body of its own route.
-    if (address.startsWith(HTTP_BASE + '/session-upload')) {
-      requests.push({ method: 'upload', url: address, verb: init.method, body: init.body, headers: init.headers });
-      const answer = answers.upload; const value = typeof answer === 'function' ? await answer(init.body) : answer;
-      if (value instanceof Error) throw value;
-      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => value };
-    }
     const method = address.slice(address.lastIndexOf('/') + 1); const body = init.body ? JSON.parse(init.body) : {};
     requests.push({ method, args: body, signal: init.signal });
     const answer = answers[method]; const value = typeof answer === 'function' ? await answer(body, init) : answer;
@@ -74,8 +67,31 @@ if (!installed || !uiDeps) {
     return { ok: status >= 200 && status < 300, status, headers: { get: () => 'application/json' }, json: async () => value && typeof value === 'object' && 'response' in value ? value.answer : value };
   };
   const answer = (method, value) => { answers[method] = value; };
+
+  // ---- Transfers ----
+  // A file moves through XMLHttpRequest, as the page sends it and reads it. This stand-in is what the browser is to
+  // this page: a test tells it how far the bytes have got (`progress`, in the browser's own count) and how the request
+  // ends (`answer` with a status and a response, `fail` for a connection that broke, or the page's own `abort`).
+  const transfers = [];
+  class FakeXMLHttpRequest {
+    constructor() { this.upload = {}; this.headers = {}; transfers.push(this); }
+    open(method, url) { this.method = method; this.url = url; }
+    setRequestHeader(name, value) { this.headers[name] = value; }
+    send(body) { this.body = body; }
+    abort() { this.aborted = true; this.onabort?.({ type: 'abort' }); }
+    progress(loaded, total) { const event = { loaded, total }; this.upload.onprogress?.(event); this.onprogress?.(event); }
+    answer(status, response) { this.status = status; this.response = response; this.onload?.({ type: 'load' }); }
+    fail() { this.onerror?.({ type: 'error' }); }
+  }
+  globalThis.XMLHttpRequest = FakeXMLHttpRequest;
+  // A file saved by the page: the address the browser is given for it, and what that address holds.
+  const saved = []; let addresses = 0;
+  URL.createObjectURL = blob => { const url = 'blob:fixture/' + ++addresses; saved.push({ url, blob }); return url; };
+  URL.revokeObjectURL = url => { const item = saved.find(item => item.url === url); if (item) item.revoked = true; };
+  dom.window.HTMLAnchorElement.prototype.click = function () { Object.assign(saved.find(item => item.url === this.href) || {}, { name: this.download, clicked: true }); };
+  const downloadButton = page => page.control(t('agents.download'));
   const asked = method => requests.filter(request => request.method === method).map(request => request.args);
-  beforeEach(() => { requests.length = 0; answers = {}; scrolledIntoView.length = 0; });
+  beforeEach(() => { requests.length = 0; answers = {}; scrolledIntoView.length = 0; transfers.length = 0; saved.length = 0; });
   const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
   const React = await import('react');
@@ -256,8 +272,8 @@ if (!installed || !uiDeps) {
       assert.equal(editor.readOnly, false); assert.equal($('.rssh-files-code-preview', page.container), null, 'plain text is not drawn as code');
       assert.equal(page.meta(), '24 B', 'the size the Host reported'); assert.equal(page.footer(), t('files.saved'));
       assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj/a.txt', 'the location is the file');
-      const download = $('a[download]', page.container);
-      assert.equal(download.getAttribute('href'), remoteFileUrl('s1', 'notes.txt', false)); assert.equal(download.getAttribute('aria-label'), t('agents.download'));
+      const download = page.control(t('agents.download'));
+      assert.equal(download.tagName, 'BUTTON'); assert.equal(download.disabled, false); assert.equal(download.title, t('agents.download'));
       assert.equal(remoteFileUrl('s1', 'notes.txt', false), BASE + '/session-download?sessionId=s1&path=notes.txt');
       assert.equal(remoteFileUrl('s1', 'src/a b.txt', true), BASE + '/session-download?sessionId=s1&path=src%2Fa%20b.txt&inline=1', 'a path is carried whole, and inline only when asked');
       assert.equal(page.control(t('acp.saveFile')).disabled, true, 'nothing to save yet'); assert.equal(page.control(t('acp.discardFile')), undefined);
@@ -441,11 +457,11 @@ if (!installed || !uiDeps) {
       await settle(); await clickOn(page.row('data.bin')); await settle();
       assert.equal(text('.rssh-file-document .rssh-files-empty p', page.container), t('agents.binary'));
       assert.equal($('img', page.container), null); assert.equal(page.editor(), null);
-      assert.ok($('a[download]', page.container), 'it can still be downloaded');
+      assert.ok(downloadButton(page), 'it can still be downloaded');
       await clickOn(page.control(t('agents.parent'))); await settle(); await clickOn(page.row('big.dat')); await settle();
       assert.equal(text('.rssh-file-document .rssh-files-empty p', page.container), t('acp.previewTooLarge'));
       assert.equal($('.rssh-file-document .rssh-files-empty p', page.container).textContent, t('acp.previewTooLarge'), 'one explanation, not two');
-      assert.ok($('a[download]', page.container), 'and a way to download it');
+      assert.ok(downloadButton(page), 'and a way to download it');
       assert.equal($('.rssh-files-path', page.container).getAttribute('title'), 'big.dat', 'the file is where the page is, although nothing of it could be read');
       await clickOn(page.control(t('agents.parent'))); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'back to the folder it is in');
@@ -487,24 +503,29 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('a file chosen for upload is sent as itself to the plugin\u2019s upload route and the folder is listed again; a name that exists asks before it is replaced, and a refusal is shown', async () => {
+  test('a file chosen for upload is sent as itself to the plugin\u2019s upload route, with its size, and the folder is listed again; a name that exists asks before it is replaced, and a refusal is shown', async () => {
     let uploads = 0;
     answer('sessionFiles', args => listing(args.path === '.' && uploads ? [entry('notes.txt', 'file', 5), entry('new.txt', 'file', 9)] : [entry('notes.txt', 'file', 5)]));
-    answer('upload', () => { uploads++; return { ok: true, version: 'sha256:5', size: 9 }; });
     const page = await openFiles();
     try {
       await settle();
       const input = $('input[type="file"]', page.container);
       assert.equal(input.hidden, true, 'the field itself is not shown; the upload button opens it');
-      // A new name: sent at once.
+      // A new name: sent at once, as the file itself, with the size the browser knows it has.
       const fresh = new window.File(['contents'], 'new.txt', { type: 'text/plain' });
       await choose(input, fresh); await settle();
-      assert.equal(requests.filter(request => request.method === 'upload').length, 1);
-      const sent = requests.find(request => request.method === 'upload');
-      assert.equal(sent.url, BASE + '/session-upload?sessionId=s1&path=new.txt'); assert.equal(sent.verb, 'POST'); assert.equal(sent.body, fresh);
-      assert.equal(sent.headers['x-requested-with'], 'XMLHttpRequest');
+      assert.equal(transfers.length, 1, 'one request, carried by the browser');
+      const sent = transfers[0];
+      assert.deepEqual([sent.method, sent.url, sent.body, sent.headers['x-requested-with']], ['POST', BASE + '/session-upload?sessionId=s1&path=new.txt&size=8', fresh, 'XMLHttpRequest']);
+      assert.equal(page.files().getAttribute('aria-busy'), 'true');
+      assert.equal(page.footer(), t('files.uploading', { name: 'new.txt' }) + t('acp.stop'), 'that it is on its way is what is shown, with the way to stop it');
+      assert.equal($('progress', page.container), null, 'and no number until the browser has counted');
+      await answered(() => sent.progress(4, 8));
+      assert.deepEqual([$('progress', page.container)?.max, $('progress', page.container)?.value, text('.rssh-files-transfer-counts', page.container)], [8, 4, '4 B / 8 B'], 'bytes so far against the size, both the browser\u2019s own count');
+      await answered(() => { uploads++; sent.answer(200, { ok: true, version: 'sha256:5', size: 8 }); });
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'the folder is listed again for what is now in it');
       assert.deepEqual(page.rows().map(row => row.title), ['notes.txt', 'new.txt']); assert.equal(page.alert(), '');
+      assert.equal($('progress', page.container), null, 'nothing is on its way any more');
       assert.equal($('dialog', page.container), null, 'nothing was asked');
       // A name that is already there: asked, and nothing sent until it is confirmed.
       const same = new window.File(['mine'], 'notes.txt', { type: 'text/plain' });
@@ -512,42 +533,123 @@ if (!installed || !uiDeps) {
       const dialog = $('dialog.rssh-native-modal', page.container);
       assert.ok(dialog, 'the question is asked'); assert.equal(text('.rssh-native-modal-title', dialog), t('acp.overwriteFile'));
       assert.equal(text('.rssh-native-modal-body', dialog), 'notes.txt', 'naming the file');
-      assert.equal(requests.filter(request => request.method === 'upload').length, 1, 'nothing is sent before the answer');
+      assert.equal(transfers.length, 1, 'nothing is sent before the answer');
       await clickOn([...dialog.querySelectorAll('button')].find(button => button.textContent.trim() === t('acp.close'))); await settle();
-      assert.equal($('dialog', page.container), null); assert.equal(requests.filter(request => request.method === 'upload').length, 1, 'closing sends nothing');
+      assert.equal($('dialog', page.container), null); assert.equal(transfers.length, 1, 'closing sends nothing');
       // Dismissed the way a browser dismisses an open dialog — Escape: nothing is sent either, and nothing is left waiting.
       await choose(input, same); await settle(); assert.ok($('dialog', page.container), 'asked again');
       await use($('dialog', page.container), new window.Event('cancel', { bubbles: true, cancelable: true })); await settle();
-      assert.equal($('dialog', page.container), null, 'the question is dismissed'); assert.equal(requests.filter(request => request.method === 'upload').length, 1, 'nothing is sent');
+      assert.equal($('dialog', page.container), null, 'the question is dismissed'); assert.equal(transfers.length, 1, 'nothing is sent');
       // Asked again, and confirmed this time.
       await choose(input, same); await settle();
       await clickOn([...$('dialog', page.container).querySelectorAll('button')].find(button => button.textContent.trim() === t('acp.overwriteFile'))); await settle();
-      const replaced = requests.filter(request => request.method === 'upload').at(-1);
-      assert.equal(replaced.url, BASE + '/session-upload?sessionId=s1&path=notes.txt&overwrite=true');
-      assert.equal(requests.filter(request => request.method === 'upload').length, 2);
+      assert.equal(transfers.length, 2);
+      assert.equal(transfers[1].url, BASE + '/session-upload?sessionId=s1&path=notes.txt&overwrite=true&size=4');
+      await answered(() => { uploads++; transfers[1].answer(200, { ok: true, version: 'sha256:7', size: 4 }); });
       // While an upload is under way the tab stays open too, and the reason given is the upload: nothing is unsaved.
-      const sending = deferred(); answer('upload', () => sending.promise);
       await choose(input, new window.File(['x'], 'other.txt', { type: 'text/plain' }));
-      assert.equal(requests.filter(request => request.method === 'upload').length, 3, 'asked for, not yet answered');
-      assert.equal(requests.filter(request => request.method === 'upload').at(-1).url, BASE + '/session-upload?sessionId=s1&path=other.txt');
-      assert.equal(page.footer(), t('acp.fileSaving'));
+      assert.equal(transfers.length, 3, 'asked for, not yet answered');
+      assert.equal(transfers[2].url, BASE + '/session-upload?sessionId=s1&path=other.txt&size=1');
+      assert.equal(page.footer(), t('files.uploading', { name: 'other.txt' }) + t('acp.stop'));
       assert.throws(() => closeTab(page), /Save or discard/); await settle();
       assert.equal(page.alert(), t('acp.fileSaving'), 'an upload under way is the reason, and it is the one given');
-      await answered(() => sending.resolve({ ok: true, version: 'sha256:7', size: 1 }));
+      await answered(() => { uploads++; transfers[2].answer(200, { ok: true, version: 'sha256:7', size: 1 }); });
       assert.equal(page.alert(), '', 'the upload is done: so is what was said of it');
       assert.equal(page.files().getAttribute('aria-busy'), 'false');
       assert.equal(closeTab(page), 'closed');
-      // A refusal by the Host is shown, and the page is not left busy.
-      answer('upload', () => ({ ok: false, error: 'Quota exceeded' }));
+      // A refusal by the Host is shown with its words, and the page is not left busy.
       await choose(input, new window.File(['x'], 'third.txt', { type: 'text/plain' })); await settle();
-      assert.equal(page.alert(), 'Quota exceeded');
-      answer('upload', () => new Error('connection lost'));
+      await answered(() => transfers.at(-1).answer(400, { ok: false, error: { code: 'disk_full', message: 'The remote disk has no room for this file; nothing was written' } }));
+      assert.equal(page.alert(), 'The remote disk has no room for this file; nothing was written');
+      // A connection that broke while the file was on its way.
       await choose(input, new window.File(['x'], 'fourth.txt', { type: 'text/plain' })); await settle();
-      assert.equal(page.alert(), 'connection lost');
+      await answered(() => transfers.at(-1).fail());
+      assert.equal(page.alert(), t('files.uploadInterrupted'));
       assert.equal(page.files().getAttribute('aria-busy'), 'false');
       assert.equal(page.control(t('agents.upload')).disabled, false, 'and another can be tried');
     } finally { await page.unmount(); }
   });
+
+  test('an upload can be stopped from the page: the request is ended, the page says so, and the folder is not asked for as if a file had arrived', async () => {
+    answer('sessionFiles', () => listing([entry('a.txt', 'file', 1)]));
+    const page = await openFiles();
+    try {
+      await settle();
+      await choose($('input[type="file"]', page.container), new window.File(['0123456789'], 'big.bin')); await settle();
+      const sending = transfers.at(-1);
+      assert.equal(sending.url, BASE + '/session-upload?sessionId=s1&path=big.bin&size=10');
+      await answered(() => sending.progress(5, 10));
+      assert.equal(text('.rssh-files-transfer-counts', page.container), '5 B / 10 B');
+      assert.throws(() => closeTab(page), /Save or discard/);
+      await clickOn(page.control(t('acp.stop'))); await settle();
+      assert.deepEqual([sending.aborted, page.files().getAttribute('aria-busy'), page.footer(), $('progress', page.container)], [true, 'false', t('files.items', { count: 1 }), null]);
+      assert.equal(page.notice()?.textContent.trim(), t('files.uploadStopped'), 'said on its own line, not as a failure');
+      assert.equal(page.alert(), ''); assert.equal(transfers.length, 1, 'nothing was sent again');
+      assert.deepEqual(asked('sessionFiles'), [{ sessionId: 's1', action: 'list', path: '.' }], 'the folder was not listed again');
+      assert.equal(closeTab(page), 'closed');
+      assert.equal(page.control(t('agents.upload')).disabled, false);
+      // A page closed while a file is on its way ends the transfer itself.
+      await choose($('input[type="file"]', page.container), new window.File(['x'], 'b.bin'));
+      const leaving = transfers.at(-1);
+      await page.unmount();
+      assert.equal(leaving.aborted, true);
+    } catch (error) { await page.unmount().catch(() => {}); throw error; }
+  });
+
+  test('a download is fetched by the page with how far it has got, checked against the Host\u2019s word on what it forwarded, and only then handed to the browser to save; it can be stopped', async () => {
+    const file = new TextEncoder().encode('# a plan\nwith two lines\n');
+    answer('sessionFiles', args => args.action === 'read' ? readFile('# a plan\nwith two lines\n', { remotePath: '/home/me/proj/docs/plan.md' }) : listing([entry('plan.md', 'file', file.length)]));
+    const page = await openFiles();
+    try {
+      await settle(); await clickOn(page.row('plan.md')); await settle();
+      // The answer carries the receipt the Host adds after the file: 512 bytes, which the page knows to leave out.
+      const whole = new Blob([file, JSON.stringify({ ok: true, version: 'sha256:1' }).padEnd(512 - 1) + '\n']);
+      await clickOn(downloadButton(page)); await settle();
+      const fetching = transfers.at(-1);
+      assert.deepEqual([fetching.method, fetching.url, fetching.responseType], ['GET', BASE + '/session-download?sessionId=s1&path=plan.md&receipt=1', 'blob']);
+      assert.equal(page.files().getAttribute('aria-busy'), 'true'); assert.equal(page.footer(), t('files.downloading', { name: 'plan.md' }) + t('acp.stop'));
+      assert.equal($('progress', page.container), null, 'no number before the browser has counted');
+      await answered(() => fetching.progress(12, whole.size));
+      assert.deepEqual([$('progress', page.container)?.max, $('progress', page.container)?.value, text('.rssh-files-transfer-counts', page.container)], [file.length, 12, '12 B / ' + file.length + ' B'], 'the bytes of the file, not counting the receipt');
+      assert.equal(saved.length, 0, 'nothing is saved before the whole file has arrived and been checked');
+      await answered(() => fetching.answer(200, whole));
+      assert.deepEqual(saved.map(item => [item.name, item.clicked, item.blob.size]), [['plan.md', true, file.length]]);
+      assert.deepEqual(new Uint8Array(await saved[0].blob.arrayBuffer()), file, 'the file as it was, without the receipt');
+      assert.equal(page.files().getAttribute('aria-busy'), 'false'); assert.equal(page.alert(), ''); assert.equal($('progress', page.container), null);
+      // The Host could not verify what it forwarded: its word is shown, and nothing is saved.
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => transfers.at(-1).answer(200, new Blob([file, JSON.stringify({ ok: false, code: 'transfer_mismatch', error: 'The file did not arrive intact' }).padEnd(511) + '\n'])));
+      assert.equal(page.alert(), 'The file did not arrive intact'); assert.equal(saved.length, 1, 'nothing more was saved');
+      // An answer with no readable word at its end is not taken for a checked file.
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => transfers.at(-1).answer(200, new Blob([file])));
+      assert.equal(page.alert(), t('files.downloadUnverified')); assert.equal(saved.length, 1);
+      // The Host refuses before any byte, in its own words: the file is gone, for instance.
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => transfers.at(-1).answer(400, new Blob([JSON.stringify({ ok: false, error: { code: 'file_io_error', message: 'No such file or directory' } })])));
+      assert.equal(page.alert(), 'No such file or directory'); assert.equal(saved.length, 1);
+      // The connection broke while the file was coming.
+      await clickOn(downloadButton(page)); await settle();
+      await answered(() => transfers.at(-1).fail());
+      assert.equal(page.alert(), t('files.downloadInterrupted')); assert.equal(saved.length, 1);
+      // A browser that cannot hold the file for saving says so, rather than pretending it was saved.
+      const createObjectURL = URL.createObjectURL; URL.createObjectURL = undefined;
+      try {
+        await clickOn(downloadButton(page)); await settle();
+        await answered(() => transfers.at(-1).answer(200, whole));
+        assert.deepEqual([page.alert(), saved.length], [t('files.downloadUnavailable'), 1]);
+      } finally { URL.createObjectURL = createObjectURL; }
+      assert.equal(page.files().getAttribute('aria-busy'), 'false'); assert.equal(downloadButton(page).disabled, false);
+      // Stopped from the page: the request is ended, and it is said so.
+      await clickOn(downloadButton(page)); await settle();
+      const stopping = transfers.at(-1);
+      assert.throws(() => closeTab(page), /Save or discard/);
+      await clickOn(page.control(t('acp.stop'))); await settle();
+      assert.deepEqual([stopping.aborted, page.notice()?.textContent.trim(), page.files().getAttribute('aria-busy'), saved.length], [true, t('files.downloadStopped'), 'false', 1]);
+      assert.equal(closeTab(page), 'closed');
+    } finally { await page.unmount(); }
+  });
+
   // A file is chosen in the hidden field as a browser lets one be: the field is given the file, and the change is told.
   async function choose(input, file) {
     Object.defineProperty(input, 'files', { configurable: true, value: [file] });
@@ -648,14 +750,13 @@ if (!installed || !uiDeps) {
   });
 
   test('a navigation the app asks of the tab while a save or an upload is under way, or over an unsaved edit, is not followed and the page says why; a save or an upload under way for the conversation the tab has left does not hold the new one back, and its answer is not shown; a file picker closed without a file sends nothing', async () => {
-    const writes = [], sends = [];
+    const writes = [];
     const tree = { s1: [entry('a.txt', 'file', 8)], s2: [entry('b.txt', 'file', 4)], s3: [entry('c.txt', 'file', 2)], s4: [entry('d.txt', 'file', 1)] };
     answer('sessionFiles', args => {
       if (args.action === 'write') { const pending = deferred(); writes.push(pending); return pending.promise; }
       if (args.action === 'read') return readFile('original ' + args.sessionId, { path: args.path, remotePath: '/home/me/proj/' + args.path });
       return listing(tree[args.sessionId] || []);
     });
-    answer('upload', () => { const pending = deferred(); sends.push(pending); return pending.promise; });
     const page = await openFiles();
     // The app navigates the tab, or moves it to another conversation, as it does from outside the page.
     const navigate = async (sessionId, revision, path) => {
@@ -694,27 +795,27 @@ if (!installed || !uiDeps) {
       // The same for an upload under way.
       const input = $('input[type="file"]', page.container);
       await choose(input, new window.File(['x'], 'new.txt', { type: 'text/plain' })); await settle();
-      assert.equal(sends.length, 1, 'the upload is under way'); assert.equal(page.footer(), t('acp.fileSaving'));
+      assert.equal(transfers.length, 1, 'the upload is under way'); assert.equal(page.footer(), t('files.uploading', { name: 'new.txt' }) + t('acp.stop'));
       await navigate('s3', 1);
       assert.deepEqual(page.rows().map(row => row.title), ['c.txt'], 'the files of the new conversation are shown');
       assert.equal(page.footer(), t('files.items', { count: 1 }));
-      await answered(() => sends[0].resolve({ ok: false, error: { code: 'disk_full', message: 'no space left' } }));
+      await answered(() => transfers[0].answer(400, { ok: false, error: { code: 'disk_full', message: 'no space left' } }));
       assert.equal(page.alert(), '', 'the refusal of the upload of the conversation before is not shown');
       assert.deepEqual(page.rows().map(row => row.title), ['c.txt']);
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's3', action: 'list', path: '.' }, 'the folder is not listed again for it');
       // An upload that fails on the way — the Host cannot be reached — after the tab has moved on: that failure is not shown either.
       await choose($('input[type="file"]', page.container), new window.File(['y'], 'new.txt', { type: 'text/plain' })); await settle();
-      assert.equal(sends.length, 2);
+      assert.equal(transfers.length, 2);
       await navigate('s4', 1);
       assert.deepEqual(page.rows().map(row => row.title), ['d.txt']);
-      await answered(() => sends[1].reject(new TypeError('Failed to fetch')));
+      await answered(() => transfers[1].fail());
       assert.equal(page.alert(), '', 'the failure of the upload of the conversation before is not shown');
       assert.deepEqual(page.rows().map(row => row.title), ['d.txt']); assert.equal(page.footer(), t('files.items', { count: 1 }));
       // A file picker closed without choosing a file sends nothing.
       Object.defineProperty(input, 'files', { configurable: true, value: [] });
       const sent = requests.length;
       await use(input, new window.Event('change', { bubbles: true })); await settle();
-      assert.equal(requests.length, sent, 'nothing is sent, and nothing is asked');
+      assert.deepEqual([requests.length, transfers.length], [sent, 2], 'nothing is sent, and nothing is asked');
       assert.equal(page.footer(), t('files.items', { count: 1 }));
     } finally { await page.unmount(); }
   });

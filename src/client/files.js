@@ -1,6 +1,7 @@
-import {HTTP_BASE} from '../../lib/protocol.js';
+import {HTTP_BASE,TRANSFER_RECEIPT_BYTES} from '../../lib/protocol.js';
 import React from "react";
 import {h,ui,api,useT,formatError,FileGlyph,NativeIcon} from "./shared.js";
+import {transferFile} from "./api.js";
 import {fileParentTarget} from './ui-pure.js';
 import {formatFileSize,fileEntryPath,fileDirectory,fileViewState} from './files-model.js';
 import {filePreviewKind} from './file-type-model.js';
@@ -15,15 +16,40 @@ export const messages = {
     'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。',
     'files.terminalBackendFailed': '远端终端此时不可用：插件的后端没有给出终端的状态。', 'files.terminalNotRegistered': '远端终端此时不可用：远端 shell 还没有登记到 DSH 的终端服务里，请重新打开这个页面。',
     'files.terminalServiceFailed': '远端终端没有打开：DSH 的终端服务没有给出可用的 shell。', 'files.terminalTabFailed': '远端终端没有打开：DSH 没有能打开终端标签页的位置。',
-    'files.terminalNotStarted': '远端终端没有在 10 秒内启动。可以打开右侧的终端面板，点「新建终端」旁的箭头，选择 remote-ssh。', 'files.terminalFailed': '远端终端没有打开。', 'files.noticeClose': '关闭提示' },
+    'files.terminalNotStarted': '远端终端没有在 10 秒内启动。可以打开右侧的终端面板，点「新建终端」旁的箭头，选择 remote-ssh。', 'files.terminalFailed': '远端终端没有打开。', 'files.noticeClose': '关闭提示',
+    'files.uploading': '正在上传 {name}…', 'files.downloading': '正在下载 {name}…', 'files.transferProgress': '传输进度',
+    'files.uploadStopped': '已停止上传，远端文件没有更改。', 'files.downloadStopped': '已停止下载，没有保存任何文件。',
+    'files.uploadInterrupted': '上传中断，远端文件没有更改。请重试。', 'files.downloadInterrupted': '下载中断，没有保存任何文件。请重试。',
+    'files.downloadUnverified': '下载的文件未通过校验，没有保存。', 'files.downloadUnavailable': '无法在此保存下载的文件。' },
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
     'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes', 'files.openTerminal': 'Remote terminal', 'files.openingTerminal': 'Opening…',
     'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.',
     'files.terminalBackendFailed': 'The remote terminal is not available here: the plugin\'s own backend gave no terminal status.', 'files.terminalNotRegistered': 'The remote terminal is not available here: the remote shell is not registered with the terminal service of DSH; reopen this page.',
     'files.terminalServiceFailed': 'The remote terminal did not open: the terminal service of DSH gave no usable shell.', 'files.terminalTabFailed': 'The remote terminal did not open: DSH has no place to open a terminal tab.',
-    'files.terminalNotStarted': 'The remote terminal did not start within 10 s. Open the terminal panel on the right, click the arrow beside “New terminal” and choose remote-ssh.', 'files.terminalFailed': 'The remote terminal did not open.', 'files.noticeClose': 'Dismiss' },
+    'files.terminalNotStarted': 'The remote terminal did not start within 10 s. Open the terminal panel on the right, click the arrow beside “New terminal” and choose remote-ssh.', 'files.terminalFailed': 'The remote terminal did not open.', 'files.noticeClose': 'Dismiss',
+    'files.uploading': 'Uploading {name}…', 'files.downloading': 'Downloading {name}…', 'files.transferProgress': 'Transfer progress',
+    'files.uploadStopped': 'The upload was stopped. Nothing was written to the remote file.', 'files.downloadStopped': 'The download was stopped. Nothing was saved.',
+    'files.uploadInterrupted': 'The upload was interrupted. Nothing was written to the remote file. Try again.', 'files.downloadInterrupted': 'The download was interrupted. Nothing was saved. Try again.',
+    'files.downloadUnverified': 'The downloaded file could not be verified, so it was not saved.', 'files.downloadUnavailable': 'The downloaded file could not be saved here.' },
 };
+// What the Host wrote after a download: its verdict on what it forwarded, or nothing if the answer was cut short.
+async function readReceipt(blob) {
+  if (!blob || blob.size < TRANSFER_RECEIPT_BYTES) return null;
+  return readJson(blob.slice(blob.size - TRANSFER_RECEIPT_BYTES));
+}
+async function readJson(blob) {
+  try { return JSON.parse((await blob.text()).trim()); } catch { return null; }
+}
+// The file is handed to the browser to save, from an address that lasts only as long as that takes.
+function saveBlob(blob, name) {
+  if (typeof URL.createObjectURL !== 'function' || typeof URL.revokeObjectURL !== 'function') return false;
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.hidden = true;
+  document.body.appendChild(anchor); anchor.click(); anchor.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+  return true;
+}
 function FileActionIcon({kind}) { return h(NativeIcon,{name:kind==='up'?'chevron-up':kind,size:15}); }
 const remoteFileEditors = new Map();
 export function assertFileCloseAllowed(sessionId, tab) {
@@ -55,6 +81,9 @@ export function RemoteFilesSidebar(props) {
   var [busy, setBusy] = React.useState(false);
   var [error, setError] = React.useState("");
   var [uploadPending, setUploadPending] = React.useState(null);
+  // A file on its way: its kind, and how far it has got once the browser has said. The request is kept to be stopped.
+  var [transfer, setTransfer] = React.useState(null);
+  var transferRef = React.useRef(null);
   // A word about the page itself, such as why the remote terminal did not open: its own line, not a failed directory listing.
   var [notice, setNotice] = React.useState('');
   var [openingTerminal, setOpeningTerminal] = React.useState(false);
@@ -70,8 +99,8 @@ export function RemoteFilesSidebar(props) {
   var editorKey = sid + ":" + String(tabInfo && tabInfo.tab && tabInfo.tab.id || "");
   var dirty = preview && !preview.binary && content !== preview.content;
   React.useLayoutEffect(function () {
-    remoteFileEditors.set(editorKey, { blocked: !!dirty || operationRef.current === "write" || operationRef.current === "upload",
-      // Why the tab stays open is said: what is unsaved, or the write or upload still under way.
+    remoteFileEditors.set(editorKey, { blocked: !!dirty || !!operationRef.current,
+      // Why the tab stays open is said: what is unsaved, or the save, upload or download still under way.
       notify: function () { setError(dirty ? t("acp.unsavedFile") : t("acp.fileSaving")); } });
     return function () { remoteFileEditors.delete(editorKey); };
   }, [editorKey, dirty, busy]);
@@ -89,7 +118,7 @@ export function RemoteFilesSidebar(props) {
   }, [dirty]);
   // `moved`: the tab has just been moved to another conversation, and what it is asked to show for it is followed whatever was open before.
   function load(path, read, moved) {
-    if (!moved && (operationRef.current === "write" || operationRef.current === "upload")) { setError(t("acp.fileSaving")); return; }
+    if (!moved && operationRef.current) { setError(t("acp.fileSaving")); return; }
     if (!moved && dirty) { setError(t("acp.unsavedFile")); return; }
     lastRequest.current = {path:path || ".",read:!!read};
     var version = ++generation.current;
@@ -119,12 +148,13 @@ export function RemoteFilesSidebar(props) {
     if (moved) {
       shownSession.current = sid;
       generation.current++; operationRef.current = ""; setBusy(false);
-      setPreview(null); setContent(""); setSourceMode(false); setEntries([]); setLoaded(false); setTruncated(false); setDir("."); setRemotePath(""); setUploadPending(null); setError("");
+      setPreview(null); setContent(""); setSourceMode(false); setEntries([]); setLoaded(false); setTruncated(false); setDir("."); setRemotePath(""); setUploadPending(null); setError(""); setTransfer(null); transferRef.current = null;
     }
     var path = navigation && navigation.params && navigation.params.path;
     load(path || ".", !!path, moved);
   }, [sid, navigation && navigation.revision]);
-  React.useEffect(function () { return function () { generation.current++; }; }, [sid]);
+  // A page that is closed while a file is on its way stops the transfer; the Host then stops ssh, and nothing half done is kept.
+  React.useEffect(function () { return function () { transferRef.current?.abort(); }; }, []);
   function save() {
     if (!preview || !dirty || operationRef.current) return;
     operationRef.current = "write";
@@ -138,6 +168,7 @@ export function RemoteFilesSidebar(props) {
       setPreview(Object.assign({}, preview, r, { path: preview.path, content: content }));
     });
   }
+  function transferEnded() { operationRef.current = ""; setBusy(false); setTransfer(null); transferRef.current = null; }
   function upload(file, overwrite) {
     if (!file || busy || dirty) return;
     if (!overwrite && entries.some(function (entry) { return entry.name === file.name; })) {
@@ -148,20 +179,59 @@ export function RemoteFilesSidebar(props) {
     setUploadPending(null);
     var path = fileEntryPath(dir, file.name);
     var version = ++generation.current;
-    setBusy(true); setError("");
-    fetch(HTTP_BASE + "/session-upload?sessionId=" + encodeURIComponent(sid) + "&path=" + encodeURIComponent(path) +
-      (overwrite ? "&overwrite=true" : ""), {
-      method: "POST", body: file, headers: { "x-requested-with": "XMLHttpRequest" }
-    }).then(function (response) { return response.json(); }).then(function (result) {
+    var controller = new AbortController(); transferRef.current = controller;
+    setBusy(true); setError(""); setNotice(""); setTransfer({ kind: "upload", name: file.name, loaded: null, total: null });
+    // The size is the file's own, as the browser knows it: the remote program waits for exactly that many bytes.
+    transferFile(HTTP_BASE + "/session-upload?sessionId=" + encodeURIComponent(sid) + "&path=" + encodeURIComponent(path) +
+      (overwrite ? "&overwrite=true" : "") + "&size=" + file.size, {
+      method: "POST", body: file, headers: { "x-requested-with": "XMLHttpRequest" }, signal: controller.signal,
+      onProgress: function (progress) { if (transferRef.current === controller) setTransfer({ kind: "upload", name: file.name, loaded: progress.loaded, total: progress.total }); }
+    }).then(function (result) {
       if (version !== generation.current) return;
-      operationRef.current = ""; setBusy(false);
-      if (!result || !result.ok) { setError(formatError(result, t("agents.upload"))); return; }
+      transferEnded();
+      var value = result.response;
+      if (!result.ok || !value || !value.ok) { setError(formatError(value, t("agents.upload"))); return; }
       load(dir, false);
     }).catch(function (err) {
       if (version !== generation.current) return;
-      operationRef.current = ""; setBusy(false); setError(String(err.message || err));
+      transferEnded();
+      // A transfer that was stopped is said as that; one that broke is a failure, said where a refusal is.
+      if (err.code === "cancelled") setNotice(t("files.uploadStopped")); else setError(err.code === "network_error" ? t("files.uploadInterrupted") : String(err.message || err));
     });
   }
+  function download() {
+    if (!preview || operationRef.current) return;
+    operationRef.current = "download";
+    var version = ++generation.current;
+    var controller = new AbortController(); transferRef.current = controller;
+    var name = preview.path.slice(preview.path.lastIndexOf('/') + 1);
+    // The size of the file is the length of the answer without the receipt that follows it; both are the browser's own count.
+    var size = function (total) { return Math.max(total - TRANSFER_RECEIPT_BYTES, 0); };
+    setBusy(true); setError(""); setNotice(""); setTransfer({ kind: "download", name: name, loaded: null, total: null });
+    transferFile(remoteFileUrl(sid, preview.path, false) + "&receipt=1", {
+      responseType: "blob", signal: controller.signal,
+      onProgress: function (progress) {
+        if (transferRef.current === controller) setTransfer({ kind: "download", name: name, loaded: Math.min(progress.loaded, size(progress.total)), total: size(progress.total) });
+      }
+    }).then(async function (result) {
+      // The conversation shown may have changed while the file was on its way; a download that was asked for is still saved.
+      // A refusal is the Host's own words, small; a file is answered with the receipt after it.
+      const refused = result.ok ? null : await readJson(result.response);
+      const receipt = result.ok ? await readReceipt(result.response) : null;
+      if (version === generation.current) transferEnded();
+      if (refused || !receipt || receipt.ok !== true) {
+        if (version === generation.current) setError(formatError(refused || receipt, t("files.downloadUnverified")));
+        return;
+      }
+      if (!saveBlob(result.response.slice(0, result.response.size - TRANSFER_RECEIPT_BYTES), name) && version === generation.current) setError(t("files.downloadUnavailable"));
+    }).catch(function (err) {
+      if (version !== generation.current) return;
+      transferEnded();
+      // A transfer that was stopped is said as that; one that broke is a failure.
+      if (err.code === "cancelled") setNotice(t("files.downloadStopped")); else setError(t("files.downloadInterrupted"));
+    });
+  }
+  function stopTransfer() { transferRef.current?.abort(); }
   const view = fileViewState({busy,loaded,preview,entries,error});
   const fileKind = preview ? filePreviewKind(preview.path) : 'text';
   const language = preview ? languageForFile(preview.path) : 'plain';
@@ -243,7 +313,8 @@ export function RemoteFilesSidebar(props) {
             t(sourceMode?'files.preview':'files.edit')) : null,
           !preview.binary ? h(ui.Button,{variant:dirty?'primary':'ghost',size:'sm',disabled:busy||!dirty,onClick:save},t('acp.saveFile')) : null,
           dirty ? h(ui.Button,{variant:'ghost',size:'sm',disabled:busy,onClick:()=>setContent(preview.content)},t('acp.discardFile')) : null,
-          h('a',{className:'rssh-native-button rssh-native-button-sm rssh-native-button-ghost rssh-files-tool','data-variant':'ghost',href:remoteFileUrl(sid,preview.path,false),download:'',title:t('agents.download'),'aria-label':t('agents.download')},h(FileActionIcon,{kind:'download'})))),
+          // The file is fetched by the page, checked against what the Host read, and only then handed to the browser to save.
+          h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-tool',disabled:busy,onClick:download,title:t('agents.download'),'aria-label':t('agents.download')},h(FileActionIcon,{kind:'download'})))),
       preview.binary
         ? (!preview.tooLarge && fileKind === 'image'
           ? h('div',{className:'rssh-files-image-view'},h('img',{key:preview.viewRevision,className:'rssh-files-image',src:remoteFileUrl(sid,preview.path,true),alt:preview.path,onError:()=>setError(t('files.imageFailed'))}))
@@ -265,7 +336,14 @@ export function RemoteFilesSidebar(props) {
           h('span',{className:'rssh-files-name'},entry.name),entry.type==='file'?h('span',{className:'rssh-files-size'},formatFileSize(entry.size)):null);
       })),
     h('div',{className:'rssh-files-footer',role:'status'},
-      busy ? h(React.Fragment,null,h(ui.StateDot,{state:'ongoing'}),t(operationRef.current?'acp.fileSaving':'agents.loading'))
+      // While a file moves, how far it has got is shown only once the browser has counted both numbers; never an estimate.
+      transfer ? h(React.Fragment,null,h(ui.StateDot,{state:'ongoing'}),
+          t(transfer.kind==='upload'?'files.uploading':'files.downloading',{name:transfer.name}),
+          Number.isSafeInteger(transfer.loaded) && Number.isSafeInteger(transfer.total) && transfer.total>0 && transfer.loaded<=transfer.total
+            ? h(React.Fragment,null,h('progress',{className:'rssh-files-transfer-progress',max:transfer.total,value:transfer.loaded,'aria-label':t('files.transferProgress')}),
+              h('span',{className:'rssh-files-transfer-counts'},formatFileSize(transfer.loaded),' / ',formatFileSize(transfer.total))) : null,
+          h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-transfer-stop',onClick:stopTransfer},t('acp.stop')))
+        : busy ? h(React.Fragment,null,h(ui.StateDot,{state:'ongoing'}),t(operationRef.current?'acp.fileSaving':'agents.loading'))
         : preview ? (dirty?t('files.modified'):preview.binary?'':t('files.saved'))
         : loaded ? (truncated?t('files.truncated'):t('files.items',{count:entries.length})) : ''),
     uploadPending ? h(ui.Modal, { open: true, title: t("acp.overwriteFile"), closeLabel: t("acp.close"),
