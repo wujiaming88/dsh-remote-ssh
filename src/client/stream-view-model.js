@@ -197,6 +197,19 @@ export function connectionLabelKey(state) {
 // enough to cover a normal Session switch (an attach round trip plus replay),
 // short enough that a real stall is still reported promptly.
 export const SYNC_GRACE_MS = 1500;
+// How much longer a connection may stay silent, or null when it owes a notice
+// now. Two waits are silent inside the grace window. One is a subscription
+// that was up before and is being opened again. The other is the first
+// connection of a page that has never been connected — only while the Host's
+// link to the owner is already up, which makes that connection a local round
+// trip; over a link that still has to be built, the first connection is shown
+// from its first moment. The silence ends at the subscription in any case:
+// nothing is drawn or enabled before a part has reported it.
+export function connectionGraceRemaining(state,{now=Date.now}={}) {
+  const first=!state.everConnected&&state.binding?.transportState==='connected';
+  const since=state.connecting?(first?state.connectingAt:undefined):state.everConnected?state.disconnectedAt:first?state.connectingAt:undefined;
+  return typeof since==='number'?Math.max(0,SYNC_GRACE_MS-(now()-since)):null;
+}
 export function connectionPresentation(state, { now = Date.now } = {}) {
   const remote=remoteConnectionPresentation(state);
   // The browser-subscription diagnostic belongs inside the single bar, behind
@@ -220,8 +233,12 @@ export function connectionPresentation(state, { now = Date.now } = {}) {
   // `connecting` means recovery is already in flight (automatic or a retry the
   // user just clicked). Never offer Retry on top of an in-progress attempt.
   // A first-ever connection has never been up, so "Connection lost" would be a
-  // false claim: it gets its own honest title.
-  if(state.connecting)return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:state.everConnected?'flow.reconnectingTitle':'flow.connectingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
+  // false claim: it gets its own honest title. While the Host's link is up it
+  // is also a local round trip, and is silent inside the grace window.
+  if(state.connecting){
+    if(connectionGraceRemaining(state,{now})>0)return null;
+    return {kind:'reconnecting',labelKey:state.everConnected?'flow.syncResuming':'flow.syncConnecting',titleKey:state.everConnected?'flow.reconnectingTitle':'flow.connectingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
+  }
   if(remote.offline){
     // The SSH side is the thing that is down, so its cause leads: transportState
     // names the state and lastTransportError carries the Host's own message.
@@ -238,12 +255,10 @@ export function connectionPresentation(state, { now = Date.now } = {}) {
   // its own stream. Showing a bar and locking the composer for the few hundred
   // milliseconds it takes made every Session switch look like a disconnect.
   // Stay silent for a grace window; only a re-attach that outlasts it is a stall
-  // worth telling the reader about. A first-ever connection has nothing on
-  // screen yet, so it is never silenced.
+  // worth telling the reader about. A first-ever connection over a link that is
+  // not up yet has nothing on screen yet, so it is never silenced.
   if(!state.connected){
-    const since=typeof state.disconnectedAt==='number'?state.disconnectedAt:null;
-    const withinGrace=state.everConnected&&since!==null&&(now()-since)<SYNC_GRACE_MS;
-    if(withinGrace)return null;
+    if(connectionGraceRemaining(state,{now})>0)return null;
     return {kind:'syncing',labelKey:state.everConnected?(state.subscriptionDiagnostic?.reason==='eof'?'flow.syncResuming':'flow.syncReconnecting'):'flow.syncConnecting',titleKey:'flow.syncingTitle',detail:streamDetail,causeKey:streamCause,attempt:streamAttempt,causeCode:streamCode,tone:'neutral',manual:false};
   }
   // A fatal Agent error can arrive over a healthy link (the remote emits a

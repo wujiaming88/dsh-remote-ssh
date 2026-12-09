@@ -206,16 +206,23 @@ if (!installed || !uiDeps) {
     const view = () => page.container.querySelector('.ra-acp');
     const editor = () => one(page.container, 'textarea.rssh-native-composer-input');
     const pane = () => page.container.querySelector('section.ra-acp-view');
-    return { ...page, the, pool, opened, sideChat, slots, view, editor, pane,
+    return { ...page, backend, the, pool, opened, sideChat, slots, view, editor, pane,
       status: () => page.container.querySelector('.rssh-status'),
       notice: () => one(page.container, '.rssh-native-composer-noticeError'),
       alerts: () => all(page.container, '[role="alert"]').map(text).filter(Boolean) };
   }
   // Opens a conversation and waits until its subscription is up: the moment after the pane has loaded, when a person can write.
+  // Connected is the subscription's first frame, and not the absence of a notice: over a link the Host already holds
+  // the first connection of a page is silent for a moment before that frame arrives (stream-view-model.js).
+  const connected = page => page.pool.peek(page.backend)?.state.connected === true;
+  async function untilConnected(page) {
+    await settle();
+    for (let round = 0; round < 20 && !connected(page); round++) await beat(page);
+    assert.ok(connected(page), 'the subscription is up');
+  }
   async function up(t, options) {
-    const page = await open(t, options); await settle();
-    for (let round = 0; round < 20 && one(page.container, '.rssh-connection-bar'); round++) await beat(page);
-    assert.ok(one(page.container, '.rssh-connection-bar') === null, 'the conversation is connected');
+    const page = await open(t, options); await untilConnected(page);
+    assert.ok(one(page.container, '.rssh-connection-bar') === null, 'and nothing is said about the connection');
     return page;
   }
 
@@ -245,17 +252,16 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.the.sent('acpStart'), [{ dshSessionId: 'dsh-1' }], 'the Host is asked to start the Agent of this Session');
       starting.resolve({ ok: true, session: agent() }); await settle();
       assert.deepEqual(page.the.sent('acpEvents'), [{ id: 'acp-1', limit: 2000, turnWindow: { minTurns: 3 }, tail: true }], 'once it has, the newest page of its history is asked for');
-      // The Host has answered; the subscription's first frame has not arrived.
+      // The Host has answered; the subscription's first frame has not arrived. The link to the owner is up, so this wait
+      // is silent inside its grace window (a later test waits the window out); the composer still says why nothing is sent.
       assert.ok(page.view(), 'the conversation is drawn as soon as the Host has answered');
-      const bar = one(page.view(), '.rssh-connection-bar');
-      assert.equal(bar?.dataset.kind, 'syncing', 'the bar says the latest messages are being synced');
-      assert.match(text(bar), /正在同步最新消息/);
+      assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'nothing is said about the connection inside the grace window');
       assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'a connection that has never been up has nothing to restore: the composer promises only that sending comes once connected');
       await typeInto(page.editor(), 'hello'); await keyOn(page.editor(), 'Enter'); await settle();
       assert.equal(page.the.sent('acpPrompt').length, 0, 'nothing is sent before the subscription is up');
       assert.equal(page.editor().value, 'hello', 'and what was written is kept');
       assert.equal(buttonLabelled(page.view(), '发送').disabled, true);
-      for (let round = 0; round < 20 && one(page.container, '.rssh-connection-bar'); round++) await beat(page);
+      await untilConnected(page);
       assert.deepEqual(page.the.sent('acpAttach').map(args => [args.id, args.cursor]), [['acp-1', { generation: 'g1', seq: 0 }]], 'the events are subscribed to from where the history ended');
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'and the bar is gone once the subscription is up');
       assert.equal(page.pane().getAttribute('aria-label'), '远端 Agent');
@@ -279,10 +285,11 @@ if (!installed || !uiDeps) {
       assert.equal(page.the.sent('acpEvents')[0].tail, true, 'and its history is read alongside, not after it');
       assert.match(text(page.view()), /Earlier question/, 'what was asked before is already on screen');
       assert.match(text(page.view()), /Earlier answer/, 'and so is what was answered');
-      assert.match(text(one(page.view(), '.rssh-connection-bar')), /正在连接/, 'while the owner is being asked for, the bar says so');
+      // The Host already holds the link to this owner, so asking for it is a local round trip: inside the grace window nothing is said (the test after this one waits the window out).
+      assert.equal(one(page.view(), '.rssh-connection-bar'), null, 'while the owner is being asked for over a link the Host already holds, nothing is said inside the grace window');
       assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'and the composer promises sending once connected — there is nothing of this connection to restore yet');
-      resuming.resolve({ ok: true, session: agent({ cursor: { generation: 'g1', seq: 3 } }) }); await settle();
-      for (let round = 0; round < 20 && one(page.container, '.rssh-connection-bar'); round++) await beat(page);
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and nothing can be sent before the subscription is up');
+      resuming.resolve({ ok: true, session: agent({ cursor: { generation: 'g1', seq: 3 } }) }); await untilConnected(page);
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'once the subscription is up, no notice remains');
       assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件');
       assert.equal(page.the.sent('acpStart').length, 0, 'and nothing was started at any point');
@@ -295,6 +302,45 @@ if (!installed || !uiDeps) {
       assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在恢复远端会话/, 'taking over a detached execution is said as restoring the session');
       assert.equal(one(again.container, '[data-composer-placeholder]').textContent, '连接恢复后即可发送', 'and the composer, which has a connection to restore, says when it can send again');
       assert.equal(again.the.sent('acpResume').length, 1);
+    } finally { await again.unmount(); }
+  });
+
+  test('the first connection of a page is silent inside the grace window while the Host already holds the link, is named once the window has lapsed, and is named at once over a link that has to be built', async t => {
+    const resuming = deferred();
+    const page = await open(t, { backend: session({ binding: agent() }), answered: { acpResume: () => resuming.promise } });
+    try {
+      await settle(200);
+      assert.equal(one(page.view(), '.rssh-connection-bar'), null, '200ms in: no notice, no spinner');
+      assert.equal(one(page.view(), '.rssh-connection-icon-spin'), null);
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'the composer says why nothing can be sent');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and stays locked: no part has reported a subscription');
+      assert.equal(page.the.sent('acpResume').length, 1);
+      // The window is 1.5 s; past it the same wait is owed its name.
+      await settle(1400);
+      assert.match(text(one(page.view(), '.rssh-connection-bar')), /正在连接/, 'once the window has lapsed the wait is named');
+      assert.equal(one(page.view(), '.rssh-connection-bar').getAttribute('data-kind'), 'reconnecting');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, true);
+      // The owner has answered; the subscription's first frame has not arrived. The wait keeps its other name, and the composer stays locked.
+      resuming.resolve({ ok: true, session: agent() }); await settle();
+      assert.match(text(one(page.view(), '.rssh-connection-bar')), /正在同步最新消息/, 'waiting for the first frame is named as such');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and still nothing can be sent');
+      await untilConnected(page);
+      assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'the first frame of the subscription ends it');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件');
+      await typeInto(page.editor(), 'hello');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'and the composer is unlocked');
+    } finally { await page.unmount(); }
+    // A conversation the Host holds no link for — its record as the Host lists it when nothing is attached: the link
+    // has to be built, and the wait is said from its first moment.
+    const cold = agent({ status: 'detached', transportState: 'detached', remoteExecution: { id: 'owner', protocol: 'dsh-acp-broker/1', epoch: 'epoch-1', taskStatus: 'ready' } });
+    const again = await open(t, { backend: session({ sessionId: 'dsh-2', binding: cold }), snapshot: cold, answered: { acpResume: () => new Promise(() => {}) } });
+    try {
+      await settle();
+      assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在连接/, 'a cold attach is named at once');
+      assert.ok(one(again.view(), '.rssh-connection-icon-spin'), 'with its spinner');
+      // The composer says that nothing can be sent, in its own words for a link that is down.
+      assert.notEqual(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件');
+      assert.equal(buttonLabelled(again.view(), '发送').disabled, true);
     } finally { await again.unmount(); }
   });
 

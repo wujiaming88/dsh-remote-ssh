@@ -74,6 +74,19 @@ test('the disabled composer explains itself in place',()=>{
   assert.match(body,/mode:primaryMode,pendingKind,disabled:inputUnavailable/,'composer stays disabled while offline');
 });
 
+test('every surface that shows a connection notice ends a silent grace window with the same clock',()=>{
+  // The notice itself decides whether a wait is silent (stream-view-model.js). The page must be drawn again when that
+  // silence lapses, or a stall would stay invisible until something else changed. One hook does it, and neither the
+  // conversation pane nor the side conversation keeps a copy of the rule.
+  const status=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  assert.match(status,/export function useConnectionGrace\(state\) \{[\s\S]*?const remaining=state\?connectionGraceRemaining\(state\):null;[\s\S]*?setTimeout\(\(\)=>setClock\(value=>value\+1\),remaining\);/);
+  assert.doesNotMatch(status,/SYNC_GRACE_MS/,'the clock asks the model how long is left; it does not count the window itself');
+  for(const [name,source] of [['chat.js',chat],['side-chat.js',readFileSync(new URL('../src/client/side-chat.js',import.meta.url),'utf8')]]){
+    assert.match(source,/useConnectionGrace\(state\);/,name+' ends the silence with the shared clock');
+    assert.doesNotMatch(source,/SYNC_GRACE_MS/,name+' has no window of its own');
+  }
+});
+
 test('the bar, its styles and messages are registered once',()=>{
   assert.match(index,/import \{messages as connectionMessages\} from '\.\/connection-status\.js'/);
   assert.match(index,/import connectionCss from '\.\/connection-status\.css'/);

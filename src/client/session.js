@@ -94,9 +94,12 @@ export class SessionClient {
     if (this.disposed) return;
     // Stamp the moment the subscription last went down, so the presentation can
     // tell a brief re-attach (silence it) from a stall (show it). One place,
-    // not six: every `connected:false` passes through here.
+    // not six: every `connected:false` passes through here. The moment the
+    // first connection began is stamped the same way, for the silence a live
+    // link gives a page that has never been connected.
     if(patch.connected===false&&this.state.connected!==false)patch={...patch,disconnectedAt:Date.now()};
-    if(patch.connected===true)patch={...patch,disconnectedAt:null};
+    if(patch.connecting===true&&this.state.connecting!==true)patch={...patch,connectingAt:Date.now()};
+    if(patch.connected===true)patch={...patch,disconnectedAt:null,connectingAt:null};
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }

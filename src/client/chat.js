@@ -12,8 +12,8 @@ import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
 import {visibleTranscriptItem} from './transcript-model.js';
-import {remoteConnectionPresentation,connectionPresentation,SYNC_GRACE_MS} from './stream-view-model.js';
-import {ConnectionStatusBar} from './connection-status.js';
+import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
+import {ConnectionStatusBar,useConnectionGrace} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
 import {AttachmentList, ToolImagePreview} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
@@ -75,17 +75,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     return()=>{current=false;};
   },[bindingId,sid,state.hasEarlier,boundarySeq]);
   const dock=dockState(state,ledger?.bindingId===bindingId?ledger:null);
-  // A silent re-attach must not stay silent forever: when the grace window
-  // lapses with the stream still down, the bar has to appear. State does not
-  // change on its own at that moment, so re-render once at the deadline.
-  const [graceClock,setGraceClock]=React.useState(0);
-  const graceRemaining=state.everConnected&&!state.connected&&typeof state.disconnectedAt==='number'
-    ?SYNC_GRACE_MS-(Date.now()-state.disconnectedAt):null;
-  React.useEffect(()=>{
-    if(graceRemaining===null||graceRemaining<=0)return;
-    const timer=setTimeout(()=>setGraceClock(value=>value+1),graceRemaining);
-    return()=>clearTimeout(timer);
-  },[graceRemaining,graceClock]);
+  // A silent grace window must not stay silent forever: when it lapses with the
+  // stream still down, the bar has to appear. State does not change on its own
+  // at that moment, so the page is drawn once more at the deadline.
+  useConnectionGrace(state);
   const connection=connectionPresentation(state,{now:Date.now});
   const composer=client.composer;
   const composerState=React.useSyncExternalStore(composer.subscribe,composer.getSnapshot,composer.getSnapshot);

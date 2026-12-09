@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
+import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,connectionGraceRemaining,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
@@ -300,7 +300,8 @@ test('both titles exist in both locales',()=>{
 // already on screen and the owner is reachable, so a bar plus a locked composer
 // for a few hundred milliseconds made every switch look like a disconnect.
 // Re-attaches now get a grace window of silence; only a stall outlasting it is
-// shown. First-ever connections are never silenced: nothing is on screen yet.
+// shown. A first-ever connection is silent only over a link the Host already holds (the tests at the end of this
+// file); without a stamp for when it began it is shown at once, like any other wait.
 test('a re-attach is silent inside the grace window and shown after it',()=>{
   const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
   const dropped=state({binding,connected:false,everConnected:true,disconnectedAt:1000,subscriptionDiagnostic:{reason:'eof',code:null,retryAttempt:1}});
@@ -315,7 +316,7 @@ test('a re-attach is silent inside the grace window and shown after it',()=>{
   // Exactly at the boundary the window has lapsed.
   assert.notEqual(connectionPresentation(dropped,{now:()=>1000+SYNC_GRACE_MS}),null);
 });
-test('a first-ever connection is never silenced',()=>{
+test('a first-ever connection with no stamp of when it began is shown at once',()=>{
   const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
   const first=state({binding,connected:false,everConnected:false,disconnectedAt:1000});
   assert.notEqual(connectionPresentation(first,{now:()=>1001}),null,'1ms in: already shown');
@@ -341,4 +342,54 @@ test('the grace window only silences the browser-stream path, never an SSH outag
 test('a healthy stream is unaffected by the stamp',()=>{
   const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'prompting'};
   assert.equal(connectionPresentation(state({binding,connected:true,everConnected:true,disconnectedAt:null}),{now:()=>1}),null);
+});
+
+// Measured 2026-12-09 from the plugin's own records: on devbox-krb a cold attach took 1–4.5 s, and one whose link the
+// Host already held was a local round trip. The latter was labelled "Connecting" for as long as it took — a flash on
+// every opening of such a conversation after the Host had attached it. While the Host's link is up, the first
+// connection of a page is silent inside the same grace window a re-attach gets; a first connection over a link that is
+// not up is still shown at once.
+test('the first connection of a page is silent inside the grace window while the link the Host holds is up, and is named once the window has lapsed',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'ready'};
+  const asking=state({binding,connecting:true,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
+  assert.equal(connectionPresentation(asking,{now:()=>1001}),null,'1ms in: nothing is drawn');
+  assert.equal(connectionPresentation(asking,{now:()=>2499}),null,'1ms before the end of the window: still nothing');
+  const late=connectionPresentation(asking,{now:()=>2500});
+  assert.equal(late.titleKey,'flow.connectingTitle','when the window has lapsed the wait is named');
+  assert.equal(late.labelKey,'flow.syncConnecting');assert.equal(late.manual,false);assert.equal(late.kind,'reconnecting');
+  assert.equal(connectionPresentation(asking,{now:()=>90000}).titleKey,'flow.connectingTitle');
+  // The owner has answered and the subscription's first frame is awaited: the same window, and the title that wait has.
+  const syncing=state({binding,connecting:false,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
+  assert.equal(connectionPresentation(syncing,{now:()=>1100}),null);
+  assert.equal(connectionPresentation(syncing,{now:()=>2500}).titleKey,'flow.syncingTitle');
+  // What the page's clock is told: how much silence is left, and none when a notice is owed now.
+  assert.equal(connectionGraceRemaining(asking,{now:()=>1100}),SYNC_GRACE_MS-100);
+  assert.equal(connectionGraceRemaining(syncing,{now:()=>2400}),100);
+  assert.equal(connectionGraceRemaining(asking,{now:()=>2500}),0);
+  assert.equal(connectionGraceRemaining(state({binding,connecting:true,connected:false,everConnected:true,connectingAt:1000}),{now:()=>1001}),null,'a page that was connected before is told at once that it is reconnecting');
+  assert.equal(connectionGraceRemaining(state({binding,connected:true,everConnected:true,connectingAt:1000}),{now:()=>1001}),null,'nothing is silent about a live stream');
+  assert.equal(connectionGraceRemaining(state({binding,connected:false,everConnected:true,disconnectedAt:1000}),{now:()=>1100}),SYNC_GRACE_MS-100,'a re-attach keeps its window');
+});
+
+test('a first connection over a link that is not up is shown from its first moment',()=>{
+  // What the Host says of a conversation it holds no link for, and of one it is starting.
+  for(const binding of [{remoteExecution:{id:'owner'},transportState:'detached',status:'detached'},{status:'starting'},{remoteExecution:{id:'owner'},transportState:'reconnecting',status:'ready'}]){
+    const asking=state({binding,connecting:true,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
+    const shown=connectionPresentation(asking,{now:()=>1001});
+    assert.notEqual(shown,null,JSON.stringify(binding));
+    assert.equal(shown.manual,false);
+    assert.equal(connectionGraceRemaining(asking,{now:()=>1001}),null,'no silence is owed to a link that has to be built');
+    const syncing=state({binding,connecting:false,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
+    assert.notEqual(connectionPresentation(syncing,{now:()=>1001}),null,JSON.stringify(binding));
+    assert.equal(connectionGraceRemaining(syncing,{now:()=>1001}),null);
+  }
+});
+
+test('a first connection with no record of when it began is shown at once, never silenced for good',()=>{
+  const binding={remoteExecution:{id:'owner'},transportState:'connected',status:'ready'};
+  for(const connectingAt of [undefined,null,'soon'])for(const connecting of [true,false]){
+    const page=state({binding,connecting,connected:false,everConnected:false,connectingAt,subscriptionDiagnostic:null});
+    assert.notEqual(connectionPresentation(page,{now:()=>9e15}),null,'connecting='+connecting+' connectingAt='+connectingAt);
+    assert.equal(connectionGraceRemaining(page,{now:()=>9e15}),null);
+  }
 });
