@@ -101,6 +101,11 @@ export function SessionSetup({ backend, onSelected }) {
     if (value === 'bypass' && !(form.permission === 'bypass' && form.confirmBypass)) {
       setAcknowledged(false); setConfirmation(true); return;
     }
+    // Bypass, already confirmed and chosen again, is not a change: it stays
+    // confirmed. Changing the permission drops a confirmation, and going
+    // through that here left the seat reading "Bypass" with Start disabled
+    // and nothing said.
+    if (value === 'bypass') { clearError(); return; }
     change('permission', value);
   };
   const cancelConfirmation = () => { setConfirmation(false); setAcknowledged(false); };

@@ -53,7 +53,8 @@ export function ConversationStatus({kind,title,description,code,nodeMissing,need
   return h('section',{className:'rssh-status','data-kind':kind,role:error?'alert':'status'},
     error?h(WarningIcon):h('span',{className:'rssh-status-spinner',role:'img','aria-label':title||t('status.starting')},
       h(ui.StateDot,{state:'ongoing',size:28})),
-    h('h2',{className:'rssh-status-title'},title||t(error?'status.failed':'status.starting')),
+    // A failure is named for what went wrong — connection, missing runtime, missing session — not always in general terms.
+    h('h2',{className:'rssh-status-title'},title||(error?statusTitle(code,t):t('status.starting'))),
     error&&code?h('code',{className:'rssh-status-code'},code):null,
     error?h('p',{className:'rssh-status-description'},description||t('status.failed')):null,
     rebuild?h('p',{className:'rssh-status-note'},t('status.recreateHint')):null,

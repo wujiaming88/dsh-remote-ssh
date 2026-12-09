@@ -1,3 +1,4 @@
+import {guarded} from './guard.js';
 import React from 'react';
 import {api,stream,h,ui,useT,formatError,NAMESPACE} from './shared.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
@@ -358,11 +359,11 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
       if(current?.kind==='fork'){hideForkDialog(current);publish(null);}
       else if(!current?.busy)publish(null);
     },submitAction:submit,openFork:openForkResult,
-      allowNewFork:value=>{if(current?.kind==='fork'&&!current.busy){const task=forkTasks.get(current.operationId);if(task){task.allowNew=!!value;updateFork(task);}}}})},ActionsDialog));
+      allowNewFork:value=>{if(current?.kind==='fork'&&!current.busy){const task=forkTasks.get(current.operationId);if(task){task.allowNew=!!value;updateFork(task);}}}})},guarded(ActionsDialog)));
   ctx.slots.inject('sidebar.session.row.trailing',()=>ctx.slots.register({
     name:'sidebar.session.row.trailing',id:'remote-session.fork-status',order:-90,locale:NAMESPACE,
     inject:()=>({hooks:{remoteSessionForkStatuses:forkStatusSource},openForkStatus:reopenForkStatus}),
-  },ForkStatusButton));
+  },guarded(ForkStatusButton)));
   // Keep the native menu/shortcut label, but route remote sessions through the
   // Host's ACP fork. This avoids a second menu entry while preserving native
   // local-session behavior. The provisional dialog is published synchronously;

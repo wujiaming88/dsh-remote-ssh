@@ -41,6 +41,8 @@ export function RemoteFilesSidebar(props) {
   var sid = String(props.sessionId || "");
   var tabInfo = props.useTabInfo();
   var navigation = tabInfo && tabInfo.tab && tabInfo.tab.navigation;
+  // The conversation whose files the page shows.
+  var shownSession = React.useRef(sid);
   var [dir, setDir] = React.useState(".");
   var [entries, setEntries] = React.useState([]);
   var [loaded, setLoaded] = React.useState(false);
@@ -69,18 +71,26 @@ export function RemoteFilesSidebar(props) {
   var dirty = preview && !preview.binary && content !== preview.content;
   React.useLayoutEffect(function () {
     remoteFileEditors.set(editorKey, { blocked: !!dirty || operationRef.current === "write" || operationRef.current === "upload",
-      notify: function () { setError(t("acp.unsavedFile")); } });
+      // Why the tab stays open is said: what is unsaved, or the write or upload still under way.
+      notify: function () { setError(dirty ? t("acp.unsavedFile") : t("acp.fileSaving")); } });
     return function () { remoteFileEditors.delete(editorKey); };
   }, [editorKey, dirty, busy]);
+  // A word about having to wait — for unsaved edits, or for a write or upload under way — is taken back once neither holds,
+  // so the page never goes on saying a file is unsaved after it has been saved or its edit discarded.
+  React.useEffect(function () {
+    if (dirty || busy) return;
+    setError(function (message) { return message === t("acp.unsavedFile") || message === t("acp.fileSaving") ? "" : message; });
+  }, [dirty, busy]);
   React.useEffect(function () {
     if (!dirty) return;
     function preventUnload(event) { event.preventDefault(); event.returnValue = ""; }
     window.addEventListener("beforeunload", preventUnload);
     return function () { window.removeEventListener("beforeunload", preventUnload); };
   }, [dirty]);
-  function load(path, read) {
-    if (operationRef.current === "write" || operationRef.current === "upload") { setError(t("acp.fileSaving")); return; }
-    if (dirty) { setError(t("acp.unsavedFile")); return; }
+  // `moved`: the tab has just been moved to another conversation, and what it is asked to show for it is followed whatever was open before.
+  function load(path, read, moved) {
+    if (!moved && (operationRef.current === "write" || operationRef.current === "upload")) { setError(t("acp.fileSaving")); return; }
+    if (!moved && dirty) { setError(t("acp.unsavedFile")); return; }
     lastRequest.current = {path:path || ".",read:!!read};
     var version = ++generation.current;
     setBusy(true); setError("");
@@ -102,8 +112,17 @@ export function RemoteFilesSidebar(props) {
     });
   }
   React.useEffect(function () {
+    // The tab has been moved to another conversation: nothing of the files of the one before stays on the page — not the file that was
+    // open, nor an edit of it (which could then be saved into the other conversation's workspace), nor a write or an upload still under
+    // way for it, whose answer will not be shown here.
+    const moved = shownSession.current !== sid;
+    if (moved) {
+      shownSession.current = sid;
+      generation.current++; operationRef.current = ""; setBusy(false);
+      setPreview(null); setContent(""); setSourceMode(false); setEntries([]); setLoaded(false); setTruncated(false); setDir("."); setRemotePath(""); setUploadPending(null); setError("");
+    }
     var path = navigation && navigation.params && navigation.params.path;
-    load(path || ".", !!path);
+    load(path || ".", !!path, moved);
   }, [sid, navigation && navigation.revision]);
   React.useEffect(function () { return function () { generation.current++; }; }, [sid]);
   function save() {
@@ -164,13 +183,18 @@ export function RemoteFilesSidebar(props) {
   const empty = label => h('div',{className:'rssh-files-empty'},
     busy ? h(ui.StateDot,{state:'ongoing'}) : h(FileGlyph,{directory:!preview,name:preview?.path||dir}), h('p',null,label));
   // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree — at its line when one is named.
-  const openFound = result => { setPane('files'); wantedLine.current = result.line ?? null; void load(result.path, true); };
+  // The line is remembered with the file it belongs to, so it is waited for while that file is read, whatever else is on screen meanwhile.
+  const openFound = result => { setPane('files'); wantedLine.current = { path: result.path, line: result.line ?? null }; void load(result.path, true); };
   React.useEffect(function () {
-    const number = wantedLine.current;
-    // A line is looked for only in the file that was asked for; a file that failed to open leaves none to look for later.
-    if (preview && preview.path !== lastRequest.current.path) { wantedLine.current = null; return; }
-    if (number === null || !preview || busy) return;
+    const wanted = wantedLine.current;
+    if (!wanted) return;
+    // A line is looked for only in the file that was asked for. A file that failed to open, or was not asked for after all, leaves none to look for later.
+    const shown = !!preview && preview.path === wanted.path;
+    if (!shown && (!busy || lastRequest.current.path !== wanted.path)) { wantedLine.current = null; return; }
+    if (!shown || busy) return;
     wantedLine.current = null;
+    const number = wanted.line;
+    if (number === null) return;
     // The code preview has one element a line; the plain editor is one text area, where the line is selected to bring it into view.
     const line = pageRef.current && pageRef.current.querySelector('[data-line="' + number + '"]');
     if (line) {

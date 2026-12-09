@@ -140,6 +140,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
   const alive = React.useRef(false);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // A new attempt to connect — a retry, a rebuild — supersedes the failure of
+  // whatever was tried from the failure screen before it.
+  React.useEffect(() => { if (state.connecting) setError(''); }, [state.connecting]);
   const historyIdentity=value=>JSON.stringify([sid,value.cursor.generation,value.replayRevision||0]);
   const scroll=useTranscriptScroll(historyIdentity(state),state.items,!!state.binding&&!state.loading&&!state.failure,{
     getPage:()=>{const value=client.getSnapshot();return {identity:historyIdentity(value),
@@ -151,10 +154,14 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     const controller = new AbortController();
     const slash = fileQuery.lastIndexOf('/'), directory = slash < 0 ? '.' : fileQuery.slice(0, slash) || '.';
     const fragment = fileQuery.slice(slash + 1).toLowerCase();
-    const timer = setTimeout(async () => {
-      const result = await api('sessionFiles', { sessionId: sid, action: 'list', path: directory }, controller.signal);
-      if (controller.signal.aborted) return;
-      setFileOptions(result.ok ? result.entries.filter(entry => entry.name.toLowerCase().includes(fragment)).slice(0, 30).map(entry => ({ ...entry, path: `${directory === '.' ? '' : directory + '/'}${entry.name}` })) : []);
+    const timer = setTimeout(() => {
+      const lookup = async () => {
+        const result = await api('sessionFiles', { sessionId: sid, action: 'list', path: directory }, controller.signal);
+        if (controller.signal.aborted) return;
+        setFileOptions(result.ok ? result.entries.filter(entry => entry.name.toLowerCase().includes(fragment)).slice(0, 30).map(entry => ({ ...entry, path: `${directory === '.' ? '' : directory + '/'}${entry.name}` })) : []);
+      };
+      // A lookup that fails outright leaves the panel empty, as a failed one does: nothing is listed that the Host has not said.
+      lookup().catch(() => { if (!controller.signal.aborted) setFileOptions([]); });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [sid, fileQuery]);
@@ -208,7 +215,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       if (!alive.current) return;
       if (!confirmed) setPreparePlan(result.preparation);
       else { setPreparePlan(null); await client.connect(); }
-    } catch (failure) { if (alive.current) setError(failure.message); }
+    } catch (failure) { if (alive.current) { setPreparePlan(null); setError(failure.message); } }
     finally { if (alive.current) setBusy(''); }
   }
   // An image the agent READ opens here, in a modal. It needs the row's proof
@@ -240,7 +247,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     return 'opened';
   }
   // A text-like file too large to paste was attached as a file instead; said
-  // once, here, and forgotten with the next change to the message.
+  // once, here — for as long as it is still on the message — and forgotten
+  // when the message is sent, when an attachment is removed, or with the next files.
   const [intakeNotice,setIntakeNotice]=React.useState('');
   const intakeNoticeText=asFile=>asFile.length?t(asFile.length===1?'acp.attachmentUploadedInstead':'acp.attachmentUploadedInsteadMany',{
     name:asFile[0].name,count:asFile.length,size:formatFileSizeOver(asFile.reduce((sum,item)=>sum+item.size,0),MAX_TEXT_BYTES),limit:formatFileSize(MAX_TEXT_BYTES)}):'';
@@ -279,7 +287,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     state.loading || !state.binding || state.failure ? h(ConversationStatus, {
       kind: state.loading ? 'loading' : 'error',
       code: state.failure?.code,
-      description: state.error || state.failure?.error,
+      // The composer is not on this screen, so a failure of what was tried
+      // here — preparing the runtime — is said in its place: the newest reason
+      // the Agent is not running, in the Host's words.
+      description: actionError || state.error,
       needsPrepare: state.failure?.needsPrepare,
       nodeMissing: state.failure?.code === 'remote_node_missing',
       meta: startMeta,
@@ -299,7 +310,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 scroll.history.error?t(scroll.history.error.code==='history_no_progress'?'acp.historyNoProgress':'acp.historyFailed'):
                 scroll.history.loading?t('acp.historyLoading'):state.hasEarlier?t('acp.historyScrollHint'):hasVisibleContent?t('acp.historyStart'):''),
               scroll.history.error?h(ui.Button,{variant:'ghost',size:'sm',onClick:scroll.retryHistory},t('acp.historyRetry')):null),
-            hasVisibleContent?h(Transcript,{items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
             h(RunningTail,{state,t}))),
         scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
@@ -390,9 +401,18 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           }},
         // Disabled composer explains itself in place rather than in a second notice.
         // Match the bar's own claim: a first-ever connection has nothing to
-        // "restore", so its placeholder must not promise recovery either.
-        placeholder: t(!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder'
-          :connection.titleKey==='flow.connectingTitle'?'flow.composerConnecting':'flow.composerOffline'),
+        // "restore", so its placeholder must not promise recovery either. The
+        // bar names such a connection two ways — "Connecting" while the owner
+        // is being asked for, then "Syncing latest messages" while the
+        // subscription's first frame is awaited — and both must read "once
+        // connected", not "when the connection is restored". The same wait
+        // occurs with no bar at all: after the owner has answered a Retry, the
+        // bar is gone before the new subscription's first frame arrives, and
+        // nothing can be sent until it does. There too the placeholder says
+        // so, rather than standing ordinary beside a Send that cannot be pressed.
+        placeholder: t(!state.connected&&!remoteStatus.offline&&!remoteStatus.closed&&(!connection
+            ||connection.titleKey==='flow.connectingTitle'||connection.labelKey==='flow.syncConnecting')?'flow.composerConnecting'
+          :!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder':'flow.composerOffline'),
         showPlaceholder: !draft && !quotes.length && !attachments.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,

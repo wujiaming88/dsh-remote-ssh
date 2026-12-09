@@ -162,7 +162,9 @@ test('a path outside the workspace is said beside the row, in code, as a status 
   const cards = read('cards.js');
   assert.match(cards, /className:'rssh-tool-unopened', *role:'status'/);
   assert.match(cards, /setUnopened\(null\)/, 'a new click clears the previous notice');
-  assert.match(cards, /outcome==='outside'\)setUnopened\(String\(path\)\)/, 'only "outside" is said here');
+  // Asked for by a click, an output that could not be opened is said too — before, that click did nothing, without a word.
+  assert.match(cards, /outcome==='outside'\)\{setUnopened\(String\(path\)\);setOpened\(true\);\}/, 'a path outside the workspace is said here, and the details open for it');
+  assert.match(cards, /catch\(error\)\{sayOpenFailure\(error\);return;\}/, 'and so is an opening that threw');
   assert.match(cards, /h\('code', *null, *unopened\)/, 'the path is code');
   // the old copy pointed at a sidebar that cannot open the file either
   assert.doesNotMatch(cards + read('chat.js') + read('zh.js') + read('en.js'), /pathUnavailable/);

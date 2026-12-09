@@ -9,13 +9,13 @@ export const messages = {
     'fw.listenLocal': '本机监听端口', 'fw.listenReverse': '远端监听端口', 'fw.targetLocal': '目标（远端可达的服务）', 'fw.targetReverse': '目标（本机的服务）', 'fw.addTitle': '添加端口转发', 'fw.targetPlaceholder': '主机:端口，如 127.0.0.1:80', 'fw.targetInvalid': '目标要写成「主机:端口」，如 127.0.0.1:80。',
     'fw.start': '启动', 'fw.stop': '停止', 'fw.remove': '删除', 'fw.more': '更多操作：{name}', 'fw.running': '运行中', 'fw.stopped': '已停止', 'fw.exited': '已退出（代码 {code}）', 'fw.ended': '已结束', 'fw.none': '还没有端口转发',
     'fw.confirmTitle': '添加反向转发？', 'fw.confirmDescription': '反向转发会让远端主机在它的 127.0.0.1 上打开一个端口。共享主机上的其他进程可能借此访问本机的服务。',
-    'fw.confirmCheck': '我确认在这台远端主机上开放这个端口', 'fw.failed': '端口转发操作没有完成', 'fw.invalid': '请填写 1 到 65535 之间的端口' },
+    'fw.confirmCheck': '我确认在这台远端主机上开放这个端口', 'fw.failed': '端口转发操作没有完成', 'fw.listFailed': '端口转发列表没有读到', 'fw.invalid': '请填写 1 到 65535 之间的端口' },
   en: { 'fw.title': 'Port forwards', 'fw.description': 'Ports forwarded over SSH, listening on 127.0.0.1 only; they do not come back after DSH restarts.',
     'fw.local': 'This machine → remote', 'fw.reverse': 'Remote → this machine', 'fw.profile': 'Connection', 'fw.direction': 'Direction', 'fw.add': 'Add', 'fw.save': 'Save',
     'fw.listenLocal': 'Listen port here', 'fw.listenReverse': 'Listen port on the remote', 'fw.targetLocal': 'Target (a service the remote can reach)', 'fw.targetReverse': 'Target (a service of this machine)', 'fw.addTitle': 'Add a port forward', 'fw.targetPlaceholder': 'host:port, as 127.0.0.1:80', 'fw.targetInvalid': 'Write the target as host:port, as 127.0.0.1:80.',
     'fw.start': 'Start', 'fw.stop': 'Stop', 'fw.remove': 'Remove', 'fw.more': 'More actions: {name}', 'fw.running': 'Running', 'fw.stopped': 'Stopped', 'fw.exited': 'Exited (code {code})', 'fw.ended': 'Ended', 'fw.none': 'No port forwards yet',
     'fw.confirmTitle': 'Add a reverse forward?', 'fw.confirmDescription': 'A reverse forward has the remote host open a port on its 127.0.0.1. Other processes on a shared machine may reach a service of this machine through it.',
-    'fw.confirmCheck': 'I confirm opening this port on the remote host', 'fw.failed': 'The port forward action did not finish', 'fw.invalid': 'Ports must be between 1 and 65535' },
+    'fw.confirmCheck': 'I confirm opening this port on the remote host', 'fw.failed': 'The port forward action did not finish', 'fw.listFailed': 'The list of port forwards could not be read', 'fw.invalid': 'Ports must be between 1 and 65535' },
 };
 /** The target as a person writes it: the port is what follows the last colon, so that `[::1]:80` reads as it should. */
 export function parseTarget(text) {
@@ -104,6 +104,8 @@ export function ForwardsPanel(props) {
     // While the dialog is open, what went wrong is said inside it.
     failure && form === null ? h('p', { className: 'rssh-forwards-error', role: 'alert' }, failure) : null,
     report?.warning ? h('p', { className: 'rssh-forwards-error', role: 'status' }, report.warning) : null,
+    // A list that could not be read is said, with why — it is not shown as a list without forwards.
+    report?.failed ? h('p', { className: 'rssh-forwards-error', role: 'alert' }, t('fw.listFailed') + (report.failed ? ' — ' + report.failed : '')) : null,
     report && !report.failed && forwards.length === 0 && form === null ? h('p', { className: 'rssh-settings-muted rssh-settings-empty' }, t('fw.none')) : null,
     forwards.length ? h('div', { className: 'rssh-settings-list' }, forwards.map(forward => h('div', { key: forward.id, className: 'rssh-settings-row' },
       h('div', { className: 'rssh-settings-info' },

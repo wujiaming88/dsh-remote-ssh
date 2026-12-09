@@ -1,9 +1,10 @@
 import React from 'react';
+import {Guard} from './guard.js';
 import {h,ui,api,formatError} from './shared.js';
 import {ImagePreviewModal} from './attachments.js';
 import {NativeMessageImage,NativeSentFile} from './native-attachment-view.js';
 import {singleImageFit,attachmentFileMeta} from './native-attachment-model.js';
-import {isSentImage,sentAttachmentKey,sentImagePresentation,sentAttachmentName,shouldLoadSentAttachments} from './sent-attachments-model.js';
+import {isSentImage,sentAttachmentKey,sentImagePresentation,sentAttachmentName,sentImagePreview,shouldLoadSentAttachments} from './sent-attachments-model.js';
 
 // Mirror native MessageImage: the Session loader owns the durable URL and its
 // lifetime. This component owns only view state; thumbnail and Lightbox share
@@ -20,7 +21,7 @@ function SentImage({name,presentation,variant,t,load}) {
     if(src&&load)load(src).then(url=>{if(live)setResource({src,attempt,load,url});}).catch(()=>{if(live)setFailed(true);});
     return ()=>{live=false;};
   },[src,attempt,load]);
-  const previewSource=resource?.src===src&&resource.attempt===attempt&&resource.load===load?resource.url:null;
+  const previewSource=sentImagePreview(resource,src,attempt,load);
   const status=failed?'unavailable':presentation.status;
   const label=failed?t('acp.retryImagePreview'):status==='pending'?t('acp.sentImagePending'):status==='unavailable'?t('acp.sentImageUnavailable'):ready?t('acp.previewImage'):t('acp.imagePreviewLoading');
   const retry=()=>{if(src)load?.invalidate(src);setResource(null);setFailed(false);setReady(false);setAttempt(value=>value+1);};
@@ -59,7 +60,7 @@ export function SentTextFile({file,name,meta,title,sessionId,t}) {
           sourceContext?h(SourceContextBody,{text:view.text,t,name}):h('pre',{className:'rssh-sent-text-preview','aria-label':name},view.text)):null);
 }
 export function SentAttachments({item,context,phase,t}) {
-  const files=item.attachments||[],hasImages=files.some(isSentImage),key=sentAttachmentKey(context,item.turnId);
+  const files=Array.isArray(item.attachments)?item.attachments:[],hasImages=files.some(isSentImage),key=sentAttachmentKey(context,item.turnId);
   const [loaded,setLoaded]=React.useState(null),[attempt,setAttempt]=React.useState(0);
   const previousAttempt=React.useRef(0);
   React.useEffect(()=>{
@@ -82,7 +83,7 @@ export function SentAttachments({item,context,phase,t}) {
     h('div',{className:'rssh-native-sent-attachmentRow','data-message-attachments':''},files.map((file,index)=>{
       const name=sentAttachmentName(file,index,t),previewable=file?.type==='text'&&typeof file.remotePath==='string'&&file.remotePath.startsWith('/')&&Number.isSafeInteger(file.size)&&file.size>=0&&file.size<=64*1024&&!!context?.dshSessionId;
       return isSentImage(file)?h('div',{key:JSON.stringify([key,index]),className:'rssh-native-image-gallery','data-align':'end'},
-        h(SentImage,{name,t,load:context?.loadImage,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId)})):
+        h(Guard,null,h(SentImage,{name,t,load:context?.loadImage,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId)}))):
         previewable?h(SentTextFile,{key:JSON.stringify([file.remotePath,index]),file,name,meta:attachmentFileMeta(name,file.size??file.bytes),sessionId:context.dshSessionId,t,
           title:`${name}\n${file.remotePath}`}):
         h(NativeSentFile,{key:index,name,meta:attachmentFileMeta(name,file.size??file.bytes),

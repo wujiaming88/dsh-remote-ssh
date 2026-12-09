@@ -1,0 +1,689 @@
+import test, { beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+// The screens of a remote Session around its conversation — choosing its Agent and permission (src/client/session-setup.js),
+// making another Session beside it (src/client/new-session.js), a file shown as code (src/client/syntax-preview.js), and
+// the messages waiting behind a running turn (src/client/native-queue-view.js) — drawn into a real DOM and used as a
+// person uses them: their menus opened and chosen from, their confirmation read and answered, their rows rewritten,
+// removed and sent. Nothing of the parts is replaced: each is given what the app gives it. What stands in for something
+// is the Host: the page's own `api()` is used unchanged, and only the network is replaced, by a `fetch` that records
+// every request and answers each from a table the test writes. What is looked at is what is drawn and what was sent.
+//
+// Opt in with two variables, as tests/forwards-panel.test.mjs does. DSH_UI_DEPS names a directory whose node_modules
+// hold react, react-dom and jsdom; DSH_NODE_EXECUTABLE names the DSH's own Electron, whose Node runs them.
+
+const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
+const uiDeps = process.env.DSH_UI_DEPS ? realpathSync(process.env.DSH_UI_DEPS) : '';
+if (installed && uiDeps) registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.endsWith('.css')) return next(specifier, context);
+    if (/^(react|react-dom|scheduler)(\/|$)/.test(specifier)) return next(specifier, { ...context, parentURL: pathToFileURL(join(uiDeps, 'package.json')).href });
+    return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
+  },
+  load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
+});
+
+if (!installed || !uiDeps) {
+  test('the screens around a remote conversation are drawn into a real DOM and used as a person uses them', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\'s Electron) and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 300000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);
+  });
+} else {
+  const requireDeps = createRequire(join(uiDeps, 'package.json'));
+  const { JSDOM } = requireDeps('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' });
+  // What a React root and the plugin's controls read from the page.
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'FocusEvent', 'location']) {
+    if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  // The menus open with the browser's own popover and the dialogs as its modal dialogs; this DOM has neither, and a
+  // menu's items are in the document whether or not it is shown, so the calls are made to do nothing.
+  for (const name of ['showPopover', 'hidePopover', 'togglePopover']) dom.window.HTMLElement.prototype[name] = function () {};
+  for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype.showModal = dom.window.HTMLDialogElement.prototype.close = function () {};
+  // This DOM knows no `:popover-open`, which a menu asks about when it is closed; a menu closed by a test is not open.
+  dom.window.Element.prototype.matches = new Proxy(dom.window.Element.prototype.matches, { apply(target, self, args) { return args[0] === ':popover-open' ? false : Reflect.apply(target, self, args); } });
+  // The plugin reads `isTrusted` to tell a person's gesture from a script's, and this DOM marks every event a test
+  // dispatches as untrusted, in a way it does not let be changed. A browser's own events are trusted; the events a
+  // test dispatches stand for a person's, so each is marked trusted as it passes the window on its way down.
+  const implOf = event => { for (const symbol of Object.getOwnPropertySymbols(event)) { const value = event[symbol]; if (value && typeof value === 'object' && 'isTrusted' in value) return value; } return null; };
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click', 'keydown', 'input', 'change', 'submit']) {
+    dom.window.addEventListener(type, event => { const impl = implOf(event); if (impl) impl.isTrusted = true; }, true);
+  }
+
+  // ---- The Host ----
+  // Every request the page makes is kept, and answered from `answers` (its method → an answer, or a function that gives one).
+  const requests = [];
+  let answers = {};
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(url).split('/').pop(), args = init.body ? JSON.parse(init.body) : {};
+    requests.push({ method, args, signal: init.signal });
+    const answer = answers[method]; const value = typeof answer === 'function' ? await answer(args, init.signal) : answer;
+    if (value instanceof Error) throw value;
+    const { status = 200 } = value && typeof value === 'object' && 'response' in value ? value.response : {};
+    return { ok: status >= 200 && status < 300, status, headers: { get: () => 'application/json' }, json: async () => value && typeof value === 'object' && 'response' in value ? value.answer : value };
+  };
+  const answer = (method, value) => { answers[method] = value; };
+  // A refusal, as the Host sends one (its `failure`): the code and the message under `error`.
+  const refusal = (code, message) => ({ ok: false, error: { code, message } });
+  const asked = method => requests.filter(request => request.method === method).map(request => request.args);
+  beforeEach(() => { requests.length = 0; answers = {}; });
+
+  const React = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { act } = await import('react-dom/test-utils');
+  const { ui, locale } = await import('../src/client/shared.js');
+  const { messages: workspaceMessages } = await import('../src/client/workspaces.js');
+  const { messages: setupMessages } = await import('../src/client/session-setup.js');
+  const { messages: usageMessages } = await import('../src/client/usage.js');
+  const { messages: transcriptMessages } = await import('../src/client/transcript.js');
+  const { default: baseMessages } = await import('../src/client/zh.js');
+  const { ACP_AGENT_IDS } = await import('../lib/acp-agents.js');
+  // The words as the app shows them in Chinese, from the shipped tables, in the order the app merges them.
+  const table = { ...baseMessages, ...workspaceMessages.zh, ...setupMessages.zh, ...usageMessages.zh, ...transcriptMessages.zh };
+  const t = locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+
+  // ---- Using the page ----
+  // A page holding one part: its own root in its own element of the body, taken away when the test unmounts it.
+  const mounted = [];
+  // Nothing a test drew outlives it: a page still up when a test ends — because an assertion ended the test first —
+  // is taken down afterwards.
+  afterEach(async () => { for (const page of mounted.splice(0).reverse()) await page.unmount().catch(() => {}); });
+  async function mount(element, props) {
+    const container = document.createElement('div'); document.body.append(container); const root = createRoot(container);
+    const draw = (component, nextProps) => React.isValidElement(component) ? component : React.createElement(component, nextProps);
+    await act(async () => { root.render(draw(element, props)); });
+    const page = { container, root,
+      rerender: async (next, nextProps) => { await act(async () => { root.render(draw(next, nextProps)); }); },
+      unmount: async () => { const at = mounted.indexOf(page); if (at >= 0) mounted.splice(at, 1); await act(async () => { root.unmount(); }); container.remove(); } };
+    mounted.push(page); return page;
+  }
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // An answer the Host has not given yet; a test gives it when the moment comes.
+  const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+  // Lets the page's own work run — a request answered, an event received — as a browser would between a person's actions.
+  const settle = (ms = 15) => act(async () => { await sleep(ms); });
+  async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
+  const clickOn = element => use(element, new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const keyOn = (element, key, more = {}) => use(element, new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+  // Types into a field as a keyboard does: its value is set and the page is told it changed.
+  async function typeInto(field, value) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(field.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype, 'value').set.call(field, value);
+      field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+  const text = node => (node?.textContent || '');
+  const all = (scope, selector) => [...scope.querySelectorAll(selector)];
+  const one = (scope, selector) => scope.querySelector(selector);
+  const buttonNamed = (scope, label) => all(scope, 'button').find(button => button.textContent.trim() === label);
+  const buttonLabelled = (scope, label) => all(scope, 'button').find(button => button.getAttribute('aria-label') === label);
+  // What a selector's trigger shows: the chosen option, or — with nothing chosen — only what the selector is.
+  const shown = trigger => text(one(trigger, '.rssh-selector-label'));
+  // Opens a menu from its trigger and picks an item, as a person does.
+  const pick = async (trigger, id) => { await clickOn(trigger); await clickOn(one(document, `[data-menu-item-id="${id}"]`)); await settle(); };
+  const itemLabel = id => text(one(document, `[data-menu-item-id="${id}"]`)).trim();
+
+  const { SessionSetup } = await import('../src/client/session-setup.js');
+  const { NewRemoteSession } = await import('../src/client/new-session.js');
+  const { SyntaxPreview } = await import('../src/client/syntax-preview.js');
+  const { NativeQueueView } = await import('../src/client/native-queue-view.js');
+  const setup = page => ({ ...page,
+    section: () => one(page.container, '.rssh-session-setup'),
+    agent: () => one(page.container, '.rssh-session-setup-chips .rssh-selector:not(.rssh-session-setup-permission)'),
+    permission: () => one(page.container, '.rssh-session-setup-permission'),
+    start: () => buttonNamed(page.container, '开始会话'),
+    form: () => one(page.container, 'form'),
+    said: () => one(page.container, '.rssh-session-setup-panel [role="alert"]'),
+    dialog: () => one(page.container, 'dialog.rssh-native-modal') });
+  const queue = page => ({ ...page,
+    dock: () => one(page.container, '.rssh-native-queue-dock'),
+    heading: () => one(page.container, '.rssh-native-queue-header'),
+    list: () => one(page.container, '.rssh-native-queue-list'),
+    rows: () => all(page.container, '.rssh-native-queue-row'),
+    editor: () => one(page.container, '.rssh-native-queue-editor-input'),
+    said: () => one(page.container, '.rssh-native-queue-error') });
+
+  test('a conversation without an Agent asks which one to run and with what permission: nothing is chosen for the person, nothing starts before they choose, and starting asks the Host', async () => {
+    const given = [];
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'plan' } });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: result => given.push(result) }));
+    try {
+      assert.equal(page.section().getAttribute('aria-label'), '新建远端会话', 'the screen is named');
+      assert.equal(text(one(page.section(), 'h2')), '新建远端会话');
+      assert.equal(text(one(page.section(), '.rssh-flow-muted')), '为此会话选择 Agent 和权限，不会改变工作区或其他会话。', 'and says what it is for');
+      assert.equal(one(page.section(), '.rssh-session-setup-workspace').getAttribute('aria-label'), '远端工作区: /work/app', 'naming the workspace it is about');
+      assert.equal(one(page.section(), '.rssh-session-setup-workspace').title, '/work/app');
+      assert.equal(text(one(page.section(), '.rssh-session-setup-fixed')), '选择后，Agent 将绑定到此会话；使用其他 Agent 可点击顶部「新建会话」。', 'and what choosing means');
+      assert.equal(shown(page.agent()), 'Agent 后端', 'no Agent is chosen to begin with: its seat shows only what it is');
+      assert.equal(shown(page.permission()), '权限', 'nor any permission');
+      assert.equal(page.permission().disabled, true, 'and there is none to choose before there is an Agent');
+      assert.equal(page.start().disabled, true, 'and nothing can be started');
+      assert.deepEqual(asked('selectSessionBackend'), [], 'opening the screen asks the Host for nothing');
+      assert.ok(page.dialog() === null, 'and puts nothing on top of it');
+      // The Agents there are, as the one catalog names them.
+      await clickOn(page.agent());
+      assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE'], 'the Agents the catalog knows, each by name');
+      await clickOn(page.agent());
+      // An Agent is chosen: its own permissions are offered, each as it names them, its default to begin with.
+      await pick(page.agent(), 'claude');
+      assert.equal(shown(page.agent()), 'Claude Code');
+      assert.equal(page.permission().disabled, false, 'and its permissions can be chosen');
+      assert.equal(shown(page.permission()), 'Accept edits · 默认', 'its default, as it names it');
+      await clickOn(page.permission());
+      assert.deepEqual(['plan', 'acceptEdits', 'bypass'].map(itemLabel), ['Plan · 只读规划', 'Accept edits · 默认', 'Bypass · 跳过审批'], 'only the permissions this Agent can honour, each named as it names it');
+      assert.equal(all(one(document, '[data-menu-item-id="plan"]').closest('[role="menu"]'), '[data-menu-item-id]').length, 3, 'and no mode of another Agent\'s');
+      await clickOn(page.permission());
+      await pick(page.permission(), 'plan');
+      assert.equal(shown(page.permission()), 'Plan · 只读规划', 'another of them can be chosen');
+      assert.equal(page.start().disabled, false, 'and the Session can be started');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'plan' } }], 'starting asks the Host to bind that Agent and that permission to this Session, and to nothing else');
+      assert.deepEqual(given, [{ ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'plan' } }], 'and the page is given what the Host answered');
+      assert.ok(page.said() === null, 'with nothing to complain of');
+    } finally { await page.unmount(); }
+  });
+
+  test('a permission that skips every approval is enabled only after a deliberate confirmation, named as the Agent names that permission; choosing another Agent starts the choice over', async () => {
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      const confirm = () => buttonNamed(page.dialog(), '确认启用');
+      await pick(page.agent(), 'claude');
+      await pick(page.permission(), 'bypass');
+      assert.ok(page.dialog(), 'choosing it opens a confirmation first');
+      assert.equal(text(one(page.dialog(), '.rssh-native-modal-title')), '确认启用「Bypass · 跳过审批」？', 'which names the permission as this Agent names it');
+      assert.equal(text(one(page.dialog(), '.rssh-native-modal-description')), '启用后，Agent 的审批请求由插件自动允许，不再向你确认，高风险操作也会直接执行。仅对可信工作区使用。', 'and says what the plugin will then do');
+      assert.equal(text(one(page.dialog(), '.rssh-native-checkbox')), '我理解风险，确认启用 Bypass · 跳过审批', 'with the risk to acknowledge, in the same words');
+      assert.equal(confirm().disabled, true, 'which cannot be confirmed before the risk is acknowledged');
+      assert.equal(shown(page.permission()), 'Accept edits · 默认', 'and the permission is not enabled meanwhile');
+      // Given up, in each of the ways the dialog offers.
+      await clickOn(buttonNamed(page.dialog(), '取消'));
+      assert.ok(page.dialog() === null, 'Cancel closes it');
+      await pick(page.permission(), 'bypass');
+      await clickOn(one(page.dialog(), '.rssh-native-modal-close'));
+      assert.ok(page.dialog() === null, 'so does its close button');
+      await pick(page.permission(), 'bypass');
+      await use(page.dialog(), new window.Event('cancel', { cancelable: true }));
+      assert.ok(page.dialog() === null, 'and Escape');
+      assert.equal(shown(page.permission()), 'Accept edits · 默认', 'with the permission unchanged each time');
+      // Acknowledged, then confirmed.
+      await pick(page.permission(), 'bypass');
+      await clickOn(one(page.dialog(), 'input[type="checkbox"]'));
+      assert.equal(one(page.dialog(), 'input[type="checkbox"]').checked, true);
+      assert.equal(confirm().disabled, false, 'acknowledged, it can be confirmed');
+      await clickOn(confirm());
+      assert.ok(page.dialog() === null, 'and the confirmation closes');
+      assert.equal(shown(page.permission()), 'Bypass · 跳过审批', 'with the permission enabled');
+      // Choosing the permission that is already the confirmed choice, again, leaves it confirmed.
+      await pick(page.permission(), 'bypass');
+      assert.ok(page.dialog() === null, 'with no second confirmation asked for');
+      assert.equal(shown(page.permission()), 'Bypass · 跳过审批', 'the permission still the one confirmed');
+      assert.equal(page.start().disabled, false, 'and still one the Session can be started with');
+      // Choosing another permission does change it, and the confirmation is not carried over.
+      await pick(page.permission(), 'plan');
+      assert.equal(shown(page.permission()), 'Plan · 只读规划');
+      await pick(page.permission(), 'bypass');
+      assert.ok(page.dialog(), 'so that Bypass asks to be confirmed again');
+      assert.equal(buttonNamed(page.dialog(), '确认启用').disabled, true, 'from the beginning');
+      await clickOn(buttonNamed(page.dialog(), '取消'));
+      assert.equal(page.start().disabled, false, 'with the permission still the one last chosen');
+      await pick(page.permission(), 'bypass');
+      await clickOn(one(page.dialog(), 'input[type="checkbox"]'));
+      await clickOn(buttonNamed(page.dialog(), '确认启用'));
+      assert.ok(page.dialog() === null);
+      // Starting is the last thing one screen does: the page then shows the conversation.
+      answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'bypass' } });
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'bypass' }, confirmBypass: true }], 'and starting tells the Host that it was confirmed');
+    } finally { await page.unmount(); }
+    // Other Agents: each with its own permissions, in its own words, and a confirmation for its own name of the one that skips approvals.
+    const other = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      assert.ok(one(other.container, '.rssh-session-setup-note[role="status"]') === null, 'no Agent chosen, no note about one');
+      await pick(other.agent(), 'codex');
+      assert.equal(shown(other.permission()), '工作区内修改', 'Codex\'s default, as it names it');
+      assert.equal(other.start().disabled, false, 'with nothing to confirm for it');
+      await clickOn(other.permission());
+      assert.deepEqual(['plan', 'acceptEdits', 'bypass'].map(itemLabel), ['仅可查看', '工作区内修改', '完全权限'], 'its permissions in its own words');
+      await clickOn(one(document, '[data-menu-item-id="bypass"]')); await settle();
+      assert.equal(text(one(other.dialog(), '.rssh-native-modal-title')), '确认启用「完全权限」？', 'and a confirmation for its own name of it, not another Agent\'s');
+      await clickOn(buttonNamed(other.dialog(), '取消'));
+      assert.ok(other.dialog() === null);
+      await pick(other.agent(), 'traecli');
+      assert.equal(shown(other.permission()), 'TRAE 自身的审批策略 · 修改前询问', 'TRAE\'s default, as it names it');
+      await clickOn(other.permission());
+      assert.deepEqual(['default', 'plan', 'bypass'].map(itemLabel), ['TRAE 自身的审批策略 · 修改前询问', 'Plan · 只读规划', '完全访问 · 跳过审批'], 'and its permissions in its own words');
+      await clickOn(other.permission());
+      // Pi keeps a policy of its own and has no modes to switch: the screen says so, and offers no mode that is not its own.
+      await pick(other.agent(), 'pi');
+      assert.equal(other.permission().disabled, true, 'nothing is offered to choose');
+      assert.equal(shown(other.permission()), 'Pi 自主工具策略', 'its one policy is named');
+      assert.equal(text(one(other.container, '.rssh-session-setup-note[role="status"]')), 'Pi 使用自身的工具策略；不提供 ACP 权限模式切换。', 'and the screen says why');
+      assert.equal(all(other.container, '.rssh-session-setup-note[role="status"]').length, 1, 'once');
+      await pick(other.agent(), 'codex');
+      assert.ok(one(other.container, '.rssh-session-setup-note[role="status"]') === null, 'and the note is not kept for an Agent it is not about');
+      await pick(other.agent(), 'pi');
+      answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'pi', permission: 'default' } });
+      await clickOn(other.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend').at(-1), { sessionId: 'dsh-1', backend: { type: 'pi', permission: 'default' } }, 'and starting asks for that policy, and no mode of another Agent\'s');
+    } finally { await other.unmount(); }
+  });
+
+  test('what the Host refuses is said on the screen and cleared by the next change; while the Host has not answered nothing is sent twice; an archived Session is not given an Agent', async () => {
+    const waiting = deferred();
+    answer('selectSessionBackend', () => waiting.promise);
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      assert.ok(page.said() === null, 'nothing is complained of to begin with');
+      await pick(page.agent(), 'claude');
+      await clickOn(page.start());
+      assert.equal(page.form().getAttribute('aria-busy'), 'true', 'the form says it is waiting for the Host');
+      assert.ok(one(page.start(), '.rssh-native-button-icon'), 'and so does its button, in place of an idle one');
+      assert.equal(page.agent().disabled, true, 'the choice cannot be changed under a request on its way');
+      assert.equal(page.start().disabled, true, 'nor started again');
+      await use(page.form(), new window.Event('submit', { bubbles: true, cancelable: true })); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'acceptEdits' } }], 'a form sent again meanwhile reaches the Host once only');
+      waiting.resolve(refusal('binding_taken', 'Another Agent is already bound to this Session')); await settle();
+      assert.equal(text(page.said()), 'Another Agent is already bound to this Session', 'the Host\'s reason is said');
+      assert.equal(page.form().getAttribute('aria-busy'), 'false');
+      assert.ok(one(page.start(), '.rssh-native-button-icon') === null, 'and its button is idle again');
+      assert.equal(page.start().disabled, false, 'and it can be tried again');
+      await pick(page.agent(), 'codex');
+      assert.ok(page.said() === null, 'the reason is cleared by the next change');
+      // A refusal without words, and a request that does not get through, are not passed over in silence either.
+      answer('selectSessionBackend', refusal('asleep', ''));
+      await clickOn(page.start()); await settle();
+      assert.equal(text(page.said()), 'Request failed', 'a refusal the Host gave no reason for still says that it failed');
+      answer('selectSessionBackend', () => new TypeError('Failed to fetch'));
+      await clickOn(page.start()); await settle();
+      assert.equal(text(page.said()), 'Failed to fetch', 'and so does a request that did not get through');
+    } finally { await page.unmount(); }
+    const askedBefore = asked('selectSessionBackend').length;
+    const archived = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-2', workspace: { remotePath: '/work/old' }, archived: true }, onSelected: () => {} }));
+    try {
+      assert.equal(text(one(archived.container, '.rssh-session-setup-panel .rssh-flow-warning[role="status"]')), '此会话已归档，请先取消归档再选择 Agent。', 'an archived Session says what has to happen first');
+      assert.equal(one(archived.container, '.rssh-session-setup-workspace').getAttribute('aria-label'), '远端工作区: /work/old', 'for the workspace it is about');
+      assert.equal(archived.agent().disabled, true, 'and offers no Agent');
+      assert.equal(archived.start().disabled, true, 'nor a way to start');
+      assert.equal(asked('selectSessionBackend').length, askedBefore, 'and asks the Host for nothing');
+    } finally { await archived.unmount(); }
+  });
+
+  test('an answer that arrives after the screen has closed, or that belongs to a Session the screen is no longer about, is given to no one', async () => {
+    const given = [], waiting = deferred();
+    answer('selectSessionBackend', () => waiting.promise);
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: result => given.push(result) }));
+    try {
+      await pick(page.agent(), 'claude');
+      await clickOn(page.start());
+      // The app now shows another Session. It keys this screen by Session, so that is a new screen, with nothing carried over.
+      await page.rerender(React.createElement(SessionSetup, { key: 'dsh-2', backend: { sessionId: 'dsh-2', workspace: { remotePath: '/work/other' } }, onSelected: result => given.push(result) }));
+      assert.equal(page.form().getAttribute('aria-busy'), 'false', 'the new screen is not waiting for anything');
+      assert.equal(shown(page.agent()), 'Agent 后端', 'and starts with nothing chosen');
+      assert.equal(one(page.section(), '.rssh-session-setup-workspace').getAttribute('aria-label'), '远端工作区: /work/other', 'though it is about another workspace');
+      waiting.resolve({ ok: true, session: { id: 'acp-1', agent: 'claude' } }); await settle();
+      assert.deepEqual(given, [], 'and the late answer to the first Session is given to neither');
+    } finally { await page.unmount(); }
+    const later = deferred();
+    answer('selectSessionBackend', () => later.promise);
+    const closed = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-3', workspace: { remotePath: '/work/app' } }, onSelected: result => given.push(result) }));
+    await pick(closed.agent(), 'pi');
+    await clickOn(closed.start());
+    await closed.unmount();
+    later.resolve({ ok: true, session: { id: 'acp-3', agent: 'pi' } }); await settle();
+    assert.deepEqual(given, [], 'nor is an answer to a screen that has been closed');
+  });
+
+  test('New session makes a separate Session in the same workspace and opens it; asked again it opens the one it made, and does not make another; what fails is said beside the control', async () => {
+    const made = [], opened = [];
+    let opening = async () => {};
+    const page = await mount(NewRemoteSession, { workspaceId: 'ws-1', beginNavigation: () => ({ aborted: false }),
+      createSession: async args => { made.push(args); return 'new-1'; }, openSession: id => { opened.push(id); return opening(id); } });
+    try {
+      const control = () => buttonNamed(page.container, '新建会话'), said = () => one(page.container, '.rssh-new-session-error');
+      assert.equal(control().title, '在同一工作区新建独立会话，重新选择 Agent；当前会话保留。', 'the control says what it does, and that the current conversation stays');
+      assert.ok(said() === null, 'with nothing to complain of');
+      await clickOn(control()); await settle();
+      assert.deepEqual(made, [{ workspaceId: 'ws-1' }], 'a Session is made in this workspace');
+      assert.deepEqual(opened, ['new-1'], 'and opened, to choose its Agent afresh');
+      assert.ok(said() === null);
+      // Asked again, it opens the Session it made: another is not made for a second click.
+      await clickOn(control()); await settle();
+      assert.equal(made.length, 1, 'the Session made is not made a second time');
+      assert.deepEqual(opened, ['new-1', 'new-1'], 'the one made is opened again');
+      // Made, but not opened: the reason is said, and the next attempt opens the one that was made.
+      opening = () => Promise.reject(new Error('open failed'));
+      await clickOn(control()); await settle();
+      assert.equal(text(said()), 'open failed', 'the reason is said beside the control');
+      assert.equal(said().getAttribute('role'), 'alert');
+      opening = async () => {};
+      await clickOn(control()); await settle();
+      assert.equal(made.length, 1, 'and it is still not made again');
+      assert.deepEqual(opened.slice(-1), ['new-1'], 'but opened');
+      assert.ok(said() === null, 'with the reason forgotten');
+    } finally { await page.unmount(); }
+    // Making it takes a moment: the control shows it is working, and asking again meanwhile makes nothing twice.
+    const waiting = deferred(), inTheMaking = [], openedLater = [];
+    const busy = await mount(NewRemoteSession, { workspaceId: 'ws-1', beginNavigation: () => ({ aborted: false }),
+      createSession: args => { inTheMaking.push(args); return waiting.promise; }, openSession: async id => { openedLater.push(id); } });
+    try {
+      const control = () => buttonNamed(busy.container, '新建会话');
+      assert.ok(one(control(), '.rssh-native-button-icon') === null, 'idle to begin with');
+      await clickOn(control());
+      assert.ok(one(control(), '.rssh-native-button-icon'), 'the control shows it is working');
+      await clickOn(control());
+      assert.equal(inTheMaking.length, 1, 'and a second click asks for nothing more');
+      waiting.resolve('new-2'); await settle();
+      assert.deepEqual(openedLater, ['new-2'], 'and the Session is opened once it has been made');
+      assert.ok(one(control(), '.rssh-native-button-icon') === null, 'with the control idle again');
+    } finally { await busy.unmount(); }
+    // Making it fails: the reason is said, and the next attempt makes it again — nothing was made to open.
+    const attempts = [], openedAfterFailure = [];
+    let attempt = () => Promise.reject(new Error('The workspace is not reachable'));
+    const failing = await mount(NewRemoteSession, { workspaceId: 'ws-1', beginNavigation: () => ({ aborted: false }),
+      createSession: args => { attempts.push(args); return attempt(); }, openSession: async id => { openedAfterFailure.push(id); } });
+    try {
+      await clickOn(buttonNamed(failing.container, '新建会话')); await settle();
+      assert.equal(text(one(failing.container, '.rssh-new-session-error')), 'The workspace is not reachable', 'the reason is said beside the control');
+      assert.deepEqual(openedAfterFailure, [], 'and nothing is opened');
+      attempt = async () => 'new-3';
+      await clickOn(buttonNamed(failing.container, '新建会话')); await settle();
+      assert.equal(attempts.length, 2, 'and the next attempt makes it again');
+      assert.deepEqual(openedAfterFailure, ['new-3']);
+      assert.ok(one(failing.container, '.rssh-new-session-error') === null, 'with the reason forgotten');
+    } finally { await failing.unmount(); }
+  });
+
+  test('a Session made under a navigation the person has given up is not opened after them, and that is no failure; a control closed meanwhile opens nothing', async () => {
+    // The person has navigated away while it was being made.
+    const gone = [], goneOpened = [];
+    const left = await mount(NewRemoteSession, { workspaceId: 'ws-1', beginNavigation: () => ({ aborted: true }),
+      createSession: async args => { gone.push(args); return 'new-5'; }, openSession: async id => { goneOpened.push(id); } });
+    try {
+      await clickOn(buttonNamed(left.container, '新建会话')); await settle();
+      assert.deepEqual(gone, [{ workspaceId: 'ws-1' }], 'the Session is made all the same');
+      assert.deepEqual(goneOpened, [], 'but not opened under a navigation that was given up');
+      assert.ok(one(left.container, '.rssh-new-session-error') === null, 'and that is not complained of');
+    } finally { await left.unmount(); }
+    // Nor is a failure to make it, under such a navigation.
+    const late = [], lateOpened = [];
+    const failing = await mount(NewRemoteSession, { workspaceId: 'ws-1', beginNavigation: () => ({ aborted: true }),
+      createSession: async args => { late.push(args); throw new Error('made too late'); }, openSession: async id => { lateOpened.push(id); } });
+    try {
+      await clickOn(buttonNamed(failing.container, '新建会话')); await settle();
+      assert.equal(late.length, 1, 'it was asked for');
+      assert.ok(one(failing.container, '.rssh-new-session-error') === null, 'and its failure is not complained of either: no one is waiting for it');
+    } finally { await failing.unmount(); }
+    // Closed while its Session was being made: nothing is opened into a screen that is gone.
+    const pending = deferred(), pendingOpened = [];
+    const going = await mount(NewRemoteSession, { workspaceId: 'ws-1', beginNavigation: () => ({ aborted: false }),
+      createSession: () => pending.promise, openSession: async id => { pendingOpened.push(id); } });
+    await clickOn(buttonNamed(going.container, '新建会话'));
+    await going.unmount();
+    pending.resolve('new-9'); await settle();
+    assert.deepEqual(pendingOpened, [], 'nothing is opened for a control that is no longer on screen');
+  });
+
+  test('a file shown as code keeps its lines, numbered, and marks each piece by what its language makes it — the language given, or the one its name says', async () => {
+    const page = await mount(SyntaxPreview, { text: 'const answer = 42;\n\n// done', label: 'src/sum.js' });
+    try {
+      const preview = () => one(page.container, '.rssh-files-code-preview'), lines = () => all(preview(), '.rssh-files-code-line');
+      const code = number => one(lines()[number - 1], 'code');
+      assert.equal(preview().getAttribute('role'), 'region');
+      assert.equal(preview().getAttribute('aria-label'), 'src/sum.js', 'named for the file it shows');
+      assert.equal(preview().getAttribute('tabindex'), '0', 'and reachable with the keyboard');
+      assert.equal(preview().getAttribute('data-language'), 'javascript', 'shown as the language its name says');
+      assert.deepEqual(lines().map(line => line.getAttribute('data-line')), ['1', '2', '3'], 'each line with its number');
+      assert.deepEqual(lines().map(line => text(one(line, '.rssh-files-code-number'))), ['1', '2', '3']);
+      assert.ok(all(preview(), '.rssh-files-code-number').every(node => node.getAttribute('aria-hidden') === 'true'), 'which are for the eye: what is read aloud is the code');
+      assert.equal(text(code(1)), 'const answer = 42;', 'the line as it is written');
+      assert.equal(all(code(1), 'span').map(text).join(''), 'const answer = 42;', 'in pieces, which together are the line');
+      assert.deepEqual([text(one(code(1), '.rssh-syntax-keyword')), text(one(code(1), '.rssh-syntax-number'))], ['const', '42'], 'with its keyword and its number marked as such');
+      assert.equal(text(code(3)), '// done');
+      assert.equal(one(code(3), 'span').className, 'rssh-syntax-comment', 'and a comment as a comment');
+      assert.ok(all(preview(), 'code span').every(span => /^rssh-syntax-(keyword|plain|punctuation|number|comment)$/.test(span.className)), 'and each piece as one of the things the language makes it');
+      assert.equal(code(2).textContent, '\u200b', 'an empty line is kept open, as a line');
+      assert.equal(all(code(2), 'span').length, 0, 'with nothing in it presented as something');
+      // Another text: drawn anew, for that text.
+      await page.rerender(SyntaxPreview, { text: 'a\nb\nc\nd', label: 'src/sum.js' });
+      assert.deepEqual(lines().map(line => text(one(line, 'code'))), ['a', 'b', 'c', 'd'], 'a file shown again shows its own lines, not the last one\'s');
+    } finally { await page.unmount(); }
+    const given = await mount(SyntaxPreview, { text: '{"ready": true}', language: 'json', label: 'state' });
+    try {
+      const preview = one(given.container, '.rssh-files-code-preview');
+      assert.equal(preview.getAttribute('data-language'), 'json', 'the language given is the one used');
+      assert.equal(text(one(preview, 'code')), '{"ready": true}', 'with the text as it is');
+      assert.deepEqual([text(one(preview, '.rssh-syntax-key')), text(one(preview, '.rssh-syntax-literal'))], ['"ready"', 'true'], 'and its key and its literal marked as such');
+    } finally { await given.unmount(); }
+    const plain = await mount(SyntaxPreview, { text: 'hello', label: 'notes.unknown-ext' });
+    try {
+      const preview = one(plain.container, '.rssh-files-code-preview');
+      assert.equal(preview.getAttribute('data-language'), 'plain', 'no language is guessed for a name that names none');
+      assert.equal(text(one(preview, 'code')), 'hello');
+      assert.equal(one(preview, 'code').children.length, 1, 'shown whole, as the plain text it is taken to be');
+    } finally { await plain.unmount(); }
+    const named = await mount(SyntaxPreview, { text: 'FROM scratch', label: 'Dockerfile' });
+    try { assert.equal(one(named.container, '.rssh-files-code-preview').getAttribute('data-language'), 'docker', 'a name that is a language by itself is one'); } finally { await named.unmount(); }
+  });
+
+  test('the messages waiting behind a running turn are listed as they were queued — their text, and the files on them by name and size and never as pictures — and each can be rewritten, removed or sent into the turn now', async () => {
+    const acted = [];
+    const long = 'x'.repeat(600);
+    const page = queue(await mount(NativeQueueView, { t, disabled: false, canSendNow: true, sendNowReason: '', onRemove: async id => { acted.push(['remove', id]); },
+      onEdit: async (id, words) => { acted.push(['edit', id, words]); }, onSendNow: async id => { acted.push(['send now', id]); },
+      items: [
+        { requestId: 'q1', text: 'first, waiting', attachments: [{ name: 'notes.txt', type: 'file', size: 2048 }] },
+        { requestId: 'q2', text: 'second, with a picture', attachments: [{ type: 'image', remotePath: '/work/app/shots/Screen Shot.png' }, { type: 'file', bytes: 72 }] },
+        { requestId: 'q3', text: long, textTruncated: true }] }));
+    try {
+      const control = (row, label) => buttonLabelled(row, label), files = row => all(row, '.rssh-native-queue-file');
+      assert.ok(page.dock(), 'with messages waiting, the list is drawn');
+      assert.equal(page.heading().tagName, 'BUTTON', 'several of them are folded under a heading');
+      assert.equal(text(one(page.heading(), '.rssh-native-queue-count')), '待发送消息 · 3', 'which says how many');
+      assert.equal(page.heading().getAttribute('aria-expanded'), 'false');
+      assert.equal(page.list().hidden, true, 'and keeps them out of sight until it is opened');
+      assert.equal(page.rows().length, 0, 'so nothing more is drawn than the count');
+      await clickOn(page.heading());
+      assert.equal(page.heading().getAttribute('aria-expanded'), 'true', 'the heading opens the list');
+      assert.equal(page.list().hidden, false);
+      assert.equal(page.list().getAttribute('aria-label'), '待发送消息', 'and the list is named for what it holds');
+      assert.deepEqual(page.rows().map(row => text(one(row, '.rssh-native-queue-preview'))), ['first, waiting', 'second, with a picture', long], 'each message as it was queued');
+      // The files on a queued message: named and sized as its record says — and no more than that.
+      assert.deepEqual(files(page.rows()[0]).map(file => text(one(file, '.rssh-native-queue-fileName'))), ['notes.txt']);
+      assert.equal(text(one(files(page.rows()[0])[0], '.rssh-native-queue-fileSize')), '2.0 KiB', 'a size shown as the record gives it');
+      assert.equal(files(page.rows()[0])[0].title, 'notes.txt');
+      assert.equal(one(files(page.rows()[0])[0], '.rssh-native-queue-fileIcon').getAttribute('aria-hidden'), 'true', 'with a mark for the eye only');
+      assert.deepEqual(files(page.rows()[1]).map(file => text(one(file, '.rssh-native-queue-fileName'))), ['Screen Shot.png', t('acp.fileAttachment')], 'a picture by the name at the end of its path, and a file the record does not name by what it is');
+      assert.equal(files(page.rows()[1])[0].title, `Screen Shot.png · ${t('acp.queueImageMetadata')}`, 'a picture says that only its details are shown');
+      assert.equal(one(files(page.rows()[1])[0], '.rssh-native-queue-fileSize'), null, 'and no size the record does not carry');
+      assert.equal(text(one(files(page.rows()[1])[1], '.rssh-native-queue-fileSize')), '72 B', 'while a size the record carries under another name is shown');
+      assert.equal(files(page.rows()[1])[1].title, t('acp.fileAttachment'));
+      assert.equal(all(page.dock(), 'img').length, 0, 'and none of them is drawn from its path: a queue record is not a picture');
+      assert.equal(files(page.rows()[2]).length, 0, 'and a message without files shows none');
+      // Rewriting one, in place.
+      await clickOn(control(page.rows()[0], '编辑排队消息'));
+      assert.equal(page.editor().value, 'first, waiting', 'opened on the message');
+      assert.equal(page.editor().getAttribute('aria-label'), '编辑排队消息');
+      assert.equal(page.rows()[0].hasAttribute('data-editing'), true, 'with the row marked as the one being edited');
+      assert.equal(control(page.rows()[0], '移除排队消息'), undefined, 'and its other actions given way meanwhile');
+      assert.equal(control(page.rows()[0], '立即发送'), undefined);
+      assert.equal(buttonLabelled(page.dock(), '保存修改').disabled, false);
+      await typeInto(page.editor(), '   ');
+      assert.equal(buttonLabelled(page.dock(), '保存修改').disabled, true, 'a message cannot be saved empty');
+      await typeInto(page.editor(), 'first, reworded');
+      await keyOn(page.editor(), 'Enter', { ctrlKey: true }); await settle();
+      assert.deepEqual(acted, [['edit', 'q1', 'first, reworded']], 'saving sends the new wording of that message, and of that message only');
+      assert.equal(page.editor(), null, 'and closes the editor');
+      assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), 'first, waiting', 'while the list shows what the Agent has reported: it is the Agent that says otherwise');
+      // A change given up, in each of the ways there are.
+      await clickOn(control(page.rows()[1], '编辑排队消息'));
+      await typeInto(page.editor(), 'changed my mind');
+      await keyOn(page.editor(), 'Escape');
+      assert.equal(page.editor(), null, 'Escape gives the change up');
+      assert.equal(text(one(page.rows()[1], '.rssh-native-queue-preview')), 'second, with a picture', 'and the message is as it was');
+      await clickOn(control(page.rows()[1], '编辑排队消息'));
+      await clickOn(buttonLabelled(page.dock(), '取消编辑'));
+      assert.equal(page.editor(), null, 'as does the cancel button');
+      assert.equal(acted.length, 1, 'with nothing sent for either');
+      // Removing one, and sending one into the turn now.
+      await clickOn(control(page.rows()[1], '移除排队消息')); await settle();
+      await clickOn(control(page.rows()[2], '立即发送')); await settle();
+      assert.deepEqual(acted.slice(1), [['remove', 'q2'], ['send now', 'q3']], 'each asked of the Host for that message');
+      assert.equal(page.rows().length, 3, 'and the list waits for the Agent to report the change, rather than dropping a row on its own');
+      assert.equal(page.said(), null, 'with nothing failed');
+      // A message the record carries only in part is shown as a preview: it can be sent or removed, but not rewritten, for its whole text is not here.
+      const notHere = '这条排队消息较长，这里只有预览；为避免覆盖完整内容，暂不支持直接编辑，可删除后重新发送。';
+      assert.equal(buttonLabelled(page.rows()[2], notHere).disabled, true, 'not rewritten, with its control named for why');
+      assert.equal(buttonLabelled(page.rows()[2], notHere).title, notHere, 'and saying why');
+      assert.equal(control(page.rows()[2], '编辑排队消息'), undefined, 'and not offered under the name of a control that could be used');
+      assert.equal(control(page.rows()[2], '移除排队消息').disabled, false, 'though it can be removed');
+      assert.equal(text(one(page.rows()[2], '.rssh-native-queue-status')), '…', 'and the row is marked as a preview');
+      assert.equal(one(page.rows()[2], '.rssh-native-queue-status').getAttribute('aria-label'), '这里只显示消息预览，完整内容已保留在队列中。');
+      assert.equal(one(page.rows()[2], '.rssh-native-queue-preview').title, '这里只显示消息预览，完整内容已保留在队列中。');
+      assert.equal(one(page.rows()[0], '.rssh-native-queue-status'), null, 'which a message carried whole is not');
+      assert.equal(one(page.rows()[0], '.rssh-native-queue-preview').title, '');
+    } finally { await page.unmount(); }
+  });
+
+  test('while one request about the waiting messages is on its way the others wait, and each row says so; a request that fails is said in its reason\'s own words, and the message stays listed', async () => {
+    const items = [{ requestId: 'q1', text: 'one' }, { requestId: 'q2', text: 'two' }];
+    let refuse = null;
+    const failing = async () => { if (refuse) throw refuse; };
+    const props = extra => ({ items, t, canSendNow: true, onRemove: failing, onEdit: failing, onSendNow: failing, ...extra });
+    const holding = deferred();
+    const page = queue(await mount(NativeQueueView, props({ onRemove: () => holding.promise })));
+    try {
+      await clickOn(page.heading());
+      await clickOn(buttonLabelled(page.rows()[0], '移除排队消息'));
+      assert.equal(page.rows()[0].getAttribute('aria-busy'), 'true', 'the row says its request is on its way');
+      assert.equal(buttonLabelled(page.rows()[0], '移除排队消息').title, '正在移除…', 'and so does the control that was asked of it');
+      assert.equal(page.rows()[1].getAttribute('aria-busy'), 'false', 'while the other row does not');
+      for (const label of ['移除排队消息', '编辑排队消息', '立即发送']) assert.equal(buttonLabelled(page.rows()[1], label).disabled, true, 'and its own controls wait: ' + label);
+      assert.equal(page.heading().disabled, true, 'as does the heading');
+      holding.resolve(); await settle();
+      assert.equal(page.rows()[0].getAttribute('aria-busy'), 'false', 'once it has been answered');
+      assert.equal(buttonLabelled(page.rows()[1], '移除排队消息').disabled, false);
+      assert.equal(page.said(), null, 'with nothing failed');
+      await page.rerender(NativeQueueView, props({})); await settle();
+      // Each way sending into the turn now can fail is said as that failure is.
+      const ways = [['queue_awaiting_turn', 'acp.queueSendNowNoTurn'], ['steering_not_injected', 'acp.queueSendNowNoTurn'], ['queue_already_started', 'acp.queueSendNowAlreadyStarted'],
+        ['steering_unknown', 'acp.queueSendNowUnknown'], ['queue_promotion_in_progress', 'acp.queueSendNowBusy'], ['steer_content_unsupported', 'acp.queueSendNowContentUnsupported'], ['steering_unsupported', 'acp.queueSendNowUnsupported']];
+      for (const [code, words] of ways) {
+        refuse = Object.assign(new Error('failed'), { code });
+        await clickOn(buttonLabelled(page.rows()[0], '立即发送')); await settle();
+        assert.equal(text(page.said()), t(words), 'a failure ' + code + ' is said in its own words');
+        assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), 'one', 'with the message still listed');
+        assert.equal(buttonLabelled(page.rows()[0], '立即发送').disabled, false, 'and able to be tried again');
+      }
+      refuse = new Error('failed without a reason');
+      await clickOn(buttonLabelled(page.rows()[0], '立即发送')); await settle();
+      assert.equal(text(page.said()), '无法立即发送；消息仍在队列中，当前 turn 未被中断。', 'and one with no known reason says at least that much');
+      // Removing can fail, and says the queue may not have changed.
+      refuse = new Error('the queue is locked');
+      await clickOn(buttonLabelled(page.rows()[0], '移除排队消息')); await settle();
+      assert.equal(text(page.said()), '无法移除消息，队列状态尚未更改；它可能已开始发送。请等待状态刷新后重试。');
+      assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), 'one', 'and the message is still listed');
+      // So can saving a change: what was written is kept, and it can be tried again.
+      await clickOn(buttonLabelled(page.rows()[0], '编辑排队消息'));
+      await typeInto(page.editor(), 'reworded');
+      assert.equal(page.said(), null, 'the last reason is cleared when something else is asked');
+      await clickOn(buttonLabelled(page.dock(), '保存修改')); await settle();
+      assert.equal(text(page.said()), '无法保存修改；队列内容未更改，请重试。', 'a change that could not be saved says the queue is unchanged');
+      assert.equal(page.editor().value, 'reworded', 'with what was written kept');
+      refuse = null;
+      const saving = deferred();
+      await page.rerender(NativeQueueView, props({ onEdit: () => saving.promise })); await settle();
+      await clickOn(buttonLabelled(page.dock(), '保存修改'));
+      assert.ok(buttonLabelled(page.dock(), '正在保存…'), 'while the change is being saved, the control says so');
+      assert.equal(buttonLabelled(page.dock(), '正在保存…').disabled, true, 'and cannot be pressed again');
+      assert.equal(buttonLabelled(page.dock(), '取消编辑').disabled, true, 'nor the change given up meanwhile');
+      assert.equal(page.editor().disabled, true, 'nor the text changed');
+      await keyOn(page.editor(), 'Escape');
+      assert.ok(page.editor(), 'with the editor kept open');
+      saving.resolve(); await settle();
+      assert.equal(page.editor(), null, 'and closed once the change is saved');
+      assert.equal(page.said(), null);
+    } finally { await page.unmount(); }
+  });
+
+  test('a queued message that is only a file can still be rewritten, and a picture its record does not name is called a picture and nothing more; a request still on its way when the list is closed is let go', async () => {
+    const page = queue(await mount(NativeQueueView, { t, items: [{ requestId: 'q1', text: '', attachments: [{ type: 'image' }] }], onEdit: async () => {}, onRemove: async () => {} }));
+    try {
+      const picture = one(page.rows()[0], '.rssh-native-queue-file');
+      assert.equal(text(one(picture, '.rssh-native-queue-fileName')), t('acp.imageAttachment'), 'a picture the record does not name is called a picture');
+      assert.equal(picture.title, `${t('acp.imageAttachment')} · ${t('acp.queueImageMetadata')}`, 'and said to be shown by its details only');
+      assert.equal(one(picture, '.rssh-native-queue-fileSize'), null, 'with no size invented for it');
+      assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), '', 'a message that is only a file has no text to show, and shows none');
+      assert.equal(buttonLabelled(page.rows()[0], '编辑排队消息').disabled, false, 'and can be rewritten: such text as it has is all here');
+      await clickOn(buttonLabelled(page.rows()[0], '编辑排队消息'));
+      assert.equal(page.editor().value, '', 'from nothing');
+      assert.equal(buttonLabelled(page.dock(), '保存修改').disabled, true, 'with nothing to save until something is written');
+      await typeInto(page.editor(), 'a caption');
+      assert.equal(buttonLabelled(page.dock(), '保存修改').disabled, false);
+      await clickOn(buttonLabelled(page.dock(), '取消编辑'));
+      assert.equal(page.editor(), null);
+    } finally { await page.unmount(); }
+    // Closed while a request about it is still on its way.
+    const held = deferred();
+    const going = queue(await mount(NativeQueueView, { t, items: [{ requestId: 'q1', text: 'one' }], onRemove: () => held.promise }));
+    await clickOn(buttonLabelled(going.rows()[0], '移除排队消息'));
+    assert.equal(going.rows()[0].getAttribute('aria-busy'), 'true');
+    await going.unmount();
+    held.resolve(); await settle();
+    assert.ok(one(document, '.rssh-native-queue-dock') === null, 'and nothing is drawn for it when the answer comes');
+    assert.ok(one(document, '.rssh-native-queue-error') === null, 'nor anything complained of');
+  });
+
+  test('the list follows what the Agent reports: an editor closes when its message is gone and the list closes when the last one is; where the turn cannot take a message now, the control says so instead of offering what it cannot do', async () => {
+    const props = extra => ({ t, onRemove: async () => {}, onEdit: async () => {}, onSendNow: async () => {}, ...extra });
+    const page = queue(await mount(NativeQueueView, props({ items: [{ requestId: 'q1', text: 'one' }, { requestId: 'q2', text: 'two' }] })));
+    try {
+      await clickOn(page.heading());
+      await clickOn(buttonLabelled(page.rows()[0], '编辑排队消息'));
+      // The message being edited is removed elsewhere.
+      await page.rerender(NativeQueueView, props({ items: [{ requestId: 'q2', text: 'two' }] })); await settle();
+      assert.ok(page.editor() === null, 'the editor closes with the message it was editing');
+      assert.deepEqual(page.rows().map(row => text(one(row, '.rssh-native-queue-preview'))), ['two'], 'and the list shows what remains');
+      assert.equal(page.heading(), null, 'one message needs no heading');
+      assert.equal(page.list().hidden, false, 'and is shown at once');
+      assert.equal(one(page.rows()[0], '.rssh-native-queue-lead') && all(page.rows()[0], '.rssh-native-queue-lead').length, 1, 'with the mark of the queue itself');
+      // The turn has ended: a message cannot be sent into it now, and the control says so.
+      await page.rerender(NativeQueueView, props({ items: [{ requestId: 'q2', text: 'two' }], canSendNow: false, sendNowReason: 'acp.queueSendNowNoTurn' })); await settle();
+      const sendNow = buttonLabelled(page.rows()[0], t('acp.queueSendNowUnsupported'));
+      assert.ok(sendNow, 'the control is there, named for why it cannot be used');
+      assert.equal(sendNow.disabled, true, 'and cannot be used');
+      assert.equal(sendNow.title, t('acp.queueSendNowNoTurn'), 'and gives the reason: there is no turn running to send into');
+      assert.equal(buttonLabelled(page.rows()[0], '立即发送'), undefined, 'and is not offered as if it could be');
+      // The last message is gone.
+      await page.rerender(NativeQueueView, props({ items: [] })); await settle();
+      assert.ok(page.dock() === null, 'with no message waiting, nothing is drawn');
+      // Messages that come later are folded under their heading again.
+      await page.rerender(NativeQueueView, props({ items: [{ requestId: 'q3', text: 'three' }, { requestId: 'q4', text: 'four' }] })); await settle();
+      assert.equal(page.heading().getAttribute('aria-expanded'), 'false');
+      assert.equal(page.list().hidden, true);
+      // Without a way to rewrite or to send, no such control is drawn; removing is always there.
+      await page.rerender(NativeQueueView, { items: [{ requestId: 'q3', text: 'three' }], t }); await settle();
+      const row = one(page.dock(), '.rssh-native-queue-row');
+      assert.equal(row.querySelectorAll('button').length, 1, 'only removing');
+      assert.equal(buttonLabelled(row, '移除排队消息').disabled, false);
+      assert.equal(buttonLabelled(row, '编辑排队消息'), undefined, 'no rewriting without a way to rewrite');
+      assert.equal(buttonLabelled(row, '立即发送'), undefined, 'and no sending without a way to send');
+      // While the conversation cannot take input, nothing in the list can be used.
+      await page.rerender(NativeQueueView, props({ items: [{ requestId: 'q3', text: 'three' }], disabled: true })); await settle();
+      const controls = all(page.dock(), '.rssh-native-queue-row button');
+      assert.equal(controls.length, 3, 'rewriting, removing and sending now');
+      assert.ok(controls.every(button => button.disabled), 'and each of them waits');
+      // What the Agent reports twice is listed once; what has no identity of its own is not listed.
+      await page.rerender(NativeQueueView, { items: [{ requestId: 'q3', text: 'three' }, { requestId: 'q3', text: 'three, again' }, { text: 'no identity' }, null], t }); await settle();
+      assert.deepEqual(page.rows().map(row => text(one(row, '.rssh-native-queue-preview'))), ['three'], 'listed once, by its identity');
+    } finally { await page.unmount(); }
+  });
+}

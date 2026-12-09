@@ -1,7 +1,8 @@
 import {HTTP_BASE} from '../../lib/protocol.js';
 // Modern JSON and NDJSON protocol. No React or UI dependencies.
 export function formatError(result, fallback = 'Request failed') {
-  return typeof result?.error === 'string' ? result.error : result?.error?.message || result?.message || fallback;
+  // An empty text is no text: what a caller offers in its place is shown then.
+  return typeof result?.error === 'string' && result.error ? result.error : result?.error?.message || result?.message || fallback;
 }
 
 export function responseError(result) {
@@ -22,7 +23,8 @@ export async function api(method, args = {}, signal) {
     if (!response.ok || !isAccepted(value)) {
       return { ...value?.error, ok: false,
         code: value?.error?.code || `http_${response.status}`,
-        error: value?.error?.message || `HTTP ${response.status}` };
+        // The Host's words. A status alone is named only when the answer was not an accepted one: "HTTP 200" is no reason for a failure.
+        error: value?.error?.message || (response.ok ? '' : `HTTP ${response.status}`) };
     }
     return value;
   } catch (error) {

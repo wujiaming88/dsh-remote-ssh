@@ -119,6 +119,7 @@ export default {
   "acp.sentAttachments": "Message attachments",
   "acp.reconnecting": "Connection interrupted. Reconnecting…",
   "acp.pathOutsideWorkspace": "Cannot be opened here: ",
+  "acp.openOutputFailed": "The output could not be opened: ",
   "acp.pathOutsideWorkspaceWhy": " — it is outside the remote workspace, and the sidebar can only browse files inside the workspace.",
   "acp.emptyHint": "Send a message, or use the command panel to insert /command or /skills.",
   "acp.contextLabel": "Context usage",

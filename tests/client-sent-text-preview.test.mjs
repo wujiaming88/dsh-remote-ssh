@@ -1,10 +1,11 @@
+import { sentImagePreview } from '../src/client/sent-attachments-model.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
 
 const createElement=(type,props,...children)=>({type,props:{...props,...(children.length?{children:children.length===1?children[0]:children}:{})}});
-Object.assign(globalThis,{h:createElement,ui:{Modal:'Modal',Button:'Button',FileTypeIcon:'FileTypeIcon'},NativeIcon:'NativeIcon',formatError:(result,fallback)=>result?.error||fallback});
+Object.assign(globalThis,{h:createElement,ui:{Modal:'Modal',Button:'Button',FileTypeIcon:'FileTypeIcon'},NativeIcon:'NativeIcon',sentImagePreview,Guard:'Guard',formatError:(result,fallback)=>result?.error||fallback});
 function component(file,name){const url=new URL('../src/client/'+file,import.meta.url),source=readFileSync(url,'utf8');return runInThisContext(source.replace(/^import .*;$/gm,row=>' '.repeat(row.length)).replace(/^export /gm,'       ')+`\n${name};`,{filename:url.href});}
 const NativeSentFile=component('native-attachment-view.js','NativeSentFile');globalThis.NativeSentFile=NativeSentFile;
 const SentTextFile=component('sent-attachments.js','SentTextFile');

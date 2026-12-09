@@ -4,7 +4,7 @@
 // Enter opens the selected match. Results are grouped by file, each matching line shown with its number and
 // the matched text emphasised. Nothing is shown before the host has answered.
 import React from 'react';
-import { h, ui, api, useT, formatError, NativeIcon } from './shared.js';
+import { h, ui, api, useT, formatError, NativeIcon, FileGlyph } from './shared.js';
 import { groupSearchResults, searchLineParts, searchSteps } from './workspace-views-model.js';
 
 export const messages = {
@@ -65,12 +65,16 @@ export function WorkspaceSearch(props) {
   const pending = React.useRef(null), controller = React.useRef(null), alive = React.useRef(true);
   const latest = React.useRef({ query, kind, caseSensitive }); latest.current = { query, kind, caseSensitive };
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; controller.current?.abort(); clearTimeout(pending.current); }; }, []);
+  // A search is waiting only until its pause has ended. Once it has run, none is: Enter then opens the selected result instead of searching again.
+  const stopWaiting = () => { clearTimeout(pending.current); pending.current = null; };
+  const searchAfter = ms => { pending.current = setTimeout(() => { pending.current = null; void run(); }, ms); };
 
   async function run() {
     const search = latest.current;
     controller.current?.abort();
     const current = new AbortController(); controller.current = current;
-    setState(previous => ({ status: 'running', result: previous.result }));
+    // The last answer stays on screen while the next one is looked for, with the search it is an answer to.
+    setState(previous => ({ status: 'running', result: previous.result, search: previous.search }));
     const result = await api('workspaceSearch', { sessionId: sid, ...search }, current.signal);
     if (!alive.current || current.signal.aborted || result.code === 'cancelled') return;
     if (latest.current.query !== search.query || latest.current.kind !== search.kind || latest.current.caseSensitive !== search.caseSensitive) return;
@@ -78,14 +82,14 @@ export function WorkspaceSearch(props) {
     setState(result.ok ? { status: 'done', result, search } : { status: 'failed', result: undefined, error: formatError(result) });
   }
   // A pause in typing is the request to search; a cleared field only clears the list.
-  function change(event) { const value = event.target.value; setQuery(value); clearTimeout(pending.current); if (!value.trim()) { controller.current?.abort(); setState({ status: 'idle' }); return; } pending.current = setTimeout(run, PAUSE_MS); }
-  function choose() { setSelected(0); clearTimeout(pending.current); if (query.trim()) pending.current = setTimeout(run, 0); }
+  function change(event) { const value = event.target.value; setQuery(value); stopWaiting(); if (!value.trim()) { controller.current?.abort(); setState({ status: 'idle' }); return; } searchAfter(PAUSE_MS); }
+  function choose() { setSelected(0); stopWaiting(); if (query.trim()) searchAfter(0); }
   const groups = state.result?.ok ? groupSearchResults(state.result.results) : [];
   const steps = searchSteps(groups);
   function open(step) { if (step) props.onOpen({ path: step.path, line: step.line }); }
   function key(event) {
     if (event.key === 'Escape' && query) { event.stopPropagation(); change({ target: { value: '' } }); return; }
-    if (event.key === 'Enter') { event.preventDefault(); if (pending.current) { clearTimeout(pending.current); pending.current = null; void run(); } else if (state.status !== 'running') open(steps[selected]); return; }
+    if (event.key === 'Enter') { event.preventDefault(); if (pending.current) { stopWaiting(); void run(); } else if (state.status !== 'running') open(steps[selected]); return; }
     if (!steps.length) return;
     if (event.key === 'ArrowDown') { event.preventDefault(); setSelected(index => Math.min(index + 1, steps.length - 1)); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); setSelected(index => Math.max(index - 1, 0)); }
@@ -122,9 +126,10 @@ export function WorkspaceSearch(props) {
                 h(FileGlyph, { name: group.path }), h('span', { className: 'rssh-files-name' }, emphasise(group.path, state.search)))
             : h('div', { className: 'rssh-files-row', title: group.path }, h(FileGlyph, { name: group.path }),
                 h('span', { className: 'rssh-files-name' }, group.path), h('span', { className: 'rssh-ws-count' }, group.lines.length)),
-          group.lines.map(line => { row++;
-            return h('button', { key: line.line, type: 'button', className: 'rssh-ws-line', role: 'option', 'aria-selected': row === selected, 'data-selected': row === selected, title: line.text,
-              onClick: () => open({ path: group.path, line: line.line }), onMouseEnter: () => setSelected(row) },
+          // Each line is given its own place here: the pointer entering a row selects that row, whatever place the rows after it have.
+          group.lines.map(line => { const at = ++row;
+            return h('button', { key: line.line, type: 'button', className: 'rssh-ws-line', role: 'option', 'aria-selected': at === selected, 'data-selected': at === selected, title: line.text,
+              onClick: () => open({ path: group.path, line: line.line }), onMouseEnter: () => setSelected(at) },
               h('span', { className: 'rssh-ws-line-number' }, line.line),
               h('span', { className: 'rssh-ws-line-text' }, emphasise(line.text, state.search)));
           }));

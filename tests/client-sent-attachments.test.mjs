@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
-import {sentAttachmentKey,sentImageURL,sentImagePresentation,sentAttachmentName,shouldLoadSentAttachments} from '../src/client/sent-attachments-model.js';
+import {sentAttachmentKey,sentImageURL,sentImagePresentation,sentAttachmentName,sentImagePreview,shouldLoadSentAttachments} from '../src/client/sent-attachments-model.js';
 const context={id:'acp:1',dshSessionId:'session-1'},turn='turn-1';
 const file={type:'image',name:'attachment',mimeType:'image/png'};
 const available={ok:true,status:'available',attachments:[{type:'image',index:0,mimeType:'image/png',status:'available',url:'https://untrusted.invalid/track'}]};
@@ -93,4 +93,21 @@ test('sent renderer aborts old requests, ignores token deltas and provides reado
   assert.match(view,/width:fit.width,aspectRatio:/);assert.doesNotMatch(view,/height:fit.height/);
   assert.match(adapterCss,/max-width: 100%; height: auto/);
   assert.equal((await transform(css,{loader:'css'})).warnings.length,0);
+});
+
+test('an image that has no address to load is not drawn and does not throw',()=>{
+  const load=()=>Promise.resolve('blob:one');
+  // Measured on 2026-12-08 in the owner's window: a sent image without an address threw
+  // "Cannot read properties of null (reading 'attempt')" while drawing, the app dropped the plugin's page for that
+  // conversation and drew its own in its place.
+  assert.equal(sentImagePreview(null,undefined,0,undefined),null,'nothing loaded, nothing to ask for');
+  assert.equal(sentImagePreview(null,'attachment:1',0,load),null,'nothing loaded yet');
+  assert.equal(sentImagePreview({src:'attachment:1',attempt:0,load,url:'blob:one'},'attachment:1',0,load),'blob:one','what was loaded, for what was asked');
+  assert.equal(sentImagePreview({src:'attachment:1',attempt:0,load,url:'blob:one'},'attachment:2',0,load),null,'a different image');
+  assert.equal(sentImagePreview({src:'attachment:1',attempt:0,load,url:'blob:one'},'attachment:1',1,load),null,'an earlier attempt');
+  const source=readFileSync(new URL('../src/client/sent-attachments.js',import.meta.url),'utf8');
+  assert.match(source,/const previewSource=sentImagePreview\(resource,src,attempt,load\);/);
+  // One attachment that cannot be drawn does not take the conversation with it.
+  assert.match(source,/import \{Guard\} from '\.\/guard\.js';/);
+  assert.match(source,/h\(Guard,null,h\(SentImage,/);
 });

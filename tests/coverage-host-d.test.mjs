@@ -1,0 +1,612 @@
+// Host line coverage, part D: the modern Host's API and transfer routes and its
+// Session actions, on the installed DSH runtime. The Host is the real one
+// (lib/index.js), applied the way the app applies it, on the real Session,
+// projection, persistence, storage, attachment, workspace, Agent, SessionQuery
+// and title services. What is stood in is the remote side and the app around the Host:
+// the Session runtime is the real one with only the Agent's ACP connection
+// replaced, ssh runs each remote command on this machine, and admission, the
+// access policy, the profile directory and the SessionController are
+// stand-ins. Nothing is contacted and no model runs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks, createRequire } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, realpath, chmod } from 'node:fs/promises';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { createHash, randomUUID } from 'node:crypto';
+import { RequestError } from '@agentclientprotocol/sdk';
+import { HTTP_BASE } from '../lib/protocol.js';
+
+const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
+if (!installed) {
+  test('Host line coverage, part D, runs on the installed DSH runtime', () => {
+    assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 240000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr); process.stdout.write(result.stdout);
+  });
+} else {
+  registerHooks({ resolve(specifier, context, next) {
+    return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
+  } });
+  const [cordis, sessionModule, fsModule, projectionModule, storage, storageJson, storageDomain, persistence, workspaceModule, agentModule, agentLoopModule, queryModule, titleModule, attachmentModule, configModule, hostModule, acpModule] = await Promise.all([
+    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('@deepseek-ai/dsh-session-projection'),
+    import('@deepseek-ai/dsh-storage'), import('@deepseek-ai/dsh-storage-json'), import('@deepseek-ai/dsh-storage-domain'), import('@deepseek-ai/dsh-session-persistence-jsonl'),
+    import('@deepseek-ai/dsh-workspace'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-session-query'), import('@deepseek-ai/dsh-session-title'),
+    import('@deepseek-ai/dsh-attachment-local'), import('../lib/config.js'), import('../lib/index.js'), import('../lib/acp.js'),
+  ]);
+  const { LocalAttachmentStore } = attachmentModule;
+  const { WorkspaceRegistry } = workspaceModule, { AgentRegistry } = agentModule, { AgentLoop } = agentLoopModule, { SessionQueryEngine } = queryModule, { SessionTitleService } = titleModule;
+  const installedRequire = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
+  const nativeListModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
+
+  const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  async function until(predicate, label, ms = 5000) {
+    const end = Date.now() + ms;
+    let value = await predicate();
+    while (!value) { assert.ok(Date.now() < end, 'Timed out waiting for ' + label); await tick(); value = await predicate(); }
+    return value;
+  }
+
+  /** The Agent's ACP connection: what it is asked and what it answers, one connection per start or resume. */
+  function agent(protocolCwd) {
+    const connections = [];
+    const connect = options => {
+      const calls = { prompts: [], steers: [], modes: [], configs: [], cancels: 0, closes: 0, disposes: 0, titles: [], options };
+      const gates = [];
+      const current = { mode: 'plan', model: 'm1', effort: 'high' };
+      const select = (id, name, values) => ({ id, name, category: id === 'effort' ? 'thought_level' : id, type: 'select', options: values.map(value => ({ value, name: value })) });
+      const advertised = () => [select('mode', 'Permission', ['default', 'plan', 'acceptEdits', 'bypassPermissions']), select('model', 'Model', ['m1', 'm2']), select('effort', 'Reasoning', ['high', 'low'])].map(option => ({ ...option, currentValue: current[option.id] }));
+      const sessionId = 'remote-' + (connections.length + 1);
+      const connection = { calls, gates, current, sessionId, cancelError: null,
+        controller: {
+          adapter: { pid: 1 },
+          // The directory the Agent reports it is working in is the conversation's remote path from then on.
+          ready: Promise.resolve({ sessionId, protocolCwd, initialize: { agentCapabilities: { sessionCapabilities: { fork: {}, title: {} }, promptCapabilities: { image: true, audio: true, embeddedContext: true } }, _meta: { steering: { supported: true, priorities: ['now', 'later'] } } },
+            sessionResponse: { modes: { currentModeId: current.mode, availableModes: ['default', 'plan', 'acceptEdits', 'bypassPermissions'].map(id => ({ id, name: id })) }, configOptions: advertised() } }),
+          prompt(blocks) { calls.prompts.push(blocks); const gate = Promise.withResolvers(); gates.push(gate); return gate.promise; },
+          async steer(blocks, options) { calls.steers.push({ blocks, options }); return { outcome: 'injected' }; },
+          async cancel() { calls.cancels++; if (connection.cancelError) throw connection.cancelError; gates.at(-1)?.resolve({ stopReason: 'cancelled', response: { stopReason: 'cancelled' } }); return true; },
+          async setMode(id) { calls.modes.push(id); current.mode = id; return { currentModeId: id }; },
+          async setConfig(id, value) { calls.configs.push({ id, value }); current[id] = value; return { configOptions: advertised() }; },
+          async setTitle(title) { calls.titles.push(title); return { title }; },
+          async dispose() { calls.disposes++; },
+          async close() { calls.closes++; },
+        } };
+      connections.push(connection);
+      return connection.controller;
+    };
+    return { connections, connect, latest: () => connections.at(-1) };
+  }
+
+  async function fixture(t, { remotePath = '/remote/repo', onCommand = null } = {}) {
+    const directory = await mkdtemp(join(tmpdir(), 'host-d-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    // The mirror is one directory below the fixture's own, so that the path to it can be made unreachable.
+    await mkdir(join(directory, 'workspaces'));
+    const mirror = await realpath(await mkdtemp(join(directory, 'workspaces', 'mirror-')));
+    const root = new cordis.Context();
+    await root.plugin(sessionModule.SessionStore); await root.plugin(projectionModule.SessionProjectionRegistry);
+    await root.plugin(persistence, { root: join(directory, 'native-logs'), compression: 'none' });
+    await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(directory, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
+    await root.plugin(WorkspaceRegistry);
+    root.provide('llm', { stream() { throw Error('Native model must never run'); } });
+    root.provide('tools', { list: () => [], register: () => () => {} });
+    root.provide('systemPrompt', { variable: () => () => {} });
+    await root.plugin(AgentRegistry); await root.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 });
+    await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
+    await root.plugin(LocalAttachmentStore, { dshHome: directory });
+    // The list projection the sidebar reads a blank Session's metadata through.
+    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, agents: { get: () => undefined },
+      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+    await list.initialize();
+    await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
+    const shell = await root.workspaceRegistry.create(mirror, 'remote');
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: profile.id, title: 'Remote repository', remotePath, mirrorPath: mirror, shellWorkspaceId: shell.id }] };
+    const config = configModule.Config(raw);
+    const agentSide = agent(remotePath);
+    const runtime = acpModule.createAcpRuntime({ store: new acpModule.AcpStore({ storePath: join(directory, 'acp', 'sessions.json') }), connectImpl: agentSide.connect, startTimeoutMs: 5000, getProfile: () => profile });
+    // No SSH is started for a probe: each Agent answers for itself, as the remote runtime would.
+    const probes = { pi: Object.assign(new Error('The remote runtime has not been prepared for Pi'), { code: 'remote_prepare_required' }), traecli: Object.assign(new Error('traecli was not found on the remote PATH'), { code: 'remote_agent_missing' }) };
+    runtime.probeRemote = async options => { if (probes[options.agent]) throw probes[options.agent]; return { cwd: remotePath, ok: true }; };
+    // The app around the Host. Admission and policy are the contracts the routes use: the policy is asked anew every time.
+    const access = { allowed: Infinity, decisions: 0 };
+    const routes = [];
+
+    root.provide('profileContext', { dir: directory });
+    root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
+    root.provide('configEditor', { edit: async () => { throw Error('This fixture never edits the configuration'); } });
+    root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
+    root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) });
+    root.provide('remoteAccess', { decide: () => { access.decisions++; return access.decisions <= access.allowed ? { kind: 'allow' } : { kind: 'deny' }; } });
+    // Each remote command runs here, through the shell the ssh executor would use.
+    const commands = [];
+    const ssh = { run: async (_profile, command, options = {}) => {
+      commands.push(command);
+      await onCommand?.(command);
+      const result = spawnSync('bash', ['-c', command], { input: options.input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      return { ok: result.status === 0, exitCode: result.status, stdout: result.stdout, stderr: result.stderr, ...(result.status ? { code: 'ssh_failed', error: result.stderr.trim() || 'SSH command exited ' + result.status } : {}) };
+    }, shutdown() {} };
+    const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'host-d-entry' } }) });
+    await hostModule.apply(pluginContext, config, { runtimeFactory: () => runtime, sshFactory: () => ssh,
+      sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
+      kerberosManagerFactory: () => ({ state: () => ({ enabled: false, managed: false, supported: true, phase: 'disabled', credential: 'unknown' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }) });
+    const route = suffix => { const found = routes.find(item => item.path === HTTP_BASE + suffix); assert.ok(found, 'route ' + suffix); return found; };
+    /** A request to a route, as the browser sends one, and what the route answers. */
+    async function call(path, { method = 'POST', body: value, bytes = null, headers = { 'x-requested-with': 'XMLHttpRequest' }, aborted = false } = {}) {
+      const request = Readable.from(bytes ? [bytes] : [Buffer.from(JSON.stringify(value ?? {}))]);
+      Object.assign(request, { method, url: HTTP_BASE + path, headers, aborted });
+      const response = { headersSent: false, destroyed: false, status: null, headers: null, payload: null, body: null,
+        writeHead(status, values) { this.status = status; this.headers = values; this.headersSent = true; },
+        end(data) { this.body = data ?? null; this.payload = typeof data === 'string' ? JSON.parse(data) : null; } };
+      await (path.startsWith('/api/') ? route('/api') : route(path.split('?')[0])).handler(request, response);
+      return response;
+    }
+    const post = async (method, body) => { const response = await call('/api/' + method, { body }); return { status: response.status, ...response.payload }; };
+    return { directory, mirror, gate: dirname(mirror), root, config, raw, runtime, agent: agentSide, access, post, call, commands, route,
+      native: (title, meta = {}) => root.sessions.create(title, { meta: { cwd: mirror, ...meta } }),
+      /** A remote conversation started for a native Session through the API. */
+      async start(title) {
+        const native = title && typeof title === 'object' ? title : this.native(title);
+        assert.equal((await post('selectSessionBackend', { sessionId: native.id, backend: { type: 'claude', permission: 'plan' } })).status, 200);
+        const started = await post('acpStart', { dshSessionId: native.id });
+        assert.equal(started.status, 200, JSON.stringify(started));
+        assert.equal(started.session.status, 'ready');
+        const id = started.session.id;
+        return { native, id, base: { id, dshSessionId: native.id }, session: runtime.get(id) };
+      },
+      async close() { await pluginContext.fiber.dispose(); await root.fiber.dispose(); } };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Messages: queued, edited, removed, promoted; changes and refusals
+   * ------------------------------------------------------------------ */
+
+  test('while a turn runs, the messages waiting behind it are edited, removed and promoted through the API, and none is admitted once access is revoked', async t => {
+    const f = await fixture(t);
+    try {
+      const { native, base, session } = await f.start('queued-messages');
+      // The first message starts a turn at once; the Agent is still answering it.
+      const first = await f.post('acpQueue', { ...base, text: 'first', requestId: 'r1' });
+      assert.deepEqual([first.status, first.outcome, first.delivery, first.session.status], [200, 'started', 'accepted', 'prompting']);
+      const second = await f.post('acpQueue', { ...base, text: 'second', requestId: 'r2' });
+      assert.deepEqual([second.outcome, second.delivery, second.session.queuedMessages.map(message => message.requestId)], ['queued', 'queued', ['r2']]);
+      const third = await f.post('acpQueue', { ...base, text: 'third', requestId: 'r3' });
+      assert.equal(third.outcome, 'queued');
+      assert.deepEqual(session.queuedMessages().map(message => message.requestId), ['r2', 'r3']);
+      // Asked for again under the same identity, the same message is not admitted a second time.
+      const again = await f.post('acpQueue', { ...base, text: 'second', requestId: 'r2' });
+      assert.deepEqual([again.status, again.deduplicated, again.session.pendingTurns], [200, true, 3]);
+      // Edited where it waits: it keeps its identity and its place in line.
+      const edited = await f.post('acpUpdateQueued', { ...base, targetRequestId: 'r2', text: 'second, edited' });
+      assert.deepEqual([edited.status, edited.updated, edited.targetRequestId], [200, true, 'r2']);
+      assert.deepEqual(session.queuedMessages().map(message => [message.requestId, message.text]), [['r2', 'second, edited'], ['r3', 'third']]);
+      const withoutText = await f.post('acpUpdateQueued', { ...base, targetRequestId: 'r2' });
+      assert.deepEqual([withoutText.ok, withoutText.error.code, withoutText.error.message], [false, 'bad_request', 'Queued message text is required']);
+      // Removed before it starts; what has started is not removed.
+      const removed = await f.post('acpRemoveQueued', { ...base, targetRequestId: 'r3' });
+      assert.deepEqual([removed.ok, removed.removed, removed.outcome], [true, true, 'removed']);
+      assert.deepEqual([session.queuedMessages().map(message => message.requestId), session.pendingTurns], [['r2'], 2]);
+      const missing = await f.post('acpRemoveQueued', { ...base, targetRequestId: 'no-such-message' });
+      assert.deepEqual([missing.ok, missing.error.code], [false, 'queue_not_found']);
+      // Promoted into the running turn: the Agent is steered with it, and it leaves the queue.
+      const promoted = await f.post('acpPromoteQueued', { ...base, targetRequestId: 'r2' });
+      assert.deepEqual([promoted.ok, promoted.promoted, promoted.outcome, promoted.steering, promoted.session.queuedMessages], [true, true, 'injected', true, []]);
+      assert.deepEqual(f.agent.latest().calls.steers, [{ blocks: [{ type: 'text', text: 'second, edited' }], options: { priority: 'now' } }]);
+      const started = await f.post('acpRemoveQueued', { ...base, targetRequestId: 'r2' });
+      assert.deepEqual([started.ok, started.error.code], [false, 'queue_already_started']);
+      // Access revoked while a request was being prepared is refused at submission, each by the step it was waiting for.
+      for (const [method, extra, step] of [['acpQueue', { text: 'never admitted', requestId: 'r4' }, 'Access was revoked before the request was admitted'], ['acpRemoveQueued', { targetRequestId: 'r1' }, 'Access was revoked before queue removal'],
+        ['acpUpdateQueued', { targetRequestId: 'r1', text: 'never' }, 'Access was revoked before queue edit'], ['acpPromoteQueued', { targetRequestId: 'r1' }, 'Access was revoked before queue promotion']]) {
+        // The route asks the policy twice before the API runs: once before reading the body, once after.
+        f.access.allowed = f.access.decisions + 6;
+        const refused = await f.post(method, { ...base, ...extra });
+        assert.deepEqual([refused.status, refused.ok, refused.error.code, refused.error.message], [403, false, 'remote_access_denied', step], method);
+      }
+      f.access.allowed = Infinity;
+      assert.equal(session.pendingTurns, 1, 'none of the refused requests reached the queue');
+      // The journal says the same: one turn, with what was admitted to it.
+      const messages = f.runtime.events(base.id, { generation: session.generation, seq: 0 }).events.filter(event => event.type === 'user_message');
+      assert.deepEqual(messages.map(event => [event.requestId, event.text, event.delivery]), [['r1', 'first', 'accepted'], ['r2', 'second', 'queued'], ['r3', 'third', 'queued'], ['r2', 'second, edited', 'queued'], ['r2', 'second, edited', 'steered']]);
+      f.agent.latest().gates[0].resolve({ stopReason: 'end_turn' });
+      await until(() => session.status === 'ready', 'the turn to end');
+      // The native Session holds the turn that ran, with both messages that were admitted to it.
+      const recorded = native.snapshotEvents().filter(event => ['turn/start', 'user/message', 'turn/end'].includes(event.type));
+      assert.deepEqual(recorded.map(event => [event.type, event.data.content?.[0]?.text]), [['turn/start', undefined], ['user/message', 'first'], ['user/message', 'second, edited'], ['turn/end', undefined]]);
+    } finally { await f.close(); }
+  });
+
+  test('a change is answered with what the Agent confirmed, a change it cannot make is refused by its reason, and a cancel it could not take is reported as failed', async t => {
+    const f = await fixture(t);
+    try {
+      const { base, session } = await f.start('confirmed-changes');
+      const mode = await f.post('acpSetMode', { ...base, modeId: 'acceptEdits' });
+      assert.deepEqual([mode.ok, mode.modeId, mode.permission, mode.session.permission, mode.session.config.mode], [true, 'acceptEdits', 'acceptEdits', 'acceptEdits', 'acceptEdits']);
+      const model = await f.post('acpSetConfig', { ...base, configId: 'model', value: 'm2' });
+      assert.deepEqual([model.ok, model.configId, model.value, model.session.config.model, model.session.config.models.currentValue], [true, 'model', 'm2', 'm2', 'm2']);
+      assert.deepEqual(f.agent.latest().calls.modes, ['plan', 'acceptEdits'], 'the permission the conversation started with was set first');
+      assert.deepEqual(f.agent.latest().calls.configs, [{ id: 'model', value: 'm2' }]);
+      for (const [method, extra, code, message] of [
+        ['acpSetConfig', { configId: 'model', value: 'no-such-model' }, 'bad_option', 'Config value not advertised'],
+        ['acpSetConfig', { configId: 'no-such-option', value: 'x' }, 'config_unsupported', 'Config option not advertised: no-such-option'],
+        ['acpSetMode', { modeId: 'no-such-mode' }, 'mode_unsupported', 'Adapter does not advertise mode: no-such-mode'],
+        ['acpPermission', { requestId: 'no-such-request', optionId: 'allow' }, 'permission_not_found', null],
+        ['acpElicitation', { requestId: 'no-such-request', action: 'accept' }, 'elicitation_not_found', null],
+      ]) {
+        const refused = await f.post(method, { ...base, ...extra });
+        assert.deepEqual([refused.ok, refused.error.code], [false, code], method + ' ' + JSON.stringify(extra));
+        if (message) assert.equal(refused.error.message, message);
+      }
+      // A cancel the Agent could not take is not reported as one that was taken.
+      await f.post('acpQueue', { ...base, text: 'first', requestId: 'r1' });
+      await f.post('acpQueue', { ...base, text: 'second', requestId: 'r2' });
+      f.agent.latest().cancelError = new Error('session/cancel: the connection to the Agent was lost');
+      const cancel = await f.post('acpCancel', base);
+      assert.deepEqual([cancel.ok, cancel.error.code, cancel.error.message], [false, 'operation_failed', 'session/cancel: the connection to the Agent was lost']);
+      assert.deepEqual([session.status, session.pendingTurns, f.agent.latest().calls.cancels], ['prompting', 1, 1], 'the running turn is still running and the queued message was dropped by the Host');
+      f.agent.latest().cancelError = null;
+      const taken = await f.post('acpCancel', base);
+      assert.deepEqual([taken.ok, taken.sent, taken.session.status], [true, true, 'ready']);
+    } finally { await f.close(); }
+  });
+
+  test('a reader or sender whose access was revoked is refused before a stream opens or a message is sent, with the status of a refusal', async t => {
+    const f = await fixture(t);
+    try {
+      const { base } = await f.start('revoked-reader');
+      // The route's own checks passed; the policy changed before the stream began.
+      f.access.allowed = f.access.decisions + 6;
+      const attach = await f.call('/api/acpAttach', { body: { ...base, cursor: { generation: 'g', seq: 0 } } });
+      assert.deepEqual([attach.status, attach.headers['content-type'], attach.payload.ok, attach.payload.error.code, attach.payload.error.message], [403, 'application/json; charset=utf-8', false, 'remote_access_denied', 'Access was revoked before the request was admitted']);
+      f.access.allowed = f.access.decisions + 6;
+      const prompt = await f.call('/api/acpPrompt', { body: { ...base, text: 'never sent' } });
+      assert.deepEqual([prompt.status, prompt.payload.ok, prompt.payload.error.code], [403, false, 'remote_access_denied']);
+      assert.deepEqual(f.agent.latest().calls.prompts, [], 'nothing was sent to the Agent');
+    } finally { await f.close(); }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * What the page is offered: Agents, a directory picker, turn boundaries
+   * ------------------------------------------------------------------ */
+
+  test('the Agents offered for a connection are those whose remote runtime answered, and each carries what it said', async t => {
+    const f = await fixture(t);
+    try {
+      const offered = await f.post('acpAgents', { profileId: profile.id });
+      assert.equal(offered.ok, true);
+      assert.deepEqual(offered.agents.map(agent => [agent.id, agent.label ?? null, agent.installed, agent.needsPrepare === true, agent.code ?? null]), [
+        ['claude', 'Claude Code', true, false, null], ['codex', 'Codex', true, false, null],
+        // An Agent that is not installed carries why, not a name: the page names it from the catalog they share.
+        ['pi', null, false, true, 'remote_prepare_required'], ['traecli', null, false, false, 'remote_agent_missing']]);
+      assert.deepEqual(offered.agents[0].runtime, { cwd: '/remote/repo', ok: true });
+      assert.match(offered.agents[2].error, /has not been prepared for Pi/);
+      assert.match(offered.agents[3].error, /was not found on the remote PATH/);
+      assert.equal(offered.authenticated, null);
+    } finally { await f.close(); }
+  });
+
+  test('a native directory picker is asked only for the two things the Host offers', async t => {
+    const f = await fixture(t);
+    try {
+      f.root.provide('directoryPicker', { capability: () => ({ kind: 'native', pick: async () => '/picked/elsewhere' }) });
+      const capability = await f.post('directoryPicker', { action: 'capability' });
+      assert.deepEqual([capability.status, capability.ok, capability.kind], [200, true, 'native']);
+      const picked = await f.post('directoryPicker', { action: 'pick', path: f.mirror });
+      assert.equal(picked.path, '/picked/elsewhere');
+      const refused = await f.post('directoryPicker', { action: 'browse', path: '/anywhere' });
+      assert.deepEqual([refused.ok, refused.error.code, refused.error.message], [false, 'unsupported_operation', 'Only the official directory-picker capability/pick operations are exposed here']);
+    } finally { await f.close(); }
+  });
+
+  test('the turn boundaries of a conversation are read from its journal as it was written, and asked for by both of its identities', async t => {
+    const f = await fixture(t);
+    try {
+      const { base, session } = await f.start('turn-boundaries');
+      await f.post('acpQueue', { ...base, text: 'first', requestId: 'r1' });
+      f.agent.latest().gates[0].resolve({ stopReason: 'end_turn' });
+      await until(() => session.status === 'ready', 'the first turn to end');
+      await f.post('acpQueue', { ...base, text: 'second', requestId: 'r2' });
+      await f.post('acpCancel', base);
+      await until(() => session.status === 'ready', 'the second turn to end');
+      const ledger = await f.post('acpTurnBoundaries', base);
+      assert.deepEqual(ledger.boundaries.map(boundary => [boundary.type, boundary.turnId === ledger.boundaries[0].turnId, boundary.stopReason ?? null]), [
+        ['turn_start', true, null], ['stop', true, 'end_turn'], ['turn_start', false, null], ['stop', false, 'cancelled']]);
+      assert.equal(ledger.lastSeq, session.eventSeq, 'the ledger is complete to the end of the journal');
+      for (const body of [{}, { id: base.id }, { id: base.id, dshSessionId: '' }]) {
+        const refused = await f.post('acpTurnBoundaries', body);
+        assert.deepEqual([refused.ok, refused.error.code], [false, 'invalid_turn_boundary_request'], JSON.stringify(body));
+      }
+      const other = await f.post('acpTurnBoundaries', { id: base.id, dshSessionId: 'another-conversation' });
+      assert.deepEqual([other.ok, other.error.code], [false, 'binding_mismatch']);
+    } finally { await f.close(); }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * After a reload: a cold conversation is closed or resumed, and the
+   * recorder finds the native Session the SessionController resolved
+   * ------------------------------------------------------------------ */
+
+  test('a conversation the Host no longer holds is resumed for its close, and ends with its history kept', async t => {
+    const f = await fixture(t);
+    try {
+      const { native, base } = await f.start('cold-close');
+      // The Host restarted: nothing of the conversation is live, only its record and journal.
+      await f.runtime.detach(base.id, 'runtime_shutdown');
+      assert.equal(!!f.runtime.get(base.id), false);
+      const withoutConfirm = await f.post('acpClose', { ...base });
+      assert.deepEqual([withoutConfirm.ok, withoutConfirm.error.code], [false, 'confirmation_required']);
+      const ended = await f.post('acpClose', { ...base, confirm: true });
+      assert.deepEqual([ended.ok, ended.closed, ended.historyPreserved, ended.session.status], [true, true, true, 'closed']);
+      assert.equal(f.agent.latest().calls.closes, 1, 'the owner the resume reached was told to close');
+      assert.ok(f.runtime.store.get(base.id).closedAt > 0);
+      const state = await f.post('acpState', base);
+      assert.deepEqual([state.ok, state.session.status, state.session.resumable], [true, 'closed', false]);
+      const actions = await f.post('sessionActions', { sessionId: native.id });
+      assert.deepEqual([actions.canFork, actions.busy], [false, false]);
+    } finally { await f.close(); }
+  });
+
+  test('a conversation is resumed after the app reloaded with its native Session unloaded: the recorder attaches to the Session the SessionController resolved, and the next turn is recorded in it', async t => {
+    const f = await fixture(t);
+    try {
+      // The native Session belongs to the native Agent the app made for it, as every Session with a history does.
+      const nativeHandle = await f.root.agents.create({ sessionId: 'resumed-after-reload', meta: { cwd: f.mirror, agentPreset: 'fixture-preset' } });
+      const native = nativeHandle.agent.session;
+      const { base, session } = await f.start(native);
+      await f.post('acpQueue', { ...base, text: 'before the reload', requestId: 'r1' });
+      f.agent.latest().gates[0].resolve({ stopReason: 'end_turn' });
+      await until(() => session.status === 'ready', 'the turn to end');
+      await f.root.sessions.flush(native);
+      const before = native.snapshotEvents().length; // Test-only Session reader.
+      // The app reloaded: the native Agent is gone, its Session is not in the Store, and the Host holds nothing
+      // live. What is kept of the native Session is on disk, through the installed persistence.
+      await nativeHandle.dispose();
+      assert.equal(f.root.sessions.get(native.id), undefined);
+      assert.ok((await f.root.get('sessionPersistence').stat(native.id))?.header, 'the native Session is kept on disk');
+      await f.runtime.detach(base.id, 'runtime_shutdown');
+      // What the SessionController does for a Session that is not loaded: it asks the Agent registry, which restores it.
+      let failWith = null;
+      f.root.sessionController.resolveAgent = async id => failWith ? { error: failWith } : { agent: (await f.root.agents.resume({ resumeSessionId: id })).agent };
+      failWith = Object.assign(new Error('The native Session could not be restored'), { code: 'native_session_unavailable' });
+      const refused = await f.post('acpResume', base);
+      assert.deepEqual([refused.status, refused.ok, refused.error.code, refused.error.message], [400, false, 'native_session_unavailable', 'The native Session could not be restored']);
+      failWith = null;
+      const resumed = await f.post('acpResume', base);
+      assert.equal(resumed.ok, true, JSON.stringify(resumed));
+      const restored = f.root.sessions.get(native.id);
+      assert.ok(restored, 'the native Session is loaded again');
+      assert.deepEqual([resumed.session.status, resumed.session.nativeRecordingError], ['ready', null]);
+      // The turn that runs now is recorded in the restored Session, after the turns it already held.
+      await f.post('acpQueue', { ...base, text: 'after the reload', requestId: 'r2' });
+      f.agent.latest().gates[0].resolve({ stopReason: 'end_turn' });
+      await until(() => f.runtime.get(base.id).status === 'ready', 'the turn to end');
+      await f.root.sessions.flush(restored);
+      const recorded = restored.snapshotEvents().slice(before).filter(event => ['turn/start', 'user/message', 'turn/end'].includes(event.type));
+      assert.deepEqual(recorded.map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+      assert.equal(recorded[1].data.content[0].text, 'after the reload');
+    } finally { await f.close(); }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * Files: uploaded for a message, attached by reference and by path, and
+   * transferred to and from the workspace
+   * ------------------------------------------------------------------ */
+
+  test('a file uploaded for a message and a file of the workspace both reach the Agent with the message, and files move to and from the workspace only as asked', async t => {
+    // The workspace's remote path is a directory here, so that each remote command runs on this machine.
+    const remote = await realpath(await mkdtemp(join(tmpdir(), 'host-d-remote-')));
+    t.after(() => rm(remote, { recursive: true, force: true }));
+    let duringCommand = null;
+    const f = await fixture(t, { remotePath: remote, onCommand: async () => duringCommand?.() });
+    try {
+      const { native, base, session } = await f.start('transfers');
+      const attachmentPath = id => '/session-attachment-upload?sessionId=' + native.id + '&uploadId=' + id + '&name=notes.txt';
+      // The browser uploads a file for this conversation. It is stored once, under the conversation and the upload's identity.
+      const uploadId = randomUUID();
+      const uploaded = await f.call(attachmentPath(uploadId), { bytes: Buffer.from('the notes, uploaded') });
+      const descriptor = uploaded.payload.attachment;
+      assert.equal(uploaded.status, 200, JSON.stringify(uploaded) + f.commands.map(command => command.slice(0, 200)).join('\n'));
+      assert.deepEqual([uploaded.status, uploaded.payload.ok, descriptor.type, descriptor.name, descriptor.size], [200, true, 'remote_file', 'notes.txt', 19]);
+      assert.match(descriptor.version, /^sha256:[0-9a-f]{64}$/);
+      assert.ok(descriptor.remotePath.endsWith(uploadId + '/notes.txt'));
+      assert.equal(await readFile(descriptor.remotePath, 'utf8'), 'the notes, uploaded');
+      // Uploaded again under the same identity with other bytes, it is refused as a conflict and nothing is replaced.
+      const again = await f.call(attachmentPath(uploadId), { bytes: Buffer.from('something else') });
+      assert.deepEqual([again.status, again.payload.error.code], [409, 'file_conflict']);
+      assert.equal(await readFile(descriptor.remotePath, 'utf8'), 'the notes, uploaded');
+      const wrongMethod = await f.call(attachmentPath(uploadId), { method: 'GET' });
+      assert.deepEqual([wrongMethod.status, wrongMethod.payload.error.code], [405, 'method_not_allowed']);
+      // Cancelled while its body was arriving, or its access revoked before anything was written: nothing is written.
+      const stored = async () => (await readdir(join(remote, '.dsh-attachments', createHash('sha256').update(native.id).digest('hex')))).sort();
+      const before = await stored();
+      const cancelled = await f.call(attachmentPath(randomUUID()), { bytes: Buffer.from('never written'), aborted: true });
+      assert.deepEqual([cancelled.status, cancelled.payload.error.code, cancelled.payload.error.message], [400, 'upload_cancelled', 'Attachment upload was cancelled']);
+      // The route asks the policy three times before the API runs; the upload asks again after the body and before it writes.
+      f.access.allowed = f.access.decisions + 3;
+      const revokedAfterBody = await f.call(attachmentPath(randomUUID()), { bytes: Buffer.from('never written') });
+      assert.deepEqual([revokedAfterBody.status, revokedAfterBody.payload.error.code, revokedAfterBody.payload.error.message], [403, 'remote_access_denied', 'Session upload access was revoked']);
+      f.access.allowed = f.access.decisions + 5;
+      const revokedBeforeWrite = await f.call(attachmentPath(randomUUID()), { bytes: Buffer.from('never written') });
+      assert.deepEqual([revokedBeforeWrite.status, revokedBeforeWrite.payload.error.code], [403, 'remote_access_denied']);
+      f.access.allowed = f.access.decisions + 7;
+      const writtenThenRefused = randomUUID();
+      const revokedAfterWrite = await f.call(attachmentPath(writtenThenRefused), { bytes: Buffer.from('written, then refused') });
+      assert.deepEqual([revokedAfterWrite.status, revokedAfterWrite.payload.error.code, revokedAfterWrite.payload.error.message], [403, 'remote_access_denied', 'Session upload access was revoked']);
+      f.access.allowed = Infinity;
+      assert.deepEqual(await stored(), [...before, writtenThenRefused].sort(), 'only the upload that had already been written is there');
+      // A file of the workspace goes with the message by its path, read as it is now.
+      await writeFile(join(remote, 'note.txt'), 'a note from the workspace');
+      const sent = await f.post('acpQueue', { ...base, text: 'see these', requestId: 'r1', attachments: [descriptor, { path: 'note.txt' }] });
+      assert.equal(sent.ok, true, JSON.stringify(sent));
+      const prompt = f.agent.latest().calls.prompts.at(-1);
+      const reference = 'Uploaded file (reference only; not automatically extracted or executed):\n' + JSON.stringify({ name: 'notes.txt', remotePath: descriptor.remotePath, size: 19 });
+      // The uploaded file travels as a reference the Agent can open, never as its bytes; the workspace file as its text.
+      assert.deepEqual(prompt.map(block => [block.type, block.text ?? block.resource.text]), [['text', 'see these'], ['text', reference], ['resource', 'a note from the workspace']]);
+      // What the journal keeps of them is their name and kind, never their bytes.
+      const message = f.runtime.events(base.id, { generation: session.generation, seq: 0 }).events.filter(event => event.type === 'user_message').at(-1);
+      assert.deepEqual(message.attachments.map(item => [item.type, item.name, item.mimeType, item.size ?? null]), [['text', 'notes.txt', 'text/plain', 19], ['resource', 'note.txt', 'text/plain', null]]);
+      // Another reader resumed the conversation while a message with a file was being prepared: it is not given to the owner that was replaced.
+      duringCommand = async () => { duringCommand = null; await f.runtime.detach(base.id, 'replaced-while-preparing'); await f.runtime.resume(base.id); };
+      const raced = await f.post('acpQueue', { ...base, text: 'sent to a replaced owner', requestId: 'r2', attachments: [{ path: 'note.txt' }] });
+      assert.deepEqual([raced.ok, raced.error.code, raced.error.message], [false, 'binding_mismatch', 'ACP binding changed during queue preparation']);
+      assert.equal(f.agent.connections.flatMap(connection => connection.calls.prompts).length, 1, 'nothing was sent to either owner');
+      // Files of the workspace itself: up, down, and never over what is there unless asked to.
+      const transfer = (route, query, options) => f.call('/session-' + route + '?sessionId=' + native.id + '&' + query, options);
+      const put = (query, text) => transfer('upload', query, { bytes: Buffer.from(text) });
+      await mkdir(join(remote, 'docs'));
+      const storedPlan = await put('path=docs%2Fplan.md', '# plan\n');
+      assert.deepEqual([storedPlan.status, storedPlan.payload.ok, storedPlan.payload.size, storedPlan.payload.path, storedPlan.payload.sessionId], [200, true, 7, join(f.mirror, 'docs', 'plan.md'), native.id]);
+      assert.match(storedPlan.payload.version, /^sha256:[0-9a-f]{64}$/);
+      assert.equal(await readFile(join(remote, 'docs', 'plan.md'), 'utf8'), '# plan\n');
+      const exists = await put('path=docs%2Fplan.md', '# plan, again\n');
+      assert.deepEqual([exists.status, exists.payload.error.code], [409, 'file_exists']);
+      assert.equal(await readFile(join(remote, 'docs', 'plan.md'), 'utf8'), '# plan\n');
+      const replaced = await put('path=docs%2Fplan.md&overwrite=true', '# plan, revised\n');
+      assert.equal(replaced.payload.ok, true);
+      const fetched = await transfer('download', 'path=docs%2Fplan.md', { method: 'GET', bytes: Buffer.alloc(0) });
+      assert.deepEqual([fetched.status, fetched.body.toString('utf8'), fetched.headers['content-type'], fetched.headers['content-disposition']], [200, '# plan, revised\n', 'application/octet-stream', "attachment; filename*=UTF-8''plan.md"]);
+      const missing = await transfer('download', 'path=docs%2Fmissing.md', { method: 'GET', bytes: Buffer.alloc(0) });
+      assert.deepEqual([missing.status, missing.payload.ok, missing.payload.error.code], [400, false, 'file_io_error']);
+      const outside = await put('path=..%2Fescape.md', 'no');
+      assert.deepEqual([outside.status, outside.payload.error.code, await readdir(remote).then(names => names.includes('escape.md'))], [400, 'path_outside_workspace', false]);
+      const noDirectory = await put('path=nowhere%2Ffile.md', 'no');
+      assert.deepEqual([noDirectory.status, noDirectory.payload.ok, /No such file or directory/.test(noDirectory.payload.error.message)], [400, false, true]);
+      assert.deepEqual([(await transfer('download', 'path=docs%2Fplan.md', { bytes: Buffer.alloc(0) })).status], [405]);
+    } finally { await f.close(); }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * A title given while the workspace cannot be reached
+   * ------------------------------------------------------------------ */
+
+  test('a title given to a conversation while its workspace cannot be reached is kept, and its remote rename is recorded as failed with the reason; a conversation without a remote one records nothing', async t => {
+    const f = await fixture(t);
+    const reachable = async mode => chmod(f.gate, mode);
+    try {
+      const { native } = await f.start('renamed-while-away');
+      const local = f.native('native-only');
+      // The path to the workspace's mirror directory cannot be resolved any more: the directory above it lets nobody in.
+      await reachable(0o000);
+      try {
+        f.root.sessionTitle.rename(native, 'Renamed while the workspace was away');
+        f.root.sessionTitle.rename(local, 'A native conversation');
+        assert.equal(f.root.sessionTitle.get(native).title, 'Renamed while the workspace was away', 'the title the person gave is the native title');
+        // While the workspace is away, nothing can be said about the conversation's remote side either: the reason is the one the system gave.
+        const away = await f.post('sessionActions', { sessionId: native.id });
+        assert.deepEqual([away.status, away.ok, away.error?.code, /permission denied/.test(away.error?.message)], [400, false, 'EACCES', true], JSON.stringify(away));
+      } finally { await reachable(0o700); }
+      // Back again: the rename that could not reach the remote Session is recorded as failed, with the reason the system gave, and the native title stands.
+      const actions = await until(async () => { const value = await f.post('sessionActions', { sessionId: native.id }); return value.titleSync?.status === 'failed' && value; }, 'the failed rename to be recorded');
+      assert.deepEqual([actions.title, actions.titleSync.title, actions.titleSync.status, actions.titleSync.error], ['Renamed while the workspace was away', 'Renamed while the workspace was away', 'failed',
+        { code: 'EACCES', message: actions.titleSync.error.message }]);
+      assert.match(actions.titleSync.error.message, /permission denied, realpath/);
+      assert.deepEqual(f.agent.latest().calls.titles, [], 'the Agent was not asked to rename anything');
+      // A conversation without a remote one has no remote rename to keep track of.
+      // A conversation of that workspace that has not chosen an Agent has no remote rename to keep track of: nothing is said about one.
+      const nativeActions = await f.post('sessionActions', { sessionId: local.id });
+      assert.deepEqual([nativeActions.ok, nativeActions.selectionRequired, Object.hasOwn(nativeActions, 'titleSync')], [true, true, false]);
+      assert.equal(f.root.sessionTitle.get(local).title, 'A native conversation');
+    } finally { await reachable(0o700); await f.close(); }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * A fork reservation left behind by an interrupted fork
+   * ------------------------------------------------------------------ */
+
+  test('a fork reservation left behind by an interrupted fork is released once it is stale, and is left alone while its fork may still be running or has a remote Session', async t => {
+    const f = await fixture(t);
+    try {
+      const nativeHandle = await f.root.agents.create({ sessionId: 'fork-source', meta: { cwd: f.mirror, agentPreset: 'fixture-preset' } });
+      const native = nativeHandle.agent.session;
+      await f.root.workspaceRegistry.pinSession(native.id);
+      await f.root.workspaceRegistry.get(f.raw.workspacesV3[0].shellWorkspaceId).attachSession(native.id);
+      const { base, session } = await f.start(native);
+      await f.post('acpQueue', { ...base, text: 'a completed turn', requestId: 'r1' });
+      f.agent.latest().gates[0].resolve({ stopReason: 'end_turn' });
+      await until(() => session.status === 'ready', 'the turn to end');
+      // What a durable owner's state carries after the Host was interrupted between reserving the source for a fork
+      // and releasing it. The stand-in answers a release the way the durable facade does: the owner is told, and the reservation is gone.
+      const released = [];
+      const reservedBy = reservation => { session.remoteForkReservation = reservation; session.forking = true; session.releaseFork = async operation => { released.push(operation.operationId); session.remoteForkReservation = null; session.forking = false; }; };
+      const operations = new Map(), forkOperation = f.runtime.forkOperation;
+      f.runtime.forkOperation = id => operations.get(id) ?? forkOperation(id);
+      // Its fork was interrupted three minutes ago and never got a remote Session: it would block every fork from now on.
+      operations.set('interrupted-fork', { operationId: 'interrupted-fork', createdAt: Date.now() - 3 * 60 * 1000 });
+      reservedBy({ operationId: 'interrupted-fork', childId: 'child-never-made' });
+      const forked = await f.post('sessionFork', { sessionId: native.id, operationId: 'fork-after-interruption' });
+      assert.equal(forked.ok, true, JSON.stringify(forked));
+      assert.deepEqual(released, ['interrupted-fork', 'fork-after-interruption'], 'the stale reservation was released first, the new fork\u2019s own when it was done');
+      assert.deepEqual([forked.operation.phase, forked.operation.runState, forked.operation.recoverable, forked.operation.error], ['completed', 'completed', false, null], 'a completed fork has nothing left to recover');
+      // The native child is seeded from the source, in the same workspace and with the same Agent preset.
+      const child = f.root.sessions.get(forked.sessionId).header;
+      assert.deepEqual([child.isSeeded, child.cwd, child.agentPreset, child.id === native.id], [true, f.mirror, 'fixture-preset', false]);
+      // A reservation whose fork may still be waiting for its remote answer is left alone, and the new fork is refused.
+      operations.set('recent-fork', { operationId: 'recent-fork', createdAt: Date.now() - 10000 });
+      reservedBy({ operationId: 'recent-fork', childId: 'child-pending' }); released.length = 0;
+      const recent = await f.post('sessionFork', { sessionId: native.id, operationId: 'fork-while-reserved' });
+      assert.deepEqual([recent.ok, recent.error.code, released], [false, 'fork_busy', []]);
+      // So is one whose remote Session is known to exist, however long ago it was made.
+      operations.set('answered-fork', { operationId: 'answered-fork', createdAt: Date.now() - 3 * 60 * 1000, remoteSessionId: 'remote-child' });
+      reservedBy({ operationId: 'answered-fork', childId: 'child-made' });
+      const answered = await f.post('sessionFork', { sessionId: native.id, operationId: 'fork-after-answered' });
+      assert.deepEqual([answered.ok, answered.error.code, released], [false, 'fork_busy', []]);
+    } finally { await f.close(); }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * An owner whose last turn ended in a terminal error
+   * ------------------------------------------------------------------ */
+
+  /** Lets a turn end the way a terminal Agent error ends one: an error, then the stop of the same turn. */
+  async function failTurn(f, base, session) {
+    await f.post('acpQueue', { ...base, text: 'answered with an error', requestId: 'r-failed' });
+    const gate = f.agent.latest().gates.at(-1);
+    gate.reject(new RequestError(-32603, 'API Error 429: rate limited'));
+    await until(() => f.runtime.store.readEvents(base.id, { tail: true, limit: 1 }).events[0]?.type === 'stop', 'the failed turn to be journalled');
+    const stop = f.runtime.store.readEvents(base.id, { tail: true, limit: 1 }).events[0];
+    // A durable owner reports how its last turn ended; the facade carries that in its state.
+    session.remoteExecution = { id: 'owner-failed-turn', epoch: 'epoch-1', taskStatus: 'error', busy: false, pendingTurns: 0 };
+    const state = session.state.bind(session);
+    session.state = () => ({ ...state(), remoteExecution: session.remoteExecution });
+    return { seq: stop.seq, turnId: stop.turnId, requestId: stop.requestId, code: -32603, closeOpId: 'terminal-recovery-close:owner-failed-turn:' + stop.seq };
+  }
+
+  test('a resumed conversation whose last turn ended in a terminal error has that owner closed once, and is resumed with the proof of it', async t => {
+    const f = await fixture(t);
+    try {
+      const { base, session } = await f.start('terminal-error-recovery');
+      const proof = await failTurn(f, base, session);
+      const resumed = await f.post('acpResume', base);
+      assert.equal(resumed.ok, true, JSON.stringify(resumed));
+      assert.equal(resumed.session.status, 'ready');
+      const [failed, replacement] = f.agent.connections;
+      assert.deepEqual([failed.calls.closes, failed.calls.disposes], [1, 0], 'the owner of the failed turn was closed once');
+      assert.deepEqual(f.runtime.get(base.id).opts.recover, proof, 'the resume that followed was given the proof of the failed turn');
+      assert.deepEqual([proof.seq > 4, proof.requestId, proof.code, proof.closeOpId], [true, 'r-failed', -32603, 'terminal-recovery-close:owner-failed-turn:' + proof.seq]);
+      assert.notEqual(f.runtime.get(base.id), session, 'the conversation is carried on by a new Session');
+    } finally { await f.close(); }
+  });
+
+  test('a resumed conversation whose link had dropped is attached again, and the owner it reaches is not closed on the stale evidence of the one before', async t => {
+    const f = await fixture(t);
+    try {
+      const { base, session } = await f.start('reattach-after-drop');
+      await failTurn(f, base, session);
+      // The ssh link to the owner dropped; the facade is still registered, and knows it is disconnected.
+      session.transportState = 'disconnected';
+      const resumed = await f.post('acpResume', base);
+      assert.equal(resumed.ok, true, JSON.stringify(resumed));
+      const replacement = f.runtime.get(base.id);
+      assert.deepEqual([resumed.session.status, replacement.status, replacement === session], ['ready', 'ready', false]);
+      assert.deepEqual([f.agent.connections[0].calls.closes, f.agent.connections[0].calls.disposes], [0, 1], 'the disconnected facade was let go, and nothing was closed on the stale proof');
+      assert.equal(f.agent.latest().calls.options.recover, undefined, 'the owner reached is a new one: nothing of the failed turn is sent to it');
+      // What the page is told about it: a conversation that is running, not one that is detached.
+      const state = await f.post('acpState', base);
+      assert.deepEqual([state.ok, state.session.status, state.session.lifecycle, state.session.detached], [true, 'ready', 'active', false]);
+    } finally { await f.close(); }
+  });
+}

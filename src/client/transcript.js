@@ -1,5 +1,6 @@
 import React from 'react';
 import {h,ui,NativeIcon} from './shared.js';
+import {Guard} from './guard.js';
 import {acpBuildChildMap,acpItemId,acpRootReply} from './presentation.js';
 import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation,responseHidden,completedResponseFinals} from './transcript-model.js';
 import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent} from './disclosure.js';
@@ -84,7 +85,7 @@ function SearchableHidden({hidden,onReveal,...props}) {
   return h('div',{...props,ref});
 }
 
-function TranscriptView({items,running,turns={},preferences,t,labels,openFile,renderFactorySlot,rootSessionId,attachmentContext}) {
+function TranscriptView({items,running,turns={},preferences,t,labels,openFile,guardItems=false,renderFactorySlot,rootSessionId,attachmentContext}) {
   const [manual,setManual]=React.useState({});
   const [turnOpen,setTurnOpen]=React.useState({});
   const focusedProcess=React.useRef(null),turnRegionPrefix=React.useId();
@@ -143,14 +144,20 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,re
       return entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors);
     }});
   }
+  // In the conversation page, one item that cannot be drawn is left out and the conversation around it stays. The
+  // side chat keeps its own: a view that fails is said in place of the conversation there, and can be tried again.
   function render(item,entry={},ancestors=[]) {
+    const element=drawItem(item,entry,ancestors);
+    return guardItems&&element&&element.key!==undefined&&element.key!==null?h(Guard,{key:element.key},element):element;
+  }
+  function drawItem(item,entry={},ancestors=[]) {
     const id=acpItemId(item),fallback=built.fallbacks[id];
     const common={key:item.key||id,item,t,labels,childMap:built.map,fallbacks:built.fallbacks,sourceFallback:fallback,
       onOpenOutput:openFile,ancestors,running,turns,showProcessSummary:policy.showProcessSummary,transcriptItems:items,renderFactorySlot,renderNested};
     switch(item.type){
       case 'user': return h(NativeUserMessage,{key:item.key||id,label:t('flow.you'),
         text:String(item.text||'').trim()?item.text:'',latest:item===latestUser,pending:item.delivery==='queued',
-        attachments:item.attachments?.length?h(SentAttachments,{item,t,
+        attachments:Array.isArray(item.attachments)&&item.attachments.length?h(SentAttachments,{item,t,
           context:!ancestors.length&&(!item.rootSessionId||item.rootSessionId===item.sessionId)?attachmentContext:null,
           phase:JSON.stringify([item.delivery,turns[transcriptScope(item)]?.startSeq,turns[transcriptScope(item)]?.endSeq,turns[transcriptScope(item)]?.status])}):null,
         delivery:['queued','cancelled'].includes(item.delivery)?t(item.delivery==='queued'?'acp.steerQueued':'acp.inputCancelled'):null,

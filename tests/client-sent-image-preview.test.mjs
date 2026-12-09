@@ -5,9 +5,10 @@ import { runInThisContext } from 'node:vm';
 import { createAttachmentPreview, imageAttachmentModel, safeImagePreviewURL } from '../src/client/attachments-model.js';
 import { singleImageFit } from '../src/client/native-attachment-model.js';
 import { createSentImageLoader } from '../src/client/sent-image-loader.js';
+import { sentImagePreview } from '../src/client/sent-attachments-model.js';
 
 const createElement = (type, props, ...children) => ({ type, props: { ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) } });
-Object.assign(globalThis, { h: createElement, ui: { Modal: 'Modal' }, NativeIcon: 'NativeIcon', safeImagePreviewURL, singleImageFit });
+Object.assign(globalThis, { h: createElement, ui: { Modal: 'Modal' }, NativeIcon: 'NativeIcon', safeImagePreviewURL, singleImageFit, sentImagePreview, Guard: 'Guard' });
 function component(file, name) {
   const url = new URL('../src/client/' + file, import.meta.url);
   const source = readFileSync(url, 'utf8');

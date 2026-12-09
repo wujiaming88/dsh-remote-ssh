@@ -1,3 +1,4 @@
+import {guarded} from './guard.js';
 import React from 'react';
 import {h,NAMESPACE} from './shared.js';
 import {agentMask,AGENT_ICON_NAMES} from './agent-icon.js';
@@ -87,5 +88,5 @@ export function installSessionAgentMark(ctx, store) {
     order: -100,
     locale: NAMESPACE,
     inject: () => ({ hooks: { remoteSessionStatuses: store } }),
-  }, RemoteSessionAgentMark));
+  }, guarded(RemoteSessionAgentMark)));
 }

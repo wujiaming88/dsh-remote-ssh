@@ -59,7 +59,7 @@ test('the status bar sits in the composer area, not inside the transcript',()=>{
 });
 
 test('offline keeps transcript history and the true running state',()=>{
-  assert.match(body,/h\(Transcript,\{items:state\.items,running:state\.running,turns:/);
+  assert.match(body,/h\(Transcript,\{guardItems:true,items:state\.items,running:state\.running,turns:/);
   assert.doesNotMatch(body,/running:state\.running&&!remoteStatus\.offline/,'history is no longer hidden or frozen while offline');
 });
 
@@ -67,7 +67,10 @@ test('the disabled composer explains itself in place',()=>{
   // Three placeholders, matching the bar's own claim: nothing (no bar / manual
   // / closed), "once connected" (first-ever connection), or "resumes when
   // restored" (a real reconnect). A first connection must not promise recovery.
-  assert.match(body,/placeholder: t\(!connection\|\|connection\.manual\|\|connection\.kind==='closed'\?'acp\.composerPlaceholder'\s*\n?\s*:connection\.titleKey==='flow\.connectingTitle'\?'flow\.composerConnecting':'flow\.composerOffline'\)/);
+  // Measured 2026-12-08: while the first subscription frame was awaited — and again after a Retry, once the bar
+  // was gone — the composer read "when the connection is restored", promising a recovery that was not the case.
+  // The wait is said as "once connected" whenever nothing can be sent because the first frame has not arrived.
+  assert.match(body,/placeholder: t\(!state\.connected&&!remoteStatus\.offline&&!remoteStatus\.closed&&\(!connection\s*\n?\s*\|\|connection\.titleKey==='flow\.connectingTitle'\|\|connection\.labelKey==='flow\.syncConnecting'\)\?'flow\.composerConnecting'\s*\n?\s*:!connection\|\|connection\.manual\|\|connection\.kind==='closed'\?'acp\.composerPlaceholder':'flow\.composerOffline'\)/);
   assert.match(body,/mode:primaryMode,pendingKind,disabled:inputUnavailable/,'composer stays disabled while offline');
 });
 

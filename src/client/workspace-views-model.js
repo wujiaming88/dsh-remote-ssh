@@ -80,11 +80,17 @@ export async function openRemoteTerminal({ webTerminals, sidebarRight, sessionId
   const previous = choices.selectedShell;
   return new Promise(resolve => {
     let release = () => {}, done = false;
-    const finish = value => { if (done) return; done = true; clearTimer(timer); release(); if (previous !== undefined) webTerminals.selectShell(previous); resolve(value); };
+    const finish = value => { if (done) return; done = true; clearTimer(timer);
+      // Housekeeping of the service — the watcher released, the remembered shell put back — must not keep the answer from being given.
+      try { release(); } catch {}
+      try { if (previous !== undefined) webTerminals.selectShell(previous); } catch {}
+      resolve(value); };
     const timer = setTimer(() => finish({ ok: false, code: 'terminal_not_started' }), limitMs);
     try { release = webTerminals.watch(sessionId, list => { const fresh = terminalIds(list).find(id => !before.has(id)); if (fresh !== undefined && terminalWith(list, fresh)?.shell?.path === launcher) finish({ ok: true, id: fresh }); }) || (() => {}); }
     catch { release = () => {}; }
-    webTerminals.selectShell(launcher);
+    // Choosing the launcher may be refused by the service: that is an answer too, and the remembered shell is put back.
+    try { webTerminals.selectShell(launcher); }
+    catch (error) { finish({ ok: false, code: 'terminal_service_failed', error: error?.message || String(error) }); return; }
     // The tab is asked for this Session alone, not for whichever Session is on screen; an older sidebar without that way is asked as its own start page asks.
     // Opening may fail at once or later; either way that is the answer, and the remembered shell is put back.
     try {

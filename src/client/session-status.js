@@ -1,3 +1,4 @@
+import {guarded} from './guard.js';
 import { h, ui, NAMESPACE } from './shared.js';
 
 export const messages = {
@@ -57,5 +58,5 @@ export function installSessionStatus(ctx, store) {
     order: 0,
     locale: NAMESPACE,
     inject: () => ({ hooks: { remoteSessionStatuses: store } }),
-  }, RemoteSessionStatus));
+  }, guarded(RemoteSessionStatus)));
 }

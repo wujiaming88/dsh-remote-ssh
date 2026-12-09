@@ -1,0 +1,972 @@
+import test, { beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+// The conversation pane of a remote Session (src/client/chat.js), drawn into a real DOM and used as a person uses it:
+// typed into, sent from, steered through, its commands and files picked, its queue edited, its permission requests and
+// questions answered. The pane is given what the app gives it — the real pool of Session clients (src/client/session-pool.js),
+// each a real SessionClient — and nothing of the pane's own is replaced. What stands in for something is the Host: the
+// page's own `api()` and `stream()` are used unchanged, and only the network is replaced, by a `fetch` that records every
+// request and answers each from a table the test writes, including the event stream of a subscription. What is looked at
+// is what is drawn and what was sent to the Host.
+//
+// Opt in with two variables, as tests/forwards-panel.test.mjs does. DSH_UI_DEPS names a directory whose node_modules
+// hold react, react-dom and jsdom; DSH_NODE_EXECUTABLE names the DSH's own Electron, whose Node runs them.
+
+const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
+const uiDeps = process.env.DSH_UI_DEPS ? realpathSync(process.env.DSH_UI_DEPS) : '';
+if (installed && uiDeps) registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.endsWith('.css')) return next(specifier, context);
+    if (/^(react|react-dom|scheduler)(\/|$)/.test(specifier)) return next(specifier, { ...context, parentURL: pathToFileURL(join(uiDeps, 'package.json')).href });
+    return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
+  },
+  load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
+});
+
+if (!installed || !uiDeps) {
+  test('the conversation pane of a remote Session is drawn into a real DOM and used as a person uses it', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\'s Electron) and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 300000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);
+  });
+} else {
+  const requireDeps = createRequire(join(uiDeps, 'package.json'));
+  const { JSDOM } = requireDeps('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' });
+  // A file as a browser hands one to a page, before this DOM's own classes take their names below: a standard File, whose
+  // bytes can be read and which a page can copy. This DOM's File has neither, and a page that reads one refuses it.
+  const StandardFile = globalThis.File;
+  // What a React root and the plugin's controls read from the page.
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'File', 'DataTransfer', 'DragEvent', 'FocusEvent', 'location']) {
+    if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  // The menus open with the browser's own popover and the dialogs as its modal dialogs; this DOM has neither, and a
+  // menu's items are in the document whether or not it is shown, so the calls are made to do nothing.
+  for (const name of ['showPopover', 'hidePopover', 'togglePopover']) dom.window.HTMLElement.prototype[name] = function () {};
+  for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype.showModal = dom.window.HTMLDialogElement.prototype.close = function () {};
+  // This DOM knows no `:popover-open`, which a menu asks about when it is closed; a menu closed by a test is not open.
+  dom.window.Element.prototype.matches = new Proxy(dom.window.Element.prototype.matches, { apply(target, self, args) { return args[0] === ':popover-open' ? false : Reflect.apply(target, self, args); } });
+  // The plugin reads `isTrusted` to tell a person's gesture from a script's, and this DOM marks every event a test
+  // dispatches as untrusted, in a way it does not let be changed. A browser's own events are trusted; the events a
+  // test dispatches stand for a person's, so each is marked trusted as it passes the window on its way down.
+  const implOf = event => { for (const symbol of Object.getOwnPropertySymbols(event)) { const value = event[symbol]; if (value && typeof value === 'object' && 'isTrusted' in value) return value; } return null; };
+  for (const type of ['wheel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click', 'keydown', 'scroll', 'input', 'change', 'submit', 'mousedown', 'mousemove', 'paste', 'drop', 'dragover']) {
+    dom.window.addEventListener(type, event => { const impl = implOf(event); if (impl) impl.isTrusted = true; }, true);
+  }
+
+  // ---- The page's layout, as this DOM does not compute it ----
+  // How far an element is scrolled and how big it is. A test sets them on an element; everything else reads 0.
+  const layout = new WeakMap();
+  for (const name of ['scrollTop', 'scrollHeight', 'clientHeight', 'clientWidth', 'clientLeft']) Object.defineProperty(dom.window.HTMLElement.prototype, name, { configurable: true,
+    get() { return layout.get(this)?.[name] ?? 0; },
+    set(value) { const entry = layout.get(this) || {}; entry[name] = value; layout.set(this, entry); } });
+  // Where a drawn element is on the page, for code that asks.
+  const boxes = new WeakMap();
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function () { return boxes.get(this) || { top: 0, bottom: 0, left: 0, right: 100, width: 100, height: 0, x: 0, y: 0 }; };
+  const rangeBoxes = new WeakMap();
+  // Where selected text is, which a browser lays out and this DOM does not.
+  dom.window.Range.prototype.getBoundingClientRect = function () { return rangeBoxes.get(this) || { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0 }; };
+  const placeRange = (range, left, top, width, height) => rangeBoxes.set(range, { top, bottom: top + height, left, right: left + width, width, height, x: left, y: top });
+  // Frames of the page's animation: a frame asked for is run when the test flushes them.
+  const frames = [];
+  globalThis.requestAnimationFrame = callback => { frames.push(callback); return frames.length; };
+  globalThis.cancelAnimationFrame = callback => { const index = frames.indexOf(callback); if (index >= 0) frames.splice(index, 1); };
+  // A resize of an element is told by the browser; here, by the test, through the observers it made.
+  const resizeObservers = [];
+  globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; this.targets = new Set(); this.stopped = false; resizeObservers.push(this); }
+    observe(target) { this.targets.add(target); } unobserve(target) { this.targets.delete(target); } disconnect() { this.stopped = true; this.targets.clear(); } };
+
+  // ---- The Host ----
+  // Every request the page makes is kept, and answered from `answers` (its method → an answer, a function that gives one,
+  // or one that gives a stream). A stream is a channel the test writes events to, as the Host writes them to a subscription.
+  const requests = [], uploads = [];
+  let answers = {};
+  const encoder = new TextEncoder();
+  function channel() {
+    let open = true, controller;
+    const body = new ReadableStream({ start(value) { controller = value; } });
+    return { body,
+      send(event) { if (open) controller.enqueue(encoder.encode(JSON.stringify(event) + '\n')); return this; },
+      end() { if (open) { open = false; try { controller.close(); } catch {} } },
+      abort() { if (open) { open = false; try { controller.error(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })); } catch {} } } };
+  }
+  globalThis.fetch = async (url, init = {}) => {
+    // An attachment's bytes go up as they are, not as JSON; the Host answers with the file it stored — its upload id, a
+    // version, its size and where it put it — which the page checks against what it sent before it trusts the answer.
+    if (String(url).includes('/session-attachment-upload')) {
+      const query = new URL(url, 'http://127.0.0.1').searchParams, name = query.get('name'), uploadId = query.get('uploadId');
+      uploads.push({ sessionId: query.get('sessionId'), uploadId, name, size: init.body.size });
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ ok: true,
+        attachment: { type: 'remote_file', uploadId, name, version: 'sha256:' + 'a'.repeat(64), size: init.body.size, remotePath: '/work/app/.dsh/uploads/' + name } }) };
+    }
+    const method = String(url).split('/').pop(), args = init.body ? JSON.parse(init.body) : {};
+    requests.push({ method, args, signal: init.signal });
+    const answer = answers[method]; const value = typeof answer === 'function' ? await answer(args, init.signal) : answer;
+    if (value instanceof Error) throw value;
+    if (value && value.body instanceof ReadableStream) {
+      init.signal?.addEventListener('abort', () => value.abort(), { once: true });
+      return { ok: true, status: 200, headers: { get: name => /content-type/i.test(name) ? 'application/x-ndjson; charset=utf-8' : null }, body: value.body };
+    }
+    const { status = 200 } = value && typeof value === 'object' && 'response' in value ? value.response : {};
+    return { ok: status >= 200 && status < 300, status, headers: { get: () => 'application/json' }, json: async () => value && typeof value === 'object' && 'response' in value ? value.answer : value };
+  };
+  const answer = (method, value) => { answers[method] = value; };
+  // A refusal, as the Host sends one (its `failure`): the code and the message under `error`, with whatever else it carries.
+  const refusal = (code, message, more = {}) => ({ ok: false, error: { code, message, ...more } });
+  const asked = method => requests.filter(request => request.method === method).map(request => request.args);
+  beforeEach(() => { requests.length = 0; uploads.length = 0; answers = {}; window.localStorage.clear(); });
+
+  const React = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  const { act } = await import('react-dom/test-utils');
+  const { ui, NativeIcon, locale } = await import('../src/client/shared.js');
+  const { messages: workspaceMessages } = await import('../src/client/workspaces.js');
+  const { messages: setupMessages } = await import('../src/client/session-setup.js');
+  const { messages: flowMessages } = await import('../src/client/transcript.js');
+  const { messages: statusMessages } = await import('../src/client/status.js');
+  const { messages: connectionMessages } = await import('../src/client/connection-status.js');
+  const { messages: usageMessages } = await import('../src/client/usage.js');
+  const { default: baseMessages } = await import('../src/client/zh.js');
+  // The words as the app shows them in Chinese, from the shipped tables, in the order the app merges them.
+  const table = { ...baseMessages, ...workspaceMessages.zh, ...setupMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh };
+  locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+  const t = locale.t;
+
+  // ---- Using the page ----
+  // A page holding one part: its own root in its own element of the body, taken away when the test unmounts it.
+  const mounted = [], disposers = [];
+  // Nothing a test drew outlives it: a page still up when a test ends — because an assertion ended the test first —
+  // is taken down afterwards, with whatever it made.
+  afterEach(async () => { for (const page of mounted.splice(0).reverse()) await page.unmount().catch(() => {}); for (const dispose of disposers.splice(0)) dispose(); });
+  async function mount(element, props) {
+    const container = document.createElement('div'); document.body.append(container); const root = createRoot(container);
+    const draw = (component, nextProps) => React.isValidElement(component) ? component : React.createElement(component, nextProps);
+    await act(async () => { root.render(draw(element, props)); });
+    const page = { container, root,
+      rerender: async (next, nextProps) => { await act(async () => { root.render(draw(next, nextProps)); }); },
+      unmount: async () => { const at = mounted.indexOf(page); if (at >= 0) mounted.splice(at, 1); await act(async () => { root.unmount(); }); container.remove(); } };
+    mounted.push(page); return page;
+  }
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // An answer the Host has not given yet; a test gives it when the moment comes.
+  const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+  // Lets the page's own work run — a request answered, an event received — as a browser would between a person's actions.
+  const settle = (ms = 15) => act(async () => { await sleep(ms); });
+  async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
+  const clickOn = element => use(element, new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const keyOn = (element, key, more = {}) => use(element, new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+  async function typeInto(field, value) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(field.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype, 'value').set.call(field, value);
+      field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+  }
+  const flushFrames = async () => { await act(async () => { for (const callback of frames.splice(0)) callback(); }); };
+  const text = node => (node?.textContent || '');
+  const all = (scope, selector) => [...scope.querySelectorAll(selector)];
+  const one = (scope, selector) => scope.querySelector(selector);
+  const buttonNamed = (scope, label) => all(scope, 'button').find(button => button.textContent.trim() === label);
+  const buttonLabelled = (scope, label) => all(scope, 'button').find(button => button.getAttribute('aria-label') === label);
+
+  // ---- A conversation ----
+  const { ChatPane } = await import('../src/client/chat.js');
+  const { SessionClientPool } = await import('../src/client/session-pool.js');
+  // The Session as the app's router hands it to the pane: a remote Session of a workspace, with or without a binding the Host already has.
+  const session = (patch = {}) => ({ sessionId: 'dsh-1', remote: true, workspace: { id: 'w1', remotePath: '/work/app', shellWorkspaceId: 'ws-1' },
+    backend: { type: 'claude', permission: 'acceptEdits' }, binding: null, canonicalRemotePath: '/work/app', ...patch });
+  // What the Host answers about the Agent's Session: its id, whether it is busy, and everything it has reported.
+  const agent = (patch = {}) => ({ id: 'acp-1', sessionId: 'native-acp', agent: 'claude', status: 'ready', busy: false, transportState: 'connected',
+    cursor: { generation: 'g1', seq: 0 }, pendingPermissions: [], pendingElicitations: [], queuedMessages: [], config: {}, capabilities: {}, commands: [], ...patch });
+  const event = (seq, patch) => ({ generation: 'g1', seq, sessionId: 'native-acp', turnId: 't1', ...patch });
+  // The Host for one conversation: a healthy one unless a test answers otherwise. The subscription and a prompt's
+  // stream are channels a test writes events to.
+  function host(snapshot = agent()) {
+    const streams = { attach: null, prompts: [] }, mark = requests.length, uploadMark = uploads.length;
+    const set = entries => { for (const [method, value] of Object.entries(entries)) answer(method, value); };
+    answers.acpStart = { ok: true, session: snapshot };
+    answers.acpResume = { ok: true, session: snapshot };
+    answers.acpEvents = { ok: true, events: [], cursor: snapshot.cursor, oldestSeq: 0, hasEarlier: false, session: snapshot };
+    answers.acpAttach = () => { const stream = channel(); streams.attach = stream; return stream; };
+    answers.acpPrompt = () => { const stream = channel(); streams.prompts.push(stream); return stream; };
+    answers.acpState = { ok: true, session: snapshot };
+    // What this conversation has asked of the Host since it opened.
+    return { streams, answer: (method, value) => answer(method, value), set, asked, requests, mark, get uploads() { return uploads.slice(uploadMark); },
+      sent: method => requests.slice(mark).filter(request => request.method === method).map(request => request.args),
+      live: (...events) => { for (const item of events) streams.attach?.send(item); return settle(); } };
+  }
+  // Opens a conversation and waits until the Host has answered and its subscription is up, as a person sees it after the pane has loaded.
+  async function open(t, { backend = session(), snapshot = agent(), props = {}, answered = {}, pool: shared } = {}) {
+    const the = host(snapshot);
+    Object.assign(answers, answered);
+    const pool = shared || new SessionClientPool();
+    if (!shared) disposers.push(() => pool.dispose());
+    const opened = [], sideChat = [], slots = [];
+    const page = await mount(ChatPane, { backend, clients: pool, preferences: { transcriptView: 'standard' }, busyEnter: 'queue',
+      renderFactorySlot: (...args) => { slots.push(args); return null; }, openRemoteFile: path => { opened.push(path); },
+      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; }, ...props });
+    const view = () => page.container.querySelector('.ra-acp');
+    const editor = () => one(page.container, 'textarea.rssh-native-composer-input');
+    const pane = () => page.container.querySelector('section.ra-acp-view');
+    return { ...page, the, pool, opened, sideChat, slots, view, editor, pane,
+      status: () => page.container.querySelector('.rssh-status'),
+      notice: () => one(page.container, '.rssh-native-composer-noticeError'),
+      alerts: () => all(page.container, '[role="alert"]').map(text).filter(Boolean) };
+  }
+  // Opens a conversation and waits until its subscription is up: the moment after the pane has loaded, when a person can write.
+  async function up(t, options) {
+    const page = await open(t, options); await settle();
+    for (let round = 0; round < 20 && one(page.container, '.rssh-connection-bar'); round++) await beat(page);
+    assert.ok(one(page.container, '.rssh-connection-bar') === null, 'the conversation is connected');
+    return page;
+  }
+
+  const beat = page => page.the.live({ type: 'heartbeat' });
+  const answerTurn = (page, text, reply) => { const prompt = page.the.streams.prompts.at(-1); const requestId = page.the.sent('acpPrompt').at(-1).requestId;
+    prompt.send(event(1, { type: 'request_ack', requestId })); prompt.send(event(2, { type: 'user_message', requestId, text })); prompt.send(event(3, { type: 'turn_start' }));
+    prompt.send(event(4, { type: 'text', messageId: 'm1', text: reply })); prompt.send(event(5, { type: 'stop', stopReason: 'end_turn', busy: false })); prompt.end(); return settle(); };
+  const panel = () => one(document, '.ra-acp-cmd-panel');
+  const options = () => all(document, '.rssh-cmd-item');
+  const selected = () => options().findIndex(node => node.getAttribute('aria-selected') === 'true');
+  const fileRows = () => all(document, '.ra-acp-cmd-row');
+  const sendButton = page => one(page.view(), '.rssh-native-composer-primary:not([aria-label="停止"])') || buttonLabelled(page.view(), '发送');
+  // The file a person drops on the composer, or pastes into it.
+  const dropped = async (page, files, more = {}) => {
+    const card = one(page.container, '.rssh-native-composer-card');
+    const over = new window.Event('dragover', { bubbles: true, cancelable: true }); over.dataTransfer = { types: ['Files'], items: [] };
+    await use(card, over);
+    const event = new window.Event('drop', { bubbles: true, cancelable: true }); event.dataTransfer = { types: ['Files'], items: more.items || [], files };
+    await use(card, event); await settle(20);
+    return event;
+  };
+  const pasted = async (page, files) => {
+    const event = new window.Event('paste', { bubbles: true, cancelable: true }); event.clipboardData = { files };
+    await use(page.editor(), event); await settle(20); return event;
+  };
+  const aFile = (name, content, type = 'text/plain') => new StandardFile([content], name, { type });
+  const smallFile = name => aFile(name, 'note');
+
+  test('typing "/" opens the menu of the Agent\'s commands; it is moved through with the arrow keys, picked with Enter or Tab, dismissed with Escape, or picked with the pointer', async t => {
+    const commands = [{ name: 'init', description: 'Initialize a new project' }, { name: 'compact', description: 'Summarize the conversation so far' }, { name: '/review', description: 'Review the changes' }, { name: 'bare' }];
+    const page = await up(t, { snapshot: agent({ commands }) });
+    try {
+      await typeInto(page.editor(), '/'); await settle();
+      assert.equal(panel().getAttribute('role'), 'listbox', 'a list of commands opens above the text');
+      assert.equal(panel().getAttribute('aria-label'), '命令与技能');
+      assert.deepEqual(options().map(text), ['initInitialize a new project', 'compactSummarize the conversation so far', 'reviewReview the changes', 'bare'], 'every command the Agent reported, by name and with its description');
+      assert.deepEqual(options().map(node => node.title), ['Initialize a new project', 'Summarize the conversation so far', 'Review the changes', 'bare'], 'and its description kept whole where the pointer can read it');
+      assert.equal(selected(), 0, 'the first is highlighted to begin with');
+      assert.equal(selected(), selected());
+      // Claude Code does not separate skills from commands, so no section is invented for it, and no icon either: no Agent reports one.
+      assert.equal(all(panel(), '.rssh-cmd-section-title').length, 0, 'no section titles for an Agent whose own vocabulary has none');
+      assert.equal(all(panel(), '.rssh-cmd-item-icon').length, 0, 'and no icons, which no Agent reports');
+      await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'ArrowDown');
+      assert.equal(selected(), 3, 'ArrowDown moves the highlight down');
+      await keyOn(page.editor(), 'ArrowDown');
+      assert.equal(selected(), 0, 'and around at the end');
+      await keyOn(page.editor(), 'ArrowUp');
+      assert.equal(selected(), 3, 'ArrowUp moves it up, around at the start');
+      await use(options()[1], new window.MouseEvent('mousemove', { bubbles: true }));
+      assert.equal(selected(), 1, 'the pointer moving over a row highlights it');
+      await keyOn(page.editor(), 'Tab');
+      assert.equal(page.editor().value, '/compact ', 'Tab picks the highlighted command into the text');
+      assert.ok(panel() === null, 'and closes the menu, the command now having a space after it');
+      // Typed to: the menu follows what is written.
+      await typeInto(page.editor(), '/co'); await settle();
+      assert.deepEqual(options().map(node => text(one(node, '.rssh-cmd-item-name'))), ['compact'], 'only the commands matching what is typed remain');
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(page.editor().value, '/compact ', 'Enter picks it — and does not send the message');
+      assert.deepEqual(page.the.sent('acpPrompt'), [], 'nothing is sent to the Agent by choosing a command');
+      // A pointer picks a row without taking the focus out of the text.
+      await typeInto(page.editor(), '/rev'); await settle();
+      const down = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      await use(options()[0], down);
+      assert.equal(down.defaultPrevented, true, 'the pointer\'s press is kept from moving the focus');
+      assert.equal(page.editor().value, '/review ', 'the row\'s command is typed as the Agent will read it');
+      // Nothing matches: said so, in the menu\'s place.
+      await typeInto(page.editor(), '/zzz'); await settle();
+      assert.equal(text(panel()), '无可用指令', 'a command that matches nothing is not invented');
+      await keyOn(page.editor(), 'Escape');
+      assert.ok(panel() === null, 'Escape closes the menu');
+      assert.equal(page.editor().value, '/zzz', 'and leaves what was written');
+      await typeInto(page.editor(), '/zzzz');
+      assert.match(text(panel()), /无可用指令/, 'writing on opens it again');
+      // An Agent that reported no commands at all offers none.
+      const none = await up(t);
+      try { await typeInto(none.editor(), '/'); assert.equal(text(panel()), '无可用指令', 'no command is offered that the Agent did not report'); }
+      finally { await none.unmount(); }
+    } finally { await page.unmount(); }
+    // An Agent whose own vocabulary says which commands are skills — Codex does — gets them under their own headings.
+    const skills = [{ name: 'plan', description: 'Plan first' }, { name: '$review', description: 'Review the changes' }, { name: '$tdd', description: 'Test first' }];
+    const codex = await up(t, { backend: session({ backend: { type: 'codex', permission: 'acceptEdits' } }), snapshot: agent({ agent: 'codex', commands: skills }) });
+    try {
+      await typeInto(codex.editor(), '/'); await settle();
+      assert.deepEqual(all(panel(), '.rssh-cmd-section-title').map(text), ['命令', '技能'], 'commands and skills under their own headings');
+      assert.equal(options(codex).length, 3);
+      assert.equal(text(one(options(codex)[0], '.rssh-cmd-item-icon')), '', 'each row carries its section\'s mark');
+      assert.ok(one(options(codex)[0], '.rssh-cmd-item-icon svg') && one(options(codex)[2], '.rssh-cmd-item-icon svg'), 'drawn as icons');
+      assert.deepEqual(all(options(codex)[1], '.rssh-cmd-item-alias').map(text), ['$review'], 'a skill is named as the Agent asks for it to be typed, beside its short name');
+      assert.equal(text(one(options(codex)[1], '.rssh-cmd-item-name')), 'review');
+      await keyOn(codex.editor(), 'ArrowDown'); await keyOn(codex.editor(), 'ArrowDown'); await keyOn(codex.editor(), 'Enter');
+      assert.equal(codex.editor().value, '/$tdd ', 'and what is typed is exactly what the Agent will receive');
+    } finally { await codex.unmount(); }
+  });
+
+  test('typing "@" looks up the files of the remote workspace; a file is attached by its path and a folder is stepped into, and nothing is listed the Host has not said', async t => {
+    const listing = { '.': [{ name: 'readme.md', type: 'file', description: 'Read me first' }, { name: 'src', type: 'directory' }, { name: 'notes.txt', type: 'file' }], src: [{ name: 'main.js', type: 'file' }, { name: 'make', type: 'file' }] };
+    let lookup = () => ({ ok: true, entries: [] });
+    const page = await up(t, { answered: { sessionFiles: args => lookup(args) } });
+    try {
+      lookup = args => ({ ok: true, entries: listing[args.path] || [] });
+      await typeInto(page.editor(), 'see @'); await settle(260);
+      assert.deepEqual(page.the.sent('sessionFiles'), [{ sessionId: 'dsh-1', action: 'list', path: '.' }], 'the workspace\'s files are asked of the Host, for this Session');
+      assert.equal(panel().getAttribute('role'), 'dialog', 'a panel for files opens');
+      assert.equal(panel().getAttribute('aria-label'), '引用远端工作区文件');
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['readme.md', 'src', 'notes.txt'], 'each entry the Host listed, by name');
+      assert.equal(fileRows()[0].title, 'Read me first', 'with the description the Host gave, where the pointer can read it');
+      assert.equal(fileRows()[1].title, 'src', 'or the path when it gave none');
+      assert.equal(fileRows()[0].getAttribute('aria-current'), 'true', 'the first is highlighted to begin with');
+      await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'ArrowUp'); await keyOn(page.editor(), 'ArrowUp');
+      assert.equal(fileRows()[2].getAttribute('aria-current'), 'true', 'the arrow keys move the highlight, around at the start');
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(page.editor().value, 'see ', 'choosing a file attaches it and takes the mention out of the text');
+      assert.ok(panel() === null, 'the panel closes');
+      const rail = () => all(page.view(), '.rssh-native-draft-rail [aria-label], .rssh-native-draft-rail button');
+      assert.match(rail().map(node => node.getAttribute('aria-label')).join(' | '), /远端文件: notes\.txt/, 'and the file is attached, by its path in the workspace');
+      // A folder is stepped into: the mention becomes its path, and its files are listed.
+      await typeInto(page.editor(), 'see @src'); await settle(260);
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(page.editor().value, 'see @src/', 'a folder is not attached: the mention becomes its path');
+      await settle(260);
+      assert.deepEqual(page.the.sent('sessionFiles').at(-1), { sessionId: 'dsh-1', action: 'list', path: 'src' }, 'and its files are asked for');
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['src/main.js', 'src/make'], 'listed by their path from the workspace');
+      await typeInto(page.editor(), 'see @src/main'); await settle(260);
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['src/main.js'], 'narrowed to what was typed');
+      await clickOn(fileRows()[0]);
+      assert.equal(page.editor().value, 'see ', 'a click attaches it too');
+      assert.match(rail().map(node => node.getAttribute('aria-label')).join(' | '), /远端文件: main\.js/, 'by its name, as the rail shows it');
+      // Nothing matches — whether the folder is empty, the Host has no match, or the lookup fails.
+      for (const answer of [{ ok: true, entries: [] }, refusal('workspace_unreadable', 'not yours to list')]) {
+        lookup = () => answer;
+        await typeInto(page.editor(), 'see @src/zz'); await settle(260);
+        assert.equal(text(panel()), '无匹配文件', 'nothing is listed that the Host has not said');
+      }
+      await keyOn(page.editor(), 'Escape');
+      assert.ok(panel() === null, 'Escape closes the file panel');
+      assert.equal(page.editor().value, 'see @src/zz', 'and leaves the text');
+      // No more than sixteen attachments to a message: said where the seventeenth was asked for.
+      lookup = args => ({ ok: true, entries: listing[args.path] || [] });
+      assert.equal(all(page.view(), '.rssh-native-draft-rail .rssh-native-file-card').length, 2, 'two files are attached so far');
+      await dropped(page, Array.from({ length: 14 }, (_, index) => smallFile('f' + index + '.txt')));
+      assert.equal(all(page.view(), '.rssh-native-draft-rail .rssh-native-file-card').length, 16, 'and fourteen more make the limit');
+      await typeInto(page.editor(), 'see @read'); await settle(260);
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(text(page.notice()), '每条消息最多添加 16 个附件。', 'the limit is named');
+      assert.equal(page.editor().value, 'see @read', 'and the mention stays, the file not having been attached');
+      assert.equal(all(page.view(), '.rssh-native-draft-rail .rssh-native-file-card').length, 16, 'with still sixteen attached');
+    } finally { await page.unmount(); }
+  });
+
+  test('files dropped on the composer or pasted into it are attached; a text file too large to paste is attached for upload and that is said once; a folder is refused', async t => {
+    const page = await up(t);
+    try {
+      const event = await dropped(page, [smallFile('a.txt'), smallFile('b.txt')]);
+      assert.equal(event.defaultPrevented, true, 'the drop is taken by the composer, not by the page');
+      const names = () => all(page.view(), '.rssh-native-draft-rail [aria-label]').map(node => node.getAttribute('aria-label')).join(' | ');
+      assert.match(names(), /文件: a\.txt/, 'the files are attached');
+      assert.match(names(), /b\.txt/);
+      assert.equal(one(page.view(), '.rssh-native-composer-notice'), null, 'with nothing to explain');
+      // Removed again: the draft is the person\'s to change.
+      await clickOn(all(page.view(), '.rssh-native-draft-rail [aria-label]').find(node => /移除附件: a\.txt/.test(node.getAttribute('aria-label'))));
+      assert.doesNotMatch(names(), /a\.txt/, 'and can be removed');
+      assert.match(names(), /b\.txt/, 'leaving the others');
+      // A text-like file that cannot be pasted in whole is attached to be uploaded instead — said once.
+      await dropped(page, [aFile('big.txt', 'x'.repeat(1024 * 1024 + 10))]);
+      assert.match(names(), /big\.txt/, 'it is attached');
+      assert.match(text(one(page.view(), '.rssh-native-composer-notice:not(.rssh-native-composer-noticeError)')), /^「big\.txt」有 1,?048,?586 B，超过直接贴入消息的上限（1 MiB），已改为上传到远端。$/, 'and the composer says it comes as an upload, naming the file, its size and the limit');
+      await typeInto(page.editor(), 'x');
+      assert.match(text(one(page.view(), '.rssh-native-composer-notice:not(.rssh-native-composer-noticeError)')), /big\.txt/, 'and stays while the message is written, the file being still on it');
+      // Two such files at once.
+      await typeInto(page.editor(), '');
+      await dropped(page, [aFile('one.txt', 'y'.repeat(1024 * 1024 + 10)), aFile('two.txt', 'z'.repeat(1024 * 1024 + 10))]);
+      assert.equal(text(one(page.view(), '.rssh-native-composer-notice:not(.rssh-native-composer-noticeError)')), '2 个文本文件共 2 MiB，超过直接贴入消息的上限（1 MiB），已改为上传到远端。', 'two of them are counted together, as a size that does not read as the limit');
+      // Pasted files are attached the same way.
+      const paste = await pasted(page, [smallFile('pasted.txt')]);
+      assert.equal(paste.defaultPrevented, true, 'the paste is taken by the composer');
+      assert.match(names(), /pasted\.txt/);
+      // A folder is not a file.
+      const folder = await dropped(page, [], { items: [{ webkitGetAsEntry: () => ({ isDirectory: true }) }] });
+      assert.equal(folder.defaultPrevented, true);
+      assert.equal(text(page.notice()), '请选择普通文件，不支持目录或无效的文件条目。', 'and is refused, in so many words');
+      // An attachment the Agent cannot take is not attached.
+      await dropped(page, [aFile('shot.png', 'png', 'image/png')]);
+      assert.equal(text(page.notice()), '当前 Agent 不支持此附件类型。', 'said by the composer, with nothing added');
+      assert.doesNotMatch(names(), /shot\.png/);
+      // What was attached goes with the message — a small text file as its text, a large one as the file the Host stored —
+      // and nothing of the composer's own goes with it.
+      await typeInto(page.editor(), 'with these'); await keyOn(page.editor(), 'Enter'); await settle(20);
+      const prompt = page.the.sent('acpPrompt')[0];
+      assert.ok(prompt, 'the message is sent');
+      assert.deepEqual(prompt.attachments.map(file => file.name).sort(), ['b.txt', 'big.txt', 'one.txt', 'pasted.txt', 'two.txt'], 'each attachment goes with the message');
+      assert.deepEqual(page.the.uploads.map(upload => [upload.sessionId, upload.name]).sort(), [['dsh-1', 'big.txt'], ['dsh-1', 'one.txt'], ['dsh-1', 'two.txt']], 'and each one too large to paste is uploaded first, as this Session\'s');
+      const stored = prompt.attachments.filter(file => file.type === 'remote_file');
+      assert.deepEqual(stored.map(file => file.name).sort(), ['big.txt', 'one.txt', 'two.txt'], 'as the files the Host stored');
+      assert.ok(stored.every(file => /^sha256:[0-9a-f]{64}$/.test(file.version) && file.size > 1024 * 1024 && file.remotePath.startsWith('/work/app/')), 'each named by the version and the place the Host confirmed');
+      const small = prompt.attachments.find(file => file.name === 'b.txt');
+      assert.deepEqual(Object.keys(small).sort(), ['mimeType', 'name', 'text'], 'while a small text file goes as its text, and nothing else of the composer\'s');
+      assert.equal(small.text, 'note');
+    } finally { await page.unmount(); }
+  });
+
+  test('a permission the Agent asks for and a question it puts are answered where they are drawn, and what is sent is the answer; a refusal is said', async t => {
+    const permission = { requestId: 'p1', tool: { name: 'Bash', title: 'npm test', toolCallId: 'c1', locations: [{ path: 'package.json' }] },
+      options: [{ optionId: 'allow', name: '允许一次', kind: 'allow_once' }, { optionId: 'reject', name: '拒绝', kind: 'reject_once' }] };
+    const question = { requestId: 'q1', message: 'Which file should hold the notes?', requestedSchema: { type: 'object', properties: { name: { type: 'string', title: 'File' }, keep: { type: 'boolean', title: 'Keep the old one' } }, required: ['name'] } };
+    let held = null;
+    const page = await up(t, { snapshot: agent({ pendingPermissions: [permission], pendingElicitations: [question] }),
+      answered: { acpPermission: args => held ? held.promise : { ok: true, session: agent({ pendingElicitations: [question] }) },
+        acpElicitation: () => ({ ok: true, session: agent() }) } });
+    try {
+      const cards = () => all(page.view(), '.ra-acp-perm');
+      assert.equal(cards().length, 2, 'a permission request and a question are each drawn in place, above the composer');
+      assert.match(text(cards()[0]), /需要权限/, 'the request is named');
+      assert.match(text(cards()[0]), /npm test/, 'for the tool it is about');
+      assert.match(text(cards()[0]), /package\.json/, 'and where it acts');
+      assert.match(text(cards()[0]), /npm test 请求执行权限，请选择处理方式。/, 'in a sentence');
+      assert.deepEqual(all(cards()[0], '.ra-acp-perm-opts button').map(text), ['允许一次', '拒绝', '忽略'], 'with the options the Agent offered, and a way to dismiss it');
+      assert.equal(text(cards()[1]), 'Which file should hold the notes?File *Keep the old one提交回答拒绝回答', 'the question, its fields, and both ways to answer');
+      assert.equal(buttonNamed(cards()[1], '提交回答').disabled, true, 'a required field empty: it cannot be answered yet');
+      // While one answer is on its way, nothing can be answered twice.
+      held = deferred();
+      await clickOn(buttonNamed(cards()[0], '允许一次'));
+      assert.deepEqual(page.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', optionId: 'allow' }], 'answering sends the Agent the option that was chosen');
+      for (const button of all(cards()[0], '.ra-acp-perm-opts button')) assert.equal(button.disabled, true, 'the request\'s buttons wait');
+      assert.equal(buttonNamed(cards()[1], '拒绝回答').disabled, false, 'while the question, whose own answer is not on its way, can still be answered');
+      held.resolve({ ok: true, session: agent({ pendingPermissions: [], pendingElicitations: [question] }) }); held = null; await settle();
+      assert.equal(cards().length, 1, 'once the Agent reports the request settled, its card is gone');
+      assert.equal(buttonNamed(cards()[0], '拒绝回答').disabled, false, 'and the question can be answered');
+      // The question: filled in, then answered.
+      await typeInto(one(cards()[0], 'input[type="text"]'), 'notes.md');
+      await clickOn(one(cards()[0], 'input[type="checkbox"]'));
+      assert.equal(buttonNamed(cards()[0], '提交回答').disabled, false, 'with the required field filled');
+      await clickOn(buttonNamed(cards()[0], '提交回答')); await settle();
+      assert.deepEqual(page.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q1', action: 'accept', content: { name: 'notes.md', keep: true } }], 'the answer carries what was filled in');
+      assert.equal(cards().length, 0, 'and no card remains once both are settled');
+      assert.ok(page.notice() === null, 'nothing failed on the way');
+    } finally { await page.unmount(); }
+    // Dismissing a request is an answer too; declining a question is; and a refusal to take either is said.
+    const next = await up(t, { snapshot: agent({ pendingPermissions: [permission], pendingElicitations: [question] }),
+      answered: { acpPermission: () => refusal('agent_gone', 'The Agent is no longer running'), acpElicitation: args => ({ ok: true, session: agent({ pendingPermissions: [], pendingElicitations: [] }) }) } });
+    try {
+      await clickOn(buttonNamed(one(next.view(), '.ra-acp-perm'), '忽略'));
+      assert.deepEqual(next.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', cancelled: true }], 'dismissing tells the Agent the request was cancelled');
+      await settle();
+      assert.equal(text(next.notice()), 'The Agent is no longer running', 'a refusal is said where the answer was given');
+      await clickOn(buttonNamed(all(next.view(), '.ra-acp-perm').at(-1), '拒绝回答')); await settle();
+      assert.deepEqual(next.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q1', action: 'decline' }], 'declining is an answer too');
+    } finally { await next.unmount(); }
+  });
+
+  test('follow-ups the Agent suggests are offered under an idle conversation, and only those that are plain text; one fills the composer', async t => {
+    const suggestions = [{ text: 'Run the tests', content: [{ type: 'text', text: 'Run the tests' }] }, { text: '', content: [] }, { text: 'Look at this', content: [{ type: 'image', source: {} }] }];
+    const page = await up(t);
+    try {
+      await page.the.live(event(1, { type: 'suggestions', suggestions }));
+      const offered = () => all(page.view(), '.ra-acp-suggestions button');
+      assert.equal(one(page.view(), '.ra-acp-suggestions').getAttribute('aria-label'), '后续建议');
+      assert.deepEqual(offered().map(text), ['Run the tests'], 'a suggestion that is plain text is offered; one with no text, or with more than text, is not guessed at');
+      await clickOn(offered()[0]);
+      assert.equal(page.editor().value, 'Run the tests', 'choosing one writes it into the composer, to be sent or edited');
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(page.the.sent('acpPrompt')[0].text, 'Run the tests', 'and sent as written');
+      await answerTurn(page, 'Run the tests', 'All 12 pass');
+      await page.the.live(event(7, { type: 'turn_start' }));
+      assert.ok(one(page.view(), '.ra-acp-suggestions') === null, 'while the Agent is working, none is offered');
+    } finally { await page.unmount(); }
+  });
+
+  test('text selected in the conversation can be quoted into the composer or asked about in the side chat, from one toolbar that stays inside the window', async t => {
+    const earlier = [event(1, { type: 'user_message', requestId: 'r0', text: 'Why?' }), event(2, { type: 'text', messageId: 'm0', text: 'The login page is in src/login.js' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    let accepts = true;
+    const page = await up(t, { props: { askInSideChat: value => { page.sideChat.push(value); return accepts; } },
+      answered: { acpEvents: { ok: true, events: earlier, cursor: { generation: 'g1', seq: 3 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 3 } }) } } });
+    try {
+      const toolbar = () => one(page.container, '.rssh-quote-selection');
+      const select = async (node, box) => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+        if (box) placeRange(range, ...box);
+        await use(document, new window.MouseEvent('mouseup', { bubbles: true }));
+        return range;
+      };
+      assert.ok(toolbar() === null, 'nothing is offered while nothing is selected');
+      const passage = () => one(one(page.view(), '[data-flow-kind="assistant"]'), 'p');
+      await select(passage(), [40, 300, 120, 18]);
+      assert.ok(toolbar(), 'selecting text in the conversation offers what can be done with it');
+      assert.equal(toolbar().getAttribute('role'), 'toolbar');
+      assert.equal(toolbar().getAttribute('aria-label'), '针对选中文字的操作');
+      assert.deepEqual(all(toolbar(), 'button').map(text), ['引用文本', '在侧边聊天中提问']);
+      assert.equal(toolbar().style.left, '130px', 'the toolbar is kept away from the window\'s edge');
+      assert.equal(toolbar().style.top, '258px', 'and floats above the selection');
+      // Quoting it.
+      await clickOn(buttonNamed(toolbar(), '引用文本'));
+      assert.equal(text(one(page.view(), '.rssh-native-composer-quoteText')), 'The login page is in src/login.js', 'the passage is quoted in the composer');
+      assert.ok(toolbar() === null, 'the toolbar goes with the selection');
+      assert.equal(window.getSelection().toString(), '', 'which is cleared');
+      await flushFrames();
+      assert.equal(document.activeElement, page.editor(), 'and the editor has the focus again, ready to write around the quote');
+      await typeInto(page.editor(), 'explain this'); await keyOn(page.editor(), 'Enter');
+      assert.equal(page.the.sent('acpPrompt')[0].text, '> The login page is in src/login.js\n\nexplain this', 'the message carries the passage as a quotation, then what was written');
+      await clickOn(buttonLabelled(one(page.view(), '.rssh-native-composer-quote'), '移除引用'));
+      assert.ok(one(page.view(), '.rssh-native-composer-quote') === null, 'a quote can be removed again before sending');
+      await answerTurn(page, 'x', 'Sure');
+      // Asking about it beside the conversation.
+      await select(passage(), [500, 300, 120, 18]);
+      await clickOn(buttonNamed(toolbar(), '在侧边聊天中提问'));
+      assert.deepEqual(page.sideChat, ['The login page is in src/login.js'], 'the passage is handed to the side chat');
+      assert.ok(toolbar() === null && window.getSelection().toString() === '', 'and the selection is let go');
+      accepts = false;
+      await select(passage(), [500, 300, 120, 18]);
+      await clickOn(buttonNamed(toolbar(), '在侧边聊天中提问'));
+      assert.ok(toolbar(), 'when there is no side chat to ask, the toolbar stays');
+      await use(window, new window.Event('scroll'));
+      assert.ok(toolbar() === null, 'and scrolling takes it away');
+      // A word within one line of text, as by a double-click.
+      const word = async () => { const range = document.createRange(), node = passage().firstChild; range.setStart(node, 4); range.setEnd(node, 9);
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); placeRange(range, 60, 300, 40, 18);
+        await use(document, new window.MouseEvent('mouseup', { bubbles: true })); };
+      await word();
+      assert.ok(toolbar(), 'selecting a word inside one line offers the toolbar as well');
+      assert.equal(window.getSelection().toString(), 'login');
+      assert.equal(toolbar().style.left, '130px', 'kept inside the window');
+      assert.equal(toolbar().style.top, '258px', 'and floating above the word');
+      await clickOn(buttonNamed(toolbar(), '引用文本'));
+      assert.equal(text(one(page.view(), '.rssh-native-composer-quoteText')), 'login', 'with the word, and only the word, quoted');
+      await clickOn(buttonLabelled(one(page.view(), '.rssh-native-composer-quote'), '移除引用'));
+      // What is not a passage of the conversation.
+      await select(page.editor());
+      assert.ok(toolbar() === null, 'text selected in the composer is not quoted into itself');
+      await select(passage(), [300, 300, 120, 18]);
+      assert.ok(toolbar(), 'the toolbar is back for the conversation');
+      const collapsed = document.createRange(); collapsed.setStart(passage(), 0); collapsed.collapse(true);
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(collapsed);
+      await use(document, new window.MouseEvent('mouseup', { bubbles: true }));
+      assert.ok(toolbar() === null, 'a caret is no selection');
+      await select(passage(), [0, 0, 0, 0]);
+      assert.ok(toolbar() === null, 'and a selection with no place on the page offers nothing');
+    } finally { await page.unmount(); }
+  });
+
+  test('the turn count under the composer is that of the whole Session, asked of the Host when only the newest page is loaded — and withheld until the Host has answered', async t => {
+    const boundaries = [];
+    for (const [turn, from, to] of [['t1', 1, 9], ['t2', 10, 20], ['t3', 21, 30]]) {
+      boundaries.push({ sessionId: 'native-acp', turnId: turn, type: 'turn_start', seq: from }, { sessionId: 'native-acp', turnId: turn, type: 'stop', seq: to, stopReason: 'end_turn' });
+    }
+    const loaded = [event(31, { type: 'turn_start', turnId: 't4' }), event(32, { type: 'user_message', requestId: 'r4', text: 'Latest', turnId: 't4' }), event(33, { type: 'text', messageId: 'm4', text: 'Latest answer', turnId: 't4' }), event(34, { type: 'stop', turnId: 't4', stopReason: 'end_turn', busy: false })];
+    const asked = deferred();
+    const page = await up(t, { answered: { acpTurnBoundaries: () => asked.promise,
+      acpEvents: { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } } });
+    try {
+      const pill = () => one(page.view(), '[data-composer-stat="activity"]');
+      assert.deepEqual(page.the.sent('acpTurnBoundaries'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'the Host is asked where the Session\'s turns begin and end');
+      assert.ok(pill() === null, 'until it answers, no count is shown: a count of the loaded page would be a wrong one, not a smaller truth');
+      asked.resolve({ ok: true, boundaries, lastSeq: 30 }); await settle();
+      assert.match(pill().getAttribute('aria-label'), /4 轮/, 'then the whole Session is counted — the three before the page and the one on it');
+      // A turn starting or settling asks again.
+      await page.the.live(event(35, { type: 'turn_start' }));
+      assert.equal(page.the.sent('acpTurnBoundaries').length, 2, 'and a turn beginning asks afresh');
+    } finally { await page.unmount(); }
+    for (const answer of [refusal('asleep', 'the Host is busy'), { ok: true, boundaries: 'not a list', lastSeq: 30 }, { ok: true, boundaries, lastSeq: 0 }]) {
+      const failed = await up(t, { answered: { acpTurnBoundaries: answer, acpEvents: { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } } });
+      try { assert.ok(one(failed.view(), '[data-composer-stat="activity"]') === null, 'an answer that cannot be read leaves the count out, rather than partly right'); }
+      finally { await failed.unmount(); }
+    }
+  });
+
+  test('scrolling up towards the start of a long conversation loads what came before; while it loads, when it fails and when it cannot go further, that is said where it happens', async t => {
+    const older = [event(1, { type: 'user_message', requestId: 'r1', text: 'The very first question' }), event(2, { type: 'text', messageId: 'm1', text: 'The very first answer' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    const loaded = [event(31, { type: 'user_message', requestId: 'r4', text: 'Latest' }), event(32, { type: 'text', messageId: 'm4', text: 'Latest answer' }), event(33, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    let history = () => new Promise(() => {});
+    const page = await up(t, { answered: { acpEvents: args => args.beforeSeq == null ? { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } : history(args) } });
+    try {
+      const status = () => one(page.view(), '.rssh-history-status');
+      assert.equal(text(status()), '向上滚动查看更早的消息', 'a conversation with earlier messages says they are there');
+      const viewport = one(page.view(), '.ra-acp-messages');
+      viewport.clientHeight = 200; viewport.scrollHeight = 1000; viewport.scrollTop = 100;
+      const waiting = deferred(); history = () => waiting.promise;
+      await use(viewport, new window.WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true }));
+      assert.deepEqual(page.the.sent('acpEvents').at(-1), { id: 'acp-1', limit: 2000, turnWindow: { minTurns: 3 }, beforeSeq: 31 }, 'scrolling up asks for what came before the oldest message on screen');
+      await settle(40);
+      assert.equal(text(status()), '向上滚动查看更早的消息', 'a page that arrives quickly is not announced');
+      await settle(200);
+      assert.equal(text(status()), '正在加载更早的消息…', 'one that takes its time is');
+      assert.equal(status().getAttribute('aria-busy'), 'true');
+      // The Host refuses.
+      waiting.resolve(refusal('journal_unreadable', 'the journal cannot be read just now')); await settle(20);
+      assert.match(text(status()), /历史消息加载失败/, 'a failure is said');
+      assert.equal(one(status(), '[role="alert"]').title, 'the journal cannot be read just now', 'with the Host\'s reason where the pointer can read it');
+      assert.ok(buttonNamed(status(), '重试加载'), 'and a way to try again');
+      // Trying again works.
+      history = () => ({ ok: true, events: older, cursor: { generation: 'g1', seq: 3 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 33 } }) });
+      await clickOn(buttonNamed(status(), '重试加载')); await settle(40); await flushFrames(); await settle(20);
+      assert.equal(page.the.sent('acpEvents').at(-1).beforeSeq, 31, 'the same page is asked for again');
+      assert.match(text(status()), /已到达会话开头/, 'and with the start of the conversation on screen, that is said');
+      assert.match(text(page.view()), /The very first question/, 'with what came before now on screen');
+    } finally { await page.unmount(); }
+    // A page that does not move the start back is not asked for again and again.
+    const stuck = await up(t, { answered: { acpEvents: args => ({ ok: true, events: args.beforeSeq == null ? loaded : [], cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) }) } });
+    try {
+      const viewport = one(stuck.view(), '.ra-acp-messages');
+      viewport.clientHeight = 200; viewport.scrollHeight = 1000; viewport.scrollTop = 100;
+      await use(viewport, new window.WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true })); await settle(40); await flushFrames(); await settle(20);
+      assert.match(text(one(stuck.view(), '.rssh-history-status')), /暂时无法加载更早的消息/, 'said so, rather than loading nothing again and again');
+    } finally { await stuck.unmount(); }
+  });
+
+  test('a subscription that drops is re-attached silently for a moment; if it stays down the bar appears with its reason, and Retry brings the conversation back and the focus with it', async t => {
+    const page = await up(t);
+    try {
+      await typeInto(page.editor(), 'later');
+      page.the.streams.attach.end(); await settle(30);
+      assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'a drop that may be momentary is not announced at once');
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.deepEqual(page.the.sent('acpPrompt'), [], 'but nothing can be sent while the subscription is down');
+      assert.equal(page.editor().value, 'later', 'and what was written is kept');
+      await typeInto(page.editor(), '');
+      await settle(1700);
+      const bar = one(page.view(), '.rssh-connection-bar');
+      assert.equal(bar?.dataset.kind, 'syncing', 'a drop that outlasts the moment is announced');
+      assert.match(text(bar), /正在同步最新消息/);
+      assert.equal(one(bar, 'summary').textContent, '查看详情', 'with its reason to be read');
+      assert.match(text(bar), /订阅流被服务端正常关闭，正在续接 · 第 1 次尝试/, 'which names why it dropped, and that it is being taken up again');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接恢复后即可发送', 'and the composer, which has a connection to restore, says when it can send again');
+      assert.ok(page.the.sent('acpAttach').length >= 2, 'the subscription is being taken up again by itself');
+      assert.equal(all(bar, 'button').length, 0, 'and offers nothing to click: the recovery is not the person\'s to do');
+      await typeInto(page.editor(), 'later');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and a message still cannot be sent');
+      await beat(page);
+      assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'once it is back, the bar is gone');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'and the message can be sent');
+    } finally { await page.unmount(); }
+    // A transport that is down needs the person: the bar says why, and Retry is what brings it back — with the focus, which was on the bar.
+    const down = await up(t);
+    try {
+      await down.the.live(event(1, { type: 'session', session: { transportState: 'disconnected', remoteExecution: { id: 'owner-1', taskStatus: 'ready' }, lastTransportError: 'ssh: connect to host devbox port 22: timed out' } }));
+      const bar = one(down.view(), '.rssh-connection-bar');
+      assert.equal(bar.dataset.kind, 'failed', 'a transport that is down is a failure, not a pause');
+      assert.match(text(bar), /无法连接到远端/, 'named as such');
+      assert.match(text(bar), /远端任务可能仍在运行。请检查网络或 SSH 配置后重试。/, 'with what to do, and the promise that the work goes on');
+      assert.match(text(bar), /到开发机的 SSH 连接已断开/, 'and the cause');
+      assert.match(text(bar), /ssh: connect to host devbox port 22: timed out/, 'and the Host\'s own words for it');
+      const retry = buttonNamed(bar, '重试连接');
+      await act(async () => { retry.focus(); });
+      assert.ok(bar.contains(document.activeElement), 'the person\'s focus is on the bar');
+      await clickOn(retry); await settle();
+      assert.deepEqual(down.the.sent('acpResume'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'retrying asks for the Agent\'s owner again');
+      await beat(down);
+      assert.ok(one(down.view(), '.rssh-connection-bar') === null, 'and the conversation is back');
+      assert.equal(document.activeElement, down.editor(), 'with the focus handed back to the editor rather than dropped');
+    } finally { await down.unmount(); }
+    // A Session that ended elsewhere stays readable; an Agent that stopped over a healthy link is a failure of its own.
+    const ended = await up(t);
+    try {
+      await ended.the.live(event(1, { type: 'session', session: { status: 'closed' } }));
+      assert.match(text(one(ended.view(), '.rssh-connection-bar')), /远端会话已结束，历史记录为只读。/, 'the bar says the Session has ended');
+      assert.ok(one(ended.view(), 'textarea.rssh-native-composer-input') === null && one(ended.view(), '.rssh-native-queue-dock') === null, 'and there is nothing left to write or queue with');
+      assert.match(text(ended.view()), /发送消息，或从命令面板插入/, 'while what was said stays');
+    } finally { await ended.unmount(); }
+    const failed = await up(t);
+    try {
+      await failed.the.live(event(1, { type: 'error', fatal: true, message: 'The adapter crashed' }));
+      assert.equal(one(failed.view(), '.rssh-connection-bar')?.dataset.kind, 'failed', 'a fatal Agent error is a failure');
+      assert.match(text(one(failed.view(), '.rssh-connection-bar')), /远端 Agent 已停止/, 'named as the Agent\'s, not the network\'s');
+    } finally { await failed.unmount(); }
+  });
+
+  test('a reader who has scrolled up through the conversation is offered the way back to its latest message, which takes them there', async t => {
+    const said = [event(1, { type: 'user_message', requestId: 'r0', text: 'A question' }), event(2, { type: 'text', messageId: 'm0', text: 'An answer' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    const page = await up(t, { answered: { acpEvents: { ok: true, events: said, cursor: { generation: 'g1', seq: 3 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 3 } }) } } });
+    try {
+      const viewport = one(page.view(), '.ra-acp-messages'), jump = () => buttonLabelled(page.view(), '回到最新消息');
+      assert.ok(!jump(), 'at the latest message, there is nowhere to jump to');
+      // The reader scrolls up, as the page lays it out.
+      viewport.clientHeight = 200; viewport.scrollHeight = 1000; viewport.scrollTop = 100;
+      await use(viewport, new window.Event('scroll', { bubbles: true }));
+      assert.ok(jump(), 'and a way back to the latest message appears');
+      await clickOn(jump()); await flushFrames();
+      assert.equal(viewport.scrollTop, 800, 'which takes them to the end of what was said');
+      assert.ok(!jump(), 'and is gone once there');
+      assert.equal(document.activeElement, viewport, 'with the conversation holding the focus');
+    } finally { await page.unmount(); }
+  });
+
+  test('the file a tool read opens from its row: an image the Agent looked at opens in a preview, a file of the workspace opens in the editor, and one outside it does not', async t => {
+    const read = (seq, path) => event(seq, { type: 'tool_call', toolCallId: 'c' + seq, name: 'Read', kind: 'read', title: path, status: 'completed', locations: [{ path }] });
+    const events = [event(1, { type: 'turn_start' }), read(2, 'shot.png'), read(3, 'notes.md'), read(4, '/work/app/lib/b.js'), read(5, '/etc/hosts'), event(6, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    let backend = () => ({ ok: true, canonicalRemotePath: '/work/app/' });
+    const page = await up(t, { answered: { sessionBackend: () => backend(), acpEvents: { ok: true, events, cursor: { generation: 'g1', seq: 6 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 6 } }) } } });
+    try {
+      await clickOn(one(page.view(), '.rssh-process-disclosure .rssh-flow-toggle')); await settle(20);
+      // An image the Agent read: opened here, in a preview, on the strength of this very call.
+      await clickOn(buttonNamed(page.view(), 'shot.png'));
+      const preview = one(page.container, 'dialog.rssh-tool-image-preview');
+      assert.ok(preview, 'the image opens in a preview');
+      assert.match(one(preview, 'img').getAttribute('src'), /\/tool-image\?/, 'from the route that checks it against the recorded call');
+      const source = new URL(one(preview, 'img').getAttribute('src'), 'http://127.0.0.1');
+      assert.deepEqual(Object.fromEntries([...source.searchParams].filter(([key]) => key !== 'id')), { dshSessionId: 'dsh-1', generation: 'g1', seq: '2', toolCallId: 'c2', sourceSessionId: 'native-acp', href: 'shot.png' }, 'carrying the proof: the conversation, the call and its place in the journal');
+      await clickOn(buttonLabelled(preview, '关闭'));
+      assert.ok(one(page.container, 'dialog.rssh-tool-image-preview') === null, 'and closes');
+      // A file of the workspace opens in the editor, by its path relative to the workspace.
+      await clickOn(buttonNamed(page.view(), 'notes.md'));
+      assert.deepEqual(page.opened, ['notes.md'], 'a relative path is opened as it is');
+      await clickOn(buttonNamed(page.view(), '/work/app/lib/b.js'));
+      assert.deepEqual(page.opened, ['notes.md', 'lib/b.js'], 'an absolute path inside the workspace is made relative to it');
+      assert.deepEqual(page.the.sent('sessionBackend'), [{ sessionId: 'dsh-1' }, { sessionId: 'dsh-1' }], 'asking the Host where the workspace is');
+      await clickOn(buttonNamed(page.view(), '/etc/hosts'));
+      assert.deepEqual(page.opened, ['notes.md', 'lib/b.js'], 'a path outside the workspace is not opened here');
+      assert.match(text(one(page.view(), '.rssh-tool-unopened[role="status"]')), /无法在这里打开：/, 'and its row says so');
+      // The Host cannot say where the workspace is: said too, and nothing is opened.
+      backend = () => refusal('no_backend', 'the workspace is gone');
+      await clickOn(buttonNamed(page.view(), 'notes.md')); await settle();
+      assert.equal(text(page.notice()), 'the workspace is gone', 'the Host\'s reason is shown');
+      assert.equal(page.opened.length, 2, 'and nothing more is opened');
+    } finally { await page.unmount(); }
+  });
+
+  test('the composer\'s seats change what the conversation runs with — its permission mode and its model — by asking the Host; a running turn is stopped from the composer', async t => {
+    const config = { modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
+      models: { configId: 'model', currentValue: 'm1', options: [{ value: 'm1', name: 'Model One' }, { value: 'm2', name: 'Model Two' }] } };
+    const page = await up(t, { snapshot: agent({ config }) });
+    try {
+      let current = config;
+      page.the.answer('acpSetMode', args => { current = { ...current, modes: { ...current.modes, currentModeId: args.modeId } }; return { ok: true, session: agent({ config: current }) }; });
+      page.the.answer('acpSetConfig', args => { current = { ...current, models: { ...current.models, currentValue: args.value } }; return { ok: true, session: agent({ config: current }) }; });
+      page.the.answer('acpCancel', () => ({ ok: true, session: agent({ busy: false, config }) }));
+      const mode = () => one(page.view(), '.rssh-permission-select');
+      assert.equal(mode().getAttribute('aria-label'), '模式: Default', 'the permission mode is shown as the Agent reports it');
+      await clickOn(mode());
+      await clickOn(one(page.container, '[data-menu-item-id="plan"]')); await settle();
+      assert.deepEqual(page.the.sent('acpSetMode'), [{ id: 'acp-1', dshSessionId: 'dsh-1', modeId: 'plan' }], 'choosing another mode asks the Host to set it');
+      assert.equal(mode().getAttribute('aria-label'), '模式: Plan', 'and the seat follows what the Agent then reports');
+      const model = () => one(page.view(), '.rssh-model-select');
+      assert.equal(model().getAttribute('aria-label'), '模型: Model One', 'the model too');
+      await clickOn(model());
+      await clickOn(one(page.container, '[data-menu-item-id="__models"]'));
+      await clickOn(one(page.container, '[data-menu-item-id="m2"]')); await settle();
+      assert.deepEqual(page.the.sent('acpSetConfig'), [{ id: 'acp-1', dshSessionId: 'dsh-1', configId: 'model', value: 'm2' }], 'choosing another model asks the Host to set it');
+      assert.equal(model().getAttribute('aria-label'), '模型: Model Two');
+      // A refusal to change is said where the change was asked for.
+      page.the.answer('acpSetMode', () => refusal('mode_refused', 'Plan is not available for this Agent'));
+      await clickOn(mode()); await clickOn(one(page.container, '[data-menu-item-id="default"]')); await settle();
+      assert.equal(text(page.notice()), 'Plan is not available for this Agent', 'the Host\'s reason is shown');
+      assert.equal(mode().getAttribute('aria-label'), '模式: Plan', 'and the seat still shows the mode the Agent has');
+    } finally { await page.unmount(); }
+    // Stopping a running turn.
+    const running = await up(t, { snapshot: agent({ busy: true }) });
+    try {
+      const stop = () => buttonLabelled(running.view(), '停止');
+      assert.ok(stop(), 'a running turn offers Stop');
+      const held = deferred(); running.the.answer('acpCancel', () => held.promise);
+      await clickOn(stop());
+      assert.deepEqual(running.the.sent('acpCancel'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'which asks the Agent to stop');
+      assert.ok(buttonLabelled(running.view(), '正在停止…'), 'and says it is stopping meanwhile');
+      assert.equal(buttonLabelled(running.view(), '正在停止…').disabled, true, 'once');
+      held.resolve({ ok: true, session: agent({ busy: false }) }); await settle();
+      assert.ok(!buttonLabelled(running.view(), '停止') && !buttonLabelled(running.view(), '正在停止…'), 'once it has stopped, the control is a Send again');
+      assert.ok(buttonLabelled(running.view(), '发送'), 'and the composer offers to send');
+    } finally { await running.unmount(); }
+});
+
+  test('a message is sent from the Send button as from Enter, and one that is only a quotation is sent too; a quotation is added from the toolbar over selected text — a press on which keeps the selection — and is not added while a message is on its way', async t => {
+    const earlier = [event(1, { type: 'user_message', requestId: 'r0', text: 'Why?' }), event(2, { type: 'text', messageId: 'm0', text: 'The login page is in src/login.js' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    const page = await up(t, { props: { askInSideChat: () => false },
+      answered: { acpEvents: { ok: true, events: earlier, cursor: { generation: 'g1', seq: 3 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 3 } }) } } });
+    try {
+      const toolbar = () => one(page.container, '.rssh-quote-selection');
+      const passage = () => one(one(page.view(), '[data-flow-kind="assistant"]'), 'p');
+      const quotes = () => all(page.view(), '.rssh-native-composer-quoteText').map(text);
+      const select = async () => { const range = document.createRange(); range.selectNodeContents(passage());
+        const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); placeRange(range, 40, 300, 120, 18);
+        await use(document, new window.MouseEvent('mouseup', { bubbles: true })); };
+      // The Send button sends as Enter does.
+      await typeInto(page.editor(), 'by the button');
+      await clickOn(buttonLabelled(page.view(), '发送')); await settle();
+      assert.equal(page.the.sent('acpPrompt')[0].text, 'by the button', 'the Send button sends what was written');
+      await answerTurn(page, 'x', 'Sure');
+      // A press on the toolbar keeps the selection the toolbar belongs to.
+      await select();
+      const press = new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+      await use(toolbar(), press);
+      assert.equal(press.defaultPrevented, true, 'a press on the toolbar does not take the selection away');
+      assert.ok(toolbar(), 'so the toolbar stays to be used');
+      // A message that is only a quotation.
+      await clickOn(buttonNamed(toolbar(), '引用文本'));
+      assert.deepEqual(quotes(), ['The login page is in src/login.js'], 'the passage is quoted into the composer');
+      assert.ok(toolbar() === null && window.getSelection().toString() === '', 'and the selection is let go');
+      assert.equal(page.editor().value, '', 'with nothing else written');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'a quotation on its own is a message');
+      await clickOn(buttonLabelled(page.view(), '发送')); await settle();
+      assert.equal(page.the.sent('acpPrompt')[1].text, '> The login page is in src/login.js', 'sent as the quotation, and nothing else');
+      await answerTurn(page, 'x', 'Sure');
+      assert.deepEqual(quotes(), [], 'with the quotation gone with the message that carried it');
+      // While a message is on its way, nothing is quoted into the composer.
+      const held = deferred(); page.the.answer('acpPrompt', () => held.promise);
+      await typeInto(page.editor(), 'on its way'); await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.the.sent('acpPrompt').length, 3, 'the message is on its way');
+      await select();
+      assert.ok(toolbar(), 'the toolbar is still offered over selected text');
+      await clickOn(buttonNamed(toolbar(), '引用文本'));
+      assert.deepEqual(quotes(), [], 'but nothing is quoted into a message that is being sent');
+      assert.ok(toolbar(), 'and the selection is kept');
+      const stream = channel(); held.resolve(stream); await settle();
+      stream.send(event(4, { type: 'text', messageId: 'm1', text: 'Done' })); stream.send(event(5, { type: 'stop', stopReason: 'end_turn', busy: false })); stream.end(); await settle();
+      assert.deepEqual(quotes(), [], 'nor into the next one before it is asked for');
+    } finally { await page.unmount(); }
+  });
+
+  test('files are attached through the picker as by a drop; while one is still being read nothing is sent, so that no message goes without it', async t => {
+    const page = await up(t);
+    try {
+      const names = () => all(page.view(), '.rssh-native-draft-rail [aria-label]').map(node => node.getAttribute('aria-label')).join(' | ');
+      // The picker: the one thing here that stands in for the browser's own.
+      const picker = one(page.view(), 'input[type="file"]');
+      assert.equal(picker.multiple, true, 'several files can be chosen at once');
+      const opened = []; picker.click = () => { opened.push(true); };
+      await clickOn(buttonLabelled(page.view(), '添加附件'));
+      assert.deepEqual(opened, [true], 'pressing it asks for files, as the browser does');
+      assert.equal(names(), '', 'and nothing is attached before any is chosen');
+      Object.defineProperty(picker, 'files', { configurable: true, value: [smallFile('picked-a.txt'), smallFile('picked-b.txt')] });
+      await use(picker, new window.Event('change', { bubbles: true })); await settle(20);
+      assert.match(names(), /文件: picked-a\.txt.*文件: picked-b\.txt/, 'and what it hands back is attached');
+      assert.equal(picker.value, '', 'with the picker cleared, so that the same file can be chosen again');
+      // A file whose bytes take a moment to read.
+      const reading = deferred(), slow = aFile('slow.txt', 'slow'); slow.text = () => reading.promise;
+      await dropped(page, [slow]);
+      assert.equal(buttonLabelled(page.view(), '添加附件').disabled, true, 'while a file is being read, no other is taken');
+      assert.equal(one(page.view(), 'input[type="file"]').disabled, true, 'nor chosen');
+      await dropped(page, [smallFile('late.txt')]);
+      assert.equal(one(page.view(), '.rssh-native-composer-noticeError'), null, 'and a file dropped meanwhile is let go, without a complaint');
+      await typeInto(page.editor(), 'with the slow file'); await keyOn(page.editor(), 'Enter'); await settle();
+      assert.deepEqual(page.the.sent('acpPrompt'), [], 'and nothing is sent meanwhile: the message would go without the file');
+      assert.equal(page.editor().value, 'with the slow file', 'with what was written kept');
+      reading.resolve('slow'); await settle(20);
+      assert.match(names(), /文件: slow\.txt/, 'once it has been read, it is attached');
+      assert.equal(buttonLabelled(page.view(), '添加附件').disabled, false, 'and others can be taken again');
+      assert.ok(!names().includes('late.txt'), 'though the one dropped meanwhile was not taken: what was being read came first');
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.the.sent('acpPrompt')[0].text, 'with the slow file', 'and the message goes');
+      assert.deepEqual(page.the.sent('acpPrompt')[0].attachments.map(file => file.name).sort(), ['picked-a.txt', 'picked-b.txt', 'slow.txt'], 'with every file that was attached');
+    } finally { await page.unmount(); }
+  });
+
+  test('a message that is only a file is sent as that; and while a dropped file is still being read, a file chosen by its name is not attached', async t => {
+    const page = await up(t, { answered: { sessionFiles: () => ({ ok: true, entries: [{ name: 'readme.md', type: 'file' }] }) } });
+    try {
+      await dropped(page, [smallFile('only.txt')]);
+      assert.equal(page.editor().value, '', 'nothing is written');
+      assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'and a message that is only a file can be sent');
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.the.sent('acpPrompt')[0].text, '', 'sent as it is, with no text');
+      assert.deepEqual(page.the.sent('acpPrompt')[0].attachments, [{ name: 'only.txt', mimeType: 'text/plain', text: 'note' }], 'and the file');
+      await answerTurn(page, '', 'Sure');
+      // A file is still being read when another is chosen by its name.
+      const reading = deferred(), slow = aFile('slow.txt', 'slow'); slow.text = () => reading.promise;
+      await dropped(page, [slow]);
+      await typeInto(page.editor(), 'see @read'); await settle(260);
+      assert.equal(fileRows().length, 1, 'the file is offered');
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(page.editor().value, 'see @read', 'but not attached meanwhile: the mention stays');
+      reading.resolve('slow'); await settle(20);
+      await keyOn(page.editor(), 'Enter');
+      assert.equal(page.editor().value, 'see ', 'and attached once the other has been read');
+      assert.match(all(page.view(), '.rssh-native-draft-rail [aria-label]').map(node => node.getAttribute('aria-label')).join(' | '), /远端文件: readme\.md/, 'by its path in the workspace');
+    } finally { await page.unmount(); }
+  });
+
+  test('a file lookup the Host answers only after the person has typed on does not replace what was asked for later', async t => {
+    const first = deferred();
+    let hold = true;
+    const entry = name => ({ name, type: 'file' });
+    const page = await up(t, { answered: { sessionFiles: args => hold && args.path === 'src' ? first.promise : { ok: true, entries: [entry('main.js'), entry('make')] } } });
+    try {
+      await typeInto(page.editor(), 'see @src/ne'); await settle(260);
+      assert.deepEqual(page.the.sent('sessionFiles'), [{ sessionId: 'dsh-1', action: 'list', path: 'src' }], 'the first lookup is asked for');
+      assert.equal(fileRows().length, 0, 'and nothing is listed before the Host has answered it');
+      hold = false;
+      await typeInto(page.editor(), 'see @src/ma'); await settle(260);
+      assert.equal(page.the.sent('sessionFiles').length, 2, 'with more typed, it is asked again');
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['src/main.js', 'src/make'], 'and the later lookup is what is listed');
+      // Only now does the Host answer the first.
+      first.resolve({ ok: true, entries: [entry('needle.js')] }); await settle(40);
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['src/main.js', 'src/make'], 'which does not replace what was asked for later');
+      assert.equal(page.editor().value, 'see @src/ma', 'with the text as the person left it');
+      // A mention of the workspace root itself.
+      await typeInto(page.editor(), 'see @/'); await settle(260);
+      assert.deepEqual(page.the.sent('sessionFiles').at(-1), { sessionId: 'dsh-1', action: 'list', path: '.' }, 'the workspace root is asked for');
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['main.js', 'make'], 'and its files are listed by name alone');
+    } finally { await page.unmount(); }
+  });
+
+  test('a queued message the Host did not send into the running turn stays queued, and the list says so — as a turn there was nothing to send into, or one that needed a new message', async t => {
+    const steering = { steering: { supported: true } };
+    const queue = [{ requestId: 'q1', text: 'while you work', attachments: [] }];
+    const page = await up(t, { snapshot: agent({ busy: true, capabilities: steering, queuedMessages: queue }) });
+    try {
+      const row = () => one(page.view(), '.rssh-native-queue-row'), said = () => one(page.view(), '.rssh-native-queue-error');
+      const answer = outcome => page.the.answer('acpPromoteQueued', () => ({ ok: true, outcome, session: agent({ busy: true, capabilities: steering, queuedMessages: queue }) }));
+      // An outcome that says the turn needed a new message to send it into.
+      answer('promptRequired');
+      await clickOn(buttonLabelled(row(), '立即发送')); await settle();
+      assert.deepEqual(page.the.sent('acpPromoteQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q1' }], 'sending it into the turn now is asked of the Host');
+      assert.equal(text(said()), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。', 'and the Host\'s reason is given in its own terms');
+      // One that only says it was not sent.
+      answer('rejected');
+      await clickOn(buttonLabelled(row(), '立即发送')); await settle();
+      assert.equal(text(said()), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。', 'and an outcome that names no reason is not given one: it says what is known, that it was not sent into a turn');
+      assert.equal(text(one(row(), '.rssh-native-queue-preview')), 'while you work', 'with the message still listed');
+      assert.equal(buttonLabelled(row(), '立即发送').disabled, false, 'and able to be asked again');
+    } finally { await page.unmount(); }
+  });
+
+  test('a permission is not answered while the connection is down — the answer would go nowhere — but is once it is back; Stop pressed twice is asked of the Agent once', async t => {
+    const permission = { requestId: 'p1', tool: { name: 'Bash', title: 'npm test', toolCallId: 'c1' }, options: [{ optionId: 'allow', name: '允许一次', kind: 'allow_once' }, { optionId: 'reject', name: '拒绝', kind: 'reject_once' }] };
+    const page = await up(t, { snapshot: agent({ pendingPermissions: [permission] }), answered: { acpPermission: () => ({ ok: true, session: agent() }) } });
+    try {
+      const card = () => one(page.view(), '.ra-acp-perm');
+      await page.the.live(event(1, { type: 'session', session: { transportState: 'disconnected', remoteExecution: { id: 'owner-1', taskStatus: 'ready' }, lastTransportError: 'ssh: connect to host devbox port 22: timed out' } }));
+      assert.equal(one(page.view(), '.rssh-connection-bar')?.dataset.kind, 'failed', 'the connection is down, and said so');
+      await clickOn(buttonNamed(card(), '允许一次')); await settle();
+      assert.deepEqual(page.the.sent('acpPermission'), [], 'and the answer is not sent into a connection that is down');
+      assert.ok(card(), 'the request stays, to be answered when the connection is back');
+      await clickOn(buttonNamed(one(page.view(), '.rssh-connection-bar'), '重试连接')); await settle();
+      for (let round = 0; round < 20 && one(page.container, '.rssh-connection-bar'); round++) await beat(page);
+      assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'the owner has answered, and the bar is gone');
+      // The new subscription has not said anything yet: nothing can be sent until its first frame, and the composer says so
+      // rather than standing ordinary beside a Send that cannot be pressed.
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'the composer says that sending waits for the connection');
+      assert.equal(buttonNamed(card(), '允许一次').disabled, true, 'and the request still waits');
+      await beat(page); await settle();
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件', 'once the subscription has spoken, the composer is as ever');
+      assert.equal(buttonNamed(card(), '允许一次').disabled, false, 'and the request can be answered');
+      await clickOn(buttonNamed(card(), '允许一次')); await settle();
+      assert.deepEqual(page.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', optionId: 'allow' }], 'and then it is');
+    } finally { await page.unmount(); }
+    // Stop, pressed again while the first press is on its way.
+    const running = await up(t, { snapshot: agent({ busy: true }) });
+    try {
+      const held = deferred(); running.the.answer('acpCancel', () => held.promise);
+      await clickOn(buttonLabelled(running.view(), '停止'));
+      await clickOn(running.view(), '.rssh-native-composer-primary');
+      assert.deepEqual(running.the.sent('acpCancel'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'the Agent is asked to stop once');
+      held.resolve({ ok: true, session: agent({ busy: false }) }); await settle();
+      assert.ok(buttonLabelled(running.view(), '发送'), 'and the composer offers to send again');
+    } finally { await running.unmount(); }
+  });
+}
