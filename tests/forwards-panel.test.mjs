@@ -83,7 +83,8 @@ if (!installed || !uiDeps) {
   const { default: baseMessages } = await import('../src/client/zh.js');
   const { sideChatMessages } = await import('../src/client/side-chat.js');
   const { messages: flowMessages } = await import('../src/client/transcript.js');
-  const table = { ...baseMessages, ...settingsMessages.zh, ...forwardsMessages.zh, ...workspaceMessages.zh, ...sideChatMessages.zh, ...flowMessages.zh };
+  const { headerMessages } = await import('../src/client/conversation-header-model.js');
+  const table = { ...baseMessages, ...settingsMessages.zh, ...forwardsMessages.zh, ...workspaceMessages.zh, ...sideChatMessages.zh, ...flowMessages.zh, ...headerMessages.zh };
   locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
 
   // What the Host's turn recorder needs of a real Session store.
@@ -767,5 +768,164 @@ if (!installed || !uiDeps) {
       await act(async () => { root.render(React.createElement(Guard, { resetKey: 'next' }, React.createElement(Kept))); });
       assert.equal(page.querySelectorAll('.kept').length, 1, 'the guard that was reset draws again');
     } finally { await act(async () => { root.unmount(); }); page.remove(); }
+  });
+
+  const { ConversationBar } = await import('../src/client/conversation-header.js');
+  // What a host said when it was asked for the header of a conversation: one line per number.
+  const HOST_READING = ['cpu_percent=7', 'cpu_cores=8', 'memory_percent=38', 'memory_total_bytes=17179869184', 'memory_used_bytes=6528350208',
+    'disk_percent=61', 'disk_total_bytes=536870912000', 'disk_avail_bytes=209379614720'].join('\n') + '\n';
+  const subagentItem = (identity, state, extra = {}) => ({ type: 'subagent', identity, subagent: { title: identity, state, ...extra } });
+
+  test('the header of a conversation states what the Session, its Agent and its host report — read over ssh through the real route — and nothing that was not reported', async () => {
+    const readings = []; let unreachable = false;
+    const f = await start({ sshRun: async (profile, command) => {
+      readings.push(command.split('\n')[0]);
+      return unreachable ? { ok: false, exitCode: 255, stdout: '', stderr: 'permission denied', code: 'ssh_authentication_failed', error: 'permission denied' }
+        : { ok: true, exitCode: 0, stdout: HOST_READING, stderr: '' };
+    } });
+    // The page's requests are carried to the Host's own route, as the app's are.
+    const nativeFetch = globalThis.fetch;
+    globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
+    let root = null;
+    try {
+      const native = f.root.sessions.create('header', { meta: { cwd: f.mirror } });
+      // What the app and the Agent report of the Session, stood in for: the reading of the host is not.
+      // As the real client keeps one state object until it changes, so does this one.
+      let reported = { items: [ { type: 'text', text: 'an answer' }, subagentItem('review the cache', 'in_progress'), subagentItem('tidy the docs', 'running', { background: true }), subagentItem('count the tests', 'completed') ], binding: { createdAt: Date.now() - 3 * 3600000 } };
+      let statuses = { byId: { [native.id]: { sessionId: native.id, status: 'running' } } };
+      let sessions = { byId: { [native.id]: { updatedAt: Date.now() - 5 * 60000 } } };
+      const listeners = new Set();
+      const client = { subscribe: notify => { listeners.add(notify); return () => listeners.delete(notify); }, getSnapshot: () => reported };
+      const clients = { peek: () => client, subscribe: notify => { listeners.add(notify); return () => listeners.delete(notify); } };
+      const useRemoteSessionStatuses = select => select(statuses), useSessions = select => select(sessions);
+      let opened = 0, filed = 0, terminalFailure = '';
+      const container = document.getElementById('root');
+      // The host is read again quickly here, and a reading is said to be too old after half a second, so that what happens when the host
+      // stops answering does not take three quarters of a minute to see.
+      root = createRoot(container);
+      const render = (props = {}) => act(async () => { root.render(React.createElement(ConversationBar, { title: 'coze 迁移优化', sessionId: native.id, active: true, backend: { sessionId: native.id }, clients,
+        useRemoteSessionStatuses, useSessions, timing: { delay: () => 40, maxAge: 500 },
+        onTerminal: async (sessionId, report) => { opened++; if (terminalFailure) report(terminalFailure); }, onFiles: () => { filed++; },
+        // Stood in for, in the shape of the app's own controls: an icon and a name.
+        newSession: React.createElement('button', { 'data-new': '', 'aria-label': '新建会话', className: 'rssh-header-control' }, React.createElement('svg')),
+        moreMenu: React.createElement('button', { 'data-more': '', 'aria-label': '⋯', className: 'rssh-header-control' }, React.createElement('svg')), ...props })); });
+      const facts = () => [...container.querySelectorAll('.rssh-header-fact, .rssh-header-status')];
+      // What each thing states: the name of a mark, or the words of an item.
+      const stated = () => facts().map(fact => fact.getAttribute('aria-label') || fact.textContent);
+      const buttons = () => [...container.querySelectorAll('.rssh-header-actions button')];
+      const names = () => buttons().map(button => button.getAttribute('aria-label') || button.textContent.trim());
+      const tell = () => act(async () => { for (const notify of listeners) notify(); });
+      const groups = () => [...container.querySelectorAll('.rssh-header-group')].map(group => group.dataset.group);
+      // The words of a moment depend on when the test runs; they are not what is looked at here.
+      const isTime = fact => /^(最近活动 |active )/.test(fact);
+
+      await render();
+      // Before the host has answered, everything it did not report is left out.
+      assert.deepEqual(stated(), ['运行中', '1 个子 Agent', '1 个后台任务', '最近活动 5 分钟前']);
+      await until(stated, list => list.some(fact => fact.includes('CPU 7%')), 'the reading of the host to be stated', 8000);
+      assert.deepEqual(stated(), ['运行中', '1 个子 Agent', '1 个后台任务', 'CPU 7%', '内存 38%', '磁盘 61%', '最近活动 5 分钟前']);
+      assert.equal(readings.length, 1, 'asked of the host once');
+      assert.ok(readings[0].startsWith('P='), 'for the directory of the Session: ' + readings[0]);
+      // Three groups in one order — the state, the host, the time — and one rule before each group that follows another: two rules, no other.
+      assert.deepEqual(groups(), ['state', 'host', 'time']);
+      assert.equal(container.querySelectorAll('.rssh-header-group + .rssh-header-group').length, 2, 'a rule before each group but the first');
+      assert.equal(container.querySelector('.rssh-header-fact + .rssh-header-fact') && container.querySelector('[data-item="disk"]').previousElementSibling.dataset.item, 'memory', 'the host\'s items in their order');
+      assert.equal(container.querySelector('.rssh-header-facts').children.length, 3, 'and nothing else between the title and the actions');
+      // The details are on what they belong to.
+      const detail = fact => facts().find(item => (item.getAttribute('aria-label') || item.textContent).startsWith(fact))?.getAttribute('title');
+      assert.equal(detail('1 个子 Agent'), '运行中：review the cache');
+      assert.equal(detail('1 个后台任务'), '运行中：tidy the docs');
+      // Each part of the host carries its own amounts; a part carries nothing of another's.
+      assert.equal(detail('CPU 7%'), 'CPU 7%\n8 核\n远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。');
+      assert.equal(detail('内存 38%'), '内存 38%\n内存已用 6.1 GB / 16 GB\n远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。');
+      assert.equal(detail('磁盘 61%'), '磁盘 61%\n磁盘已用 305 GB / 500 GB\n远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。');
+      const time = facts().find(fact => isTime(fact.getAttribute('aria-label') || ''));
+      assert.match(time.textContent, /^5 分钟前$/, 'the header says how long ago; not also when it was created');
+      assert.equal(time.getAttribute('aria-label'), '最近活动 5 分钟前', 'said in full to what cannot see the clock');
+      assert.match(time.getAttribute('title'), /^最近一次活动：.+\n创建于 .+$/, 'when it was created is said on hover');
+      // What can be done: a terminal where the app has one, the files, a new conversation, the menu the app gives a Session — one kind of control, each with an icon and a name.
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '⋯']);
+      assert.ok(buttons().every(button => button.classList.contains('rssh-header-control') && button.querySelector('svg') && button.textContent.trim() === ''), 'icon controls, no words: ' + names().join('|'));
+      assert.equal(container.querySelector('.rssh-conversation-title').textContent, 'coze 迁移优化');
+      await clickOn(buttons()[0]); assert.equal(opened, 1, 'the terminal of the host is asked for');
+      await clickOn(buttons()[1]); assert.equal(filed, 1, 'the files are shown');
+      await snapshot(process.env.DSH_PANEL_SNAPSHOT ? join(dirname(process.env.DSH_PANEL_SNAPSHOT), 'header-full.html') : join(tmpdir(), 'rssh-header-full.html'));
+
+      // A terminal that cannot be opened says why, next to its control, and the words go away after a while.
+      terminalFailure = '终端不可用'; await clickOn(buttons()[0]);
+      await until(() => container.querySelector('.rssh-header-notice')?.textContent || '', text => text === '终端不可用', 'the failure of the terminal to be said');
+      terminalFailure = '';
+      // Where the app has no terminal, the control is not there.
+      await render({ onTerminal: undefined });
+      assert.deepEqual(names(), ['文件', '新建会话', '⋯']);
+
+      // What the Agent reports changes: a sub-agent that is done is no longer running, and nothing running is nothing shown.
+      reported = { ...reported, items: [...reported.items, subagentItem('review the cache', 'completed'), subagentItem('tidy the docs', 'completed')] }; await tell();
+      assert.deepEqual(stated(), ['运行中', 'CPU 7%', '内存 38%', '磁盘 61%', '最近活动 5 分钟前'], 'with nothing running, neither kind is shown: ' + stated().join('|'));
+      // What the app reports: the state is the app's own mark with its word as the mark's name — never the word on the screen.
+      const status = () => container.querySelector('.rssh-header-status');
+      assert.equal(status().getAttribute('role'), 'img'); assert.equal(status().getAttribute('aria-label'), '运行中'); assert.equal(status().getAttribute('title'), '运行中');
+      assert.equal(status().textContent, '', 'the state is not written out'); assert.equal(status().querySelector('.rssh-native-spinner[data-state="ongoing"]') !== null, true, 'running: the app\'s spinner');
+      statuses = { byId: { [native.id]: { sessionId: native.id, status: 'idle' } } }; await render();
+      // The old header said an idle Session in words and drew nothing. The app's own hover card marks it with its grey dot.
+      assert.equal(status().getAttribute('aria-label'), '空闲'); assert.equal(status().querySelector('.rssh-native-dot[data-state="idle"]') !== null, true, 'idle: the app\'s idle dot');
+      assert.equal(groups().length, 3, 'the group of the state is still there');
+      // A dot of the app's for the states its list knows; an icon of its icon set for a detached Agent and a cancelled turn, which its list leaves bare.
+      for (const [state, aria, mark] of [['running', '运行中', '.rssh-native-spinner'], ['waiting', '等待确认', '.rssh-native-dot[data-state="warning"]'], ['completed', '已完成', '.rssh-native-dot[data-state="done"]'],
+        ['error', '出错', '.rssh-native-dot[data-state="error"]'], ['disconnected', '未连接', ':scope > svg'], ['stopped', '已停止', ':scope > svg']]) {
+        statuses = { byId: { [native.id]: { sessionId: native.id, status: state, waitingFor: state === 'waiting' ? 'permission' : undefined, completionUnread: state === 'completed' } } }; await render();
+        assert.equal(status().getAttribute('aria-label'), aria, state); assert.equal(status().querySelector(mark) !== null, true, state + ': its mark');
+        assert.equal(status().querySelectorAll('svg, .rssh-native-dot').length, 1, state + ': one mark, never a dot and an icon');
+        assert.equal(status().textContent, '', state + ': not written out');
+      }
+      statuses = { byId: {} }; sessions = { byId: {} }; await render();
+      assert.deepEqual(stated(), ['CPU 7%', '内存 38%', '磁盘 61%'], 'a state and a moment nothing is reported of are not shown: ' + stated().join('|'));
+      assert.deepEqual(groups(), ['host'], 'with them, their group and its rule: ' + groups().join('|'));
+      assert.equal(container.querySelector('.rssh-header-group + .rssh-header-group'), null, 'no rule is left behind');
+
+      // A part the host did not report leaves no separator behind and nothing to explain.
+      await render({ sessionId: native.id, active: true });
+      // The host stops answering: its last reading stands while it is still fresh — a failure takes nothing off the screen — and leaves once it is too old.
+      unreachable = true;
+      const before = readings.length;
+      await until(stated, list => !list.some(fact => fact.includes('CPU')), 'the reading of a host that stopped answering to leave once it is too old', 8000);
+      assert.deepEqual(stated(), []);
+      // And it is not brought back while the host does not answer. The Host itself stands by its last reading for four seconds and asks ssh again only then, in vain.
+      await until(() => readings.length, count => count >= before + 3, 'the host to be asked again', 8000);
+      assert.deepEqual(stated(), [], 'nothing is shown for a host that does not answer');
+      // It answers again: the reading comes back.
+      unreachable = false;
+      await until(stated, list => list.some(fact => fact.includes('CPU 7%')), 'the reading to come back', 8000);
+      assert.deepEqual(stated(), ['CPU 7%', '内存 38%', '磁盘 61%']);
+      await snapshot(process.env.DSH_PANEL_SNAPSHOT ? join(dirname(process.env.DSH_PANEL_SNAPSHOT), 'header-host-only.html') : join(tmpdir(), 'rssh-header-host-only.html'));
+
+      // A conversation that is not on screen does not keep asking its host, and shows nothing it is not looking at.
+      const asked = readings.length;
+      await render({ active: false });
+      assert.deepEqual(stated(), [], 'nothing is stated for a conversation that is not on screen');
+      await new Promise(resolve => setTimeout(resolve, 250));
+      assert.equal(readings.length, asked, 'the host is not asked');
+      // Looked at again: what its host said last is there at once, while it is fresh, and the host is not asked again before the interval has passed.
+      await render({ active: true, timing: { delay: () => 60000, maxAge: 45000 } });
+      assert.deepEqual(stated(), ['CPU 7%', '内存 38%', '磁盘 61%'], 'the last reading, shown at once');
+      await new Promise(resolve => setTimeout(resolve, 250));
+      assert.equal(readings.length, asked, 'the reading is younger than the interval: the host is not asked again');
+      // And with nothing at all reported, the header is the title and what can be done.
+      sessions = { byId: {} }; statuses = { byId: {} }; reported = { ...reported, items: [] };
+      // A page of its own, so that the words of the terminal's failure above are not what is looked at here.
+      await act(async () => { root.unmount(); }); root = createRoot(container);
+      await render({ active: false, backend: null });
+      assert.deepEqual(stated(), []);
+      assert.equal(container.querySelector('.rssh-conversation-title').textContent, 'coze 迁移优化');
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '⋯'], 'what can be done is still there');
+      await snapshot(process.env.DSH_PANEL_SNAPSHOT ? join(dirname(process.env.DSH_PANEL_SNAPSHOT), 'header-bare.html') : join(tmpdir(), 'rssh-header-bare.html'));
+      await act(async () => { root.unmount(); });
+    } finally {
+      // This test's page held requests to the Host, as the app's does. They are let go of here so that this test's own server can close.
+      // The page is taken down first: it would otherwise keep asking the host.
+      if (root) await act(async () => { root.unmount(); });
+      f.server.closeAllConnections?.(); await new Promise(resolve => f.server.close(resolve));
+      globalThis.fetch = nativeFetch;
+    }
   });
 }

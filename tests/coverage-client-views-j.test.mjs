@@ -124,7 +124,8 @@ if (!installed || !uiDeps) {
   const text = node => (node?.textContent || '');
   const all = (scope, selector) => [...scope.querySelectorAll(selector)];
   const one = (scope, selector) => scope.querySelector(selector);
-  const buttonNamed = (scope, label) => all(scope, 'button').find(button => button.textContent.trim() === label);
+  // A control is named by its words or, for one that has only an icon, by the name it gives what cannot see the icon.
+  const buttonNamed = (scope, label) => all(scope, 'button').find(button => button.textContent.trim() === label || button.getAttribute('aria-label') === label);
   const buttonLabelled = (scope, label) => all(scope, 'button').find(button => button.getAttribute('aria-label') === label);
   // What a selector's trigger shows: the chosen option, or — with nothing chosen — only what the selector is.
   const shown = trigger => text(one(trigger, '.rssh-selector-label'));
@@ -376,14 +377,15 @@ if (!installed || !uiDeps) {
       createSession: args => { inTheMaking.push(args); return waiting.promise; }, openSession: async id => { openedLater.push(id); } });
     try {
       const control = () => buttonNamed(busy.container, '新建会话');
-      assert.ok(one(control(), '.rssh-native-button-icon') === null, 'idle to begin with');
+      // Idle or working is read from whether the control can be pressed: since the header was redrawn it carries its mark when idle too.
+      assert.equal(control().disabled, false, 'idle to begin with'); assert.ok(control().querySelector('svg'), 'with its mark');
       await clickOn(control());
-      assert.ok(one(control(), '.rssh-native-button-icon'), 'the control shows it is working');
+      assert.equal(control().disabled, true, 'the control shows it is working');
       await clickOn(control());
       assert.equal(inTheMaking.length, 1, 'and a second click asks for nothing more');
       waiting.resolve('new-2'); await settle();
       assert.deepEqual(openedLater, ['new-2'], 'and the Session is opened once it has been made');
-      assert.ok(one(control(), '.rssh-native-button-icon') === null, 'with the control idle again');
+      assert.equal(control().disabled, false, 'with the control idle again');
     } finally { await busy.unmount(); }
     // Making it fails: the reason is said, and the next attempt makes it again — nothing was made to open.
     const attempts = [], openedAfterFailure = [];

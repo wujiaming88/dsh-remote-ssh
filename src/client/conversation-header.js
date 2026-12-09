@@ -1,0 +1,152 @@
+/**
+ * The header of a conversation: what it is, what it is doing, and what can be
+ * done with it.
+ *
+ * The title at the left, in the app's own title style, as wide as it is and no
+ * wider than a long title needs. One small gap after it, what the Session, its
+ * Agent and its host report, in three groups parted by one thin rule: the
+ * Session's state as the app's own mark for it, with what it has running; the
+ * use of its host, one item for each part that was read; and how long ago it
+ * was last active. Then what can be done, as the app's own header does it:
+ * icon controls of one size and one kind, in one order — a terminal, the files,
+ * a new conversation in the same place, and the menu the app gives a Session.
+ * Each thing reported is drawn from what was reported, and nothing is drawn for
+ * what was not (src/client/conversation-header-model.js).
+ */
+import React from 'react';
+import { h, api, ui, useT, NativeIcon } from './shared.js';
+import { headerStatus, runningSubagents, subagentName, metricsItems, timeAgo, moment, readingExpiresAt, createMetricsPoller, createReadingsMemory } from './conversation-header-model.js';
+export { headerMessages as messages } from './conversation-header-model.js';
+
+const NO_CLIENT = { subscribe: () => () => {}, getSnapshot: () => null };
+
+/** What a Session's Agent has reported, as the conversation shows it; null while no conversation is reading it. */
+export function useSessionSnapshot(client) {
+  const source = client || NO_CLIENT;
+  return React.useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
+}
+
+/** What each Session's host last said while its conversation was looked at; shown again at once while it is fresh. */
+const readings = createReadingsMemory();
+
+/**
+ * What the host of a Session is using, read while the Session is looked at and
+ * the page is on screen — and only then. What the host last said is all that is
+ * shown, for as long as it is fresh: a reading that fails takes nothing off the
+ * screen, and leaves when it is too old to speak for now. The host is asked no
+ * more often than the interval; one that cannot be reached is asked later and
+ * later, and the conversation shows what its host said last as soon as it is
+ * looked at again.
+ * @param active  whether the Session is looked at now
+ * @param timing  how long to wait before the next reading, and how a reading's age is told; a test moves faster
+ */
+export function useHostMetrics({ sessionId, active, timing = {} }) {
+  const [reading, setReading] = React.useState(() => (active && sessionId ? readings.recall(sessionId) : null));
+  React.useEffect(() => {
+    if (!sessionId || !active) return;
+    const poller = createMetricsPoller({ ...timing, memory: readings, report: setReading, ask: signal => api('hostMetrics', { sessionId }, signal) });
+    // A page kept in the background asks nothing; looked at again, the host is read at once if its reading would have been replaced by now.
+    const onVisible = () => poller.resume();
+    document.addEventListener('visibilitychange', onVisible);
+    poller.start(sessionId);
+    return () => { document.removeEventListener('visibilitychange', onVisible); poller.stop(); };
+  }, [sessionId, active]);
+  return active ? reading : null;
+}
+
+/** What the conversation reads of a Session, looked at without holding it: the pool tells when it comes to be or is retired. */
+function usePooledClient(clients, backend) {
+  const peek = React.useCallback(() => backend?.sessionId ? clients?.peek(backend) || null : null, [clients, backend]);
+  const subscribe = React.useCallback(notify => (clients?.subscribe ? clients.subscribe(notify) : () => {}), [clients]);
+  return React.useSyncExternalStore(subscribe, peek, peek);
+}
+
+/**
+ * The header of one Session's conversation, with what the Session reports
+ * gathered for it. `active` is whether the conversation is on screen: the host
+ * is read only then.
+ */
+export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, moreMenu, timing }) {
+  const client = usePooledClient(clients, backend);
+  const snapshot = useSessionSnapshot(client);
+  const statusEntry = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]) || null;
+  const updatedAt = useSessions(value => value.byId[sessionId]?.updatedAt) || 0;
+  const metrics = useHostMetrics({ sessionId, active: !!(active && backend), timing });
+  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, moreMenu, timing });
+}
+
+/** One thing reported about the Session: its icon, its value, the details on hover, and its name for what cannot see the icon. */
+function Fact({ icon, item, title, label, children }) {
+  return h('span', { className: 'rssh-header-fact', 'data-item': item || undefined, title: title || undefined, 'aria-label': label || undefined },
+    icon ? h(NativeIcon, { name: icon, size: 14 }) : null, children);
+}
+
+/**
+ * The header itself. Everything it is given is what was reported; anything that
+ * is null is left out.
+ * @param title           the Session's title
+ * @param sessionId       the Session
+ * @param statusEntry     what the Session list knows of its state
+ * @param snapshot        what its Agent reported, as the conversation shows it
+ * @param updatedAt       when the Session was last active, in milliseconds
+ * @param metrics         the last reading of its host
+ * @param onTerminal      opens a remote terminal, where the app has one; undefined where it has none
+ * @param onFiles         shows the files of the workspace
+ * @param newSession      the control that starts a new conversation in the same place
+ * @param moreMenu        the menu the app gives a Session
+ * @param timing          how old a reading may be to still be shown; a test shortens it
+ */
+export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, moreMenu, timing = {} }) {
+  const t = useT();
+  // The header looks again at what it states every quarter minute, so that the words of a moment keep up.
+  const [now, setNow] = React.useState(Date.now);
+  React.useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(timer); }, []);
+  // A reading of the host leaves at the moment it grows too old, not at the next quarter-minute.
+  const expiresAt = readingExpiresAt(metrics, timing.maxAge);
+  React.useEffect(() => {
+    if (expiresAt === null) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, expiresAt - Date.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
+  const status = headerStatus(statusEntry, sessionId);
+  const running = runningSubagents(snapshot?.items);
+  const host = metricsItems(metrics, t, now, timing.maxAge);
+  const active = timeAgo(updatedAt, now, t);
+  const created = snapshot?.binding?.createdAt;
+  const [openingTerminal, setOpeningTerminal] = React.useState(false);
+  const [terminalFailure, setTerminalFailure] = React.useState('');
+  React.useEffect(() => {
+    if (!terminalFailure) return;
+    const timer = setTimeout(() => setTerminalFailure(''), 10000);
+    return () => clearTimeout(timer);
+  }, [terminalFailure]);
+  const count = (list, one, many) => list.length === 1 ? t(one) : t(many, { count: list.length });
+  const names = list => t('header.runningList', { names: list.map(subagentName).filter(Boolean).join(t('header.nameSeparator')) || '—' });
+  const statusLabel = status ? t(status.label) : '';
+  return h('header', { className: 'rssh-conversation-header', 'data-window-drag': '' },
+    h('span', { className: 'rssh-conversation-title', title: title || undefined }, title),
+    // What is reported, in three groups. The first is the one to keep when the rest does not fit.
+    h('div', { className: 'rssh-header-facts' },
+      status || running.subagents.length || running.background.length ? h('div', { className: 'rssh-header-group', 'data-group': 'state', key: 'state' },
+        // The state is the app's own mark for it; its word is the mark's name, for what cannot see the mark.
+        status ? h('span', { className: 'rssh-header-status', role: 'img', 'aria-label': statusLabel, title: statusLabel },
+          status.dot ? h(ui.StateDot, { state: status.dot }) : h(NativeIcon, { name: status.icon, size: 14 })) : null,
+        running.subagents.length ? h(Fact, { key: 'subagents', item: 'subagents', icon: 'users-outline', title: names(running.subagents) }, count(running.subagents, 'header.subagentsOne', 'header.subagents')) : null,
+        running.background.length ? h(Fact, { key: 'background', item: 'background', icon: 'queue-outline', title: names(running.background) }, count(running.background, 'header.backgroundTasksOne', 'header.backgroundTasks')) : null) : null,
+      host ? h('div', { className: 'rssh-header-group', 'data-group': 'host', key: 'host' },
+        host.map(item => h(Fact, { key: item.key, item: item.key, icon: item.icon, title: item.detail }, item.label))) : null,
+      // How long ago the conversation was last active — said in full to what cannot see the clock beside it; when it was created is said on hover.
+      active ? h('div', { className: 'rssh-header-group', 'data-group': 'time', key: 'time' },
+        h(Fact, { icon: 'clock-outline', label: t('header.updatedAt', { ago: active }), title: [t('header.updatedAtFull', { time: moment(updatedAt, now) }), Number.isFinite(created) ? t('header.createdAtFull', { time: moment(created, now) }) : ''].filter(Boolean).join('\n') }, active)) : null),
+    // What can be done, from the left: a terminal only where the app has one, the files, a new conversation in the same place, and the menu the app gives a Session.
+    h('div', { className: 'rssh-header-actions' },
+      terminalFailure ? h('span', { role: 'alert', className: 'rssh-header-notice' }, terminalFailure) : null,
+      onTerminal ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.terminal'), title: t('header.terminal'), loading: openingTerminal,
+        onClick: async () => {
+          setTerminalFailure(''); setOpeningTerminal(true);
+          try { await onTerminal(sessionId, message => setTerminalFailure(String(message || ''))); }
+          finally { setOpeningTerminal(false); }
+        } }, h(NativeIcon, { name: 'terminal', size: 15 })) : null,
+      h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.files'), title: t('header.files'), onClick: onFiles }, h(NativeIcon, { name: 'folder-open', size: 15 })),
+      newSession, moreMenu));
+}

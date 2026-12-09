@@ -39,8 +39,11 @@ export class SessionClientPool {
   constructor({maxClients=2,idleMs=10*60*1000,maxSuspended=32,maxSuspendedItems=60000,createClient=(backend,deps)=>new SessionClient(backend,deps),
     onTurnStart=()=>{},storage,setTimeout:later=globalThis.setTimeout.bind(globalThis),clearTimeout:cancel=globalThis.clearTimeout.bind(globalThis)}={}) {
     this.maxClients=maxClients;this.idleMs=idleMs;this.maxSuspended=maxSuspended;this.maxSuspendedItems=maxSuspendedItems;this.createClient=createClient;this.onTurnStart=onTurnStart;this.storage=storage;
-    this.later=later;this.cancel=cancel;this.entries=new Map();this.suspended=new Map();this.drafts=new Map();this.identities=new Map();this.clock=0;this.disposed=false;this.denied=null;
+    this.later=later;this.cancel=cancel;this.entries=new Map();this.suspended=new Map();this.drafts=new Map();this.identities=new Map();this.clock=0;this.disposed=false;this.listeners=new Set();this.denied=null;
   }
+  /** Told when a Session's client comes to be or is retired: whoever shows something of a Session without holding it. */
+  subscribe(listener){this.listeners.add(listener);return()=>{this.listeners.delete(listener);};}
+  notify(){for(const listener of this.listeners)listener();}
   peek(backend) {
     const entry=this.entries.get(backend.sessionId)||this.suspended.get(backend.sessionId);
     return entry&&compatible(entry.client,backend)?entry.client:null;
@@ -89,7 +92,7 @@ export class SessionClientPool {
       entry={client,key,leases:0,timer:null,used:0};this.entries.set(backend.sessionId,entry);
     }
     entry.client.backend={...backend,canonicalRemotePath:backend.canonicalRemotePath||entry.client.backend.canonicalRemotePath};entry.leases++;entry.used=++this.clock;
-    this.cancel(entry.timer);entry.timer=null;this.trim();
+    this.cancel(entry.timer);entry.timer=null;this.trim();this.notify();
     let released=false;
     return {client:entry.client,release:()=>{
       if(released)return;released=true;entry.leases--;
@@ -144,6 +147,7 @@ export class SessionClientPool {
     this.entries.delete(id);this.suspended.delete(id);this.cancel(entry.timer);entry.client.dispose();
     // Keep only user-owned draft/uncertain-send data, never another transcript cache.
     if(!entry.client.composer.hasContent){this.drafts.delete(entry.key);this.identities.delete(id);}
+    this.notify();
   }
   markClosed(sessionId,snapshot) {
     this.entries.get(sessionId)?.client.markClosed(snapshot);

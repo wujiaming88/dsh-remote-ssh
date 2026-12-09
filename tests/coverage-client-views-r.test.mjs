@@ -80,7 +80,7 @@ if (!installed || !uiDeps) {
   const { messages: sessionActionMessages } = await import('../src/client/session-actions.js');
   const { messages: setupMessages } = await import('../src/client/session-setup.js');
   // The other tables of the plugin's words, which its pages draw with: what a page says is expected from the shipped tables.
-  const moreTables = await Promise.all(['session-copy.js', 'status.js', 'connection-status.js', 'usage.js', 'workspaces.js', 'transcript.js', 'forwards.js']
+  const moreTables = await Promise.all(['session-copy.js', 'status.js', 'connection-status.js', 'usage.js', 'workspaces.js', 'transcript.js', 'forwards.js', 'conversation-header.js']
     .map(name => import('../src/client/' + name).then(module => module.messages || {})));
   const { default: baseMessages } = await import('../src/client/zh.js');
   const { default: baseMessagesEn } = await import('../src/client/en.js');
@@ -363,6 +363,18 @@ if (!installed || !uiDeps) {
     assert.equal(requests.length, before);
   });
 
+  test('where the app offers a terminal service, the header has a control that opens a terminal on the remote host — named for what it does', async () => {
+    host({ s1: bound('s1') });
+    const app = boot({ webTerminals: {} }); app.rows.set(sessions(row('s1')));
+    const page = await openConversation(app);
+    try {
+      const names = page.headerButtons().map(button => button.getAttribute('aria-label'));
+      assert.equal(names.filter(label => label === word('zh', 'header.terminal')).length, 1, 'one control, named for the terminal');
+      assert.equal(names.filter(label => label === word('zh', 'header.files')).length, 1, 'beside the one for the files');
+      assert.equal(page.headerButtons().length, 4, 'the header has these four controls and no other');
+    } finally { await page.unmount(); }
+  });
+
   test('a remote conversation is the plugin\u2019s page — titled as the app titles the conversation, with the conversation itself, a way to its files, its menu and a new conversation — and it follows the app\u2019s current conversation, leaving a conversation of the app\u2019s own to the app', async () => {
     host({ s1: bound('s1'), s2: bound('s2'), local: native('local') });
     const app = boot(); app.rows.set(sessions(row('s1'), row('s2'), row('local', { displayTitle: 'A local one' })));
@@ -379,11 +391,20 @@ if (!installed || !uiDeps) {
       assert.equal(requests.filter(request => request.method === 'acpAttach').length, 1, 'and followed there');
       // The header: a way to the files, the conversation\u2019s menu, and a new conversation where the workspace has a shell for one.
       const header = () => $('header.rssh-conversation-header', page.container);
-      assert.equal(text('.rssh-new-session button', header()), zh['session.setup.new'], 'a new remote conversation can be started from here');
+      // It is one of the app's own header controls, an icon with its name: the app's own header has no control with words.
+      const newSession = $('.rssh-new-session button', header());
+      assert.equal(newSession.getAttribute('aria-label'), zh['session.setup.new'], 'a new remote conversation can be started from here, and the control is still named for it');
+      assert.equal(newSession.textContent, '', 'said by its icon, not by words'); assert.ok(newSession.querySelector('svg'), 'the app\u2019s own mark for a new conversation');
       assert.equal(JSON.parse($('[data-factory-slot="contextMenu.button"]', header()).dataset.target).value.sessionId, 's1', 'the menu is the conversation’s own');
       assert.equal($('[data-factory-slot="contextMenu.button"]', header()).textContent, zh['session.more']);
-      const folder = page.headerButtons().find(button => button.getAttribute('aria-label') === zh['acp.sidebar']);
-      assert.ok(folder, 'the folder button'); assert.ok(folder.querySelector('svg'), 'with the folder mark');
+      // Each control is named for what it does. The files control has a name of its own — it borrowed the sidebar's
+      // before the header was redrawn — and there is one that opens a terminal on the remote host.
+      const named = label => page.headerButtons().find(button => button.getAttribute('aria-label') === label);
+      const folder = named(word('zh', 'header.files'));
+      assert.ok(folder, 'the files button (the controls are named: ' + page.headerButtons().map(button => button.getAttribute('aria-label')).join(' | ') + ')'); assert.ok(folder.querySelector('svg'), 'with the folder mark');
+      // The app of this page offers no terminal service, so there is no control for a terminal: a capability the app
+      // does not have is left out, never drawn as if it were there.
+      assert.equal(page.headerButtons().some(button => button.getAttribute('aria-label') === word('zh', 'header.terminal')), false, 'and no control for a terminal');
       assert.equal(page.headerButtons().length, 3, 'the header has these three controls and no other');
       await clickOn(folder);
       assert.deepEqual(app.calls.openTab.at(-1), ['remote-files', {}], 'the sidebar being folded, it opens the files of the conversation there');
