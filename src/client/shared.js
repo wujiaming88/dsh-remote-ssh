@@ -2,7 +2,8 @@ import React from 'react';
 import { createUi } from './ui.js';
 export {api,stream,formatError,responseError} from './api.js';
 
-export {NativeIcon} from './native-icons.js';
+import {NativeIcon} from './native-icons.js';
+export {NativeIcon};
 export const h = React.createElement;
 export const ui = createUi(React);
 export const NAMESPACE = 'dsh-remote-ssh';
@@ -36,6 +37,7 @@ export function Select({ label, value, options, onChange, disabled, icon, classN
     icon, h('span', {className:'rssh-selector-label'}, selected?.label || value || label), h(ui.IconChevronDownOutlineRegular, { size: 14 })),
   });
 }
-export function FileGlyph({ directory, name }) {
-  return directory ? h(ui.IconFolderOpenOutline16, { size: 16 }) : h(ui.FileTypeIcon, { path: name, size: 16 });
+// The mark of an entry: a folder — closed when the tree shows it closed, otherwise open — or the type of the file.
+export function FileGlyph({ directory, name, open }) {
+  return directory ? (open === false ? h(NativeIcon, { name: 'folder-close', size: 16 }) : h(ui.IconFolderOpenOutline16, { size: 16 })) : h(ui.FileTypeIcon, { path: name, size: 16 });
 }

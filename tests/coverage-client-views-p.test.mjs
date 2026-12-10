@@ -74,7 +74,7 @@ if (!installed || !uiDeps) {
   const { ui, locale } = await import('../src/client/shared.js');
   const { WorkspaceSearch } = await import('../src/client/files-search.js');
   const { WorkspaceGit } = await import('../src/client/files-git.js');
-  const { RemoteFilesSidebar, useWorkspaceViews } = await import('../src/client/files.js');
+  const { RemoteFilesSidebar, useWorkspaceViews, useGitStatus } = await import('../src/client/files.js');
   const { messages: fileMessages } = await import('../src/client/files.js');
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
@@ -114,6 +114,13 @@ if (!installed || !uiDeps) {
   const text = (selector, root) => $(selector, root)?.textContent ?? '';
   const entry = (name, type, size) => ({ name, type, ...(size === undefined ? {} : { size }) });
   const listing = entries => ({ ok: true, remotePath: '/home/me/proj', entries });
+  // The listing of one folder of the workspace, from the paths the test gave: what lies directly in that folder is an entry of it, and what lies deeper makes a folder.
+  const folderListing = (path, names) => {
+    const prefix = path === '.' ? '' : path + '/', direct = new Set();
+    for (const name of names) { if (!name.startsWith(prefix)) continue; const rest = name.slice(prefix.length); if (rest) direct.add(rest.split('/')[0]); }
+    // What has something under it is a folder; so is `src`, which the tests name even where they give nothing under it.
+    return listing([...direct].map(name => entry(name, name === 'src' || [...direct].some(other => other.startsWith(name + '/')) ? 'directory' : 'file', 10)));
+  };
   const readFile = (path, content) => ({ ok: true, remotePath: '/home/me/proj/' + path, content, version: 'sha256:1', size: content.length });
 
   // ---- WorkspaceSearch --------------------------------------------------------------------------------------------
@@ -121,8 +128,12 @@ if (!installed || !uiDeps) {
   // Each view with the page's own store under it (useWorkspaceViews, src/client/files.js), as RemoteFilesSidebar holds it.
   // What the page gives a view for the app's refresh: the place it leaves its way to read again.
   const searchHandle = { current: null }, gitHandle = { current: null };
-  function SearchHost(props) { const store = useWorkspaceViews(); return React.createElement(WorkspaceSearch, { ...props, view: store.views.search, onView: store.search, scroll: store.searchScroll, handle: searchHandle }); }
-  function GitHost(props) { const store = useWorkspaceViews(); return React.createElement(WorkspaceGit, { ...props, view: store.views.git, onView: store.git, handle: gitHandle }); }
+  function SearchHost(props) { const store = useWorkspaceViews(props.sessionId); return React.createElement(WorkspaceSearch, { ...props, view: store.views.search, onView: store.search, scroll: store.searchScroll, handle: searchHandle }); }
+  // The Git view reads the status by the page's own way (useGitStatus, src/client/files.js), handed to it as the page hands it.
+  function GitHost(props) {
+    const store = useWorkspaceViews(props.sessionId); const shown = React.useRef(props.sessionId); shown.current = props.sessionId;
+    return React.createElement(WorkspaceGit, { ...props, onRead: useGitStatus(props.sessionId, store.git, () => shown.current), view: store.views.git, onView: store.git, handle: gitHandle });
+  }
   async function openSearch(props = {}) {
     const opened = [];
     const page = await mount(SearchHost, { sessionId: 's1', onOpen: result => opened.push(result), ...props });
@@ -394,6 +405,9 @@ if (!installed || !uiDeps) {
       summary: () => text('.rssh-ws-summary', page.container),
       notes: () => $$('.rssh-ws-note', page.container).map(note => note.textContent).join(' | '),
       button: label => $$('button', page.container).find(button => button.textContent.trim() === label || button.getAttribute('aria-label') === label),
+      control: label => $$('button', page.container).find(button => button.textContent.trim() === label || button.getAttribute('aria-label') === label),
+      // The diff on show, line by line, as the file has them and had them.
+      lines: () => $$('.rssh-native-read-content', $('.rssh-ws-diff', page.container)).map(line => line.textContent).filter(Boolean).join('|'),
     };
   }
   const gitFile = (path, oldText, newText, extra = {}) => ({ ok: true, path, old: oldText, new: newText, ...extra });
@@ -430,27 +444,32 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('while the Git status is read again the heading and the lists stay in place, and the list says that it is being read; a list the Host could not complete says so where it ends', async () => {
+  test('while the Git status is read again the heading and the list stay in place, and the list says that it is being read; a file Git still reports stays selected and its changes are read again against the report on hand; a list the Host could not complete says so where it ends', async () => {
     let reads = 0; const slow = deferred();
     answer('gitStatus', () => ++reads === 1 ? { ok: true, branch: 'main', unstaged: [{ path: 'a.js', status: 'modified' }], staged: [] } : slow.promise);
-    answer('gitFile', () => gitFile('a.js', 'old\n', 'new\n'));
+    let fileReads = 0; answer('gitFile', () => { fileReads++; return gitFile('a.js', 'old\n', 'new ' + fileReads + '\n'); });
     const page = await openGit();
     const saying = () => $('.rssh-ws-results > p[role="status"]', page.container);
+    const area = () => $('.rssh-ws-diff-area', page.container);
+    // The lines of the diff on show, as the file has them and had them.
+    const changed = () => $$('.rssh-native-read-content', $('.rssh-ws-diff', page.container)).map(line => line.textContent).filter(Boolean).join('|');
     try {
       await settle();
+      assert.deepEqual(page.tabs().map(tab => tab.textContent.trim()), [t('git.all') + ' 1', t('git.unstaged') + ' 1', t('git.staged') + ' 0'], 'one list with three ways to filter it, each counted from what Git reported');
       await clickOn(page.rows()[0]); await settle();
-      assert.equal($('.rssh-ws-diff', page.container) !== null, true, 'the changes of a file are open');
+      assert.deepEqual([area() !== null, changed()], [true, 'old|new 1'], 'the changes of a file are open, in an area of their own');
+      const readBefore = fileReads;
       await clickOn(page.button(t('git.refresh'))); await settle();
       assert.equal(page.root().getAttribute('aria-busy'), 'true');
-      assert.deepEqual([page.tabs().map(tab => tab.textContent.trim()), page.summary(), page.rows().map(row => row.title)], [[t('git.unstaged') + ' 1', t('git.staged') + ' 0'], t('git.branch', { branch: 'main' }), ['a.js']], 'the heading and the list stay as they were while it is read again');
-      assert.equal($('.rssh-ws-diff', page.container) !== null, true, 'and so does what was open in the list: all of it belongs to the report on hand until another is');
+      assert.deepEqual([page.tabs().map(tab => tab.textContent.trim()), page.summary(), page.rows().map(row => row.title)], [[t('git.all') + ' 1', t('git.unstaged') + ' 1', t('git.staged') + ' 0'], t('git.branch', { branch: 'main' }), ['a.js']], 'the heading and the list stay as they were while it is read again');
+      assert.deepEqual([area() !== null, changed(), fileReads], [true, 'old|new 1', readBefore], 'and so does what was open in the list, as it was read: it belongs to the report on hand until another is');
       assert.equal(saying()?.textContent.trim(), t('git.loading'), 'and the list says that it is being read');
       assert.equal(saying()?.querySelector('svg.rssh-native-spinner')?.getAttribute('data-state'), 'ongoing');
       assert.equal(saying()?.nextElementSibling.classList.contains('rssh-files-row'), true, 'said at the head of the list, over the rows that stay');
       slow.resolve({ ok: true, truncated: true, branch: 'main', unstaged: [{ path: 'a.js', status: 'modified' }, { path: 'b.js', status: 'added' }], staged: [] }); await settle();
       assert.deepEqual([page.root().getAttribute('aria-busy'), saying() !== null], [null, false], 'and stops saying so once the answer is on hand');
-      assert.equal($('.rssh-ws-diff', page.container) !== null, false, 'with what was open in the list before: it was read against the report before');
-      assert.deepEqual(page.rows().map(row => row.title), ['a.js', 'b.js'], 'with what was read now');
+      assert.deepEqual([page.rows().map(row => [row.title, row.getAttribute('data-selected')]), page.rows()[1].getAttribute('data-selected'), page.tabs().map(tab => tab.textContent.trim())], [[['a.js', 'true'], ['b.js', 'false']], 'false', [t('git.all') + ' 2', t('git.unstaged') + ' 2', t('git.staged') + ' 0']], 'with what was read now; the file Git still reports stays selected, and the other is not');
+      assert.deepEqual([fileReads, changed()], [readBefore + 1, 'old|new ' + fileReads], 'and its changes are read again, against the report on hand: what is shown is that reading');
       const notes = $$('.rssh-ws-results > .rssh-ws-note', page.container);
       assert.deepEqual(notes.map(note => note.textContent), [t('git.truncated')], 'that the Host could not list every change is said, and it is the Host that says so');
       assert.equal(notes[0].nextElementSibling, null, 'where the list ends');
@@ -458,114 +477,80 @@ if (!installed || !uiDeps) {
       // A list the Host completed says nothing of the kind; one with nothing in it says only that.
       answer('gitStatus', { ok: true, truncated: false, branch: 'main', unstaged: [{ path: 'b.js', status: 'added' }], staged: [] }); await clickOn(page.button(t('git.refresh'))); await settle();
       assert.equal($('.rssh-ws-results > .rssh-ws-note', page.container) !== null, false, 'nothing is said of a cut there was none of');
+      assert.deepEqual([page.rows().map(row => [row.title, row.getAttribute('data-selected')]), area()], [[['b.js', 'false']], null], 'and a file Git no longer reports is no longer selected: its changes, read against the report before, are gone with it');
       await clickOn(page.tab(t('git.staged'))); await settle();
       assert.equal(text('.rssh-ws-results > .rssh-ws-note', page.container), t('git.none'));
     } finally { await page.unmount(); }
   });
-
-  test('what Git says about each file is listed — not staged and staged, with how much changed where Git counted it — and a file\u2019s changes open at a click as a diff, or are said to be binary, too large or the same', async () => {
-    answer('gitStatus', { ok: true, branch: 'feature/search', unstaged: [
+  test('what Git says about each file is listed in one list — each file once, with what Git said of it in each list it is in — and the list is filtered to every file, those not staged yet, or those staged, counted from what Git reported; what was uploaded to the conversation is folded into one row', async () => {
+    const report = { ok: true, branch: 'feature/search', unstaged: [
       { path: 'src/a.js', status: 'modified', additions: 3, deletions: 1 },
+      { path: 'both.js', status: 'modified', additions: 2, deletions: 0 },
       { path: 'renamed.js', status: 'renamed', from: 'old-name.js' },
       { path: 'logo.png', status: 'modified', binary: true },
       { path: 'gone.txt', status: 'deleted', additions: 0, deletions: 12 },
-    ], staged: [{ path: 'new.txt', status: 'added' }] });
-    const diffs = { 'src/a.js': gitFile('src/a.js', 'const a = 1;\nconst b = 2;', 'const a = 1;\nconst c = 2;\nconst d = 3;\nconst e = 4;') };
-    answer('gitFile', args => diffs[args.path] || failed('git_failed', 'could not diff'));
+      { path: '.dsh-attachments/clip.mp4', status: 'untracked' },
+      { path: '.dsh-attachments/shot.png', status: 'untracked' },
+    ], staged: [{ path: 'both.js', status: 'modified', additions: 5, deletions: 4 }, { path: 'new.txt', status: 'added' }] };
+    answer('gitStatus', report);
+    answer('gitFile', () => gitFile('x', '', ''));
     const page = await openGit();
+    const row = title => page.rows().find(row => row.title === title);
     try {
       await settle();
       assert.equal(page.root().getAttribute('aria-label'), t('git.title'));
-      assert.deepEqual(page.tabs().map(tab => [tab.textContent.trim(), tab.getAttribute('aria-selected')]), [[t('git.unstaged') + ' 4', 'true'], [t('git.staged') + ' 1', 'false']], 'each list with how many files are in it');
+      assert.deepEqual(page.tabs().map(tab => [tab.textContent.trim(), tab.getAttribute('aria-selected')]), [[t('git.all') + ' 8', 'true'], [t('git.unstaged') + ' 7', 'false'], [t('git.staged') + ' 2', 'false']], 'one list, with three ways to filter it, each counted from what Git reported: eight files, a file in both lists being one of them, and what was uploaded among them');
       assert.equal(page.summary(), t('git.branch', { branch: 'feature/search' }));
-      assert.equal($('.rssh-ws-bar', page.container).title, t('git.readOnly'), 'and that nothing is staged or committed here is said to whoever rests on the heading of the lists');
-      assert.equal(page.notes(), '', 'not on a line of its own above them');
-      assert.deepEqual(page.rows().map(row => [row.title, text('.rssh-ws-detail', row) || '', text('.rssh-ws-added', row) || '', text('.rssh-ws-deleted', row) || '', text('.rssh-ws-state', row)]), [
-        ['src/a.js', '', '+3', '−1', t('git.status.modified')],
-        ['renamed.js', t('git.renamedFrom', { from: 'old-name.js' }), '', '', t('git.status.renamed')],
-        ['logo.png', t('git.binary'), '', '', t('git.status.modified')],
-        ['gone.txt', '', '+0', '−12', t('git.status.deleted')],
-      ], 'what happened to each file, and how much of it where Git could count');
-      assert.equal(text('.rssh-file-type-icon svg text', page.rows()[0]), 'JS', 'each with the mark of its type');
-      assert.equal($('.rssh-ws-error', page.container), null); assert.equal($('.rssh-ws-diff', page.container), null, 'no file is open yet');
-
-      // A file's changes open at a click, read from the Host for the list it is in.
-      const reading = deferred(); answer('gitFile', () => reading.promise);
-      await clickOn(page.rows()[0]);
-      assert.deepEqual(asked('gitFile').at(-1), { sessionId: 's1', path: 'src/a.js', staged: false });
-      assert.equal(page.rows()[0].getAttribute('data-selected'), 'true');
-      assert.equal($('.rssh-ws-results + p[role="status"] svg.rssh-native-spinner', page.container)?.getAttribute('data-state'), 'ongoing', 'that the changes are being read');
-      assert.equal($('.rssh-ws-diff', page.container), null, 'and nothing is drawn as the diff before they are');
-      reading.resolve(diffs['src/a.js']); await settle();
-      answer('gitFile', args => diffs[args.path] || failed('git_failed', 'could not diff'));
-      const diff = $('.rssh-ws-diff', page.container);
-      assert.ok(diff.querySelector('.rssh-native-diff-block[data-diff]'), 'the changes as a diff');
-      assert.deepEqual($$('.rssh-native-diff-line', diff).map(line => [line.getAttribute('data-kind'), text('.rssh-native-read-content', line)]), [['context', 'const a = 1;'], ['remove', 'const b = 2;'], ['add', 'const c = 2;'], ['add', 'const d = 3;'], ['add', 'const e = 4;']]);
-      assert.equal(text('.rssh-native-text-status', diff), '+3 / −1', 'with how much was added and removed');
-      assert.ok($('.rssh-ws-diff > div > button', diff), 'and a way to open the file itself');
-      assert.equal(text('.rssh-ws-diff > div > button', diff), t('git.openFile'));
-      await clickOn($('.rssh-ws-diff > div > button', diff));
-      assert.deepEqual(page.opened, [{ path: 'src/a.js' }], 'opened without a line: Git named none');
-
-      // Binary, too large, the same as before, and one that could not be read.
-      diffs['logo.png'] = gitFile('logo.png', '', '', { oldBinary: true, newBinary: true });
-      await clickOn(page.rows()[2]); await settle();
-      assert.equal(text('.rssh-ws-diff p', page.container), t('git.binary')); assert.equal($('.rssh-native-diff-block', page.container), null);
-      diffs['renamed.js'] = gitFile('renamed.js', '', '', { newTooLarge: true });
-      await clickOn(page.rows()[1]); await settle();
-      assert.equal(text('.rssh-ws-diff p', page.container), t('git.tooLarge'), 'over the limit: said, not drawn in part');
-      diffs['gone.txt'] = gitFile('gone.txt', 'same', 'same');
-      await clickOn(page.rows()[3]); await settle();
-      assert.equal(text('.rssh-ws-diff p', page.container), t('git.same'));
-      await clickOn(page.rows()[3]); await settle();
-      answer('gitFile', () => failed('git_failed', 'could not diff')); await clickOn(page.rows()[3]); await settle();
-      assert.equal(text('.rssh-ws-error > span', page.container), t('git.openFailed') + '： could not diff', 'the failure, and why, where the diff would be');
-      assert.equal($('.rssh-ws-diff', page.container), null);
-      answer('gitFile', () => ({ ok: false }));
-      await clickOn(page.rows()[3]); await settle();
-      assert.equal(text('.rssh-ws-error > span', page.container), t('git.openFailed') + '： Request failed', 'with no reason given, the usual words');
-      // With a way to try again beside it, which reads that file's changes once more.
-      answer('gitFile', () => gitFile('gone.txt', 'same', 'same')); await clickOn(page.button(t('git.retry'))); await settle();
-      assert.equal(text('.rssh-ws-diff p', page.container), t('git.same')); assert.equal($('.rssh-ws-error', page.container), null);
-
-      // The staged list: its own files, read as staged, and the open diff of the other list is not kept.
+      assert.equal($('.rssh-ws-bar', page.container).title, t('git.readOnly'), 'and that nothing is staged or committed here is said to whoever rests on the heading of the list');
+      assert.equal(page.notes(), '', 'not on a line of its own above it');
+      // What was uploaded is one row, first as Git lists that folder; every other file follows once, in Git's order.
+      assert.equal(text('.rssh-ws-bar', page.container).includes(t('git.readOnly')), false, 'and not in the heading\u2019s words either');
+      assert.deepEqual(page.rows().map(row => row.title), ['.dsh-attachments/', 'src/a.js', 'both.js', 'renamed.js', 'logo.png', 'gone.txt', 'new.txt']);
+      assert.deepEqual([text('.rssh-files-name', page.rows()[0]), page.rows()[0].getAttribute('aria-expanded')], [t('git.attachments', { count: 2 }), 'false'], 'standing for the two files Git reported there, folded');
+      const says = (title, selector) => text(selector, row(title)) || '';
+      assert.deepEqual([says('src/a.js', '.rssh-ws-detail'), says('src/a.js', '.rssh-ws-added'), says('src/a.js', '.rssh-ws-deleted'), says('src/a.js', '.rssh-ws-state'), $('.rssh-files-marks[data-list="staged"]', row('src/a.js'))], ['', '+3', '−1', t('git.status.modified'), null], 'what happened to the file, and how much of it where Git could count');
+      assert.equal(text('.rssh-file-type-icon svg text', row('src/a.js')), 'JS', 'each with the mark of its type');
+      // A file in both lists: one row, saying what Git said of it in each.
+      assert.deepEqual($$('.rssh-files-marks', row('both.js')).map(mark => [mark.getAttribute('data-list'), mark.textContent]), [['unstaged', t('git.status.modified') + '+2−0'], ['staged', t('git.staged') + t('git.status.modified') + '+5−4']]);
+      assert.deepEqual([says('renamed.js', '.rssh-ws-detail'), says('renamed.js', '.rssh-ws-state'), says('logo.png', '.rssh-ws-detail'), says('logo.png', '.rssh-ws-state')], [t('git.renamedFrom', { from: 'old-name.js' }), t('git.status.renamed'), t('git.binary'), t('git.status.modified')]);
+      assert.deepEqual([says('gone.txt', '.rssh-ws-added'), says('gone.txt', '.rssh-ws-deleted'), says('gone.txt', '.rssh-ws-state'), says('new.txt', '.rssh-ws-state'), $('.rssh-files-marks[data-list="unstaged"]', row('new.txt'))], ['+0', '−12', t('git.status.deleted'), t('git.status.added'), null]);
+      // The filters: each list as Git reported it, counted as it reported it.
       await clickOn(page.tab(t('git.staged'))); await settle();
-      assert.equal(page.tab(t('git.staged')).getAttribute('aria-selected'), 'true');
-      assert.deepEqual(page.rows().map(row => row.title), ['new.txt']); assert.equal(text('.rssh-ws-state', page.rows()[0]), t('git.status.added'));
-      assert.equal($('.rssh-ws-diff', page.container), null); assert.equal($('.rssh-ws-error', page.container), null, 'the other list\u2019s open file is closed with the list');
-      answer('gitFile', () => gitFile('new.txt', '', 'added'));
+      assert.deepEqual([page.tab(t('git.staged')).getAttribute('aria-selected'), page.rows().map(row => row.title), $$('.rssh-files-marks', row('both.js')).map(mark => mark.getAttribute('data-list'))], ['true', ['both.js', 'new.txt'], ['unstaged', 'staged']], 'what is staged, in Git\u2019s order; a file in both lists still says all that Git did of it');
+      await clickOn(page.tab(t('git.unstaged'))); await settle();
+      assert.deepEqual([page.rows().map(row => row.title), row('new.txt')], [['.dsh-attachments/', 'src/a.js', 'both.js', 'renamed.js', 'logo.png', 'gone.txt'], undefined], 'what is not staged yet: a file only staged is not in it');
+      await clickOn(page.tab(t('git.all'))); await settle();
+      assert.equal(asked('gitStatus').length, 1, 'and showing another list of the report on hand asks nothing: it is the same report, seen another way');
+      // The row of what was uploaded opens to show the files Git reported, and folds them again.
       await clickOn(page.rows()[0]); await settle();
-      assert.deepEqual(asked('gitFile').at(-1), { sessionId: 's1', path: 'new.txt', staged: true }, 'read as what is staged');
-      assert.deepEqual($$('.rssh-native-diff-line', page.container).map(line => line.getAttribute('data-kind')), ['add']);
-      // The same list again is not a change.
-      const count = asked('gitStatus').length;
-      await clickOn(page.tab(t('git.staged'))); await settle();
-      assert.equal($('.rssh-ws-diff', page.container) != null, true, 'the open diff stays'); assert.equal(asked('gitStatus').length, count);
-      // Refreshing reads the status again, and closes what was open.
-      await clickOn(page.button(t('git.refresh'))); await settle();
-      assert.equal(asked('gitStatus').length, count + 1); assert.equal($('.rssh-ws-diff', page.container), null);
-      assert.equal(page.tab(t('git.staged')).getAttribute('aria-selected'), 'true', 'the list the person was looking at stays the one shown');
-      assert.deepEqual(page.rows().map(row => row.title), ['new.txt'], 'read again');
+      assert.deepEqual([page.rows().map(row => row.title), page.rows()[0].getAttribute('aria-expanded'), text('.rssh-files-name', page.rows()[0])], [['.dsh-attachments/', '.dsh-attachments/clip.mp4', '.dsh-attachments/shot.png', 'src/a.js', 'both.js', 'renamed.js', 'logo.png', 'gone.txt', 'new.txt'], 'true', t('git.attachments', { count: 2 })], 'the count stays what Git reported, folded or not');
+      assert.equal(text('.rssh-ws-state', row('.dsh-attachments/shot.png')), t('git.status.untracked'));
+      await clickOn(page.rows()[0]); await settle();
+      assert.equal(page.rows().length, 7, 'folded again');
+      // Coming back to the view shows the list as it was left: the filter chosen, and the fold — kept by the page, above the view.
+      const whole = await openWorkspace({ git: { status: report } });
+      const filter = label => $$('[role="tab"]', whole.container).find(tab => tab.textContent.trim().startsWith(label));
+      try {
+        await clickOn(whole.tab(t('files.view.git'))); await settle();
+        await clickOn(whole.rows()[0]); await settle(); await clickOn(filter(t('git.unstaged'))); await settle();
+        await clickOn(whole.tab(t('files.view.files'))); await settle();
+        await clickOn(whole.tab(t('files.view.git'))); await settle();
+        assert.deepEqual([filter(t('git.unstaged')).getAttribute('aria-selected'), whole.rows().map(row => row.title)], ['true', ['.dsh-attachments/', '.dsh-attachments/clip.mp4', '.dsh-attachments/shot.png', 'src/a.js', 'both.js', 'renamed.js', 'logo.png', 'gone.txt']], 'with what was uploaded still open, as it was left');
+        assert.equal(asked('gitStatus').length, 1 + 1, 'and the report on hand is what is shown: one read for each page, none for coming back');
+      } finally { await whole.unmount(); }
     } finally { await page.unmount(); }
-    // A list with nothing in it says so.
-    answer('gitStatus', { ok: true, unstaged: [], staged: [] });
-    const empty = await openGit();
-    try {
-      await settle();
-      assert.equal(empty.notes(), t('git.none'), 'a repository with nothing changed: the list says so');
-      assert.equal($('.rssh-ws-bar', empty.container).title, t('git.readOnly'), 'and that the view is read-only is said over its heading, not on a line of its own');
-      assert.equal(empty.summary(), ''); assert.equal(empty.tab(t('git.unstaged')).textContent.trim(), t('git.unstaged') + ' 0');
-    } finally { await empty.unmount(); }
-    // A status whose kind is not known is listed as changed, not dropped.
+    // Nothing was uploaded: no row for it. A repository with nothing changed: the list says so. A status whose kind is not known is listed as changed, not dropped.
     answer('gitStatus', { ok: true, unstaged: [{ path: 'odd.bin', status: 'future-kind' }], staged: [] });
     const odd = await openGit();
     try {
       await settle();
       assert.deepEqual(odd.rows().map(row => [row.title, text('.rssh-ws-state', row)]), [['odd.bin', t('git.status.modified')]]);
       assert.equal($('.rssh-ws-counts', odd.container), null, 'and no counts, as none were given');
+      assert.equal(odd.tab(t('git.all')).textContent.trim(), t('git.all') + ' 1');
+      await clickOn(odd.tab(t('git.staged'))); await settle();
+      assert.equal(text('.rssh-ws-results > .rssh-ws-note', odd.container), t('git.none'), 'a filter with nothing in it says so');
     } finally { await odd.unmount(); }
   });
-
   test('a Git answer that arrives after the person has moved on is not shown: a status read for the conversation the tab showed before, and the changes of a file that is no longer the one selected', async () => {
     const slow = deferred(), fresh = deferred(); let asks = 0;
     answer('gitStatus', () => (++asks === 1 ? slow.promise : fresh.promise));
@@ -592,17 +577,121 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('a diff still being read when the person moves to the other list is not shown in that list, and nothing of it waits there', async () => {
+  test('a diff still being read when the person moves to another list is not shown in a list that has not the file, and nothing of it waits there; in one that has it, it is shown', async () => {
     answer('gitStatus', { ok: true, unstaged: [{ path: 'a.js', status: 'modified' }], staged: [{ path: 'b.js', status: 'added' }] });
     const slow = deferred(); answer('gitFile', () => slow.promise);
     const page = await openGit();
+    const area = () => $('.rssh-ws-diff-area', page.container);
     try {
       await settle(); await clickOn(page.rows()[0]); await settle();
-      assert.deepEqual([page.rows()[0].getAttribute('data-selected'), $('.rssh-ws-results + p[role="status"]', page.container) !== null], ['true', true], 'the diff of a.js is being read');
+      assert.deepEqual([page.rows()[0].getAttribute('data-selected'), $('.rssh-ws-diff-area > .rssh-ws-diff-scroll > p[role="status"]', page.container) !== null], ['true', true], 'the diff of a.js is being read');
+      // A list that has the file: it stays selected, with its changes being read.
+      await clickOn(page.tab(t('git.unstaged'))); await settle();
+      assert.deepEqual([page.rows().map(row => row.title), page.rows()[0].getAttribute('data-selected'), area() !== null], [['a.js'], 'true', true]);
+      // A list that has it not: nothing of it is kept there.
       await clickOn(page.tab(t('git.staged'))); await settle();
       slow.resolve(gitFile('a.js', 'old\n', 'new\n')); await settle();
-      assert.deepEqual([page.rows().map(row => row.title), page.rows()[0].getAttribute('data-selected'), $('.rssh-ws-diff', page.container) !== null, $('.rssh-ws-results + p[role="status"]', page.container) !== null],
-        [['b.js'], 'false', false, false], 'the other list, with nothing of the diff that was being read for the list before');
+      assert.deepEqual([page.rows().map(row => row.title), page.rows()[0].getAttribute('data-selected'), $('.rssh-ws-diff', page.container) !== null, $('.rssh-ws-diff-area', page.container) !== null],
+        [['b.js'], 'false', false, false], 'the other list, with nothing of the diff that was being read for a file it has not');
+      assert.equal(asked('gitFile').length, 1, 'and nothing more is asked for it');
+    } finally { await page.unmount(); }
+  });
+
+  test('the changes of a file are shown in an area of their own under the list, taking a fixed share of the view and scrolling on their own, with the way into the editor fixed at their foot; the number of a line goes to that line in the file; a file in both lists has its two diffs to choose between', async () => {
+    const { css: gitCss } = await import('../src/client/files-git.js');
+    answer('gitStatus', { ok: true, branch: 'main', unstaged: [{ path: 'src/a.js', status: 'modified', additions: 3, deletions: 1 }, { path: 'both.js', status: 'modified', additions: 1, deletions: 0 }], staged: [{ path: 'both.js', status: 'modified', additions: 2, deletions: 2 }] });
+    const diffs = { 'src/a.js': gitFile('src/a.js', 'const a = 1;\nconst b = 2;', 'const a = 1;\nconst c = 2;\nconst d = 3;\nconst e = 4;') };
+    answer('gitFile', args => args.path === 'both.js' ? gitFile('both.js', args.staged ? 'staged old\n' : 'unstaged old\n', args.staged ? 'staged new\n' : 'unstaged new\n') : diffs[args.path] || failed('git_failed', 'could not diff'));
+    const page = await openGit();
+    const row = title => page.rows().find(row => row.title === title);
+    const area = () => $('.rssh-ws-diff-area', page.container), diff = () => $('.rssh-ws-diff', page.container);
+    try {
+      await settle();
+      assert.deepEqual([$('.rssh-ws-split', page.container) !== null, area()], [true, null], 'no file is open yet: the list has the view to itself');
+      // A file's changes open at a click, read from the Host for the list it is in.
+      const reading = deferred(); answer('gitFile', () => reading.promise);
+      await clickOn(row('src/a.js'));
+      assert.deepEqual(asked('gitFile').at(-1), { sessionId: 's1', path: 'src/a.js', staged: false });
+      assert.equal(row('src/a.js').getAttribute('data-selected'), 'true');
+      assert.equal($('.rssh-ws-diff-scroll > p[role="status"] svg.rssh-native-spinner', area())?.getAttribute('data-state'), 'ongoing', 'that the changes are being read');
+      assert.equal(diff(), null, 'and nothing is drawn as the diff before they are');
+      assert.equal(text('.rssh-ws-diff-foot button', page.container), t('git.openFile'), 'while the way into the editor is already there, the file being known');
+      reading.resolve(diffs['src/a.js']); await settle();
+      answer('gitFile', args => args.path === 'both.js' ? gitFile('both.js', args.staged ? 'staged old\n' : 'unstaged old\n', args.staged ? 'staged new\n' : 'unstaged new\n') : diffs[args.path] || failed('git_failed', 'could not diff'));
+      // The list and the changes share the height of the view; the changes are in the second part, the way into the editor at its foot, apart from what scrolls.
+      assert.deepEqual([$('.rssh-ws-split', page.container).children[0].classList.contains('rssh-ws-results'), $('.rssh-ws-split', page.container).children[1], area()], [true, area(), area()]);
+      assert.deepEqual([area().getAttribute('data-file'), $('.rssh-ws-diff-scroll', area()).contains(diff()), $('.rssh-ws-diff-foot', area()).contains(diff()), $('.rssh-ws-diff-foot', area()).querySelector('button').textContent], ['src/a.js', true, false, t('git.openFile')]);
+      // So in the page's own words: the changes take a fixed share of the height and scroll within it, and their foot yields none.
+      assert.match(gitCss, /\.rssh-ws-split\{display:flex;flex:1 1 0;flex-direction:column;min-height:0\}/);
+      assert.match(gitCss, /\.rssh-ws-diff-area\{flex:0 0 46%;display:flex;flex-direction:column;min-height:6rem;/);
+      assert.match(gitCss, /\.rssh-ws-diff-scroll\{flex:1 1 0;min-height:0;overflow:auto;/);
+      assert.match(gitCss, /\.rssh-ws-diff-foot\{display:flex;flex:none;/);
+      assert.equal(gitCss.includes('.rssh-ws-diff{display:flex;flex-direction:column;gap:6px;padding:8px 10px}'), true, 'and the changes themselves have no share of the height to hold: they are as long as they are, within what scrolls');
+      assert.ok(diff().querySelector('.rssh-native-diff-block[data-diff]'), 'the changes as a diff');
+      assert.deepEqual($$('.rssh-native-diff-line', diff()).map(line => [line.getAttribute('data-kind'), text('.rssh-native-read-content', line)]), [['context', 'const a = 1;'], ['remove', 'const b = 2;'], ['add', 'const c = 2;'], ['add', 'const d = 3;'], ['add', 'const e = 4;']]);
+      assert.equal(text('.rssh-native-text-status', diff()), '+3 / −1', 'with how much was added and removed');
+      assert.equal($('.rssh-ws-basis', area()), null, 'a file in one list has one diff: nothing to choose');
+      await clickOn(page.control(t('git.openFile')));
+      assert.deepEqual(page.opened, [{ path: 'src/a.js' }], 'opened without a line: none was named');
+      // The number of a line of the file as it is now goes to that line; the number a line only the text before had goes nowhere.
+      const gone = $$('.rssh-native-diff-goto', diff());
+      assert.deepEqual(gone.map(button => [button.textContent, button.getAttribute('aria-label'), button.type]), [['1', t('git.openLine', { line: 1 }), 'button'], ['2', t('git.openLine', { line: 2 }), 'button'], ['3', t('git.openLine', { line: 3 }), 'button'], ['4', t('git.openLine', { line: 4 }), 'button']], 'every line the file has now, numbered as the file has them, each named for the line it goes to');
+      assert.deepEqual($$('.rssh-native-diff-line[data-kind="remove"] .rssh-native-read-gutter', diff()).map(gutter => [gutter.tagName, gutter.textContent]), [['SPAN', '2'], ['SPAN', '']], 'and the line that was removed keeps its number in the text before, as a number and not a way');
+      await clickOn(gone[1]);
+      assert.deepEqual(page.opened.at(-1), { path: 'src/a.js', line: 2 }, 'the file, at the line whose number was clicked');
+      // A file in both lists: read for the list shown first, with the other one to choose, and the choice is remembered.
+      await clickOn(row('both.js')); await settle();
+      assert.deepEqual([asked('gitFile').at(-1), $$('.rssh-native-read-content', diff()).map(line => line.textContent).filter(Boolean).join('|')], [{ sessionId: 's1', path: 'both.js', staged: false }, 'unstaged old|unstaged new']);
+      const basis = $('.rssh-ws-basis', area());
+      assert.deepEqual([basis.getAttribute('aria-label'), $$('[role="tab"]', basis).map(tab => [tab.textContent.trim(), tab.getAttribute('aria-selected')])], [t('git.whichChanges'), [[t('git.unstaged'), 'true'], [t('git.staged'), 'false']]]);
+      await clickOn($$('[role="tab"]', basis)[1]); await settle();
+      assert.deepEqual([asked('gitFile').at(-1), $$('.rssh-native-read-content', diff()).map(line => line.textContent).filter(Boolean).join('|'), $$('[role="tab"]', basis).map(tab => tab.getAttribute('aria-selected'))], [{ sessionId: 's1', path: 'both.js', staged: true }, 'staged old|staged new', ['false', 'true']], 'read as what is staged, and shown');
+      const before = asked('gitFile').length;
+      await clickOn($$('[role="tab"]', basis)[1]); await settle();
+      assert.equal(asked('gitFile').length, before, 'the same choice again is not a change');
+    } finally { await page.unmount(); }
+    // A file only staged: read as staged, with nothing to choose.
+    answer('gitStatus', { ok: true, unstaged: [], staged: [{ path: 'new.txt', status: 'added' }] });
+    answer('gitFile', () => gitFile('new.txt', '', 'added\n'));
+    const staged = await openGit();
+    try {
+      await settle(); await clickOn(staged.rows()[0]); await settle();
+      assert.deepEqual([asked('gitFile').at(-1), text('.rssh-native-read-content', $('.rssh-ws-diff', staged.container)), $('.rssh-ws-basis', staged.container)], [{ sessionId: 's1', path: 'new.txt', staged: true }, 'added', null]);
+      assert.equal(text('.rssh-ws-diff-foot button', staged.container), t('git.openFile'));
+    } finally { await staged.unmount(); }
+    // A file that is gone has nothing to open in the editor: the way is not offered, and nothing is put in its place.
+    answer('gitStatus', { ok: true, unstaged: [{ path: 'gone.txt', status: 'deleted', additions: 0, deletions: 12 }], staged: [] });
+    answer('gitFile', () => gitFile('gone.txt', 'was here', ''));
+    const gone = await openGit();
+    try {
+      await settle(); await clickOn(gone.rows()[0]); await settle();
+      assert.deepEqual([$$('.rssh-native-diff-line', gone.container).map(line => line.getAttribute('data-kind')), $('.rssh-ws-diff-foot', gone.container) !== null, $('.rssh-ws-diff-foot button', gone.container), $$('.rssh-native-diff-goto', gone.container).length], [['remove'], true, null, 0], 'its changes are shown, and no way is offered that could lead nowhere');
+    } finally { await gone.unmount(); }
+  });
+
+  test('the changes of a file are said to be binary, too large or the same as before where the diff would be; one that could not be read is said with its reason and a way to try again, which reads that file\u2019s changes once more', async () => {
+    answer('gitStatus', { ok: true, unstaged: [{ path: 'logo.png', status: 'modified', binary: true }, { path: 'renamed.js', status: 'renamed' }, { path: 'same.txt', status: 'modified' }], staged: [] });
+    const diffs = { 'logo.png': gitFile('logo.png', '', '', { oldBinary: true, newBinary: true }), 'renamed.js': gitFile('renamed.js', '', '', { newTooLarge: true }), 'same.txt': gitFile('same.txt', 'same', 'same') };
+    answer('gitFile', args => diffs[args.path] || failed('git_failed', 'could not diff'));
+    const page = await openGit();
+    const row = title => page.rows().find(row => row.title === title);
+    const area = () => $('.rssh-ws-diff-area', page.container);
+    try {
+      await settle();
+      await clickOn(row('logo.png')); await settle();
+      assert.deepEqual([text('.rssh-ws-diff p', page.container), $('.rssh-native-diff-block', page.container), text('.rssh-ws-diff-foot button', page.container)], [t('git.binary'), null, t('git.openFile')], 'binary: said, not drawn — and the file itself can still be opened');
+      await clickOn(row('renamed.js')); await settle();
+      assert.equal(text('.rssh-ws-diff p', page.container), t('git.tooLarge'), 'over the limit: said, not drawn in part');
+      await clickOn(row('same.txt')); await settle();
+      assert.equal(text('.rssh-ws-diff p', page.container), t('git.same'));
+      answer('gitFile', () => failed('git_failed', 'could not diff')); await clickOn(row('same.txt')); await settle();
+      assert.deepEqual([text('.rssh-ws-error > span', page.container), $('.rssh-ws-diff', page.container), $('.rssh-ws-error', area()) !== null, $('.rssh-ws-diff-foot button', page.container) !== null], [t('git.openFailed') + '： could not diff', null, true, true], 'the failure, and why, where the diff would be — in its area, with the way into the editor still at the foot');
+      answer('gitFile', () => ({ ok: false }));
+      await clickOn(row('same.txt')); await settle();
+      assert.equal(text('.rssh-ws-error > span', page.container), t('git.openFailed') + '： Request failed', 'with no reason given, the usual words');
+      // With a way to try again beside it, which reads that file's changes once more.
+      answer('gitFile', () => gitFile('same.txt', 'same', 'same')); await clickOn(page.button(t('git.retry'))); await settle();
+      assert.equal(text('.rssh-ws-diff p', page.container), t('git.same')); assert.equal($('.rssh-ws-error', page.container), null);
     } finally { await page.unmount(); }
   });
 
@@ -610,7 +699,7 @@ if (!installed || !uiDeps) {
 
   // The files page with its three views, as the app mounts it; the Host answers a tree, files, searches and Git from tables.
   async function openWorkspace({ files = {}, searches = {}, unreadable = [], git = {} } = {}) {
-    answer('sessionFiles', args => args.action === 'read' ? (args.path in files ? readFile(args.path, files[args.path]) : failed('permission_denied', 'Permission denied')) : listing([entry('src', 'directory'), ...[...Object.keys(files), ...unreadable].filter(path => !path.includes('/')).map(name => entry(name, 'file', 10))]));
+    answer('sessionFiles', args => args.action === 'read' ? (args.path in files ? readFile(args.path, files[args.path]) : failed('permission_denied', 'Permission denied')) : folderListing(args.path, ['src', ...Object.keys(files), ...unreadable]));
     answer('workspaceSearch', args => searches[args.query] || found());
     answer('gitStatus', () => git.status || { ok: true, unstaged: [], staged: [] });
     answer('gitFile', args => git.files?.[args.path] || failed('git_failed', 'could not diff'));
@@ -643,11 +732,15 @@ if (!installed || !uiDeps) {
       assert.equal(asked('sessionFiles').length, 1, 'searching reads no file');
       await page.enter();
       assert.equal(page.view(), t('files.view.files'), 'the file view is shown again');
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'src/app.js' }, 'the file of the result is read');
+      assert.deepEqual(asked('sessionFiles').find(args => args.action === 'read'), { sessionId: 's1', action: 'read', path: 'src/app.js' }, 'the file of the result is read');
+      assert.deepEqual(asked('sessionFiles').filter(args => args.action === 'list').map(args => args.path), ['.', 'src'], 'and the folders on its way are opened and listed for the tree');
+      // The tree shows the file where it is: its folder open, and the file the current row of the tree.
+      assert.deepEqual(page.rows().map(row => [row.title, row.getAttribute('aria-expanded'), row.getAttribute('aria-current')]), [['src', 'true', null], ['src/app.js', null, 'page'], ['notes.txt', null, null]]);
       assert.ok($('.rssh-files-code-preview[data-language="javascript"]', page.container), 'as code');
       const target = page.target(3);
       assert.ok(target.classList.contains('rssh-files-line-target'), 'the line that was found is marked');
-      assert.deepEqual(scrolledIntoView.at(-1), [target, { block: 'center' }], 'and brought into the middle of the view');
+      assert.deepEqual(scrolledIntoView.find(([element]) => element === target), [target, { block: 'center' }], 'and brought into the middle of the view');
+      assert.deepEqual(scrolledIntoView.find(([element]) => element === page.rows()[1]), [page.rows()[1], { block: 'nearest' }], 'and the file\u2019s row is brought into view in the tree');
       assert.equal(page.target(2).classList.contains('rssh-files-line-target'), false, 'only that line');
       // The mark goes away by itself.
       await settle(1900);
@@ -660,7 +753,7 @@ if (!installed || !uiDeps) {
       assert.equal(page.editor().value, 'alpha\nbeta needle\ngamma\n');
       assert.deepEqual([page.editor().selectionStart, page.editor().selectionEnd], [6, 17], 'the line that was found is selected, to bring it into view');
       assert.equal(document.activeElement, page.editor());
-      assert.equal(scrolledIntoView.length, 1, 'a text area has no line elements to scroll');
+      assert.equal(scrolledIntoView.filter(([, options]) => options.block === 'center').length, 1, 'a text area has no line elements to scroll: the one line brought into view is the code file\u2019s');
       assert.equal(page.marked().length, 0);
       assert.equal($('.rssh-files-feedback', page.container), null, 'nothing failed on the way');
     } finally { await page.unmount(); }
@@ -675,22 +768,25 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'missing.txt' }, 'the file was asked for');
       await settle();
       assert.equal(text('.rssh-files-feedback > span', page.container), 'Permission denied', 'and that it could not be read is said');
-      assert.equal(page.editor(), null, 'nothing is drawn as the file'); assert.ok($('.rssh-files-list', page.container), 'the listing is what remains');
+      assert.equal(page.editor(), null, 'nothing is drawn as the file'); assert.ok($('.rssh-files-tree', page.container), 'the tree is what remains');
       // Another file opened by hand from the listing: no line of the file that could not be read is looked for in it.
       await clickOn($$('.rssh-files-row', page.container).find(row => row.title === 'notes.txt')); await settle();
       assert.equal(page.editor().value, 'alpha\nbeta\ngamma\ndelta\nepsilon\n');
       assert.deepEqual([page.editor().selectionStart, page.editor().selectionEnd], [0, 0], 'nothing is selected in it');
-      assert.equal(scrolledIntoView.length, 0); assert.equal(page.marked().length, 0);
+      // The only call to bring something into view is the tree\u2019s, for the row of the file opened; no line was looked for.
+      assert.deepEqual(scrolledIntoView.map(([element, options]) => [element.title, options]), [['notes.txt', { block: 'nearest' }]]); assert.equal(page.marked().length, 0);
       // From the Git view, a changed file opens in the file view with no line named.
       answer('gitStatus', { ok: true, unstaged: [{ path: 'notes.txt', status: 'modified', additions: 1, deletions: 0 }], staged: [] });
       answer('gitFile', () => gitFile('notes.txt', 'alpha\n', 'alpha\nbeta\n'));
       await clickOn(page.tab(t('files.view.git'))); await settle();
       await clickOn($$('.rssh-files-row', page.container)[0]); await settle();
-      await clickOn($$('.rssh-ws-diff button', page.container).find(button => button.textContent.trim() === t('git.openFile')));
+      await clickOn(page.control(t('git.openFile')));
       assert.equal(page.view(), t('files.view.files'));
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'notes.txt' });
       assert.equal(page.editor().value, 'alpha\nbeta\ngamma\ndelta\nepsilon\n');
       assert.deepEqual([page.editor().selectionStart, page.editor().selectionEnd], [0, 0], 'no line was named, so none is selected');
+      assert.equal($('.rssh-files-marks[data-list="unstaged"]', page.rows().find(row => row.title === 'notes.txt'))?.textContent, '修改+1−0', 'and in the tree the file shows what Git reported of it, the report having been read');
+      assert.equal($('.rssh-files-marks', page.rows().find(row => row.title === 'missing.txt')), null, 'while a file Git did not report shows nothing');
     } finally { await page.unmount(); }
   });
 
@@ -786,9 +882,9 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.rows().map(row => [row.title, row.getAttribute('data-selected')]), [['src/app.js', 'true']], 'the file selected in the list, as it was');
       assert.equal(text('.rssh-ws-diff', page.container).includes('const one = 2;'), true, 'and its diff, still open');
       assert.equal(text('.rssh-ws-summary', page.container), t('git.branch', { branch: 'feature/search' }));
-      // Asked for: read again — and what was open, read against the report before, is closed with it.
+      // Asked for: read again; the file, which Git still reports, stays selected and its changes are read against the report on hand.
       await clickOn(page.control(t('git.refresh'))); await settle();
-      assert.deepEqual([asked('gitStatus').length, $('.rssh-ws-diff', page.container) !== null], [2, false], 'read again, and what was open — read against the report before — is closed with it');
+      assert.deepEqual([asked('gitStatus').length, page.rows().map(row => [row.title, row.getAttribute('data-selected')]), asked('gitFile').length, $$('.rssh-native-read-content', $('.rssh-ws-diff', page.container)).map(line => line.textContent).filter(Boolean).join('|')], [2, [['src/app.js', 'true']], 2, 'const one = 1;|const one = 2;'], 'read again: what Git reported, the file still selected, its changes read once more');
     } finally { await page.unmount(); }
   });
 

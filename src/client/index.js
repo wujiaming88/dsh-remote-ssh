@@ -70,13 +70,13 @@ function RemoteConversation(props) {
   useEffect(() => { props.viewShown?.(props.sessionId); return () => props.viewHidden?.(props.sessionId); }, [props.sessionId]);
   if (routing.sessionId !== props.sessionId) return null;
   return h('main', { className: 'rssh-conversation' },
-    // What the Session is, what it is doing, and what can be done with it (src/client/conversation-header.js).
+    // What the Session is, what it is doing, and the ways into its workspace that sit in the header (src/client/conversation-header.js).
+    // What can be done to the Session itself is the menu the app keeps for a conversation, opened on the conversation (src/client/session-actions.js).
     h(ConversationBar, { key: props.sessionId, title: title || t('acp.hero'), sessionId: props.sessionId, active: viewing,
       backend: routing.phase === 'remote' ? routing.value : null, clients: props.clients, useRemoteSessionStatuses: props.useRemoteSessionStatuses, useSessions: props.useSessions,
       onTerminal: props.openTerminal, onFiles: props.toggleFiles,
       newSession: routing.value?.workspace?.shellWorkspaceId && routing.value.backend ? h(NewRemoteSession, { workspaceId: routing.value.workspace.shellWorkspaceId,
-        createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null,
-      moreMenu: routing.value?.backend ? props.renderFactorySlot('contextMenu.button', {target:{kind:'remote-agent-session',value:{sessionId:props.sessionId}},label:t('session.more'),size:'sm',className:'rssh-header-control'}) : null }),
+        createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null }),
     routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat })
       : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
       : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
@@ -163,9 +163,10 @@ export function apply(ctx) {
       report(locale.t(TERMINAL_FAILURES[result.code] || 'files.terminalFailed') + (result.error ? '（' + result.error + '）' : ''));
     }
   } : undefined;
-  // The files page asks the app itself for what it needs (its tab's navigation and actions), so nothing is injected into it.
+  // The files page asks the app itself for what it needs (its tab's navigation and actions). What it cannot ask the app for is
+  // handed to it: the plugin's own notice of each conversation's turns, by which the page knows when a turn has ended.
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
-    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({}) }, guarded(RemoteFilesSidebar)));
+    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ hooks: { remoteSessionStatuses: sessionStatuses } }) }, guarded(RemoteFilesSidebar)));
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-files', assertFileCloseAllowed));
   // A side chat ends when its tab is closed, and at no other time that it leaves the screen: the app asks here first.
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-side-chat', (sessionId) => { api('sideChatEnd', { dshSessionId: sessionId }).catch(() => {}); }));

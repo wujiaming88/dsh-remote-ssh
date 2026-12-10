@@ -443,6 +443,29 @@
   min-width: 0;
   color: var(--dsw-alias-label-primary);
 }
+/* The number of a line of a diff that goes to that line in the file: a control drawn as the number alone. */
+button.rssh-native-read-gutter.rssh-native-diff-goto {
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  line-height: inherit;
+}
+@media (hover: hover) {
+  button.rssh-native-read-gutter.rssh-native-diff-goto:hover {
+    color: var(--dsw-alias-label-primary);
+    text-decoration: underline;
+  }
+}
+button.rssh-native-read-gutter.rssh-native-diff-goto:focus-visible {
+  outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+  border-radius: 2px;
+}
 .rssh-native-read-block[data-code-wrap=true] .rssh-native-read-line {
   white-space: pre-wrap;
 }

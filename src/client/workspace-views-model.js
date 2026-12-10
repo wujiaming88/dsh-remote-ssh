@@ -14,6 +14,43 @@ export function gitEntryView(entry, t) {
     ...(counted ? { additions: entry.additions ?? 0, deletions: entry.deletions ?? 0 } : entry.binary ? { detail: t('git.binary') } : {}) };
 }
 
+/**
+ * What Git reported of one file, for each list it is in — the one not staged yet, then the one staged — and nothing for a file
+ * Git did not report. Each says what happened to the file (`label`) and how much of it where Git could count.
+ */
+export function gitFileChanges(report, path, t) {
+  const changes = [];
+  for (const list of ['unstaged', 'staged']) {
+    const entry = report?.[list]?.find(entry => entry.path === path);
+    if (entry) changes.push({ list, ...gitEntryView(entry, t) });
+  }
+  return changes;
+}
+
+/** Where what was uploaded to a conversation is kept in its workspace, as Git reports it: the folder, and what lies under it. */
+export const ATTACHMENTS = '.dsh-attachments/';
+// Git names an untracked folder with the slash after it, and what lies under it with the path whole; either way it is that folder.
+export const isAttachment = path => { const name = String(path); return name === ATTACHMENTS || name === ATTACHMENTS.slice(0, -1) || name.startsWith(ATTACHMENTS); };
+
+/**
+ * The files Git reported, each once, for the list shown: `unstaged` or `staged` — that list alone — or `all`, where a file in
+ * both lists is one row, with what Git said of it in each. Not staged yet comes first, in Git's order; then what is only staged.
+ */
+export function gitFiles(report, filter) {
+  const unstaged = Array.isArray(report?.unstaged) ? report.unstaged : [], staged = Array.isArray(report?.staged) ? report.staged : [];
+  if (filter === 'unstaged') return unstaged.map(entry => entry.path);
+  if (filter === 'staged') return staged.map(entry => entry.path);
+  return [...unstaged, ...staged.filter(entry => !unstaged.some(other => other.path === entry.path))].map(entry => entry.path);
+}
+
+/**
+ * The lists a file is in, by what Git reported: the one not staged yet, the one staged, or both. What decides which of a file's two
+ * diffs is shown, and whether the choice between them is offered.
+ */
+export function gitListsOf(report, path) {
+  return ['unstaged', 'staged'].filter(list => Array.isArray(report?.[list]) && report[list].some(entry => entry.path === path));
+}
+
 /** What the diff of one file can be shown as, from what the host said about its two texts. */
 export function gitDiffView(file) {
   if (file.oldTooLarge || file.newTooLarge) return { kind: 'unsized', reason: 'tooLarge' };

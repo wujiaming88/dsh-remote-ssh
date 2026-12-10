@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepareSubmission,acknowledgeSubmission} from '../src/client/submission.js';
-import {fileParentTarget} from '../src/client/ui-pure.js';
+import {foldersOf} from '../src/client/files-tree-model.js';
 import {stream} from '../src/client/api.js';
 
 test('only an unchanged complete payload reuses the previous request id',()=>{
@@ -22,9 +22,9 @@ test('an old acknowledgement never clears replacement attachments or their draft
 test('acknowledgement preserves a newer user draft',()=>{
  const submitted=prepareSubmission('old',[],null,()=> 'r');assert.equal(acknowledgeSubmission('new',[],submitted).draft,'new');
 });
-test('root-level files always have a route back to their directory listing',()=>{
- assert.equal(fileParentTarget('.',null),null);assert.equal(fileParentTarget('.','file.txt'),'.');
- assert.equal(fileParentTarget('src','src/file.txt'),'src');assert.equal(fileParentTarget('src/test',null),'src');
+test('the tree needs no way back to a folder: every file has the folders of its path, which are opened for it wherever it is opened from',()=>{
+ assert.deepEqual(foldersOf('file.txt'),[]);assert.deepEqual(foldersOf('src/file.txt'),['src']);
+ assert.deepEqual(foldersOf('src/test/deep/file.txt'),['src','src/test','src/test/deep']);
 });
 test('unsequenced admission error frames reject instead of disappearing',async t=>{
  t.mock.method(globalThis,'fetch',async()=>new Response(JSON.stringify({type:'error',code:'turn_busy',message:'Already running'})+'\n',{headers:{'content-type':'application/x-ndjson'}}));

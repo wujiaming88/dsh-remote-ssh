@@ -43,7 +43,6 @@ export default {
   "agents.upload": "上传",
   "agents.download": "下载",
   "agents.binary": "二进制文件，无法预览；可下载。",
-  "agents.parent": "返回上级目录",
   "agents.loading": "加载中…",
   "acp.hero": "远端 Agent",
   "acp.removeQuote": "移除引用",

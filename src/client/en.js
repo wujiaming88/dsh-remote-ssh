@@ -43,7 +43,6 @@ export default {
   "agents.upload": "Upload",
   "agents.download": "Download",
   "agents.binary": "Binary file; preview unavailable. You can download it.",
-  "agents.parent": "Up",
   "agents.loading": "Loading…",
   "acp.hero": "Remote Agent",
   "acp.removeQuote": "Remove quote",

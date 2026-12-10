@@ -371,7 +371,7 @@ if (!installed || !uiDeps) {
       const names = page.headerButtons().map(button => button.getAttribute('aria-label'));
       assert.equal(names.filter(label => label === word('zh', 'header.terminal')).length, 1, 'one control, named for the terminal');
       assert.equal(names.filter(label => label === word('zh', 'header.files')).length, 1, 'beside the one for the files');
-      assert.equal(page.headerButtons().length, 4, 'the header has these four controls and no other');
+      assert.equal(page.headerButtons().length, 3, 'the header has these three controls and no other');
     } finally { await page.unmount(); }
   });
 
@@ -389,14 +389,17 @@ if (!installed || !uiDeps) {
       assert.ok(page.chat(), 'the conversation itself, for this conversation');
       assert.deepEqual(askedFor('acpEvents', 'id', 'acp-s1').length, 1, 'read from the Host for the conversation\u2019s Agent session');
       assert.equal(requests.filter(request => request.method === 'acpAttach').length, 1, 'and followed there');
-      // The header: a way to the files, the conversation\u2019s menu, and a new conversation where the workspace has a shell for one.
+      // The header: a way to the files, and a new conversation where the workspace has a shell for one. The conversation\u2019s own menu is not in it: the app keeps that for the conversation, where it is opened on the conversation.
       const header = () => $('header.rssh-conversation-header', page.container);
       // It is one of the app's own header controls, an icon with its name: the app's own header has no control with words.
       const newSession = $('.rssh-new-session button', header());
       assert.equal(newSession.getAttribute('aria-label'), zh['session.setup.new'], 'a new remote conversation can be started from here, and the control is still named for it');
       assert.equal(newSession.textContent, '', 'said by its icon, not by words'); assert.ok(newSession.querySelector('svg'), 'the app\u2019s own mark for a new conversation');
-      assert.equal(JSON.parse($('[data-factory-slot="contextMenu.button"]', header()).dataset.target).value.sessionId, 's1', 'the menu is the conversation’s own');
-      assert.equal($('[data-factory-slot="contextMenu.button"]', header()).textContent, zh['session.more']);
+      assert.equal($('[data-factory-slot="contextMenu.button"]', header()), null, 'no control of the header opens the conversation\u2019s menu');
+      assert.equal(page.headerButtons().some(button => button.textContent.trim() !== ''), false, 'and no control of it has words');
+      // The menu itself is the app's own, registered for a conversation and filled when it is opened (as a later test opens it).
+      assert.equal(app.menus.get('remote-session.actions')?.target, 'remote-agent-session', 'the Session\u2019s menu is registered with the app');
+      assert.ok(app.entries('sidebar.session.row.trailing').some(entry => entry.options.id === 'remote-session.fork-status'), 'and what the plugin registers beside the rows of the session list is still there');
       // Each control is named for what it does. The files control has a name of its own — it borrowed the sidebar's
       // before the header was redrawn — and there is one that opens a terminal on the remote host.
       const named = label => page.headerButtons().find(button => button.getAttribute('aria-label') === label);
@@ -405,7 +408,7 @@ if (!installed || !uiDeps) {
       // The app of this page offers no terminal service, so there is no control for a terminal: a capability the app
       // does not have is left out, never drawn as if it were there.
       assert.equal(page.headerButtons().some(button => button.getAttribute('aria-label') === word('zh', 'header.terminal')), false, 'and no control for a terminal');
-      assert.equal(page.headerButtons().length, 3, 'the header has these three controls and no other');
+      assert.equal(page.headerButtons().length, 2, 'the header has these two controls and no other');
       await clickOn(folder);
       assert.deepEqual(app.calls.openTab.at(-1), ['remote-files', {}], 'the sidebar being folded, it opens the files of the conversation there');
       // With the sidebar open and the files showing — and no side chat beside them — the same button folds the sidebar.

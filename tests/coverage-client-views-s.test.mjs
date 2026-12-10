@@ -46,6 +46,9 @@ if (!installed || !uiDeps) {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // The dialogs open as the browser's modal dialogs, which this DOM has none of: the call is made to do nothing.
   dom.window.HTMLDialogElement.prototype.showModal = dom.window.HTMLDialogElement.prototype.close = function () {};
+  // This DOM lays nothing out: the tree's one call to bring the open file's row into view is recorded, in its place.
+  const scrolledIntoView = [];
+  dom.window.Element.prototype.scrollIntoView = function (options) { scrolledIntoView.push([this, options]); };
   // Focus and the page's attention, as a browser keeps them.
   dom.window.HTMLElement.prototype.focus = function () { if (this.disabled) return; Object.defineProperty(this, 'isConnected', { configurable: true, get: () => true }); dom.window.document._focused = this; };
   dom.window.document.hasFocus = () => true;
@@ -343,13 +346,15 @@ if (!installed || !uiDeps) {
 
   test('the files tab is given no way to open a terminal, and its page offers none; the terminal of a conversation is opened from the conversation\u2019s own view, and each way opening one can go wrong is said in its own words, with the reason DSH or the plugin gave', async () => {
     host({ s1: bound('s1') });
-    // The files page: nothing is injected into it, and it has no button for a terminal.
+    // The files page asks the app for what it needs itself; the one thing handed to it is the plugin's own notice of a conversation's turns
+    // (looked at in its own test below). It has no button for a terminal.
     const without = boot();
     const filesTab = app => app.entries('sidebar.right.pane.tab').find(candidate => candidate.options.key === FILES);
     const bare = await openFilesTab(without);
     try {
       answer('sessionFiles', listing([entry('a.txt', 'file', 8)])); await settle();
-      assert.deepEqual(faceOf(filesTab(without)), {}, 'nothing is injected into the files page');
+      assert.deepEqual(Object.keys(faceOf(filesTab(without))), ['hooks'], 'only the notice of the conversation\u2019s turns is handed to the files page');
+      assert.deepEqual(Object.keys(faceOf(filesTab(without)).hooks), ['remoteSessionStatuses']);
       assert.equal($('.rssh-ws-terminal', bare.container), null); assert.equal(bare.control(zh['files.openTerminal']), undefined, 'and no button for a terminal is on it');
     } finally { await bare.unmount(); }
     // The terminal of a conversation is opened by its own view, where DSH has a terminal panel. What the Host says of the terminal, and what DSH's terminal service does, stand in for both.
@@ -445,6 +450,58 @@ if (!installed || !uiDeps) {
     assert.deepEqual([given.length, takenBack.length], [1, 1], 'the command is taken back when the page goes');
   });
 
+  test('when a turn of the conversation ends the files page reads Git\u2019s report again — by the plugin\u2019s own notice of the turn, which the app hands the page as it hands the conversation\u2019s — once for each turn, only while a report is drawn, and never for a turn that ended before the conversation was seen', async () => {
+    host({ s1: bound('s1') }); const app = boot();
+    const filesTab = app.entries('sidebar.right.pane.tab').find(candidate => candidate.options.key === FILES);
+    const notice = faceOf(filesTab).hooks.remoteSessionStatuses;
+    // The Host's feed of the statuses, the latest one opened: each time the plugin loads, its store opens its own.
+    const feed = () => requests.filter(request => request.method === 'sessionActivityEvents').at(-1).channel;
+    // What the Host says of a conversation: its status, and — once a turn has ended — which turn.
+    const hostSays = (status, completionId) => act(async () => { feed().send({ type: 'upsert', session: { sessionId: 's1', status, ...(completionId ? { completionId } : {}) } }); await sleep(20); });
+    const page = await openFilesTab(app);
+    const tab = label => $$('[role="tab"]', page.container).find(button => button.textContent.trim() === label);
+    try {
+      await settle(60);
+      assert.equal(faceOf(app.entries('main.conversation')[0]).hooks.remoteSessionStatuses, notice, 'the notice the conversation\u2019s own page is given is the one the files page is given');
+      await hostSays('running');
+      assert.equal(asked('gitStatus').length, 0, 'nothing of Git is read while no report is drawn');
+      await hostSays('completed', 'a'.repeat(64));
+      assert.equal(asked('gitStatus').length, 0, 'and a turn that ends then begins nothing');
+      // The changes of the workspace: the report is read when the person comes to it.
+      answer('gitStatus', { ok: true, unstaged: [], staged: [] });
+      await clickOn(tab(zh['files.view.git'])); await settle();
+      assert.deepEqual(asked('gitStatus'), [{ sessionId: 's1' }]);
+      // A turn ends while the changes are shown: read again, once.
+      await hostSays('running');
+      assert.equal(asked('gitStatus').length, 1, 'a turn that begins is no reason to read');
+      await hostSays('completed', 'b'.repeat(64));
+      assert.deepEqual(asked('gitStatus'), [{ sessionId: 's1' }, { sessionId: 's1' }], 'the turn that has ended is read for');
+      await hostSays('completed', 'b'.repeat(64));
+      assert.equal(asked('gitStatus').length, 2, 'and once for that turn');
+      // Not while the search is shown.
+      await clickOn(tab(zh['files.view.search'])); await settle();
+      await hostSays('running'); await hostSays('completed', 'c'.repeat(64));
+      assert.equal(asked('gitStatus').length, 2, 'the search is not interrupted');
+      // Beside the files, whose rows draw Git\u2019s marks: read again when a turn ends.
+      await clickOn(tab(zh['files.view.files'])); await settle();
+      await hostSays('running'); await hostSays('completed', 'd'.repeat(64));
+      assert.equal(asked('gitStatus').length, 3);
+      // Another conversation completing is not this one\u2019s turn.
+      await act(async () => { feed().send({ type: 'upsert', session: { sessionId: 'other', status: 'completed', completionId: 'e'.repeat(64) } }); await sleep(20); });
+      assert.equal(asked('gitStatus').length, 3, 'only the conversation on the page is read for');
+    } finally { await page.unmount(); }
+    // A conversation first seen with a turn that has already ended: that is no turn that has just ended.
+    const later = boot();
+    const seen = faceOf(later.entries('sidebar.right.pane.tab').find(candidate => candidate.options.key === FILES)).hooks.remoteSessionStatuses;
+    await act(async () => { feed().send({ type: 'upsert', session: { sessionId: 's1', status: 'completed', completionId: 'f'.repeat(64) } }); await sleep(20); });
+    assert.equal(seen.getSnapshot().byId.s1.completionId, 'f'.repeat(64));
+    const second = await openFilesTab(later);
+    try {
+      answer('gitStatus', { ok: true, unstaged: [], staged: [] });
+      await clickOn($$('[role="tab"]', second.container).find(button => button.textContent.trim() === zh['files.view.git'])); await settle();
+      assert.equal(asked('gitStatus').length, 4, 'read once, for coming to the view');
+    } finally { await second.unmount(); }
+  });
   test('before one of its tabs closes the app asks the plugin: a files tab with an unsaved edit, or with a write under way, stays open and its page says why; closing a side chat ends that side chat on the Host, once for each close', async () => {
     host({}); const app = boot();
     // The files of a conversation, with a file open in the tab.

@@ -3,18 +3,19 @@ import React from "react";
 import {h,ui,api,useT,formatError,FileGlyph,NativeIcon} from "./shared.js";
 import {transferFile} from "./api.js";
 import {writeDownload} from "./file-download.js";
-import {fileParentTarget} from './ui-pure.js';
-import {formatFileSize,fileEntryPath,fileDirectory,fileViewState} from './files-model.js';
+import {formatFileSize,fileEntryPath,fileViewState} from './files-model.js';
+import {ROOT,beingRead,folderRead,folderReading,revealed,toggled,treeRows} from './files-tree-model.js';
 import {filePreviewKind} from './file-type-model.js';
 import {HIGHLIGHT_LIMIT,languageForFile} from './syntax-highlight.js';
 import {SyntaxPreview} from './syntax-preview.js';
 import { WorkspaceSearch } from './files-search.js';
-import { WorkspaceGit } from './files-git.js';
-import { emptyWorkspaceViews, unsavedFiles, withShown, withoutKept } from './workspace-views-store.js';
+import { WorkspaceGit, GitMarks } from './files-git.js';
+import { gitFileChanges, withReason } from './workspace-views-model.js';
+import { emptyWorkspaceViews, statusRead, statusReloaded, unsavedFiles, withShown, withoutKept } from './workspace-views-store.js';
 export const messages = {
-  zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '此目录为空', 'files.failed': '无法读取远端文件',
-    'files.retry': '重试读取', 'files.modified': '未保存', 'files.saved': '已保存', 'files.items': '{count} 项',
-    'files.truncated': '仅显示前 2000 项，请进入子目录继续浏览。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动',
+  zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '空目录', 'files.failed': '无法读取远端文件',
+    'files.retry': '重试读取', 'files.folderRetry': '重试', 'files.modified': '未保存', 'files.saved': '已保存', 'files.closeFile': '关闭文件',
+    'files.treeTruncated': '条目太多，只显示了一部分。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动',
     'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。',
     'files.terminalBackendFailed': '远端终端此时不可用：插件的后端没有给出终端的状态。', 'files.terminalNotRegistered': '远端终端此时不可用：远端 shell 还没有登记到 DSH 的终端服务里，请重新打开这个页面。',
     'files.terminalServiceFailed': '远端终端没有打开：DSH 的终端服务没有给出可用的 shell。', 'files.terminalTabFailed': '远端终端没有打开：DSH 没有能打开终端标签页的位置。',
@@ -24,9 +25,9 @@ export const messages = {
     'files.uploadInterrupted': '上传中断，远端文件没有更改。请重试。', 'files.downloadInterrupted': '下载中断，没有保存任何文件。请重试。',
     'files.downloadUnverified': '下载的文件未通过校验，没有保存。', 'files.downloadUnavailable': '无法在此保存下载的文件。',
     'files.downloadNotWritten': '无法写入所选的文件，同名文件没有更改：{reason}', 'files.downloadFallback': '这里无法先选择保存位置：文件下载并校验完成后，才会由浏览器询问保存到哪里。' },
-  en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'This directory is empty', 'files.failed': 'Could not read remote files',
-    'files.retry': 'Retry loading', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.items': '{count} items',
-    'files.truncated': 'Showing the first 2,000 entries. Open a subdirectory to browse further.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes',
+  en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'Empty directory', 'files.failed': 'Could not read remote files',
+    'files.retry': 'Retry loading', 'files.folderRetry': 'Retry', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.closeFile': 'Close file',
+    'files.treeTruncated': 'Too many entries, showing only some of them.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes',
     'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.',
     'files.terminalBackendFailed': 'The remote terminal is not available here: the plugin\'s own backend gave no terminal status.', 'files.terminalNotRegistered': 'The remote terminal is not available here: the remote shell is not registered with the terminal service of DSH; reopen this page.',
     'files.terminalServiceFailed': 'The remote terminal did not open: the terminal service of DSH gave no usable shell.', 'files.terminalTabFailed': 'The remote terminal did not open: DSH has no place to open a terminal tab.',
@@ -68,9 +69,11 @@ export function remoteFileUrl(sessionId, path, inline) {
 }
 
 /*
- * What the search and the Git view keep while the person is elsewhere in the page, one level above them: the search as it was left
- * — its text and choices, the answer on hand, the result selected and where its list was scrolled — and what Git reported, the
- * file selected in it and its diff. A view of the conversation before cannot change it: each view ends with the conversation. Each view changes its own part, and only that. Nothing of it outlives the conversation.
+ * What the search, the Git view and the tree keep while the person is elsewhere in the page, one level above them: the search as it
+ * was left — its text and choices, the answer on hand, the result selected and where its list was scrolled — what Git reported,
+ * the file selected in it and its diff, and which folders of the tree are open with what was listed in them. A view of the
+ * conversation before cannot change it: each view ends with the conversation. Each view changes its own part, and only that.
+ * Nothing of it outlives the conversation.
  */
 export function useWorkspaceViews(sessionId) {
   const [state, setState] = React.useState({ sessionId: sessionId, views: emptyWorkspaceViews() });
@@ -82,7 +85,51 @@ export function useWorkspaceViews(sessionId) {
     if (state.sessionId === sessionId) return;
     searchScroll.current = 0; setState({ sessionId: sessionId, views: emptyWorkspaceViews() });
   }, [sessionId, state.sessionId]);
-  return { views, search: update => part('search', update), git: update => part('git', update), searchScroll };
+  return { views, search: update => part('search', update), git: update => part('git', update), tree: update => part('tree', update), searchScroll };
+}
+
+/*
+ * Reading the Git status of the conversation's workspace, from wherever it is asked for: by the Git view when the person first
+ * comes to it, by its refresh button and by the app's own refresh, by the refresh of the tree when a report of Git's is drawn
+ * beside the files, and once at the end of each turn of the conversation (useTurnEnd, below). That a read is under way is kept with the view, so that coming to the Git view while it is reads shows that
+ * rather than a report that is not there. An answer that comes after the read was asked for again, or for a conversation the tab
+ * has left (`shown` says which conversation is on the page now), is not kept.
+ */
+export function useGitStatus(sessionId, onView, shown) {
+  const generation = React.useRef(0);
+  React.useEffect(function () { return function () { generation.current++; }; }, []);
+  return function () {
+    const version = ++generation.current, forSession = sessionId;
+    onView(view => ({ ...view, reading: true }));
+    return api('gitStatus', { sessionId }).then(function (result) {
+      if (version !== generation.current || forSession !== shown()) return;
+      onView(view => statusReloaded(view, statusRead(result, Date.now())));
+    });
+  };
+}
+
+const NO_TURNS = () => null;
+
+/*
+ * A turn of the conversation has ended, as the plugin's own notice says it: the app hands the page a Hook over the plugin's
+ * SessionStatusStore (src/client/session-status-store.js), and the entry of the conversation becomes completed with a completion it
+ * did not have. What is done then is for the page to say; here only that it is known — once for each turn, and not when the
+ * conversation is first seen with a completion that ended before. Without the Hook, nothing is read.
+ */
+export function useTurnEnd(useStatuses, sessionId, onTurnEnd) {
+  const entry = (useStatuses || NO_TURNS)(snapshot => (snapshot && snapshot.byId ? snapshot.byId[sessionId] : null));
+  const seen = React.useRef(null), latest = React.useRef(onTurnEnd);
+  latest.current = onTurnEnd;
+  React.useEffect(function () {
+    if (!entry) return;
+    // What is known of the conversation belongs to it: another conversation is seen for the first time.
+    const known = seen.current && seen.current.sessionId === sessionId ? seen.current : (seen.current = { sessionId: sessionId, first: true, completion: null });
+    const completion = entry.completionId ?? null;
+    const ended = !known.first && completion !== null && known.completion !== completion;
+    known.first = false;
+    if (completion !== null) known.completion = completion;
+    if (ended) latest.current();
+  }, [sessionId, entry]);
 }
 
 export function RemoteFilesSidebar(props) {
@@ -90,12 +137,10 @@ export function RemoteFilesSidebar(props) {
   var sid = String(props.sessionId || "");
   var tabInfo = props.useTabInfo();
   var navigation = tabInfo && tabInfo.tab && tabInfo.tab.navigation;
-  // The conversation whose files the page shows.
-  var shownSession = React.useRef(sid);
-  var [dir, setDir] = React.useState(".");
-  var [entries, setEntries] = React.useState([]);
-  var [loaded, setLoaded] = React.useState(false);
-  var [truncated, setTruncated] = React.useState(false);
+  // The conversation whose files the page shows: as the page last settled on it, and as it stands at this moment.
+  var shownSession = React.useRef(sid), shownNow = React.useRef(sid);
+  shownNow.current = sid;
+  // Where the Host said the workspace is.
   var [remotePath, setRemotePath] = React.useState("");
   var lastRequest = React.useRef({path:".",read:false});
   var [preview, setPreview] = React.useState(null);
@@ -111,16 +156,32 @@ export function RemoteFilesSidebar(props) {
   var [notice, setNotice] = React.useState('');
   // The view on the page — the search, or the Git changes — is given here its way to read again, for the app's own refresh.
   var viewHandle = React.useRef(null);
-  // The page has three views of one workspace: its files, a search in it, and what Git says has changed. What the search and the
-  // Git view keep while the person is elsewhere in the page is kept here, above them; nothing of it outlives the conversation.
+  // The page has three views of one workspace: its files, a search in it, and what Git says has changed. What each keeps while the
+  // person is elsewhere in the page is kept here, above them; nothing of it outlives the conversation.
   var [pane, setPane] = React.useState('files');
-  var workspace = useWorkspaceViews(sid), views = workspace.views;
+  var workspace = useWorkspaceViews(sid), views = workspace.views, tree = views.tree;
+  // The conversation on the page now, for an answer of Git's that comes late; and the way to read the status again.
+  var readGit = useGitStatus(sid, workspace.git, () => shownNow.current);
+  // When a turn of the conversation has ended, Git's report is read again, since the workspace may have changed with the turn: once
+  // for each turn, by the plugin's own notice of it and never by a clock, and only while a report is drawn — in the changes, or
+  // beside the files in the tree. The search is not interrupted, and what has never been read is not begun.
+  var paneNow = React.useRef(pane), gitNow = React.useRef(views.git);
+  paneNow.current = pane; gitNow.current = views.git;
+  useTurnEnd(props.useRemoteSessionStatuses, sid, function () {
+    var git = gitNow.current;
+    if (paneNow.current === 'search' || !git.read || git.read.status !== 'ready' || git.reading) return;
+    void readGit();
+  });
   // Files that left the page with unsaved edits, by path: what was read, what was typed, and the way each was shown.
   var [kept, setKept] = React.useState({});
-  var generation = React.useRef(0);
+  // A read of the workspace's root, or of a file, is one request at a time and set aside by the one after it; a folder of the tree
+  // is read on its own, and is set aside only when the conversation changes or the page goes.
+  var generation = React.useRef(0), folderGeneration = React.useRef(0);
   var fileRef = React.useRef(null);
   var pageRef = React.useRef(null);
   var editorRef = React.useRef(null);
+  // The row of the file open in the view, in the tree.
+  var currentRow = React.useRef(null), broughtIntoView = React.useRef(null);
   // A line a search result named, to be brought into view once its file is shown.
   var wantedLine = React.useRef(null);
   var [found, setFound] = React.useState(0);
@@ -149,7 +210,6 @@ export function RemoteFilesSidebar(props) {
     window.addEventListener("beforeunload", preventUnload);
     return function () { window.removeEventListener("beforeunload", preventUnload); };
   }, [anyDirty]);
-  // `moved`: the tab has just been moved to another conversation, and what it is asked to show for it is followed whatever was open before.
   function load(path, read, moved) {
     if (!moved && operationRef.current) { setError(t("acp.fileSaving")); return; }
     // An unsaved edit belongs to its file. The file is not read again while it has one — what was typed would be replaced.
@@ -157,8 +217,7 @@ export function RemoteFilesSidebar(props) {
     if (!moved && read && unsaved.includes(path)) {
       if (preview && preview.path === path) { setError(t("acp.unsavedFile")); return; }
       var back = kept[path];
-      setKept(withoutKept(kept, path)); setPreview(back.preview); setContent(back.content); setSourceMode(!!back.sourceMode);
-      setDir(fileDirectory(path)); setRemotePath(back.preview.remotePath || ""); setError("");
+      setKept(withoutKept(kept, path)); setPreview(back.preview); setContent(back.content); setSourceMode(!!back.sourceMode); setError("");
       return;
     }
     lastRequest.current = {path:path || ".",read:!!read};
@@ -171,51 +230,92 @@ export function RemoteFilesSidebar(props) {
     api("sessionFiles", { sessionId: sid, action: read ? "read" : "list", path: path || "." }).then(function (r) {
       if (version !== generation.current) return;
       setBusy(false);
+      // A listing of the root is kept for the tree — what it holds, or why it could not be read.
+      if (!read) { keepListing(ROOT, r); return; }
       if (!r || !r.ok) {
-        if (read && r?.code === 'file_too_large') { keep(); setDir(fileDirectory(path)); setRemotePath(''); setPreview({ path, binary: true, tooLarge: true }); setContent(''); return; }
+        if (read && r?.code === 'file_too_large') { keep(); setPreview({ path, binary: true, tooLarge: true }); setContent(''); return; }
         setError(formatError(r, t("files.failed"))); return;
       }
       keep();
-      setRemotePath(r.remotePath || "");
-      if (read) {
-        var file = Object.assign({}, r, { path: path, content: String(r.content || ""), viewRevision:version });
-        setDir(fileDirectory(path));
-        setPreview(file); setContent(file.content); setSourceMode(false);
-      } else {
-        setDir(path || "."); setEntries(r.entries || []); setLoaded(true); setTruncated(!!r.truncated); setPreview(null); setContent(""); setSourceMode(false);
-      }
+      var file = Object.assign({}, r, { path: path, content: String(r.content || ""), viewRevision:version });
+      setPreview(file); setContent(file.content); setSourceMode(false);
+    });
+  }
+  // What is kept of the Host's answer to a listing — of the root or of a folder of the tree — under the folder's path. Where the Host
+  // said the root is heads the page; the rows are drawn from it in natural order, as the app's own tree draws them.
+  function keepListing(path, r) {
+    if (path === ROOT && r?.ok) setRemotePath(r.remotePath || "");
+    // Why it could not be read, as the search and the Git views say a failure: the plugin's words, and the Host's reason after them when it gave one.
+    workspace.tree(function (tree) { return { ...tree, folders: { ...tree.folders, [path]: folderRead(tree.folders[path], r, formatError(r, '')) } }; });
+  }
+  // The folders on the way to a file are opened for it, so that the tree shows it where it is. A path may come from outside as a
+  // tool named it, absolute: it lies in the workspace only under where the Host said the workspace is; elsewhere nothing can show it.
+  function openWay(path) {
+    workspace.tree(function (tree) { return revealed(tree, path, remotePath); });
+  }
+  // The entries of a folder are read when it is first opened, and kept: opening and closing it again lists nothing anew. They are read
+  // again when the person asks for what the page shows to be read again. While they are being read the rows already drawn stay.
+  // An answer that comes for a conversation the tab has left, or after the page has gone, is not kept.
+  function readFolder(path) {
+    if (beingRead(tree.folders[path])) return;
+    const version = folderGeneration.current, forSession = sid;
+    workspace.tree(function (tree) { return { ...tree, folders: { ...tree.folders, [path]: folderReading(tree.folders[path]) } }; });
+    api("sessionFiles", { sessionId: sid, action: "list", path: path }).then(function (r) {
+      if (version !== folderGeneration.current || forSession !== shownNow.current) return;
+      keepListing(path, r);
     });
   }
   React.useEffect(function () {
+    for (const path of tree.open) if (!tree.folders[path]) readFolder(path);
+  }, [tree.open, tree.folders]);
+  React.useEffect(function () {
     // The tab has been moved to another conversation: nothing of the files of the one before stays on the page — not the file that was
     // open nor an edit of it, kept aside or on the page (which could then be saved into the other conversation's workspace), nor a write
-    // or an upload still under way for it, whose answer will not be shown here.
+    // or an upload still under way for it, whose answer will not be shown here. The tree of the one before is dropped with the rest
+    // that was kept for it.
     const moved = shownSession.current !== sid;
     if (moved) {
       shownSession.current = sid;
-      generation.current++; operationRef.current = ""; setBusy(false);
-      setPreview(null); setContent(""); setSourceMode(false); setEntries([]); setLoaded(false); setTruncated(false); setDir("."); setRemotePath(""); setUploadPending(null); setError(""); setTransfer(null); transferRef.current = null;
+      generation.current++; folderGeneration.current++; operationRef.current = ""; setBusy(false);
+      setPreview(null); setContent(""); setSourceMode(false); setRemotePath(""); setUploadPending(null); setError(""); setTransfer(null); transferRef.current = null;
       setKept({});
     }
     var path = navigation && navigation.params && navigation.params.path;
-    load(path || ".", !!path, moved);
+    // A file the app asks the tab to show is shown with the folders on its way open, and with the root of the workspace listed for
+    // the tree when it is not yet.
+    if (path && !tree.folders[ROOT]) readFolder(ROOT);
+    load(path || ROOT, !!path, moved);
+    if (path) openWay(path);
   }, [sid, navigation && navigation.revision]);
   // A page that is closed while a file is on its way stops the transfer; the Host then stops ssh, and nothing half done is kept.
-  React.useEffect(function () { return function () { transferRef.current?.abort(); }; }, []);
-  // The app's refresh — its command, from its menu or its shortcut — asks for what the page shows to be read again: the folder or the file
-  // on the page, or what the view on the page keeps. It does here what the page's own refresh button does. The page is asked afresh
+  React.useEffect(function () { return function () { transferRef.current?.abort(); folderGeneration.current++; }; }, []);
+  // The app's refresh — its command, from its menu or its shortcut — asks for what the page shows to be read again: the open file, or
+  // the root of the workspace; every folder of the tree that is open, its rows staying meanwhile; and, when a report of Git's is on
+  // hand and so is drawn beside the files, that too. It does here what the page's own refresh button does. The page is asked afresh
   // each time, so it is as it is then, not as it was when the command was registered.
   var refreshNow = React.useRef(null);
   refreshNow.current = function () {
     if (pane !== 'files') { if (viewHandle.current) viewHandle.current(); return; }
     if (busy) return;
-    load(preview ? preview.path : dir, !!preview);
+    // With a file open the root is listed again beside it, its rows staying as those of any folder do.
+    if (preview) { load(preview.path, true); readFolder(ROOT); } else load(ROOT, false);
+    for (const path of tree.open) readFolder(path);
+    if (views.git.read !== null) readGit();
   };
   var actions = tabInfo && tabInfo.tab && tabInfo.tab.actions;
   React.useEffect(function () {
     if (!actions) return;
     return actions.bindCommands({ refresh: function () { refreshNow.current(); } });
   }, [actions]);
+  // The file open in the view is marked in the tree, and is brought into view when it changes or when its row comes to be drawn.
+  const currentPath = preview ? preview.path : null;
+  React.useEffect(function () {
+    const row = currentRow.current;
+    // A row that is not drawn — its folder is closed, or not listed yet — is waited for: the tree is looked at again when it is.
+    if (!row || broughtIntoView.current === currentPath) return;
+    broughtIntoView.current = currentPath;
+    row.scrollIntoView({ block: 'nearest' });
+  }, [currentPath, tree]);
   function save() {
     if (!preview || !dirty || operationRef.current) return;
     operationRef.current = "write";
@@ -232,13 +332,15 @@ export function RemoteFilesSidebar(props) {
   function transferEnded() { operationRef.current = ""; setBusy(false); setTransfer(null); transferRef.current = null; }
   function upload(file, overwrite) {
     if (!file || busy || anyDirty) return;
-    if (!overwrite && entries.some(function (entry) { return entry.name === file.name; })) {
+    const listed = tree.folders[ROOT]?.entries || [];
+    if (!overwrite && listed.some(function (entry) { return entry.name === file.name; })) {
       setUploadPending(file); return;
     }
     if (operationRef.current) return;
     operationRef.current = "upload";
     setUploadPending(null);
-    var path = fileEntryPath(dir, file.name);
+    // A file is uploaded to the root of the workspace, the place the page heads with.
+    var path = fileEntryPath(ROOT, file.name);
     var version = ++generation.current;
     var controller = new AbortController(); transferRef.current = controller;
     setBusy(true); setError(""); setNotice(""); setTransfer({ kind: "upload", name: file.name, loaded: null, total: null });
@@ -252,20 +354,20 @@ export function RemoteFilesSidebar(props) {
       transferEnded();
       var value = result.response;
       if (!result.ok || !value || !value.ok) { setError(formatError(value, t("agents.upload"))); return; }
-      load(dir, false);
+      load(ROOT, false);
     }).catch(function (err) {
       if (version !== generation.current) return;
       transferEnded();
       // A transfer that was stopped is said as that; one that broke is a failure, said where a refusal is.
-      if (err.code === "cancelled") setNotice(t("files.uploadStopped")); else setError(err.code === "network_error" ? t("files.uploadInterrupted") : String(err.message || err));
+      if (err.code === 'cancelled') setNotice(t("files.uploadStopped")); else setError(err.code === 'network_error' ? t("files.uploadInterrupted") : String(err.message || err));
     });
   }
   // How a download that saved nothing is said: one that was stopped on its own line, the others as failures — in the words of the
   // Host or of its receipt, of the browser on the file it could not write, or else of the page.
   function downloadFailed(failure) {
-    if (failure.code === "cancelled") setNotice(t("files.downloadStopped"));
-    else if (failure.code === "interrupted") setError(t("files.downloadInterrupted"));
-    else if (failure.code === "unavailable") setError(t("files.downloadNotWritten", { reason: failure.error }));
+    if (failure.code === 'cancelled') setNotice(t("files.downloadStopped"));
+    else if (failure.code === 'interrupted') setError(t("files.downloadInterrupted"));
+    else if (failure.code === 'unavailable') setError(t("files.downloadNotWritten", { reason: failure.error }));
     else setError(formatError(failure, t("files.downloadUnverified")));
   }
   function download() {
@@ -304,7 +406,7 @@ export function RemoteFilesSidebar(props) {
         if (version !== generation.current) return;
         transferEnded();
         // A transfer that was stopped is said as that; one that broke is a failure.
-        if (err.code === "cancelled") setNotice(t("files.downloadStopped")); else setError(t("files.downloadInterrupted"));
+        if (err.code === 'cancelled') setNotice(t("files.downloadStopped")); else setError(t("files.downloadInterrupted"));
       });
     }
     // Where to save is asked for first, in the click's own call stack — a browser shows its dialog only to a person's click —
@@ -327,13 +429,27 @@ export function RemoteFilesSidebar(props) {
     }, function (refusal) {
       if (version !== generation.current) return;
       // The dialog was closed without choosing a place: nothing is downloaded, which is said as a download that was stopped is.
-      if (refusal?.name === "AbortError") { transferEnded(); setNotice(t("files.downloadStopped")); return; }
+      if (refusal?.name === 'AbortError') { transferEnded(); setNotice(t("files.downloadStopped")); return; }
       // The browser would not ask where to save (by its own policy, for instance): the file is taken whole and saved by the browser as before.
       takeWhole();
     });
   }
   function stopTransfer() { transferRef.current?.abort(); }
-  const view = fileViewState({busy,loaded,preview,entries,error});
+  // The file open in the view leaves it: the tree has the page to itself again. Its unsaved edits, if it has them, wait with it.
+  function closeFile() {
+    if (busy || operationRef.current) return;
+    setKept(function (current) { return withShown(current, shown); });
+    setPreview(null); setContent(""); setSourceMode(false); setError("");
+    lastRequest.current = { path: ROOT, read: false };
+  }
+  // Why the Host could not list a folder: said as a failure of the page is — the plugin's words, and the Host's reason after them when it gave one.
+  const unreadable = reason => reason ? withReason(t('files.failed'), reason) : t('files.failed');
+  const root = tree.folders[ROOT];
+  // Why the root of the workspace could not be listed, when nothing of it is on hand: said on the page as a failure is, with the way to try again.
+  const rootFailed = root?.entries === undefined && root?.error !== undefined;
+  const failure = error || (rootFailed ? unreadable(root.error) : '');
+  // How the root of the workspace stands: being read, not read, read and empty, or holding entries.
+  const view = fileViewState({busy,loaded:root?.entries !== undefined || rootFailed,preview:null,entries:root?.entries || [],error:failure});
   const fileKind = preview ? filePreviewKind(preview.path) : 'text';
   const language = preview ? languageForFile(preview.path) : 'plain';
   let jsonText = null;
@@ -344,19 +460,19 @@ export function RemoteFilesSidebar(props) {
   const markdownView = fileKind === 'markdown' && !sourceMode && !dirty;
   const codeView = !preview?.binary && !markdownView && !jsonView && language !== 'plain' && !sourceMode && !dirty && content.length <= HIGHLIGHT_LIMIT;
   const canTogglePreview = !preview?.binary && (fileKind === 'markdown' || !!jsonText || (language !== 'plain' && content.length <= HIGHLIGHT_LIMIT));
-  const location = preview ? preview.path : dir;
-  const displayPath = (remotePath || location).replace(/^\.\//, '');
-  const leafStart = displayPath.lastIndexOf('/') + 1;
-  const parent = fileParentTarget(dir, preview?.path);
+  // Where the Host said the workspace is: its path, the last part set apart — shown only once the Host has said.
+  const displayPath = remotePath, leafStart = displayPath.lastIndexOf('/') + 1;
   const action = (kind, label, onClick, disabled = busy || dirty) => h(ui.Button, {
     variant:'ghost', size:'sm', className:'rssh-files-tool', title:label, 'aria-label':label, disabled, onClick,
   }, h(FileActionIcon,{kind}));
   const empty = label => h('div',{className:'rssh-files-empty'},
-    busy ? h(ui.StateDot,{state:'ongoing'}) : h(FileGlyph,{directory:!preview,name:preview?.path||dir}), h('p',null,label));
-  // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree — at its line when one is named.
-  // The line is remembered with the file it belongs to, so it is waited for while that file is read, whatever else is on screen meanwhile.
-  // A file whose unsaved edits are on the page is that file already: it is brought to the line as it is, with them.
-  const openFound = result => { setPane('files'); wantedLine.current = { path: result.path, line: result.line ?? null }; setFound(found + 1); if (!(dirty && preview?.path === result.path)) void load(result.path, true); };
+    busy ? h(ui.StateDot,{state:'ongoing'}) : h(FileGlyph,{directory:!preview,name:preview?.path||'.'}), h('p',null,label));
+  const atDepth = depth => ({ '--rssh-files-depth': depth });
+  // A result of the search or a changed file opens here, in the file view, as if it had been opened from the tree — at its line when
+  // one is named, and with the folders on its way open. The line is remembered with the file it belongs to, so it is waited for while
+  // that file is read, whatever else is on screen meanwhile. A file whose unsaved edits are on the page is that file already: it is
+  // brought to the line as it is, with them.
+  const openFound = result => { setPane('files'); wantedLine.current = { path: result.path, line: result.line ?? null }; setFound(found + 1); if (!(dirty && preview?.path === result.path)) void load(result.path, true); openWay(result.path); };
   React.useEffect(function () {
     const wanted = wantedLine.current;
     if (!wanted) return;
@@ -380,63 +496,79 @@ export function RemoteFilesSidebar(props) {
   // The views can be changed while a file has unsaved edits — the edits stay with their file — but not while a read, a write or a transfer is under way.
   const viewButton = (value, label) => h(ui.Button, { size:'sm', variant:'ghost', className:'rssh-ws-toggle', role:'tab', 'aria-selected': pane===value,
     disabled: busy, onClick: () => setPane(value) }, label);
+  // A line under an open folder saying how it stands. What could not be read offers the way to try again, drawn as the search and the
+  // Git view draw their own.
+  const note = item => h('li', { key: item.path + ':' + item.note, className: 'rssh-files-note', 'data-note': item.note, style: atDepth(item.depth),
+      role: item.note === 'failed' ? 'alert' : 'status' },
+    item.note === 'loading' ? h(ui.StateDot, { state: 'ongoing' }) : null,
+    h('span', null, item.note === 'failed' ? unreadable(item.error) : t(item.note === 'empty' ? 'files.empty' : item.note === 'truncated' ? 'files.treeTruncated' : 'agents.loading')),
+    item.note === 'failed' ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-files-retry', onClick: () => readFolder(item.path) }, t('files.folderRetry')) : null);
+  // A row of the tree: a folder opens and closes in place, a file opens in the view below. The file open in the view is the current one,
+  // a file with unsaved edits says so, and what Git reported of a file is said beside its name when a report is on hand.
+  const row = item => item.kind === 'note' ? note(item) : h('li', { key: item.path, className: 'rssh-files-item' },
+    h(ui.Button, { ref: item.path === currentPath ? currentRow : undefined, variant: 'ghost', className: 'rssh-files-row', title: item.path, disabled: busy, style: atDepth(item.depth),
+      ...(item.entry === 'directory' ? { 'aria-expanded': item.expanded } : {}),
+      ...(item.path === currentPath ? { 'aria-current': 'page' } : {}),
+      onClick: () => item.entry === 'directory' ? workspace.tree(tree => toggled(tree, item.path)) : load(item.path, true) },
+      h('span', { className: 'rssh-files-glyph' }, h(FileGlyph, { directory: item.entry === 'directory', name: item.name, open: item.expanded })),
+      h('span', { className: 'rssh-files-name' }, item.name),
+      unsaved.includes(item.path) ? h('span', { className: 'rssh-files-dirty' }, t('files.modified')) : null,
+      h(GitMarks, { changes: gitFileChanges(views.git.read?.report, item.path, t) })));
   return h("section", { ref: pageRef, className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
     h('div',{className:'rssh-ws-bar rssh-ws-switch', role:'tablist', 'aria-label':t('files.views')},
       viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git'))),
     notice ? h('div',{role:'status',className:'rssh-files-notice'},h('span',null,notice),
       h(ui.Button,{size:'sm',variant:'ghost',className:'rssh-files-notice-close','aria-label':t('files.noticeClose'),title:t('files.noticeClose'),onClick:()=>setNotice('')},h(NativeIcon,{name:'close',size:14}))) : null,
     pane==='search' ? h(WorkspaceSearch, { key: 'search:'+sid, sessionId: sid, onOpen: openFound, view: views.search, onView: workspace.search, scroll: workspace.searchScroll, handle: viewHandle }) :
-    pane==='git' ? h(WorkspaceGit, { key: 'git:'+sid, sessionId: sid, onOpen: openFound, view: views.git, onView: workspace.git, handle: viewHandle }) :
+    pane==='git' ? h(WorkspaceGit, { key: 'git:'+sid, sessionId: sid, onOpen: openFound, onRead: readGit, view: views.git, onView: workspace.git, handle: viewHandle }) :
     h(React.Fragment, null,
     h('div',{className:'rssh-files-toolbar'},
+      // The workspace heads the page: where the Host said it is, with the whole path for whoever rests on it. With a tree there is
+      // nowhere to navigate back from, so the ways up that the page had are gone.
       h('nav',{className:'rssh-files-location','aria-label':t('files.location')},
-        h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-root',title:t('files.root'),'aria-label':t('files.root'),disabled:busy||location==='.',onClick:()=>load('.',false)},
+        h('span',{className:'rssh-files-root',title:t('files.root')},
           h(FileGlyph,{directory:true,name:''}),h('span',{className:'rssh-files-root-label'},t('files.root'))),
-        location!=='.' ? h('span',{'aria-hidden':true},'/') : null,
-        location!=='.' ? h('span',{className:'rssh-files-path',title:displayPath,'aria-current':'page'},
+        remotePath ? h('span',{className:'rssh-files-path',title:remotePath,'aria-current':'page'},
           h('span',{className:'rssh-files-path-parent'},displayPath.slice(0,leafStart)),h('span',{className:'rssh-files-path-leaf'},displayPath.slice(leafStart))) : null),
       h('div',{className:'rssh-files-tools'},
-        action('refresh',t('agents.refresh'),()=>load(preview?preview.path:dir,!!preview)),
-        action('up',t('agents.parent'),()=>load(parent,false),busy||parent===null),
+        action('refresh',t('agents.refresh'),()=>refreshNow.current()),
         action('upload',t('agents.upload'),()=>fileRef.current.click(),busy||anyDirty))),
     h("input", { ref: fileRef, type: "file", hidden: true, onChange: function (e) {
       var file = e.target.files && e.target.files[0]; e.target.value = ""; upload(file, false);
     } }),
-    error ? h('div',{role:'alert',className:'rssh-files-feedback'},h('span',null,error),
-      !dirty ? h(ui.Button,{size:'sm',variant:'ghost',disabled:busy,onClick:()=>load(lastRequest.current.path,lastRequest.current.read)},t('files.retry')) : null) : null,
-    view==='preview' ? h('div',{className:'rssh-file-document'},
-      h('div',{className:'rssh-files-document-bar'},
-        h('span',{className:'rssh-files-document-meta'},
-          dirty ? h('span',{className:'rssh-files-dirty'},t('files.modified')) : formatFileSize(preview.size)),
-        h('div',{className:'rssh-files-document-actions'},
-          canTogglePreview ? h(ui.Button,{variant:'ghost',size:'sm',disabled:busy||dirty,onClick:()=>setSourceMode(value=>!value)},
-            t(sourceMode?'files.preview':'files.edit')) : null,
-          !preview.binary ? h(ui.Button,{variant:dirty?'primary':'ghost',size:'sm',disabled:busy||!dirty,onClick:save},t('acp.saveFile')) : null,
-          dirty ? h(ui.Button,{variant:'ghost',size:'sm',disabled:busy,onClick:()=>setContent(preview.content)},t('acp.discardFile')) : null,
-          // Where to save is asked for first; the file is then written there as it arrives and kept only if what the Host read says it arrived intact.
-          h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-tool',disabled:busy,onClick:download,title:t('agents.download'),'aria-label':t('agents.download')},h(FileActionIcon,{kind:'download'})))),
-      preview.binary
-        ? (!preview.tooLarge && fileKind === 'image'
-          ? h('div',{className:'rssh-files-image-view'},h('img',{key:preview.viewRevision,className:'rssh-files-image',src:remoteFileUrl(sid,preview.path,true),alt:preview.path,onError:()=>setError(t('files.imageFailed'))}))
-          : empty(t(preview.tooLarge?'acp.previewTooLarge':'agents.binary')))
-        : markdownView
-          ? h('div',{className:'rssh-files-markdown'},h(ui.MarkdownText,{text:content,labels:{}}))
-          : jsonView !== null
-            ? h(SyntaxPreview,{text:jsonView,language:'json',label:preview.path})
-            : codeView
-              ? h(SyntaxPreview,{text:content,language,label:preview.path})
-              : h('textarea',{ref:editorRef,className:'rssh-file-editor',value:content,readOnly:busy,'aria-label':preview.path,spellCheck:false,wrap:'off',onChange:event=>setContent(event.target.value)}))
-      : view==='loading' ? empty(t('agents.loading'))
+    failure ? h('div',{role:'alert',className:'rssh-files-feedback'},h('span',null,failure),
+      !dirty ? h(ui.Button,{size:'sm',variant:'ghost',disabled:busy,onClick:()=>error?load(lastRequest.current.path,lastRequest.current.read):readFolder(ROOT)},t('files.retry')) : null) : null,
+    // The tree of the workspace, and below it the file open in the view; each has its own share of the height and scrolls by itself.
+    h('div',{className:'rssh-files-body',...(preview?{'data-document':''}:{})},
+      view==='loading' ? empty(t('agents.loading'))
       : view==='error' ? empty(t('files.failed'))
       : view==='empty' ? empty(t('files.empty'))
-      : h('div',{className:'rssh-files-list','aria-label':t('agents.filesTitle')},entries.map(entry=>{
-        const path=fileEntryPath(dir,entry.name);
-        // A file with unsaved edits says so where it is listed; opening it shows it with them.
-        return h(ui.Button,{key:entry.name,variant:'ghost',className:'rssh-files-row',title:entry.name,disabled:busy,onClick:()=>load(path,entry.type!=='directory')},
-          h('span',{className:'rssh-files-glyph'},h(FileGlyph,{directory:entry.type==='directory',name:entry.name})),
-          h('span',{className:'rssh-files-name'},entry.name),unsaved.includes(path)?h('span',{className:'rssh-files-dirty'},t('files.modified')):null,
-          entry.type==='file'?h('span',{className:'rssh-files-size'},formatFileSize(entry.size)):null);
-      })),
+      : h('ul',{className:'rssh-files-list rssh-files-tree','aria-label':t('agents.filesTitle')},treeRows(tree).map(row)),
+      preview ? h('div',{className:'rssh-file-document'},
+        h('div',{className:'rssh-files-document-bar'},
+          // Which file this is, by its path in the workspace, with where the Host said it is.
+          h('span',{className:'rssh-files-document-path',title:preview.remotePath||preview.path},preview.path),
+          h('span',{className:'rssh-files-document-meta'},
+            dirty ? h('span',{className:'rssh-files-dirty'},t('files.modified')) : formatFileSize(preview.size)),
+          h('div',{className:'rssh-files-document-actions'},
+            canTogglePreview ? h(ui.Button,{variant:'ghost',size:'sm',disabled:busy||dirty,onClick:()=>setSourceMode(value=>!value)},
+              t(sourceMode?'files.preview':'files.edit')) : null,
+            !preview.binary ? h(ui.Button,{variant:dirty?'primary':'ghost',size:'sm',disabled:busy||!dirty,onClick:save},t('acp.saveFile')) : null,
+            dirty ? h(ui.Button,{variant:'ghost',size:'sm',disabled:busy,onClick:()=>setContent(preview.content)},t('acp.discardFile')) : null,
+            // Where to save is asked for first; the file is then written there as it arrives and kept only if what the Host read says it arrived intact.
+            h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-tool',disabled:busy,onClick:download,title:t('agents.download'),'aria-label':t('agents.download')},h(FileActionIcon,{kind:'download'})),
+            h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-tool',disabled:busy,title:t('files.closeFile'),'aria-label':t('files.closeFile'),onClick:closeFile},h(FileActionIcon,{kind:'close'})))),
+        preview.binary
+          ? (!preview.tooLarge && fileKind === 'image'
+            ? h('div',{className:'rssh-files-image-view'},h('img',{key:preview.viewRevision,className:'rssh-files-image',src:remoteFileUrl(sid,preview.path,true),alt:preview.path,onError:()=>setError(t('files.imageFailed'))}))
+            : empty(t(preview.tooLarge?'acp.previewTooLarge':'agents.binary')))
+          : markdownView
+            ? h('div',{className:'rssh-files-markdown'},h(ui.MarkdownText,{text:content,labels:{}}))
+            : jsonView !== null
+              ? h(SyntaxPreview,{text:jsonView,language:'json',label:preview.path})
+              : codeView
+                ? h(SyntaxPreview,{text:content,language,label:preview.path})
+                : h('textarea',{ref:editorRef,className:'rssh-file-editor',value:content,readOnly:busy,'aria-label':preview.path,spellCheck:false,wrap:'off',onChange:event=>setContent(event.target.value)})) : null),
     h('div',{className:'rssh-files-footer',role:'status'},
       // While a file moves, how far it has got is shown only once the browser has counted both numbers; never an estimate.
       transfer ? h(React.Fragment,null,h(ui.StateDot,{state:'ongoing'}),
@@ -446,8 +578,7 @@ export function RemoteFilesSidebar(props) {
               h('span',{className:'rssh-files-transfer-counts'},formatFileSize(transfer.loaded),' / ',formatFileSize(transfer.total))) : null,
           h(ui.Button,{variant:'ghost',size:'sm',className:'rssh-files-transfer-stop',onClick:stopTransfer},t('acp.stop')))
         : busy ? h(React.Fragment,null,h(ui.StateDot,{state:'ongoing'}),t(operationRef.current?'acp.fileSaving':'agents.loading'))
-        : preview ? (dirty?t('files.modified'):preview.binary?'':t('files.saved'))
-        : loaded ? (truncated?t('files.truncated'):t('files.items',{count:entries.length})) : ''),
+        : preview ? (dirty?t('files.modified'):preview.binary?'':t('files.saved')) : ''),
     uploadPending ? h(ui.Modal, { open: true, title: t("acp.overwriteFile"), closeLabel: t("acp.close"),
       onClose: function () { setUploadPending(null); }, footer: h(React.Fragment, null,
         h(ui.Button, { variant: "outline", onClick: function () { setUploadPending(null); } }, t("acp.close")),

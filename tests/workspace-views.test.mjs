@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GIT_STATUS, gitEntryView, gitDiffView, groupSearchResults, searchLineParts, searchSteps, openRemoteTerminal, withReason } from '../src/client/workspace-views-model.js';
-import { emptyWorkspaceViews, sameSearch, answerIsFor, statusUnread, statusRead, statusReadAt, unsavedFiles, withShown, withoutKept } from '../src/client/workspace-views-store.js';
+import { GIT_STATUS, gitEntryView, gitFileChanges, gitDiffView, gitFiles, gitListsOf, isAttachment, groupSearchResults, searchLineParts, searchSteps, openRemoteTerminal, withReason } from '../src/client/workspace-views-model.js';
+import { emptyWorkspaceViews, sameSearch, answerIsFor, statusUnread, statusRead, statusReadAt, statusReloaded, unsavedFiles, withShown, withoutKept } from '../src/client/workspace-views-store.js';
+import { ROOT, beingRead, folderRead, folderReading, foldersOf, revealed, sortedEntries, toggled, treeRows } from '../src/client/files-tree-model.js';
 import { headerMessages } from '../src/client/conversation-header-model.js';
 
 const t = (key, args) => args ? key + ' ' + JSON.stringify(args) : key;
@@ -10,10 +11,11 @@ const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const headerWords = (key, args) => args ? headerMessages.zh[key].replace(/\{(\w+)\}/g, (_, name) => args[name]) : headerMessages.zh[key];
 const says = (key, args) => headerMessages.zh[key] ? headerWords(key, args) : key + (args ? ' ' + args.ago : '');
 
-test('The search and the Git view start with nothing asked or answered, and an answer on hand belongs to the search it answers', () => {
+test('The search, the Git view and the tree start with nothing asked, answered or open, and an answer on hand belongs to the search it answers', () => {
   assert.deepEqual(emptyWorkspaceViews(), {
     search: { query: '', kind: 'content', caseSensitive: false, selected: 0, answer: { status: 'idle' } },
-    git: { read: null, list: 'unstaged', selected: null, file: null },
+    tree: { open: [], folders: {} },
+    git: { read: null, reading: false, filter: 'all', selected: null, basis: 'unstaged', file: null, attachments: true },
   });
   const search = { query: 'md', kind: 'names', caseSensitive: false };
   assert.equal(answerIsFor({ status: 'idle' }, search), false, 'nothing was ever answered');
@@ -36,6 +38,117 @@ test('The Git status is read when the person comes to its view only when nothing
   assert.equal(statusRead({ ok: false }, at).error, 'Request failed', 'with no reason given, the usual words');
   // Nothing read: read. A report, or an answer that said there was none to have: kept, and read again only when asked.
   assert.deepEqual([null, ready, outside, failed].map(statusUnread), [true, false, false, false]);
+});
+
+test('A report of Git\u2019s that was read again replaces the one before; the file selected in it stays selected while Git still reports it, on a side it is still in, and its diff is to be read again — it was read against the report before. One Git no longer reports is no longer selected', () => {
+  const at = Date.UTC(2026, 11, 10, 3, 0, 0);
+  const report = { ok: true, unstaged: [{ path: 'a.js', status: 'modified' }, { path: 'both.js', status: 'modified' }], staged: [{ path: 'both.js', status: 'modified' }] };
+  const before = { read: { status: 'ready', report, at }, reading: true, filter: 'unstaged', selected: 'a.js', basis: 'unstaged', file: { status: 'ready', file: { path: 'a.js' } }, attachments: true };
+  // Still reported: it stays selected, and its diff — read against the report before — is said to be stale, so that the view reads it again.
+  const fresh = statusRead({ ok: true, unstaged: [{ path: 'a.js', status: 'modified', additions: 2, deletions: 1 }], staged: [], branch: 'main' }, at + 1000);
+  const again = statusReloaded(before, fresh);
+  assert.deepEqual([again.selected, again.file, again.basis, again.reading, again.read, again.filter, again.attachments], ['a.js', { status: 'stale' }, 'unstaged', false, fresh, 'unstaged', true]);
+  // A file shown as it is staged, which Git now reports only as not staged: read again on the side it is still in.
+  const stagedSide = { ...before, selected: 'both.js', basis: 'staged', file: { status: 'ready', file: { path: 'both.js' } } };
+  const onlyUnstaged = statusRead({ ok: true, unstaged: [{ path: 'both.js', status: 'modified' }], staged: [], branch: 'main' }, at + 1000);
+  assert.deepEqual([statusReloaded(stagedSide, onlyUnstaged).basis, statusReloaded(stagedSide, onlyUnstaged).file, statusReloaded(stagedSide, onlyUnstaged).selected], ['unstaged', { status: 'stale' }, 'both.js']);
+  const both = statusRead({ ...report, branch: 'main' }, at + 1000);
+  assert.deepEqual([statusReloaded(stagedSide, both).basis, statusReloaded(stagedSide, both).file], ['staged', { status: 'stale' }], 'and on the same side while it is still in both lists');
+  // No longer reported: nothing is selected, and nothing of its diff is kept.
+  const none = statusRead({ ok: true, unstaged: [], staged: [], branch: 'main' }, at + 1000);
+  assert.deepEqual([statusReloaded(before, none).selected, statusReloaded(before, none).file], [null, null]);
+  // A read that failed leaves no report to select from, and keeps its reason.
+  const failed = statusReloaded(before, statusRead({ ok: false }, at));
+  assert.deepEqual([failed.selected, failed.file, failed.read.status, failed.read.error, failed.reading], [null, null, 'failed', 'Request failed', false]);
+  assert.deepEqual([statusReloaded(before, statusRead({ ok: false, code: 'not_git_repository' }, at)).selected, statusReloaded(before, statusRead({ ok: false, code: 'not_git_repository' }, at)).read.status], [null, 'notRepository']);
+  assert.equal(before.selected, 'a.js', 'the state given is not changed in place');
+});
+
+test('The list of changes holds each file Git reported once, for the list shown — every file, those not staged yet, or those staged — and what was uploaded to the conversation is told apart by where Git says it is', () => {
+  const report = { ok: true, unstaged: [{ path: 'a.js' }, { path: 'both.js' }, { path: '.dsh-attachments/one.png' }], staged: [{ path: 'both.js' }, { path: 'new.txt' }, { path: '.dsh-attachments/two.png' }] };
+  assert.deepEqual(gitFiles(report, 'all'), ['a.js', 'both.js', '.dsh-attachments/one.png', 'new.txt', '.dsh-attachments/two.png'], 'not staged yet in Git\u2019s order, then what is only staged; a file in both lists is one row');
+  assert.deepEqual(gitFiles(report, 'unstaged'), ['a.js', 'both.js', '.dsh-attachments/one.png']);
+  assert.deepEqual(gitFiles(report, 'staged'), ['both.js', 'new.txt', '.dsh-attachments/two.png']);
+  assert.deepEqual(gitFiles(report, 'all').map(path => gitListsOf(report, path)), [['unstaged'], ['unstaged', 'staged'], ['unstaged'], ['staged'], ['staged']], 'each file knows which lists it is in');
+  assert.deepEqual(gitListsOf(report, 'gone.txt'), []); assert.deepEqual(gitListsOf(undefined, 'a.js'), []);
+  assert.deepEqual([gitFiles(undefined, 'all'), gitFiles({ unstaged: 'x', staged: null }, 'all'), gitFiles(report, 'other')], [[], [], ['a.js', 'both.js', '.dsh-attachments/one.png', 'new.txt', '.dsh-attachments/two.png']], 'with no report, or a list Git did not give, nothing is listed; a list not named is every file');
+  assert.deepEqual(['.dsh-attachments/one.png', '.dsh-attachments', 'src/.dsh-attachments/a.png', 'dsh-attachments/a.png', 'a.png'].map(isAttachment), [true, true, false, false, false], 'only what lies in that folder of the workspace');
+});
+
+test('What Git reported of one file is said for each list the file is in, and nothing for a file Git did not report', () => {
+  const report = { unstaged: [{ path: 'a.js', status: 'modified', additions: 3, deletions: 1 }, { path: 'new', status: 'untracked' }], staged: [{ path: 'a.js', status: 'modified', additions: 2, deletions: 0 }] };
+  const both = gitFileChanges(report, 'a.js', t);
+  assert.deepEqual(both.map(change => [change.list, change.label, change.additions, change.deletions]), [['unstaged', 'git.status.modified', 3, 1], ['staged', 'git.status.modified', 2, 0]], 'a file in both lists: once for each');
+  assert.deepEqual(gitFileChanges(report, 'new', t).map(change => [change.list, change.label, change.additions]), [['unstaged', 'git.status.untracked', undefined]], 'a file Git has not seen has nothing to count');
+  assert.deepEqual(gitFileChanges(report, 'README.md', t), [], 'a file Git did not report: nothing is said of it');
+  assert.deepEqual(gitFileChanges(undefined, 'a.js', t), [], 'nor is anything said while no report has been read');
+  assert.deepEqual(gitFileChanges({ unstaged: [], staged: [] }, 'a.js', t), []);
+});
+
+test('The entries of a folder are drawn folders first and in natural order, wherever in the list the Host put them', () => {
+  const entries = [{ name: 'file10', type: 'file' }, { name: 'src', type: 'directory' }, { name: 'file2', type: 'file' }, { name: 'B.md', type: 'file' }, { name: 'a.txt', type: 'file' }, { name: 'link', type: 'symlink' }];
+  // `file2` before `file10`, and a name's case does not put it after the rest; a link is listed with the files.
+  assert.deepEqual(sortedEntries(entries).map(entry => entry.name), ['src', 'a.txt', 'B.md', 'file2', 'file10', 'link']);
+  assert.equal(entries[0].name, 'file10', 'what the Host listed is not changed in place');
+  assert.deepEqual(sortedEntries([]), []);
+});
+
+test('A folder is opened and closed without losing what was read for it, and the folders on the way to a file are opened for it', () => {
+  assert.equal(ROOT, '.');
+  assert.deepEqual(foldersOf('a.txt'), [], 'a file at the root has no folder to open but the root, which is always shown');
+  assert.deepEqual(foldersOf('src/app/main.js'), ['src', 'src/app']);
+  const shut = { open: [], folders: { src: { entries: [{ name: 'a', type: 'file' }], truncated: false } } };
+  const open = toggled(shut, 'src');
+  assert.deepEqual(open, { open: ['src'], folders: shut.folders }, 'opening a folder keeps what was listed for it');
+  assert.deepEqual(toggled(open, 'src'), shut, 'and closing it keeps it too, so that nothing is listed anew when it is opened again');
+  assert.equal(toggled(open, 'src') === shut, false, 'a new state each time');
+  const shown = revealed(open, 'src/app/main.js');
+  assert.deepEqual(shown.open, ['src', 'src/app'], 'the folders on the way are opened');
+  assert.equal(revealed(shown, 'src/app/main.js'), shown, 'and a tree that already has them open is the tree itself');
+});
+
+test('What is kept for a folder: read again over what was on hand, failed over what was on hand, and never an empty folder for a listing that could not be read', () => {
+  const listed = { entries: [{ name: 'a', type: 'file' }], truncated: false };
+  assert.deepEqual(folderReading(undefined), { reading: true }, 'asked for the first time: nothing of it is on hand');
+  assert.deepEqual(folderReading(listed), { ...listed, reading: true }, 'asked for again: what was listed stays meanwhile');
+  assert.deepEqual(folderReading({ ...listed, error: 'offline' }), { ...listed, reading: true }, 'and a failure said before gives way to its being read');
+  assert.equal(beingRead(undefined), false); assert.equal(beingRead({ reading: true }), true); assert.equal(beingRead(listed), false);
+  assert.deepEqual(folderRead(undefined, { ok: true, entries: [{ name: 'a', type: 'file' }], truncated: true }, 'why'), { entries: [{ name: 'a', type: 'file' }], truncated: true });
+  assert.deepEqual(folderRead({ ...listed, reading: true }, { ok: true, entries: [], truncated: false }, 'why'), { entries: [], truncated: false }, 'what was listed before gives way to what is listed now');
+  assert.deepEqual(folderRead(undefined, { ok: false, error: 'offline' }, 'offline'), { error: 'offline' }, 'a folder that could not be read is not an empty one');
+  assert.deepEqual(folderRead({ ...listed, reading: true }, { ok: false }, 'offline'), { ...listed, error: 'offline' }, 'read again and failed: what was listed before stays, with the reason');
+  assert.deepEqual(folderRead(undefined, { ok: true, entries: null }, 'unreadable'), { error: 'unreadable' }, 'an answer that lists nothing that can be read is a failure, not an empty folder');
+});
+
+test('The rows of the tree are the root\u2019s entries and, under the folders that are open, theirs — each with its depth — and a line under a folder for how it stands', () => {
+  const file = name => ({ name, type: 'file' }), folder = name => ({ name, type: 'directory' });
+  const entries = [file('file10'), folder('src'), file('file2'), folder('docs'), folder('empty'), folder('broken'), folder('cut'), folder('waiting'), folder('shut')];
+  const tree = { open: ['src', 'docs', 'empty', 'broken', 'cut', 'waiting', 'src/app'], folders: {
+    [ROOT]: { entries, truncated: false },
+    src: { entries: [file('a.txt'), folder('app')], truncated: false },
+    'src/app': { entries: [], truncated: false },
+    docs: { reading: true },
+    empty: { entries: [], truncated: false },
+    broken: { error: 'No such directory' },
+    cut: { entries: [file('one.txt')], truncated: true, error: 'offline' },
+  } };
+  // The root does not say that it is being read again on a line of its own...
+  // Each row as what it is, its path, its depth, `open` for a folder that is open, and the reason of a failure.
+  const words = row => [row.kind === 'note' ? row.note : row.entry, row.path, row.depth, row.expanded === true ? 'open' : '', row.error ?? ''].join(' ').replace(/ +/g, ' ').trim();
+  assert.deepEqual(treeRows(tree).map(words), [
+    'directory broken 0 open', 'failed broken 1 No such directory',
+    'directory cut 0 open', 'failed cut 1 offline', 'file cut/one.txt 1', 'truncated cut 1',
+    'directory docs 0 open', 'loading docs 1',
+    'directory empty 0 open', 'empty empty 1',
+    'directory shut 0',
+    'directory src 0 open', 'directory src/app 1 open', 'empty src/app 2', 'file src/a.txt 1',
+    'directory waiting 0 open', 'loading waiting 1',
+    'file file2 0', 'file file10 0',
+  ], 'folders first and in natural order at every level; a folder never asked for and one being read each say so; a failed one says why; what was listed before a failure or a reading stays; a cut listing says so where it ends');
+  assert.deepEqual(treeRows({ open: [], folders: {} }), [{ kind: 'note', note: 'loading', path: ROOT, depth: 0 }], 'nothing read for the root: one line says it is being read');
+  const again = { open: [], folders: { [ROOT]: { entries, truncated: true, reading: true } } };
+  assert.deepEqual(treeRows(again).filter(row => row.depth === 0).map(words), ['loading . 0', 'directory broken 0', 'directory cut 0', 'directory docs 0', 'directory empty 0', 'directory shut 0', 'directory src 0', 'directory waiting 0', 'file file2 0', 'file file10 0', 'truncated . 0'],
+    'a root being read again keeps its rows and says so over them, and says at the end that the Host cut its listing');
 });
 
 test('When the report on hand was read is said in words of how long ago, in the form the conversation\u2019s header uses; nothing is said while no report is kept', () => {

@@ -80,12 +80,18 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
     const copyText = props.copyText == null ? rows.map(row => row.text).join('\n') : props.copyText;
     const status = textControlStatus(window, props.totalLines, labels, props.status);
     const gutter = `${rows.reduce((max, row) => Math.max(max, String(row.number ?? '').length, String(row.oldNumber ?? '').length), 3)}ch`;
+    // Where a way is given to go to a line of the file as it is now, the number of that line is the way: a control named for
+    // the line it goes to. A line that only the text before had has no number in the file now, so it is none.
+    const goLabel = number => textControlLabel(labels, 'openLine', 'Open line ' + number, number);
     function rowView(row, index) {
       if (!read) return text(row.text);
+      const go = diff && props.onLine && row.number != null;
       return h('div', {key: index, className: classes('rssh-native-read-line', diff && 'rssh-native-diff-line',
         diff && 'rssh-native-diff-' + (row.kind === 'remove' ? 'del' : row.kind || 'context')), 'data-kind': row.kind},
         diff ? h('span', {className: 'rssh-native-read-gutter', 'aria-hidden': true}, row.oldNumber ?? '') : null,
-        h('span', {className: 'rssh-native-read-gutter', 'aria-hidden': true}, row.number ?? ''),
+        go ? h('button', {type: 'button', className: 'rssh-native-read-gutter rssh-native-diff-goto', title: goLabel(row.number),
+          'aria-label': goLabel(row.number), onClick: () => props.onLine(row.number)}, row.number)
+          : h('span', {className: 'rssh-native-read-gutter', 'aria-hidden': true}, row.number ?? ''),
         h('span', {className: 'rssh-native-read-content', style: diff ? {color: 'inherit'} : undefined}, text(row.text)));
     }
     const expand = h(Expansion, {window, expanded, setExpanded, labels, id,
@@ -118,7 +124,7 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
       const rows = diffLines(diff.oldText, diff.newText);
       const added = rows.filter(row => row.kind === 'add').length, removed = rows.filter(row => row.kind === 'remove').length;
       return h(TextBlock, {key: text(diff.path) + ':' + index, className: props.className,
-        label: diff.path || textControlLabel(props.labels, 'codeLabel', 'Code'), labels: props.labels,
+        label: diff.path || textControlLabel(props.labels, 'codeLabel', 'Code'), labels: props.labels, onLine: props.onLine,
         maxLines: props.maxLines, rows, numbers: true, diff: true, copyText: text(diff.newText), status: '+' + added + ' / −' + removed});
     }));
   }
