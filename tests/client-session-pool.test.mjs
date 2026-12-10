@@ -335,13 +335,12 @@ test('pool belongs to plugin lifetime and UI detachment releases only its lease'
   assert.match(index,/ctx.effect\(\(\)=>\(\)=>clients.dispose\(\)\)/);
   assert.match(chat,/return \(\)=>lease.release\(\)/);assert.doesNotMatch(chat,/new SessionClient\(|next.dispose\(|onAcknowledged/);
   assert.match(chat,/useSyncExternalStore\(composer.subscribe,composer.getSnapshot/);
-  assert.match(tail,/conversationActivity\(state\)/);
-  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
+  assert.match(tail,/const presentation=runningTailPresentation\(state,Date\.now\(\),clock\)/);
   const tailBody=tail.slice(tail.indexOf('export function RunningTail'));
-  assert.doesNotMatch(tailBody,/connectionLabelKey|'flow\.connecting'|'flow\.connection'/,'connection notices live only in the status bar');
+  assert.doesNotMatch(tailBody,/connectionLabelKey|'flow\.connecting'|'flow\.connection'|'flow\.remote|'flow\.sync/,'connection notices live only in the status bar: the row keeps its last words and stays still');
   assert.match(source('connection-status.js'),/export function ConnectionStatusBar/);
   assert.match(source('chat.js'),/h\(ConnectionStatusBar,\{presentation:connection,onRetry:mode=>client\.connect\(mode\)/);
-  assert.match(source('stream-view-model.js'),/state.everConnected\?'reconnecting':'connecting'/);
+  assert.match(source('running-tail-model.js'),/const unobservable=connectionPresentation\(state,\{now:\(\)=>now\}\)!==null;/,'the row takes the Session\'s reachability from the status bar\'s one source');
 });
 
 

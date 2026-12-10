@@ -127,59 +127,55 @@ test('the folder button shows the files when the sidebar is folded, folds them o
 const scopeOf = (sessionId, turnId = 't1') => JSON.stringify([sessionId, turnId]);
 const runningState = (startedAt, sessionId = 's') => ({ running: true, binding: { sessionId }, turns: { [scopeOf(sessionId)]: { status: 'running', startedAt, startSeq: 1 } } });
 
-test('an idle session has no tail; a connection being made or remade is named before any turn is looked for', () => {
-  assert.equal(runningTailPresentation({}, { kind: 'idle' }), null);
-  for (const kind of ['connecting', 'reconnecting']) {
-    const tail = runningTailPresentation(runningState(1000), { kind }, 61000);
-    assert.equal(tail.phase, 'connection', kind);
-    assert.equal(tail.startedAt, null, kind); assert.equal(tail.seconds, null, kind); assert.equal(tail.clock, false, kind);
-    assert.equal(tail.animate, false, kind); assert.equal(tail.footer, false, kind); assert.equal(tail.showActivity, true, kind);
+test('an idle session has no tail; a connection being made or remade keeps the row still; a wait for a person outranks a running turn', () => {
+  assert.equal(runningTailPresentation({}, 61000), null);
+  assert.equal(runningTailPresentation({ running: true, binding: { sessionId: 's' }, turns: {} }, 61000).state, 'diving', 'a Session said to run, with no Turn known open, keeps the app\'s sentence');
+  for (const patch of [{ connecting: true }, { connected: false, everConnected: true }]) {
+    const tail = runningTailPresentation({ ...runningState(1000), connected: true, ...patch }, 61000);
+    assert.equal(tail.unobservable, true, JSON.stringify(patch), 'the status bar is saying why, so the row does not move');
+    assert.equal(tail.ticking, false); assert.equal(tail.startedAt, 1000, 'the start is still the Turn\'s own');
   }
   for (const kind of ['permission', 'question']) {
-    const tail = runningTailPresentation(runningState(1000), { kind }, 61000);
-    assert.equal(tail.phase, 'waiting', kind, 'waiting for a person outranks a running turn');
-    assert.equal(tail.footer, true, kind); assert.equal(tail.showActivity, true, kind); assert.equal(tail.animate, false, kind);
+    const tail = runningTailPresentation({ ...runningState(1000), connected: true, [kind === 'permission' ? 'permissions' : 'elicitations']: [{}] }, 61000);
+    assert.equal(tail.state, kind === 'permission' ? 'approval' : 'answer', 'waiting for a person outranks a running turn');
+    assert.equal(tail.waiting, true); assert.equal(tail.seconds, 60, 'and its clock counts the wait');
   }
 });
 
 test("a running turn's elapsed time is read from the turn's own start, never from the session's age or the mount", () => {
-  const state = runningState(1000);
-  const tool = { kind: 'tool', title: 'Bash' };
-  const tail = runningTailPresentation(state, tool, 61999);
-  assert.equal(tail.phase, 'running'); assert.equal(tail.scope, scopeOf('s'));
-  assert.equal(tail.startedAt, 1000); assert.equal(tail.seconds, 60); assert.equal(tail.clock, true); assert.equal(tail.animate, true);
-  assert.equal(tail.footer, true); assert.equal(tail.showActivity, true); assert.equal(tail.activeCount, null);
+  const state = { ...runningState(1000), connected: true };
+  const tail = runningTailPresentation(state, 61999);
+  assert.equal(tail.state, 'diving'); assert.equal(tail.scope, scopeOf('s'));
+  assert.equal(tail.startedAt, 1000); assert.equal(tail.seconds, 60); assert.equal(tail.ticking, true);
   // Another session's running turn is not this conversation's.
-  assert.equal(runningTailPresentation({ ...state, binding: { sessionId: 'another-session' } }, tool, 61000).phase, 'pending', 'a running turn of another session is not this one');
+  const other = runningTailPresentation({ ...state, binding: { sessionId: 'another-session' } }, 61000);
+  assert.equal(other.state, 'diving'); assert.equal(other.scope, null); assert.equal(other.seconds, null, 'a running turn of another session is not this one');
   // A start that is missing or not a positive finite number shows no clock rather than a wrong one.
   for (const startedAt of [undefined, null, '1000', NaN, Infinity, 0, -5]) {
-    const tail = runningTailPresentation(runningState(startedAt), tool, 61000);
-    assert.equal(tail.phase, 'running'); assert.equal(tail.startedAt, null); assert.equal(tail.seconds, null); assert.equal(tail.clock, false);
+    const tail = runningTailPresentation(runningState(startedAt), 61000);
+    assert.equal(tail.state, 'diving'); assert.equal(tail.startedAt, null); assert.equal(tail.seconds, null); assert.equal(tail.ticking, false);
   }
   // A clock that has not reached the start yet, or is not a time, gives no seconds either.
-  assert.equal(runningTailPresentation(state, tool, 999).seconds, null);
-  assert.equal(runningTailPresentation(state, tool, NaN).seconds, null);
-  // Before the first turn starts, or when the owner says nothing runs, the tail is pending.
-  assert.equal(runningTailPresentation({ ...state, turns: {} }, tool, 61000).phase, 'pending');
-  assert.equal(runningTailPresentation({ ...state, running: false }, tool, 61000).phase, 'pending');
-  assert.equal(runningTailPresentation({ ...state, binding: {} }, tool, 61000).phase, 'pending');
+  assert.equal(runningTailPresentation(state, 999).seconds, null);
+  assert.equal(runningTailPresentation(state, NaN).seconds, null);
+  // Before a turn starts, or when the owner says nothing runs, there is no open turn to time.
+  assert.equal(runningTailPresentation({ ...state, turns: {} }, 61000).seconds, null);
+  assert.equal(runningTailPresentation({ ...state, running: false }, 61000).holding, true, 'the owner says nothing runs, but the Turn is still open: the row keeps its slot, unseen');
+  assert.equal(runningTailPresentation({ ...state, running: false, turns: { [scopeOf('s')]: { status: 'completed', startedAt: 1000, startSeq: 1 } } }, 61000), null, 'once the Turn is closed there is no row');
+  assert.equal(runningTailPresentation({ ...state, binding: {} }, 61000).seconds, null);
 });
 
-test('activity the process group or the footer already states is left out of the tail, and a counted activity keeps its count', () => {
-  const state = runningState(1000);
-  for (const kind of ['activity', 'working', 'thinking']) {
-    const tail = runningTailPresentation(state, { kind }, 61000);
-    assert.equal(tail.showActivity, false, kind); assert.equal(tail.activeCount, null, kind);
+test('calls the Agent reports running are said with their count; what the process group says about a reply or a thought is not repeated as a state', () => {
+  const state = { ...runningState(1000), connected: true };
+  const call = (seq, kind, status = 'in_progress') => ({ type: 'tool', seq, tool: { sessionId: 's', turnId: 't1', toolCallId: `c${seq}`, kind, status, seq } });
+  const tail = runningTailPresentation({ ...state, items: [call(2, 'execute'), call(3, 'read')] }, 61000);
+  assert.deepEqual(tail.tools, { kind: 'read', count: 2 }, 'the latest running call names the kind, and both are counted');
+  assert.deepEqual(runningTailPresentation({ ...state, items: [call(2, 'execute')] }, 61000).tools, { kind: 'execute', count: 1 }, 'one call is not a count worth a word, but it is still said to run');
+  for (const item of [{ type: 'assistant', sessionId: 's', turnId: 't1', seq: 4, text: 'Writing' }, { type: 'thought', sessionId: 's', turnId: 't1', seq: 4, text: 'Thinking', streaming: true }]) {
+    const tail = runningTailPresentation({ ...state, items: [item] }, 61000);
+    assert.equal(tail.state, 'diving', item.type + ' is not a state of its own');
+    assert.equal(tail.tools, undefined);
   }
-  for (const kind of ['tool', 'replying', 'intervention']) assert.equal(runningTailPresentation(state, { kind }, 61000).showActivity, true, kind);
-  assert.equal(runningTailPresentation(state, { kind: 'activity', count: 4 }, 61000).activeCount, 4);
-  assert.equal(runningTailPresentation(state, { kind: 'activity', count: 1 }, 61000).activeCount, null, 'one activity is not a count worth a line');
-  assert.equal(runningTailPresentation(state, { kind: 'activity', count: '4' }, 61000).activeCount, null, 'a count is a number');
-  // Before there is a footer, the activity row is shown, and carries no count.
-  const pending = runningTailPresentation({ ...state, turns: {} }, { kind: 'activity', count: 4 }, 61000);
-  assert.equal(pending.showActivity, true); assert.equal(pending.activeCount, null);
-  // Waiting for a person keeps the tool row and drops the generic working row.
-  assert.equal(runningTailPresentation(state, { kind: 'permission' }, 61000).footer, true);
 });
 
 test('elapsed time is spelled in whole units, largest first, and is absent when there is no whole second to show', () => {

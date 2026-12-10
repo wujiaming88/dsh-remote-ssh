@@ -342,47 +342,208 @@ if (!installed || !uiDeps) {
     } finally { await bare.unmount(); }
   });
 
-  test('the running tail says what the Agent is doing — an activity, a wait for the reader, a reply being written, a thought — and how long the turn has run', async () => {
-    const startedAt = Date.now() - 62000;
-    const state = (patch = {}) => ({ ...initialState(), connected: true, running: true, binding: { sessionId: 'root', startedAt, status: 'ready', transportState: 'connected' }, turns: { [scope]: { status: 'running', startSeq: 1, startedAt } }, items: [], permissions: [], elicitations: [], ...patch });
-    const active = tool('k1', 2, { kind: 'commands', name: 'Bash', title: 'npm test', toolCallId: 'c', status: 'in_progress', locations: [] });
-    const tail = async patch => { const page = await mount(RunningTail, { state: state(patch), t }); try { return { ...page, el: page.container.firstElementChild }; } catch (error) { await page.unmount(); throw error; } };
-    let page = await tail({ items: [active] });
+  // ---- The running line (RunningTail) ----
+  const startedAt = () => Date.now() - 62000;
+  const live = (patch = {}) => ({ ...initialState(), connected: true, running: true, binding: { sessionId: 'root', startedAt: 1000, status: 'ready', transportState: 'connected' },
+    turns: { [scope]: { status: 'running', startSeq: 1, startedAt: startedAt() } }, items: [], permissions: [], elicitations: [], ...patch });
+  const command = (key, seq, patch = {}) => tool(key, seq, { kind: 'execute', name: 'Bash', title: 'npm test', toolCallId: 'c-' + key, status: 'in_progress', locations: [], ...patch });
+  // The kind the line reads is the ACP kind the Agent reported (execute, read, …), never the call's title.
+  const call = (key, seq, kind, patch = {}) => tool(key, seq, { kind, toolCallId: 'c-' + key, status: 'in_progress', locations: [], ...patch });
+  const row = page => page.container.querySelector('.rssh-running-tail');
+  const said = page => text(row(page).querySelector('.rssh-running-text-base'));
+  const announced = page => row(page).querySelector('[role="status"]');
+  async function tail(state) {
+    const page = await mount(RunningTail, { state, t });
+    try { return { ...page, state }; } catch (error) { await page.unmount(); throw error; }
+  }
+  const english = (key, params = {}) => (flowMessages.en[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+  // The clock moved by hand: what the page reads for now, and the one interval the line asks for.
+  async function withClock(t, run) {
+    const real = { now: Date.now, set: globalThis.setInterval, clear: globalThis.clearInterval }, timers = new Map(); let id = 0, now = Date.now();
+    Date.now = () => now;
+    globalThis.setInterval = (fn, ms) => { const key = ++id; timers.set(key, { fn, ms }); return key; };
+    globalThis.clearInterval = key => { timers.delete(key); };
+    t.after(() => { Date.now = real.now; globalThis.setInterval = real.set; globalThis.clearInterval = real.clear; });
+    await run({ timers, advance: ms => { now += ms; }, strike: () => act(async () => { for (const { fn } of [...timers.values()]) fn(); }) });
+  }
+
+  test('the running line is one row: it says what the Agent reported — a running call by its kind, otherwise the app’s own sentence — with the turn’s own clock, and never a reply being written or a thought', async () => {
+    let page = await tail(live({ items: [command('k1', 2)] }));
     try {
-      assert.equal(page.el.getAttribute('role'), 'group'); assert.equal(page.el.getAttribute('aria-label'), '运行状态'); assert.equal(page.el.getAttribute('data-phase'), 'running');
-      // The process group above already names the tool, so the tail only says that the turn runs, and for how long.
-      assert.equal(page.el.querySelector('.rssh-running-activity'), null, 'a tool\'s own title is not repeated here');
-      assert.match(text(page.el), /本轮进行中/, 'the turn is said to be in progress'); assert.match(text(page.el), /本轮用时 1 分 2 秒/, 'and for how long, in minutes and seconds');
-      assert.ok(page.el.querySelector('time[datetime="PT62S"]'), 'as a time the browser can read'); assert.ok(page.el.querySelector('.rssh-running-dots'), 'shown as moving');
-      assert.equal(page.el.querySelector('.rssh-running-footer').getAttribute('aria-live'), 'off', 'the ticking clock is not announced over and over');
+      const el = row(page);
+      assert.equal(el.getAttribute('role'), 'group'); assert.equal(el.getAttribute('aria-label'), '运行状态'); assert.equal(el.getAttribute('data-state'), 'tools');
+      assert.equal(el.children.length, 2, 'the announcement and the row: one line, no foot under a border');
+      assert.equal(said(page), '正在运行命令，本轮用时 1 分 2 秒 ···', 'the kind of the call, and for how long the turn has run');
+      assert.doesNotMatch(text(el), /npm test/, 'the call’s own title stays on its row');
+      assert.ok(el.querySelector('time[datetime="PT62S"][role="timer"][aria-live="off"]'), 'the clock is a time the browser can read, and is not announced');
+      assert.match(el.querySelector('time').title, /包含等待审批和等待回答/, 'and its tooltip says that it includes waiting');
+      assert.equal(el.querySelector('[data-waiting], [data-still], [data-holding], .rssh-running-footer, .rssh-running-activity'), null);
+      // The app's whale tail: the mask animation's box and the tail at rest, the latter wherever the former cannot run.
+      const icon = el.querySelector('.rssh-running-icon[aria-hidden="true"]');
+      assert.ok(icon.querySelector('.rssh-running-whale-animated')); assert.match(icon.querySelector('svg.rssh-running-whale-still path').getAttribute('d'), /^M8\.844 13\.742/, 'DSH’s own drawing of the tail at rest');
+      assert.equal(el.querySelector('.rssh-native-dot'), null, 'no warning dot while the Agent works');
+      assert.ok(el.querySelector('.rssh-running-text[data-shimmer] > .rssh-running-text-decoration[aria-hidden][inert] .rssh-running-highlight > .rssh-running-text-base'), 'the words shimmer through a decorative copy that assistive technology ignores');
+      assert.equal(said(page), text(el.querySelector('.rssh-running-highlight .rssh-running-text-base')), 'the copy holds the same words');
     } finally { await page.unmount(); }
-    page = await tail({ items: [active, tool('k2', 3, { kind: 'commands', name: 'Bash', title: 'npm run build', toolCallId: 'c2', status: 'in_progress', locations: [] })] });
-    try { assert.match(text(page.el), /2 项进行中/, 'two tools running at once are counted'); } finally { await page.unmount(); }
-    page = await tail({ items: [item('assistant', 'a1', { seq: 1, text: 'Part' })] });
+    page = await tail(live({ items: [command('k1', 2), command('k2', 3, { kind: 'read', name: 'Read', title: 'src/index.js' })] }));
+    try { assert.equal(said(page), '正在读取文件等 2 项，本轮用时 1 分 2 秒 ···', 'with several calls running the latest names the kind and the count follows'); } finally { await page.unmount(); }
+    for (const [items, words] of [
+      [[item('assistant', 'a1', { seq: 1, text: 'Part' })], '深度求索中，用时 1 分 2 秒 ···'],
+      [[thought('t1', 1)], '深度求索中，用时 1 分 2 秒 ···'],
+      [[call('k1', 2, 'think', { name: 'Agent', title: 'Explore the repository' })], '正在调用工具，本轮用时 1 分 2 秒 ···'],
+      [[{ type: 'compaction', key: 'k', sessionId: 'root', turnId: 'turn', compactionId: 'k1', status: 'in_progress', seq: 2 }], '正在压缩…，本轮用时 1 分 2 秒 ···'],
+      [[{ type: 'error', key: 'e', sessionId: 'root', turnId: 'turn', retryable: true, message: 'Reconnecting... 1/5', seq: 2 }], '正在重试模型请求，本轮用时 1 分 2 秒 ···'],
+    ]) {
+      page = await tail(live({ items }));
+      try { assert.equal(said(page), words, items[0].type); assert.doesNotMatch(text(row(page)), /正在生成回复|思考中|本轮进行中/, 'no Agent reports that the model is writing or thinking'); } finally { await page.unmount(); }
+    }
+    page = await tail(live({ turns: {} }));
+    try { assert.equal(said(page), '深度求索中', 'a Session said to run with no Turn known open gets the app’s sentence, and no time that nothing reported'); assert.equal(row(page).querySelector('time'), null); } finally { await page.unmount(); }
+    page = await tail(live({ binding: { sessionId: 'root', startedAt: 1000, status: 'closed', transportState: 'connected' }, running: false }));
+    try { assert.equal(page.container.firstElementChild, null, 'a Session that ended is read-only history'); } finally { await page.unmount(); }
+  });
+
+  test('a wait for a person is said in the app’s words, with its warning dot, without shimmer, and the clock keeps counting the wait', async () => {
+    let page = await tail(live({ items: [command('k1', 2)], permissions: [{ requestId: 'p1', toolCallId: 'c-k1' }] }));
     try {
-      assert.match(text(page.el.querySelector('.rssh-running-activity-text')), /正在生成回复/, 'a reply being written is said');
-      assert.equal(page.el.querySelector('.rssh-running-activity').getAttribute('aria-live'), 'polite', 'and announced once');
-      assert.match(text(page.el), /本轮用时/, 'with the clock beside it');
+      const el = row(page);
+      assert.equal(el.getAttribute('data-state'), 'approval'); assert.ok(el.hasAttribute('data-waiting'));
+      assert.equal(said(page), '等待审批，本轮用时 1 分 2 秒', 'no trailing dots: nothing is moving');
+      assert.ok(el.querySelector('.rssh-running-row > .rssh-native-dot[data-state="warning"][aria-hidden="true"]'), 'the approval card’s warning dot');
+      assert.equal(el.querySelector('.rssh-running-icon'), null); assert.equal(el.querySelector('.rssh-running-text-decoration'), null); assert.equal(el.querySelector('[data-shimmer]'), null, 'a wait is still');
+      assert.ok(el.querySelector('time[datetime="PT62S"]'), 'the clock counts the wait');
     } finally { await page.unmount(); }
-    page = await tail({ items: [thought('t1', 1)] });
-    try { assert.equal(page.el.querySelector('.rssh-running-activity'), null, 'a thought in progress is not repeated: its group says it'); assert.ok(page.el.querySelector('.rssh-running-dots')); } finally { await page.unmount(); }
-    page = await tail({ items: [active], permissions: [{ requestId: 'p1', toolCallId: 'c' }] });
+    page = await tail(live({ elicitations: [{ requestId: 'q1' }] }));
+    try { assert.equal(row(page).getAttribute('data-state'), 'answer'); assert.equal(said(page), '等待回答，本轮用时 1 分 2 秒'); } finally { await page.unmount(); }
+    page = await tail(live({ running: false, turns: {}, permissions: [{ requestId: 'p1' }] }));
+    try { assert.equal(said(page), '等待审批', 'a wait outside any running turn is said with no clock: nothing has started'); assert.equal(row(page).querySelector('time'), null); } finally { await page.unmount(); }
+  });
+
+  test('the words are announced once for each change of the state, and the time never', async () => {
+    let page = await tail(live({ items: [command('k1', 2)] }));
     try {
-      assert.equal(page.el.getAttribute('data-phase'), 'waiting');
-      assert.match(text(page.el.querySelector('.rssh-running-activity-text')), /等待权限确认/, 'a wait for the reader is said');
-      assert.match(text(page.el.querySelector('.rssh-running-caption')), /等待你的操作/, 'and the turn is said to wait, not to run');
+      const first = announced(page);
+      assert.equal(first.className, 'rssh-flow-sr'); assert.equal(first.getAttribute('aria-live'), 'polite'); assert.equal(first.getAttribute('aria-atomic'), 'true');
+      assert.equal(first.textContent, '正在运行命令', 'the state’s words, without the time');
+      await page.rerender(RunningTail, { state: live({ items: [command('k1', 2)] }), t });
+      assert.equal(announced(page), first, 'the same node, not a new announcement');
+      await page.rerender(RunningTail, { state: live({ items: [command('k1', 2), command('k2', 3)] }), t });
+      assert.equal(announced(page), first, 'a change of count alone does not re-announce'); assert.equal(announced(page).textContent, '正在运行命令等 2 项');
+      await page.rerender(RunningTail, { state: live({ items: [command('k1', 2, { status: 'completed' })] }), t });
+      assert.equal(announced(page).textContent, '深度求索中', 'a change of state does');
+      await page.rerender(RunningTail, { state: live({ items: [] }), t });
+      assert.doesNotMatch(announced(page).textContent, /\d/, 'and still no time in it');
     } finally { await page.unmount(); }
-    page = await tail({ elicitations: [{ requestId: 'q1' }] });
-    try { assert.match(text(page.el), /等待你的回答/, 'and a question is'); } finally { await page.unmount(); }
-    page = await tail({ turns: {} });
+  });
+
+  test('the clock counts the turn from its start, keeps counting while a person is waited for, stops where the client recorded the loss while the Session cannot be observed — the row still — and moves again from the same start', async context => {
+    await withClock(context, async clock => {
+      // The turn began 62 seconds ago, once: every later state below is the same turn, read as the clock moves.
+      const began = Date.now() - 62000, open = { status: 'running', startSeq: 1, startedAt: began };
+      const at = patch => live({ turns: { [scope]: open }, ...patch });
+      let page = await tail(at({ items: [command('k1', 2)] }));
+      try {
+        assert.equal(clock.timers.size, 1, 'one interval while the turn runs');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '正在运行命令，本轮用时 1 分 3 秒 ···');
+        await page.rerender(RunningTail, { state: at({ items: [command('k1', 2)], permissions: [{ requestId: 'p1', toolCallId: 'c-k1' }] }), t });
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '等待审批，本轮用时 1 分 4 秒', 'the wait is part of the turn’s time');
+        await page.rerender(RunningTail, { state: at({ items: [command('k1', 2)] }), t });
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '正在运行命令，本轮用时 1 分 5 秒 ···');
+        clock.advance(2000);   // the stream drops; the bar is owed once its grace window has passed
+        const outOfReach = () => at({ items: [command('k1', 2)], connected: false, everConnected: true, disconnectedAt: Date.now() - 2000 });
+        await page.rerender(RunningTail, { state: outOfReach(), t });
+        const el = row(page);
+        assert.ok(el.hasAttribute('data-still'), 'the row is still');
+        assert.equal(said(page), '正在运行命令，本轮用时 1 分 5 秒 ···', 'the clock stops at its last reading: the two seconds since are not counted');
+        assert.equal(el.querySelector('.rssh-running-text-decoration'), null); assert.equal(el.querySelector('[data-shimmer]'), null, 'no shimmer while the Session cannot be observed');
+        assert.equal(clock.timers.size, 0, 'and nothing ticks for it');
+        assert.equal(announced(page).textContent, '正在运行命令', 'nothing new is announced: the status bar alone explains');
+        clock.advance(5000); await page.rerender(RunningTail, { state: outOfReach(), t });
+        assert.equal(said(page), '正在运行命令，本轮用时 1 分 5 秒 ···', 'it stays stopped');
+        await page.rerender(RunningTail, { state: at({ items: [command('k1', 2)] }), t });
+        assert.equal(said(page), '正在运行命令，本轮用时 1 分 12 秒 ···', 'observed again: read at once, from the original start');
+        assert.equal(row(page).hasAttribute('data-still'), false); assert.equal(clock.timers.size, 1);
+      } finally { await page.unmount(); }
+      // Opened while the Session is already out of reach: the reading is the one the client recorded for the loss, and none without it.
+      page = await tail(at({ items: [command('k1', 2)], connected: false, everConnected: true, disconnectedAt: began + 9000 }));
+      try { assert.equal(said(page), '正在运行命令，本轮用时 9 秒 ···'); assert.ok(row(page).hasAttribute('data-still')); assert.equal(clock.timers.size, 0); } finally { await page.unmount(); }
+      page = await tail(at({ items: [command('k1', 2)], connected: false, everConnected: true, connecting: true }));
+      try { assert.equal(said(page), '正在运行命令', 'no recorded instant, no reading: no time is invented'); assert.equal(row(page).querySelector('time'), null); } finally { await page.unmount(); }
+    });
+  });
+
+  test('in English the line reads the same: the app’s sentence, a running call by its kind, a wait for a person', async () => {
+    const open = async (state, check) => { const page = await mount(RunningTail, { state, t: english }); try { check(text(row(page).querySelector('.rssh-running-text-base')), announced(page).textContent); } finally { await page.unmount(); } };
+    await open(live({ items: [] }), (said, told) => { assert.equal(said, 'Deep diving for 1 m 2 s ···'); assert.equal(told, 'Deep diving'); });
+    await open(live({ items: [command('k1', 2), command('k2', 3, { kind: 'read', name: 'Read' })] }), said => { assert.equal(said, 'Reading files, 2 in progress, turn elapsed 1 m 2 s ···'); });
+    await open(live({ permissions: [{ requestId: 'p1' }] }), said => { assert.equal(said, 'Waiting for approval, turn elapsed 1 m 2 s'); });
+  });
+
+  test('after the Session stops and before its turn closes the row keeps its slot, unseen and unsaid; a turn’s end hands the line over to its summary in the same render', async () => {
+    // As the conversation page arranges them: the transcript and then the line, in one column.
+    const items = [item('user', 'u1', { text: 'Run the tests', seq: 1 }), thought('t1', 2), command('k1', 3)];
+    const began = Date.now() - 62000;
+    const turn = extra => ({ status: 'running', startSeq: 1, startedAt: began, ...extra });
+    // As the conversation page arranges them: the transcript and then the line, in one column.
+    const draw = (page, state, running) => page.rerender(React.createElement('div', { className: 'rssh-transcript-column' },
+      React.createElement(Transcript, { items: state.items, turns: state.turns, running, preferences: { transcriptView: 'standard' }, t, labels: { markdown: markdownLabels }, openFile: () => 'opened', rootSessionId: 'root', attachmentContext: { id: 'ctx1', dshSessionId: 'dsh1', loadImage: async () => null } }),
+      React.createElement(RunningTail, { state, t })));
+    const page = await mount('div', { className: 'rssh-transcript-column' });
     try {
-      assert.equal(page.el.getAttribute('data-phase'), 'pending', 'nothing has begun');
-      assert.match(text(page.el), /等待 Agent 进展/, 'a turn not yet begun is said to be waited for'); assert.equal(page.el.querySelector('.rssh-running-footer'), null, 'with no clock: nothing has started');
-      assert.equal(page.el.querySelector('time'), null, 'and no time is invented');
+      await draw(page, live({ items }), true);
+      assert.ok(row(page), 'the line is under the turn while it runs'); assert.equal(page.container.querySelector('.rssh-turn-summary'), null, 'and there is no summary yet');
+      // The Agent fails the Session without a stop for the turn: the line keeps its height and says nothing.
+      await draw(page, live({ items, running: false }), false);
+      assert.ok(row(page).hasAttribute('data-holding'), 'the row holds its slot'); assert.equal(row(page).getAttribute('aria-hidden'), 'true');
+      assert.equal(announced(page), null, 'nothing is announced for it'); assert.equal(row(page).querySelector('time'), null);
+      assert.equal(page.container.querySelector('.rssh-turn-summary'), null, 'the turn has not closed, so there is no summary yet');
+      // The turn is reconciled: the summary takes the slot in this same render, and the line is gone.
+      const ended = live({ items, running: false, turns: { [scope]: turn({ status: 'interrupted', stopReason: 'lost' }) } });
+      await draw(page, ended, false);
+      assert.equal(row(page), null); assert.match(text(page.container.querySelector('.rssh-turn-summary')), /已中断/, 'the turn’s summary has taken the line’s place');
+      // The ordinary end: the stop event settles the turn and the line together.
+      const stopped = live({ items: [...items, item('assistant', 'a1', { seq: 4, lastSeq: 4, text: 'Done' })], running: false, turns: { [scope]: turn({ status: 'completed', endSeq: 4, endedAt: Date.now() }) } });
+      await draw(page, stopped, false);
+      assert.equal(row(page), null); assert.match(text(page.container.querySelector('.rssh-turn-summary')), /^已完成，用时 /);
     } finally { await page.unmount(); }
-    for (const patch of [{ connecting: true }, { connected: false, everConnected: true }]) {
-      page = await tail(patch);
-      try { assert.equal(page.el, null, 'while the connection is being made, nothing is shown here: the status bar says it'); } finally { await page.unmount(); }
+  });
+
+  test('the line’s stylesheet parses as written: the app’s own conditions for the animation, the tail at rest otherwise, and pieces that never break inside', async context => {
+    const { readFileSync } = await import('node:fs');
+    const style = document.createElement('style'); style.textContent = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8'); document.head.append(style);
+    context.after(() => style.remove());
+    {
+      const rules = [];
+      const walk = list => { for (const rule of list) { rules.push(rule); if (rule.cssRules) walk(rule.cssRules); } };
+      walk(style.sheet.cssRules);
+      const pick = selector => rules.find(rule => rule.selectorText === selector);
+      const supports = rules.find(rule => rule.constructor.name === 'CSSSupportsRule' && /rssh-running/.test(rule.cssText));
+      assert.equal(supports.conditionText, "(mask-mode: alpha) and (mask-image: url(''))", 'the app’s test for a mask animation');
+      const media = supports.cssRules[0];
+      assert.equal(media.constructor.name, 'CSSMediaRule'); assert.equal(media.media.mediaText, '(prefers-reduced-motion: no-preference) and (forced-colors: none)', 'not under reduced motion, not under forced colours');
+      assert.match(media.cssRules[0].selectorText, /^\.rssh-running-tail:not\(\[data-still\]\) \.rssh-running-whale-animated$/);
+      assert.match(media.cssRules[0].style.mask, /url\(["']\.\/assets\/running-whale@2x\.png["']\) center \/ 100% 100% no-repeat/); assert.match(media.cssRules[0].style.cssText, /mask-mode: alpha;/);
+      assert.match(media.cssRules[1].selectorText, /^\.rssh-running-tail:not\(\[data-still\]\) \.rssh-running-whale-still$/); assert.equal(media.cssRules[1].style.display, 'none');
+      assert.equal(pick('.rssh-transcript-column > .rssh-transcript-item:has(+ .rssh-running-tail)').style.cssText, 'margin-bottom: 0;', 'the row above the line keeps no margin of its own below it');
+      const reduced = rules.find(rule => rule.constructor.name === 'CSSMediaRule' && rule.media.mediaText === '(prefers-reduced-motion: reduce)' && /rssh-running/.test(rule.cssText));
+      assert.equal(reduced.cssRules[0].style.display, 'none', 'under reduced motion the shimmer is not drawn');
+      for (const selector of ['.rssh-running-text-base', '.rssh-running-highlight > .rssh-running-text-base', '.rssh-running-piece', '.rssh-running-icon', '.rssh-running-row', '.rssh-running-tail[data-holding]']) assert.ok(pick(selector), selector + ' is a rule the browser kept');
+      assert.equal(pick('.rssh-running-highlight > .rssh-running-text-base').style.width, '100%', 'the shimmer’s copy is as wide as the words, so it breaks where they break');
+      assert.equal(pick('.rssh-running-highlight').style.display, 'block', 'a block, as the app’s highlight: only then does its travel against the sweep apply');
+      // What the browser computes from them, for a row drawn as the line draws it.
+      const page = await mount(RunningTail, { state: live({ items: [command('k1', 2)] }), t });
+      try {
+        const computed = selector => getComputedStyle(selector === '.rssh-running-tail' ? row(page) : row(page).querySelector(selector));
+        assert.equal(computed('.rssh-running-text-base').flexWrap, 'wrap', 'the pieces may flow onto another line');
+        for (const piece of row(page).querySelectorAll('.rssh-running-piece')) assert.equal(getComputedStyle(piece).whiteSpace, 'nowrap', 'inside a piece — a number — nothing breaks');
+        assert.equal(computed('.rssh-running-icon').flex, '0 0 auto', 'the icon does not shrink');
+        assert.equal(computed('.rssh-running-tail').marginTop, '8px'); assert.equal(computed('.rssh-running-row').marginTop, '4px');
+        assert.equal(computed('.rssh-running-whale-animated').display, 'none', 'outside the conditions above the animation’s box is not shown');
+        assert.equal(computed('.rssh-running-whale-still').display, 'initial', 'and the tail at rest is');
+      } finally { await page.unmount(); }
     }
   });
 }

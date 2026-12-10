@@ -37,11 +37,12 @@ test('all requested icon roles point to documented copied native shapes', () => 
   assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.2.2-rc.5');
   assert.equal(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), '65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b');
   // 59 before the conversation header took the app's new-conversation mark for its control and its stack mark for a host's memory.
-  assert.equal(Object.keys(data).length, 61);
+  // 61 before the running line took the app's whale tail at rest for wherever its animated picture is not played.
+  assert.equal(Object.keys(data).length, 62);
   // Roles and structures are counted separately: a role points at a structure,
   // and several roles may share one. Both counts were misreported once by
   // hand, so both are pinned.
-  assert.equal(Object.keys(sources).length, 69);
+  assert.equal(Object.keys(sources).length, 70);
   // every structure is reachable from some role, and no role dangles
   const pointed = new Set(Object.values(sources).map(source => source.key));
   for (const key of Object.keys(data)) assert.ok(pointed.has(key), 'unreferenced icon structure: ' + key);
@@ -70,7 +71,7 @@ test('all requested icon roles point to documented copied native shapes', () => 
 test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   const {'queue-outline': queue, 'checklist-outline': checklist, 'browse-outline': read, 'api-outline': terminal, sparkle,
     'close-fill': close, 'composer-send': send, 'composer-stop': stop, 'composer-sending': sending, 'database-outline': database,
-    'skill-outline': skill, 'bolt-fill': bolt, 'new-chat-outline': newChat, 'layers-outline': layers, ...previousShapes} = data;
+    'skill-outline': skill, 'bolt-fill': bolt, 'new-chat-outline': newChat, 'layers-outline': layers, 'whale-tail-at-rest': whale, ...previousShapes} = data;
   assert.ok(read && terminal && sparkle && close && send && stop && sending);
   // The two marks the conversation header took from the same release file are pinned path for path below; the rest keep
   // the hash they were reviewed under.
@@ -108,6 +109,18 @@ test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   assert.ok(database);
   assert.equal(database[1].viewBox, '0 0 16 16');
   assert.equal(database[2].length, 5);
+  // The whale tail at rest is the drawing the app's own running line falls back to (the same release's
+  // @deepseek-ai/dsh-client-ui-chat, chat/RunningWhaleTail.tsx:4): the one structure here that is not from the
+  // frontend bundle, so its path is pinned by length and digest, and its stroke is the app's fixed 1.
+  assert.ok(whale);
+  assert.deepEqual(whale[1], {viewBox: '0 0 16 16', fill: 'none'});
+  assert.deepEqual(whale[2].map(element => [element[0], element[1].fill ?? null, element[1].stroke ?? null, element[1].strokeWidth ?? null, element[2].length]),
+    [['path', null, 'currentColor', 1, 0]]);
+  assert.equal(whale[2][0][1].d.length, 547);
+  assert.equal(createHash('sha256').update(whale[2][0][1].d).digest('hex'), '3bdd2c90f363ae2d124cfb35b6f31c3dafeb5caf48ab9b38de5b4972d754da7f');
+  assert.equal(sources['running-tail'].key, 'whale-tail-at-rest');
+  assert.match(sources.running.note, /not the animated Chat APNG/);
+  assert.match(sources['running-tail'].note, /wherever its animated picture is not played/);
   assert.equal(database[2][0][1].d, 'M13.1967 5.1869C13.7232 4.77378 14.0003 4.30517 14.0001 3.82819C14.0003 3.3512 13.7232 2.88259 13.1967 2.46947C12.6702 2.05635 11.9128 1.71328 11.0006 1.47475C10.0885 1.23621 9.05371 1.11062 8.00039 1.1106C6.94707 1.11057 5.9123 1.23612 5.00009 1.47461C4.08742 1.71301 3.32948 2.05604 2.80249 2.46919C2.2755 2.88235 1.99805 3.35106 1.99805 3.82819C1.99805 4.30531 2.2755 4.77402 2.80249 5.18718C3.32948 5.60033 4.08742 5.94336 5.00009 6.18176C5.9123 6.42025 6.94707 6.5458 8.00039 6.54578C9.05371 6.54575 10.0885 6.42016 11.0006 6.18163C11.9128 5.94309 12.6702 5.60002 13.1967 5.1869Z');
   assert.equal(database[2][1][1].d, 'M2 3.80371V11.7848');
   assert.equal(database[2][2][1].d, 'M14 3.80371V11.7848');

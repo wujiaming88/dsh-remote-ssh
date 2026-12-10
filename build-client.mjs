@@ -1,6 +1,22 @@
 import { build } from 'esbuild';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+
+// The running line's whale tail is the app's own animation, copied as
+// src/client/assets/running-whale@2x.png (THIRD_PARTY_NOTICES.md). Only lib/*.js is published, so the stylesheet keeps
+// the app's own reference and the build puts the picture's bytes in its place: one file, read here, never a second copy.
+const whaleReference = "url('./assets/running-whale@2x.png')";
+const whale = await readFile(new URL('./src/client/assets/running-whale@2x.png', import.meta.url));
+const inlineWhale = {
+  name: 'inline-running-whale',
+  setup(builder) {
+    builder.onLoad({ filter: /[/\\]src[/\\]client[/\\]styles\.css$/ }, async ({ path }) => {
+      const css = await readFile(path, 'utf8');
+      if (!css.includes(whaleReference)) throw new Error(`src/client/styles.css no longer references the running whale as ${whaleReference}`);
+      return { contents: css.replace(whaleReference, `url("data:image/png;base64,${whale.toString('base64')}")`), loader: 'text' };
+    });
+  },
+};
 
 const result = await build({
   entryPoints: [fileURLToPath(new URL('./src/client/index.js', import.meta.url))],
@@ -14,6 +30,7 @@ const result = await build({
   treeShaking: true,
   legalComments: 'none',
   metafile: true,
+  plugins: [inlineWhale],
 });
 const code = result.outputFiles[0].text;
 const publicRuntimeImports = new Set(['react']);

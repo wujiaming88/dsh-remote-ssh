@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {SessionClient} from '../src/client/session.js';
-import {conversationActivity,remoteConnectionPresentation} from '../src/client/stream-view-model.js';
+import {remoteConnectionPresentation} from '../src/client/stream-view-model.js';
+import {runningTailPresentation} from '../src/client/running-tail-model.js';
 import {streamAcpSubscription} from '../lib/stream-liveness.js';
 const snapshot={id:'local-acp',sessionId:'remote-acp',status:'prompting',busy:true,cursor:{generation:'g',seq:2},remoteExecution:{id:'owner'},transportState:'connected',pendingPermissions:[],pendingElicitations:[]};
 function client(t){const value=new SessionClient({sessionId:'host-session'});value.state={...value.state,binding:snapshot,cursor:snapshot.cursor,loading:false,connected:true,running:true};t.after(()=>value.dispose());return value;}
@@ -13,10 +14,10 @@ test('SSH snapshots do not confuse healthy HTTP transport with remote progress',
   assert.equal(value.state.connected,true);assert.equal(value.state.running,true);
   assert.equal(value.state.permissions.length,1);assert.equal(value.state.cursor.seq,2);
   assert.deepEqual(remoteConnectionPresentation(value.state),{closed:false,offline:true,retryable:false});
-  assert.equal(conversationActivity(value.state).kind,'reconnecting');assert.equal(value.events.size,0);
+  assert.equal(runningTailPresentation(value.state).unobservable,true,'the line knows the Session is out of reach and stays still');assert.equal(value.events.size,0);
   value.receive({type:'snapshot',state:{...snapshot,transportState:'error'}});
   assert.equal(remoteConnectionPresentation(value.state).retryable,true);
-  assert.equal(conversationActivity(value.state).kind,'idle');
+  assert.equal(runningTailPresentation(value.state).unobservable,true,'a failed link is for the status bar to explain, not a line that moves');
 });
 
 test('control snapshots cannot skip events, roll back a cursor or replace identity',t=>{
@@ -33,7 +34,7 @@ test('closed sessions reopen as read-only history without an attach or new promp
   t.after(()=>value.dispose());await value.connect();
   assert.deepEqual(calls,['acpStart','acpEvents']);assert.equal(value.state.binding.status,'closed');
   assert.equal(value.state.items[0].text,'retained');assert.equal(value.state.connected,false);
-  assert.equal(conversationActivity(value.state).kind,'idle');assert.equal(value.retryBlocked,true);
+  assert.equal(runningTailPresentation(value.state),null,'closed history has no running line');assert.equal(value.retryBlocked,true);
 });
 
 test('empty journal history establishes only a zero-head generation for SSH control snapshots',async t=>{

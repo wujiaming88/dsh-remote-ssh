@@ -1,10 +1,9 @@
-import {transcriptScope,processGroupSummary,completedResponseCopyKeys} from './transcript-model.js';
+import {processGroupSummary,completedResponseCopyKeys} from './transcript-model.js';
 export {completedResponseCopyKeys};
 import {toolFlowModel} from './tool-model.js';
-import {acpNativeState,acpItemId,acpItemParent} from './presentation.js';
+import {acpItemId,acpItemParent} from './presentation.js';
 
 const payload=item=>item?.type==='tool'?item.tool:item?.type==='subagent'?item.subagent:item;
-const sequence=item=>Number(item?.lastSeq??payload(item)?.seq??item?.seq??0);
 export function activeRootScope(turns={},rootSessionId) {
   return Object.entries(turns).filter(([scope,turn])=>turn.status==='running'&&(!rootSessionId||JSON.parse(scope)[0]===rootSessionId))
     .sort((a,b)=>(b[1].startSeq||0)-(a[1].startSeq||0))[0]?.[0]||null;
@@ -266,25 +265,6 @@ export function connectionPresentation(state, { now = Date.now } = {}) {
   // must stay a Retry affordance; its wording must not blame the network.
   if(state.binding?.status==='error')return {kind:'failed',labelKey:null,titleKey:'flow.agentFailedTitle',detailKey:'flow.agentFailedDetail',detail:state.error||'',tone:'error',manual:true};
   return null;
-}
-export function conversationActivity(state) {
-  const remote=remoteConnectionPresentation(state);
-  if(remote.closed)return {kind:'idle'};
-  if(remote.resuming)return {kind:'reconnecting'};
-  if(state.connecting)return {kind:state.everConnected?'reconnecting':'connecting'};
-  if(remote.offline)return {kind:remote.retryable?'idle':'reconnecting'};
-  if(!state.connected)return {kind:state.everConnected?'reconnecting':'connecting'};
-  if(state.permissions?.length)return {kind:'permission'};
-  if(state.elicitations?.length)return {kind:'question'};
-  if(!state.running)return {kind:'idle'};
-  const scope=activeRootScope(state.turns,state.binding?.sessionId);
-  if(!scope)return {kind:'working'};
-  const items=(state.items||[]).filter(item=>transcriptScope(item)===scope).sort((a,b)=>sequence(a)-sequence(b));
-  const active=items.filter(item=>item.type==='tool'?toolFlowModel(item.tool).running:
-    item.type==='subagent'?acpNativeState(item.subagent?.state??item.subagent?.status).dot==='ongoing':false);
-  if(active.length)return {kind:'activity',item:active.at(-1),count:active.length,scope};
-  const latest=items.at(-1);
-  return {kind:latest?.type==='assistant'?'replying':latest?.type==='thought'&&latest.streaming!==false?'thinking':'working',scope,item:latest};
 }
 export function responseCopyParts(item,entry={}) {
   const part=String(item?.text||'');
