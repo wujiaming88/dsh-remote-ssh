@@ -46,11 +46,19 @@ Host facade、网络连接和远端执行进程分别位于：
 
 ### 消息同步与 SSH 连接
 
+页面第一次连接某个会话时，如果 Host 到该 owner 的链路已经建立（附着只是本机的一次往返），最初的 1.5 秒内不显示「正在连接」或转圈；超过这个窗口才显示。链路尚未建立时（需要新建 SSH），第一次连接从第一毫秒起就显示「正在连接」。无论哪种情况，订阅的首帧到达之前输入框都保持锁定并说明原因：没有任何部分上报之前，既不绘制连接状态，也不放行发送。
+
 浏览器到 Host 的 HTTP 订阅与 Host 到远端 owner 的 SSH 连接是两层独立状态。连接提示由 [connectionPresentation](../src/client/stream-view-model.js) 统一裁决，任何时刻只渲染一个 [ConnectionStatusBar](../src/client/connection-status.js)，位于输入区上方，不再同时在消息流尾部重复一行：自动重连/恢复中（含用户刚点击的重试）显示中性“连接已断开，正在重连”或“正在同步最新消息”，**不提供重试与取消按钮**；只有远端 transport 真正失败才显示“无法连接到远端”并提供唯一一个“重试连接”，原始 SSH 错误默认折叠在“查看详情”中，状态变化时自动收起；会话结束显示只读提示。恢复消息订阅不等于远端任务停止，也不会调用取消或重复提交。断线期间历史消息与真实 running 状态保留，输入框置灰禁用并以占位符说明“连接恢复后即可发送”。
 
 订阅首帧之前使用独立的 120 秒 open timeout，不把 durable-owner 恢复时间误算成已连接心跳丢失。首帧之后，30 秒没有任何帧会从当前游标建立一个备用 `acpAttach`，同时保留 primary；只有备用订阅真正收到首帧才原子转移唯一写入权并关闭 primary，primary 恢复则取消备用订阅。备用订阅的迟到错误不能覆盖新 owner。这样可修复的单条 HTTP 流停滞采用 make-before-break，不产生可见断连；备用也无法建立或发生真实错误时，45 秒 watchdog 和既有恢复提示仍然保留。
 
 HTTP `res.write(false)` 表示数据已经被接收，但写缓冲需要排空，不是断线。订阅按顺序等待 `drain`，不重复写已接收的帧；每个订阅的队列加 Node 写缓冲总预算为 64 MiB，持续 10 秒无法排空才释放该 HTTP 连接，保留远端执行和持久游标。权限撤销、Host dispose 和浏览器 detach 仍清理订阅及计时器。
+
+### 附着不启动交互式 shell；最近使用的会话提前附着
+
+启动 owner 的那一次（新建、重建、终态恢复）仍然经远端的交互式 shell（`/bin/bash -ic`）执行，所以 Agent 在用户自己的环境里启动：owner 内的 Agent 进程继承这一次 shell 导出的 PATH 等变量。shell 在被 node 替换之前，把自己解析到的 node 路径以一行 `[dsh-acp-launcher] <路径>` 写到 stderr，Host 把它记在该 owner 的记录里（`remoteExecution.nodePath`，不进入浏览器可见的状态）。之后的附着只做一件事——把 stdin/stdout 接到 owner 的 socket，不启动任何进程——所以直接执行这个 node，不再经过交互式 shell。该路径不存在、无法执行（远端 shell 返回 126/127）或版本低于 22 时，同一条链路立即改回交互式 shell，并记下这次解析到的路径。在升级前启动的 owner 没有记录，首次附着仍走 shell，并从此记下。实现在 [durable-launch.js](../lib/durable-launch.js)、[durable-link.js](../lib/durable-link.js)、[durable-session.js](../lib/durable-session.js)，测试见 [durable-attach-node.test.mjs](../tests/durable-attach-node.test.mjs)。
+
+Host 就绪之后（应用加载完插件、路由都已注册），它在后台把最近使用的至多 **4** 个会话各自附着到已有的 owner（[pre-attach.js](../lib/pre-attach.js)），每台主机同时只建一条新链路，不同主机互不等待；这样随后打开其中任何一个都只是本机的一次往返。它只考虑记录里已有 owner 的会话：**从不启动 Agent**。已归档、已结束、被替换、workspace 已注销，或 owner 已知丢失的会话原样保留；预附着失败只写入 Host 日志（`Recent conversation not attached in advance`），不告诉页面。Host 释放时它随之停止。每个提前附着的会话在其主机上占用一条 SSH 链路和一个 helper 进程，即使之后从未打开——这是 4 这个上限的取舍。
 
 ## Host 防休眠边界
 

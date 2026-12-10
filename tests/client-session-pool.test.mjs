@@ -699,6 +699,19 @@ test('the client stamps when the stream drops and clears it on recovery',async t
   assert.equal(typeof a.client.state.disconnectedAt,'number');
   assert.ok(a.client.state.disconnectedAt>=stampedAt,'a new drop gets a new stamp');
 });
+// The grace window of a first connection (stream-view-model.js) is keyed off the
+// moment that connection began. The client stamps it when it asks the Host for
+// the owner, and clears it with the subscription's first frame.
+test('the client stamps when its first connection begins and clears it with the first frame',async t=>{
+  const h=harness(t,{manualAttach:true}),a=await h.acquire('a');
+  assert.equal(typeof a.client.state.connectingAt,'number','stamped when the page first asked for the owner');
+  assert.equal(a.client.state.everConnected,false,'and the subscription has not been up yet');
+  const first=h.attached('a');
+  first.emit(ev(1,{type:'text',text:'hi'}));
+  assert.equal(a.client.state.connected,true);
+  assert.equal(a.client.state.connectingAt,null,'cleared on the first frame');
+});
+
 test('suspend stamps the drop so a resumed client can be silenced while it re-attaches',async t=>{
   const h=harness(t,{manualAttach:true}),a=await h.acquire('a'),first=h.attached('a');
   first.emit(ev(1,{type:'text',text:'hi'}));

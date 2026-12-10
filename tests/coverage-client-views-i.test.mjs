@@ -215,16 +215,23 @@ if (!installed || !uiDeps) {
     const view = () => page.container.querySelector('.ra-acp');
     const editor = () => one(page.container, 'textarea.rssh-native-composer-input');
     const pane = () => page.container.querySelector('section.ra-acp-view');
-    return { ...page, the, pool, opened, sideChat, slots, view, editor, pane,
+    return { ...page, backend, the, pool, opened, sideChat, slots, view, editor, pane,
       status: () => page.container.querySelector('.rssh-status'),
       notice: () => one(page.container, '.rssh-native-composer-noticeError'),
       alerts: () => all(page.container, '[role="alert"]').map(text).filter(Boolean) };
   }
   // Opens a conversation and waits until its subscription is up: the moment after the pane has loaded, when a person can write.
+  // Connected is the subscription's first frame, and not the absence of a notice: over a link the Host already holds
+  // the first connection of a page is silent for a moment before that frame arrives (stream-view-model.js).
+  const connected = page => page.pool.peek(page.backend)?.state.connected === true;
+  async function untilConnected(page) {
+    await settle();
+    for (let round = 0; round < 20 && !connected(page); round++) await beat(page);
+    assert.ok(connected(page), 'the subscription is up');
+  }
   async function up(t, options) {
-    const page = await open(t, options); await settle();
-    for (let round = 0; round < 20 && one(page.container, '.rssh-connection-bar'); round++) await beat(page);
-    assert.ok(one(page.container, '.rssh-connection-bar') === null, 'the conversation is connected');
+    const page = await open(t, options); await untilConnected(page);
+    assert.ok(one(page.container, '.rssh-connection-bar') === null, 'and nothing is said about the connection');
     return page;
   }
 

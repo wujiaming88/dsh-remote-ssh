@@ -20,7 +20,7 @@ import { composerConfiguration } from './native-composer-model.js';
 import { composerSeats } from './acp-model-select.js';
 import { usageDetails } from './usage-model.js';
 import { ConversationStatus } from './status.js';
-import { ConnectionStatusBar } from './connection-status.js';
+import { ConnectionStatusBar, useConnectionGrace } from './connection-status.js';
 import { connectionPresentation } from './stream-view-model.js';
 import { followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from './side-chat-model.js';
 
@@ -152,6 +152,8 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // Read on every render, whether or not a client exists yet: a hook is never called conditionally.
   const state = React.useSyncExternalStore(client ? client.subscribe : NO_CLIENT.subscribe, client ? client.getSnapshot : NO_CLIENT.getSnapshot, client ? client.getSnapshot : NO_CLIENT.getSnapshot);
   const draft = React.useSyncExternalStore(composer.subscribe, composer.getSnapshot, composer.getSnapshot);
+  // A silent grace window is ended by a clock, not by a change of state: the bar appears when the window lapses.
+  useConnectionGrace(state);
   const viewportRef = React.useRef(null), editorRef = React.useRef(null), atEnd = React.useRef(true);
   const items = state?.items || NO_ITEMS;
 

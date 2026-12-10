@@ -1,5 +1,20 @@
 import React from 'react';
 import {h,ui,useT,NativeIcon} from './shared.js';
+import {connectionGraceRemaining} from './stream-view-model.js';
+
+// A silent grace window must not stay silent for good. State does not change
+// on its own when the window lapses, so the page is drawn once more at that
+// moment, and the notice it owes appears. One clock for every surface that
+// shows a connection notice, reading the same rule the notice does.
+export function useConnectionGrace(state) {
+  const [,setClock]=React.useState(0);
+  const remaining=state?connectionGraceRemaining(state):null;
+  React.useEffect(()=>{
+    if(remaining===null||remaining<=0)return;
+    const timer=setTimeout(()=>setClock(value=>value+1),remaining);
+    return()=>clearTimeout(timer);
+  },[remaining]);
+}
 
 // One compact notice for every connection state. It is the only place the UI
 // explains connection health, so two contradictory messages can never appear.
