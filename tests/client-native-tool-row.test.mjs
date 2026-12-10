@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
-import {toolHeaderPresentation} from '../src/client/tool-header-model.js';
+import {toolHeaderPresentation,locationLine} from '../src/client/tool-header-model.js';
 import {toolFlowModel,processRowSummary} from '../src/client/tool-model.js';
 const read=path=>readFileSync(new URL('../src/client/'+path,import.meta.url),'utf8');
 const row=read('native-tool-row.js'),css=read('native-tool-row.css'),cards=read('cards.js'),disclosure=read('disclosure.js');
@@ -25,6 +25,20 @@ test('single structured path opens its unmodified value, not title or line label
   assert.equal(model.summary,'/remote/a b.js:19');
   assert.equal(fileTarget({...model,onOpenOutput:()=>{}}),'/remote/a b.js');
   assert.equal(fileTarget({...model,onOpenOutput:undefined}),undefined);
+});
+test('a structured location names the line its file opens at — a whole number from the first line on — and no line otherwise',()=>{
+  assert.equal(header({kind:'read',locations:[{path:'/remote/a.js',line:19}]}).line,19,'the line shown is the line gone to');
+  // Shown as a line of the label, as before; a file has no line 0, so none is gone to.
+  const zero=header({kind:'read',locations:[{path:'/remote/a.js',line:0}]});
+  assert.deepEqual([zero.summary,zero.line],['/remote/a.js:0',undefined]);
+  for(const line of [undefined,null,-1,1.5,'4',NaN,Infinity])assert.equal(header({kind:'read',locations:[{path:'/remote/a.js',line}]}).line,undefined);
+  // A location that names none: the file opens where it did, without a line.
+  const plain=header({kind:'read',locations:[{path:'/remote/a.js'}]});
+  assert.deepEqual([plain.path,plain.summary,plain.line],['/remote/a.js','/remote/a.js',undefined]);
+  // Only the first location's line is the row's; each of the others keeps its own, for its own button.
+  assert.equal(header({kind:'read',locations:[{path:'/b.js'},{path:'/remote/a.js',line:4}]}).line,undefined);
+  assert.deepEqual([locationLine({path:'a.js',line:4}),locationLine({path:'a.js',line:0}),locationLine({path:'a.js'}),locationLine(null),locationLine('a.js')],[4,undefined,undefined,undefined,undefined]);
+  assert.equal(header({kind:'read',locations:[{path:'/remote/a.js',line:19}]},{})?.pathLabel,'/remote/a.js:19');
 });
 test('multi-file summaries, failures, compact rows and unstructured titles are never first-file links',()=>{
   for(const tool of [
@@ -53,7 +67,8 @@ test('copied native row uses role-button div and isolated real file button',()=>
   assert.match(row,/h\('div',\{ref:trigger,className:'rssh-native-tool-row',role:'button',tabIndex:0/);
   assert.match(row,/'aria-expanded':open,'aria-controls':id/);
   assert.match(row,/!decoration&&target!==undefined\?h\('button'/);
-  assert.match(row,/event\.stopPropagation\(\);onOpenOutput\(target\)/);
+  // The file button hands the row's line on with the path, where the location named one a file has.
+  assert.match(row,/event\.stopPropagation\(\);onOpenOutput\(target,line\)/);
   assert.match(row,/name:'chevron-up',size:14/);
   assert.match(row,/name:'chevron-down',size:14/);
   assert.match(row,/'aria-hidden':true,inert:''/);

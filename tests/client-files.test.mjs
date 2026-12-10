@@ -10,6 +10,9 @@ import {formatError} from '../src/client/api.js';
 import {filePreviewKind} from '../src/client/file-type-model.js';
 import {HIGHLIGHT_LIMIT,languageForFile} from '../src/client/syntax-highlight.js';
 import {emptyWorkspaceViews,statusRead,statusReloaded,unsavedFiles,withShown,withoutKept} from '../src/client/workspace-views-store.js';
+import {PATH_MENU_TARGET,pathMenuTarget,pathMenuPage,publishPathMenuPage,absolutePath,pathReference,pathMenuActions} from '../src/client/workspace-path-menu.js';
+import {gitChangeFacts} from '../src/client/workspace-views-model.js';
+import {showComposer,composerState,insertIntoDraft,draftWithText} from '../src/client/draft-bridge.js';
 
 const source=readFileSync(new URL('../src/client/files.js',import.meta.url),'utf8');
 const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});
@@ -24,7 +27,7 @@ const body=ast.body.filter(n=>n.type!=='ImportDeclaration').map(n=>{
   const declaration=n.type==='ExportNamedDeclaration'?n.declaration:n;
   return source.slice(declaration.start,declaration.end);
 }).join('\n');
-const create=new Function('React','h','ui','api','useT','formatError','FileGlyph','NativeIcon','formatFileSize','fileEntryPath','fileViewState','ROOT','beingRead','folderRead','folderReading','revealed','toggled','treeRows','filePreviewKind','HIGHLIGHT_LIMIT','languageForFile','SyntaxPreview','HTTP_BASE','window','fetch','transferFile','writeDownload','WorkspaceSearch','WorkspaceGit','GitMarks','gitFileChanges','withReason','emptyWorkspaceViews','statusRead','statusReloaded','unsavedFiles','withShown','withoutKept',body+';return {RemoteFilesSidebar,assertFileCloseAllowed,messages};');
+const create=new Function('React','h','ui','api','useT','formatError','FileGlyph','NativeIcon','formatFileSize','fileEntryPath','fileViewState','ROOT','beingRead','folderRead','folderReading','revealed','toggled','treeRows','filePreviewKind','HIGHLIGHT_LIMIT','languageForFile','SyntaxPreview','HTTP_BASE','window','fetch','transferFile','writeDownload','WorkspaceSearch','WorkspaceGit','GitMarks','gitFileChanges','withReason','emptyWorkspaceViews','statusRead','statusReloaded','unsavedFiles','withShown','withoutKept','pathMenuTarget','publishPathMenuPage',body+';return {RemoteFilesSidebar,assertFileCloseAllowed,messages};');
 const flat=node=>!node||typeof node!=='object'?[]:[node,...node.children.flatMap(flat)];
 const text=node=>typeof node==='string'?node:node?.children?.map(text).join('')||'';
 function fixture(t,path,extra){
@@ -34,10 +37,12 @@ function fixture(t,path,extra){
   const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(c=>c!==null&&c!==undefined&&c!==false)});
   const api=(method,args)=>new Promise(resolve=>requests.push({method,args,resolve}));
   const window={addEventListener:(type,fn)=>events.set(type,fn),removeEventListener:type=>events.delete(type)};
-  const {RemoteFilesSidebar,assertFileCloseAllowed,messages}=create(React,h,{Button:'Button',Modal:'Modal',StateDot:'StateDot'},api,()=> (key,args)=>key+(args?':'+args.count:''),formatError,'Glyph','NativeIcon',formatFileSize,fileEntryPath,fileViewState,ROOT,beingRead,folderRead,folderReading,revealed,toggled,treeRows,filePreviewKind,HIGHLIGHT_LIMIT,languageForFile,'SyntaxPreview','/remote',window,()=>{throw Error('Unexpected request')},()=>{throw Error('Unexpected upload or download')},()=>{throw Error('Unexpected download into a chosen file')},WorkspaceSearch,WorkspaceGit,GitMarks,gitFileChanges,withReason,emptyWorkspaceViews,statusRead,statusReloaded,unsavedFiles,withShown,withoutKept);
-  let navigation={revision:1,params:path?{path}:{}};const props={sessionId:'s1',useTabInfo:()=>({tab:{id:'files',navigation}}),...extra};
-  // The app navigates the tab to a path, or moves it to another conversation, as it does from outside the page.
-  const navigate=(next,sessionId)=>{navigation={revision:navigation.revision+1,params:next?{path:next}:{}};if(sessionId)props.sessionId=sessionId;render();};
+  const {RemoteFilesSidebar,assertFileCloseAllowed,messages}=create(React,h,{Button:'Button',Modal:'Modal',StateDot:'StateDot'},api,()=> (key,args)=>key+(args?':'+args.count:''),formatError,'Glyph','NativeIcon',formatFileSize,fileEntryPath,fileViewState,ROOT,beingRead,folderRead,folderReading,revealed,toggled,treeRows,filePreviewKind,HIGHLIGHT_LIMIT,languageForFile,'SyntaxPreview','/remote',window,()=>{throw Error('Unexpected request')},()=>{throw Error('Unexpected upload or download')},()=>{throw Error('Unexpected download into a chosen file')},WorkspaceSearch,WorkspaceGit,GitMarks,gitFileChanges,withReason,emptyWorkspaceViews,statusRead,statusReloaded,unsavedFiles,withShown,withoutKept,pathMenuTarget,publishPathMenuPage);
+  // The app's context-menu service, as the page gets it: each row's trigger props carry the target the gesture would hand the service.
+  const useContextMenu=()=>({getTriggerProps:(target,handlers)=>({...handlers,menu:target})});
+  let navigation={revision:1,params:path?{path}:{}};const props={sessionId:'s1',useTabInfo:()=>({tab:{id:'files',navigation}}),useContextMenu,...extra};
+  // The app navigates the tab to a path — with a line, as a tool of the conversation names one — or moves it to another conversation, as it does from outside the page.
+  const navigate=(next,sessionId,line)=>{navigation={revision:navigation.revision+1,params:next?{path:next,...(line?{line}:{})}:{}};if(sessionId)props.sessionId=sessionId;render();};
   function render(){let limit=20;do{changed=false;cursor=0;tree=RemoteFilesSidebar(props);while(effects.length)effects.shift()();assert.ok(--limit>0,'hook render converges');}while(changed);return tree;}
   t.after(()=>{for(const hook of hooks)hook?.cleanup?.();});
   render();

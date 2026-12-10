@@ -1,7 +1,7 @@
 
 import {useEffect} from 'react';
 import {guarded} from './guard.js';
-import { api, h, ui, useT, locale, NAMESPACE } from './shared.js';
+import { api, h, ui, useT, locale, NAMESPACE, NativeIcon } from './shared.js';
 import { isAccepted, formatError } from './api.js';
 import {watchSessionCompletion} from './session-completion.js';
 import { createBackendRouter, knownRemoteBlank, displayedSession } from './router.js';
@@ -49,6 +49,8 @@ import outputImageCss from './output-image.css';
 import connectionCss from './connection-status.css';
 import { SideChatSidebar, sideChatMessages } from './side-chat.js';
 import { createSideChatBridge } from './side-chat-model.js';
+import { composerState } from './draft-bridge.js';
+import { PATH_MENU_TARGET, MENU_ICONS, MENU_ICON_PREFIX, pathMenuActions, pathMenuPage } from './workspace-path-menu.js';
 import { openSurface, openSidebar, toggleFiles as showFiles } from './sidebar-placement.js';
 import sideChatCss from './side-chat.css';
 
@@ -180,14 +182,35 @@ export function apply(ctx) {
   const sidebar = () => openSidebar(globalThis.document);
   const sideChatElement = () => globalThis.document?.querySelector('.rssh-side-chat') || null;
   const filesElement = () => globalThis.document?.querySelector('.rssh-session-files') || null;
-  const openFiles = path => openSurface(ctx.sidebarRight, 'remote-files', { sidebar: sidebar(), beside: sideChatElement(), ...(path ? { params: { path } } : {}) });
-  // Text selected in a remote conversation is asked about beside that conversation.
-  const askInSideChat = text => {
-    const dshSessionId = ctx.uiSession.adapter.current.getSnapshot().key || '';
+  // A file of the workspace is opened in the files of its conversation — beside its side chat when there is room — at the line named
+  // with it, when one is: the app keeps what a tab is asked to show as it is given, so a line that is no line of a file is not passed on.
+  const openFiles = (path, line) => openSurface(ctx.sidebarRight, 'remote-files', { sidebar: sidebar(), beside: sideChatElement(),
+    ...(path ? { params: { path, ...(Number.isSafeInteger(line) && line > 0 ? { line } : {}) } } : {}) });
+  // Text is offered to the side chat of a conversation, and that side chat is opened beside what is named.
+  const askBeside = (dshSessionId, text, beside) => {
     if (!sideChatBridge.offer(dshSessionId, text)) return false;
-    openSurface(ctx.sidebarRight, 'remote-side-chat', { sidebar: sidebar(), beside: filesElement() });
+    openSurface(ctx.sidebarRight, 'remote-side-chat', { sidebar: sidebar(), beside });
     return true;
   };
+  // Text selected in a remote conversation is asked about beside that conversation.
+  const askInSideChat = text => askBeside(ctx.uiSession.adapter.current.getSnapshot().key || '', text, filesElement());
+  // The menu of a path in the workspace of a conversation — a file or a folder of the tree, a file the search found, a file Git
+  // reported as changed — is the app's own context menu. The plugin registers a kind of target of its own with the app's service —
+  // not the app's `file` or `directory` kinds, whose items read the local disk — with a glyph of its own for each item, and each
+  // time a menu opens the service asks here for its items (src/client/workspace-path-menu.js).
+  // Each is drawn through the guard, as everything handed to the app is: a glyph that fails to draw is left out, and the item keeps its name.
+  for (const name of Object.keys(MENU_ICONS)) slots.inject('contextMenu.icon', () => slots.register({ name: 'contextMenu.icon', key: MENU_ICON_PREFIX + name }, guarded(() => h(NativeIcon, { name: MENU_ICONS[name] }))));
+  ctx.effect(() => ctx.contextMenus.register({ id: 'remote-files.path', target: PATH_MENU_TARGET, order: 100,
+    // The words are the interface's, and are asked for again when its language changes.
+    observe: () => [ctx.locale],
+    resolve: target => pathMenuActions(target, {
+      t: locale.t,
+      page: pathMenuPage(target),
+      // The side chat of a conversation is offered where the conversation is showing its chat, as it is for text selected in it
+      // (src/client/draft-bridge.js); the question is asked beside the files it was asked from.
+      ask: composerState(target.value.sessionId) === 'absent' ? undefined : text => askBeside(target.value.sessionId, text, filesElement()),
+      notify: (text, success) => ctx.contextMenus.notify(text, success),
+    }) }), 'remote files: the menu of a path');
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
     inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles,

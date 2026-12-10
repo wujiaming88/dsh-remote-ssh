@@ -78,6 +78,10 @@ if (!installed || !uiDeps) {
   const { messages: statusMessages } = await import('../src/client/session-status.js');
   const { sideChatMessages } = await import('../src/client/side-chat.js');
   const { messages: sessionActionMessages } = await import('../src/client/session-actions.js');
+  // The app's context-menu service, stood in by tests/helpers/context-menu.mjs: the plugin registers its contribution with it, and a
+  // page gets from it the bindings a row spreads to have the menu.
+  const { createMenuService } = await import('./helpers/context-menu.mjs');
+  const { NativeIcon } = await import('../src/client/native-icons.js');
   const { messages: setupMessages } = await import('../src/client/session-setup.js');
   // The other tables of the plugin's words, which its pages draw with: what a page says is expected from the shipped tables.
   const moreTables = await Promise.all(['session-copy.js', 'status.js', 'connection-status.js', 'usage.js', 'workspaces.js', 'transcript.js', 'forwards.js', 'conversation-header.js']
@@ -171,9 +175,10 @@ if (!installed || !uiDeps) {
 
   // The seats of the app this plugin asks for, declared before plugins are loaded, as the app declares them.
   const SEATS = ['main.conversation', 'sidebar.right.pane.tab', 'settings.section', 'shell.overlay', 'sidebar.session.row.leading', 'sidebar.session.row.trailing',
-    'conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow'];
+    'conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow', 'contextMenu.icon'];
   function createApp({ webTerminals } = {}) {
     const effects = [], services = new Map(), tabTypes = new Map(), closeHandlers = new Map(), menus = new Map(), tables = new Map(), configForms = new Map();
+    const menuService = createMenuService();
     const calls = { refresh: 0, create: [], openSession: [], beginNavigation: 0, openTab: [], openTabIn: [], toggleExpanded: 0, notify: [] };
     // What the plugin's scope collects: each effect's cleanup, run once — when the plugin disposes it, or when the scope is disposed.
     const collect = cleanup => { const record = { cleanup: typeof cleanup === 'function' ? cleanup : () => {}, disposed: false }; effects.push(record);
@@ -188,7 +193,7 @@ if (!installed || !uiDeps) {
     slots.register = (options, component) => { const registration = { slot: options.name, options, component, face: undefined }; slots.registrations.push(registration); changed();
       return () => { const at = slots.registrations.indexOf(registration); if (at < 0) return; slots.registrations.splice(at, 1); changed(); }; };
     const language = observable('zh');
-    const app = { calls, slots, tabTypes, closeHandlers, menus, tables, services, configForms, crashed: [], expanded: false,
+    const app = { calls, slots, tabTypes, closeHandlers, menus, menuService, tables, services, configForms, crashed: [], expanded: false,
       // A word of the plugin, in the language the app is showing.
       t: (key, params = {}) => word(language.getSnapshot(), key, params),
       showLanguage: value => language.set(value),
@@ -223,7 +228,8 @@ if (!installed || !uiDeps) {
         isExpanded: () => app.expanded, toggleExpanded: () => { app.expanded = !app.expanded; calls.toggleExpanded++; return app.expanded; },
         registerCloseHandler: (kind, handler) => { closeHandlers.set(kind, handler); return () => closeHandlers.delete(kind); } },
       sidebarRightTabs: { register: definition => { tabTypes.set(definition.kind, definition); return () => tabTypes.delete(definition.kind); } },
-      contextMenus: { register: definition => { menus.set(definition.id, definition); return () => menus.delete(definition.id); }, notify: (...args) => { calls.notify.push(args); } },
+      contextMenus: { register: definition => { menus.set(definition.id, definition); const takeBack = menuService.register(definition); return () => { menus.delete(definition.id); takeBack(); }; },
+        notify: (...args) => { calls.notify.push(args); } },
       uiWorkspace: { openSession: id => { calls.openSession.push(id); } },
       configForms: { get: name => { if (!configForms.has(name)) configForms.set(name, observable({ value: {} })); return configForms.get(name); } },
     };
@@ -238,7 +244,7 @@ if (!installed || !uiDeps) {
 
   // ---- The app's renderer for a seat ----
   // What the app gives everything a plugin registers: the plugin's words, and the sources it declares for every plugin.
-  const standard = app => ({ useSessions: hookOf(app.rows), usePanelInfo: hookOf(app.panelInfo), inputActions: { insertQuote() {} },
+  const standard = app => ({ useSessions: hookOf(app.rows), usePanelInfo: hookOf(app.panelInfo), inputActions: { insertQuote() {} }, useContextMenu: app.menuService.useContextMenu,
     // The app's own control a page asks for by name (a menu's button): stood in by a button that says what it is for.
     renderFactorySlot: (name, props) => React.createElement('button', { type: 'button', 'data-factory-slot': name, 'data-target': JSON.stringify(props.target) }, props.label) });
   // The properties of one registered entry: what it asked for (`inject`, read once per registration as the app reads it),
@@ -607,5 +613,93 @@ if (!installed || !uiDeps) {
     assert.ok(askedFor('sessionBackend', 'sessionId', 's1').length >= 1, 'now the Host is asked what kind of conversation it is');
     assert.equal(app.entries('main.conversation').length, 1, 'and it is the plugin\u2019s page');
     app.unload();
+  });
+  // ---- The menu of a path ----
+  // A right-click on an element, as a browser makes it.
+  const rightClickOn = element => act(async () => { element.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 20 })); });
+
+  test('loaded, the plugin registers with the app\u2019s context-menu service one contribution — for a kind of target of its own, which names a path of a conversation\u2019s workspace — and a glyph under the app\u2019s key for a menu item\u2019s icon, one for each of its items; unloaded, all of it is taken back', async () => {
+    const app = boot();
+    try {
+      // (The plugin registers other menus with the app too, for the rows of its sessions; this one is for the paths of a workspace.)
+      const contribution = app.menus.get('remote-files.path');
+      assert.deepEqual([app.menus.size, contribution.target, contribution.order], [3, 'remote-workspace-path', 100]);
+      assert.equal(typeof contribution.observe, 'function', 'it says what it reads, so that a menu opened in another language is asked again');
+      assert.equal(typeof contribution.resolve, 'function');
+      // The glyphs: registered for the seat the app declares for a menu item's icon, each under a key of the plugin's own — one for each
+      // kind of item (the two paths to copy share theirs).
+      const glyphs = app.entries('contextMenu.icon');
+      assert.deepEqual(glyphs.map(entry => entry.options.key).sort(), ['remote-ssh.menu.copy', 'remote-ssh.menu.download', 'remote-ssh.menu.open', 'remote-ssh.menu.reference', 'remote-ssh.menu.sideChat']);
+      const box = document.createElement('div'); document.body.append(box); const root = createRoot(box);
+      try {
+        // What a glyph draws: its one icon, and what is drawn in it.
+        const drawnIn = () => { const svg = box.querySelector('svg'); return svg && [box.querySelectorAll('svg').length, svg.innerHTML]; };
+        const drawn = {};
+        for (const entry of glyphs) {
+          await act(async () => { root.render(React.createElement(entry.component)); });
+          drawn[entry.options.key] = drawnIn();
+        }
+        // Each is an icon of the plugin's own set — the one the item is given by name.
+        const icon = async name => { await act(async () => { root.render(React.createElement(NativeIcon, { name })); }); return drawnIn(); };
+        for (const [key, name] of [['download', 'download'], ['copy', 'copy'], ['reference', 'message'], ['sideChat', 'branch'], ['open', 'edit']]) {
+          assert.deepEqual(drawn['remote-ssh.menu.' + key], [1, (await icon(name))[1]], key);
+        }
+      } finally { await act(async () => { root.unmount(); }); box.remove(); }
+    } finally { app.unload(); }
+    assert.deepEqual([app.menus.size, app.menuService.contributions.size, app.entries('contextMenu.icon').length], [0, 0, 0]);
+  });
+
+  test('a right-click on a row of a conversation\u2019s files opens the app\u2019s menu for it, and what the menu offers is decided each time it opens — as the page stands, in the app\u2019s language, and as the conversation stands: a reference goes into the draft of the conversation shown, a question goes to its side chat with the same words, and nothing is sent; the way to a file that the conversation\u2019s page is given opens the files at the line named with the path, when it is one a file has', async t => {
+    host({ s1: bound('s1') });
+    const app = boot(); app.rows.set(sessions(row('s1')));
+    answer('sessionFiles', { ok: true, remotePath: '/work/app', entries: [{ name: 'a.txt', type: 'file', size: 3 }] });
+    const files = await mount(Outlet, { app, name: 'sidebar.right.pane.tab', owner: { sessionId: 's1', useTabInfo: () => ({}) }, pick: entry => entry.options.key.endsWith('/files') });
+    t.after(() => files.unmount());
+    await settle();
+    const fileRow = () => files.container.querySelector('.rssh-files-row[title="a.txt"]');
+    // The menu opened last by a gesture on the row, and its items.
+    const menuFor = async () => { await rightClickOn(fileRow()); return app.menuService.opened.at(-1); };
+    try {
+      const before = await menuFor();
+      assert.deepEqual([app.menuService.opened.length, before.point, before.target, before.items.map(item => item.id)], [1, { x: 10, y: 20 },
+        { kind: 'remote-workspace-path', value: { sessionId: 's1', tab: '', path: 'a.txt', entry: 'file', changes: [] } }, ['download', 'copyPath', 'copyRelativePath', 'reference']]);
+      assert.deepEqual(before.items.map(item => item.icon), [{ key: 'remote-ssh.menu.download' }, { key: 'remote-ssh.menu.copy' }, { key: 'remote-ssh.menu.copy' }, { key: 'remote-ssh.menu.reference' }]);
+      // In English, as the app asks for the items again.
+      app.showLanguage('en');
+      const english = (await menuFor()).items;
+      assert.deepEqual(english.map(item => item.label), [word('en', 'pathMenu.download'), word('en', 'pathMenu.copyPath'), word('en', 'pathMenu.copyRelativePath'), word('en', 'pathMenu.reference')]);
+      app.showLanguage('zh');
+      // The conversation\u2019s page is shown, and shows its composer: the way to the side chat is offered with the rest.
+      const conversation = await openConversation(app);
+      t.after(() => conversation.unmount());
+      assert.equal(conversation.chat() !== null, true);
+      // The question to the side chat stands with the reference: both are ways to take the path into a conversation.
+      const shown = (await menuFor()).items;
+      assert.deepEqual(shown.map(item => [item.id, item.label, item.disabled ?? false, !!item.separatorBefore]), [['download', zh['pathMenu.download'], false, false], ['copyPath', zh['pathMenu.copyPath'], false, true],
+        ['copyRelativePath', zh['pathMenu.copyRelativePath'], false, false], ['reference', zh['pathMenu.reference'], false, true], ['sideChat', zh['acp.askInSideChat'], false, false]]);
+      // A reference: the path goes into the draft of the conversation shown, as text a person can edit; nothing is sent.
+      const item = (items, id) => items.find(item => item.id === id);
+      await act(async () => { await app.menuService.choose(item(shown, 'reference')); });
+      assert.deepEqual([$('textarea.rssh-native-composer-input', conversation.container).value, asked('acpPrompt').length, app.calls.notify.length], ['`a.txt`', 0, 0]);
+      // The question to the side chat carries the same words: offered to the side chat of that conversation, and that side chat is
+      // opened — beside the files of the conversation when the sidebar has room for both.
+      const sidebar = document.createElement('aside'); sidebar.dataset.sidebarRightSession = 's1'; sidebar.dataset.sidebarRightOpen = '';
+      Object.defineProperty(sidebar, 'clientWidth', { configurable: true, get: () => 900 }); document.body.append(sidebar);
+      files.container.querySelector('.rssh-session-files').getClientRects = () => [{}];
+      try {
+        await act(async () => { await app.menuService.choose(item(shown, 'sideChat')); });
+        const sideChat = app.entries('sidebar.right.pane.tab').find(entry => entry.options.key.endsWith('/side-chat'));
+        const face = sideChat.face ?? (sideChat.face = sideChat.options.inject());
+        assert.deepEqual([face.bridge.take('s1'), face.bridge.take('s1'), app.calls.openTab.at(-1)], [['`a.txt`'], [], ['remote-side-chat', { preferNewPane: true }]]);
+      } finally { sidebar.remove(); }
+      assert.deepEqual([$('textarea.rssh-native-composer-input', conversation.container).value, asked('acpPrompt').length], ['`a.txt`', 0], 'the draft of the conversation is not written to by a question to its side chat, and nothing is sent');
+      // The way to a file the conversation\u2019s page is given: the files are opened at the line named with the path; a line that is no line of a file is not passed on.
+      const page = app.entries('main.conversation')[0];
+      const openRemoteFile = (page.face ?? (page.face = page.options.inject())).openRemoteFile;
+      const paramsOf = (path, line) => { openRemoteFile(path, line); return app.calls.openTab.at(-1); };
+      assert.deepEqual([paramsOf('src/a.js', 12)[0], paramsOf('src/a.js', 12)[1].params], ['remote-files', { path: 'src/a.js', line: 12 }]);
+      assert.deepEqual([paramsOf('src/a.js', 0)[1].params, paramsOf('src/a.js')[1].params, paramsOf('src/a.js', '3')[1].params, paramsOf('src/a.js', 2.5)[1].params, paramsOf('src/a.js', -1)[1].params],
+        [{ path: 'src/a.js' }, { path: 'src/a.js' }, { path: 'src/a.js' }, { path: 'src/a.js' }, { path: 'src/a.js' }]);
+    } finally { await files.unmount(); }
   });
 }

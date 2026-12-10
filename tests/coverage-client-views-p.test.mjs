@@ -75,6 +75,12 @@ if (!installed || !uiDeps) {
   const { WorkspaceSearch } = await import('../src/client/files-search.js');
   const { WorkspaceGit } = await import('../src/client/files-git.js');
   const { RemoteFilesSidebar, useWorkspaceViews, useGitStatus } = await import('../src/client/files.js');
+  const { createMenuService } = await import('./helpers/context-menu.mjs');
+  const { pathMenuActions, pathMenuPage } = await import('../src/client/workspace-path-menu.js');
+  // A right-click on an element, as a browser makes it.
+  const rightClickOn = element => act(async () => { element.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 20 })); });
+  // The target of the menu a right-click on the element opens.
+  const targetOf = async (menus, element) => { await rightClickOn(element); return menus.opened.at(-1).target; };
   const { messages: fileMessages } = await import('../src/client/files.js');
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
@@ -128,11 +134,13 @@ if (!installed || !uiDeps) {
   // Each view with the page's own store under it (useWorkspaceViews, src/client/files.js), as RemoteFilesSidebar holds it.
   // What the page gives a view for the app's refresh: the place it leaves its way to read again.
   const searchHandle = { current: null }, gitHandle = { current: null };
-  function SearchHost(props) { const store = useWorkspaceViews(props.sessionId); return React.createElement(WorkspaceSearch, { ...props, view: store.views.search, onView: store.search, scroll: store.searchScroll, handle: searchHandle }); }
+  // The way a row of either view gets the bindings of its menu (src/client/workspace-path-menu.js): the page's; here one that gives none.
+  const noMenu = () => ({});
+  function SearchHost(props) { const store = useWorkspaceViews(props.sessionId); return React.createElement(WorkspaceSearch, { contextMenu: noMenu, ...props, view: store.views.search, onView: store.search, scroll: store.searchScroll, handle: searchHandle }); }
   // The Git view reads the status by the page's own way (useGitStatus, src/client/files.js), handed to it as the page hands it.
   function GitHost(props) {
     const store = useWorkspaceViews(props.sessionId); const shown = React.useRef(props.sessionId); shown.current = props.sessionId;
-    return React.createElement(WorkspaceGit, { ...props, onRead: useGitStatus(props.sessionId, store.git, () => shown.current), view: store.views.git, onView: store.git, handle: gitHandle });
+    return React.createElement(WorkspaceGit, { contextMenu: noMenu, ...props, onRead: useGitStatus(props.sessionId, store.git, () => shown.current), view: store.views.git, onView: store.git, handle: gitHandle });
   }
   async function openSearch(props = {}) {
     const opened = [];
@@ -698,16 +706,17 @@ if (!installed || !uiDeps) {
   // ---- A result opened in the file view ---------------------------------------------------------------------------
 
   // The files page with its three views, as the app mounts it; the Host answers a tree, files, searches and Git from tables.
-  async function openWorkspace({ files = {}, searches = {}, unreadable = [], git = {} } = {}) {
+  // `menus` is the app's context-menu service the page gets its bindings from; a test that looks at what a row's menu holds passes its own.
+  async function openWorkspace({ files = {}, searches = {}, unreadable = [], git = {}, menus = createMenuService() } = {}) {
     answer('sessionFiles', args => args.action === 'read' ? (args.path in files ? readFile(args.path, files[args.path]) : failed('permission_denied', 'Permission denied')) : folderListing(args.path, ['src', ...Object.keys(files), ...unreadable]));
     answer('workspaceSearch', args => searches[args.query] || found());
     answer('gitStatus', () => git.status || { ok: true, unstaged: [], staged: [] });
     answer('gitFile', args => git.files?.[args.path] || failed('git_failed', 'could not diff'));
-    const page = await mount(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: { revision: 1, params: {} } } }) });
+    const page = await mount(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: { revision: 1, params: {} } } }), useContextMenu: menus.useContextMenu });
     await settle();
     const tab = label => $$('[role="tab"]', page.container).find(button => button.textContent.trim() === label);
     const field = () => $('input.rssh-native-input', page.container);
-    return { ...page, tab, field,
+    return { ...page, tab, field, menus,
       search: async query => { await clickOn(tab(t('files.view.search'))); await settle(); await typeInto(field(), query); await waitOutThePause(); await settle(); },
       enter: () => keyOn(field(), 'Enter'),
       view: () => $$('[role="tab"]', page.container).find(button => button.getAttribute('aria-selected') === 'true').textContent.trim(),
@@ -930,7 +939,7 @@ if (!installed || !uiDeps) {
       const searches = asked('workspaceSearch').length;
       // The tab moves to another conversation while its Git changes are shown; the status of that conversation takes a moment to come.
       const theirs = deferred(); answer('gitStatus', () => theirs.promise);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: { revision: 1, params: {} } } }) }); await settle();
+      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: { revision: 1, params: {} } } }), useContextMenu: createMenuService().useContextMenu }); await settle();
       assert.deepEqual([asked('gitStatus').at(-1), asked('gitStatus').length], [{ sessionId: 's2' }, 2], 'the status of the new conversation is what is read now');
       assert.deepEqual([$('.rssh-files-row', page.container) !== null, $('.rssh-ws-when', page.container) !== null, $('.rssh-ws-diff', page.container) !== null], [false, false, false],
         'and nothing of the conversation before is shown while it is read: no list, no moment of a report, no diff');
@@ -965,6 +974,51 @@ if (!installed || !uiDeps) {
       await clickOn(page.button(t('git.refresh'))); await settle();
       assert.equal(when().textContent, t('git.readAt', { ago: t('header.justNow') }), 'a report read again is dated by the moment its answer came');
       assert.equal(when().title, t('git.readAtFull', { time: moment(at + 20 * 60000, Date.now()) }));
+    } finally { await page.unmount(); }
+  });
+  // ---- The menu of a path, on the rows of the search and of the Git view -----------------------------------------------------------------
+
+  test('every row the search shows has the menu of its file — a file found by its name, the file that heads the lines found in its content, and each of those lines — naming the file as the search reported it, for the conversation and the tab it is shown in', async () => {
+    const page = await openWorkspace({ files: { 'src/a.js': 'one\nneedle\n', 'docs/b.md': 'needle\n' }, searches: { needle: found(content('src/a.js', 2, 'needle'), content('docs/b.md', 1, 'the needle')) } });
+    // (The tab named is the app's tab that shows the page, here the one holding all three views.)
+    const of = path => ({ kind: 'remote-workspace-path', value: { sessionId: 's1', tab: 'files', path, entry: 'file', changes: [] } });
+    try {
+      // Found by content: a file heads the lines found in it.
+      await page.search('needle');
+      const headings = $$('.rssh-ws-results > div .rssh-files-row', page.container);
+      assert.deepEqual(headings.map(row => row.title), ['src/a.js', 'docs/b.md']);
+      assert.deepEqual([page.menus.opened.length, await targetOf(page.menus, headings[0]), await targetOf(page.menus, page.lines()[0]), await targetOf(page.menus, page.lines()[1])],
+        [0, of('src/a.js'), of('src/a.js'), of('docs/b.md')], 'a line\u2019s row has the menu of its file: it is the file that is copied, referenced and asked about');
+      // Found by name: each file is a row of its own.
+      answer('workspaceSearch', found(content('docs/b.md', undefined, undefined)));
+      await clickOn(page.toggle(t('search.names'))); await settle();
+      assert.deepEqual([page.rows().map(row => row.title), (await targetOf(page.menus, page.rows()[0])).value.path, page.menus.opened.at(-1).point], [['docs/b.md'], 'docs/b.md', { x: 10, y: 20 }]);
+    } finally { await page.unmount(); }
+  });
+
+  test('every row of the Git view has the menu of its path as Git reported it: a change carries what Git said of it in each list — its status there, and each count where Git counted it — and the row standing for the files uploaded to the conversation is a folder; the menu\u2019s way into the editor opens the file in the view below the tree', async () => {
+    const page = await openWorkspace({ files: { 'src/app.js': 'one\ntwo\n', 'notes/new.txt': 'new\n', 'gone.txt': '' },
+      git: { status: { ok: true, branch: 'main', unstaged: [{ path: 'src/app.js', status: 'modified', additions: 3, deletions: 1 }, { path: 'notes/new.txt', status: 'untracked' }, { path: 'gone.txt', status: 'deleted' }, { path: '.dsh-attachments/shot.png', status: 'untracked' }],
+        staged: [{ path: 'src/app.js', status: 'added', additions: 12 }] } } });
+    const rowOf = path => page.rows().find(row => row.title === path);
+    try {
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      // The files uploaded to the conversation stand as one folder.
+      assert.deepEqual(await targetOf(page.menus, rowOf('.dsh-attachments/')), { kind: 'remote-workspace-path', value: { sessionId: 's1', tab: 'files', path: '.dsh-attachments/', entry: 'directory', changes: [] } });
+      // A change in both lists: what Git said of it in each.
+      const both = await targetOf(page.menus, rowOf('src/app.js'));
+      assert.deepEqual(both, { kind: 'remote-workspace-path', value: { sessionId: 's1', tab: 'files', path: 'src/app.js', entry: 'change', changes: [{ list: 'unstaged', status: 'modified', additions: 3, deletions: 1 }, { list: 'staged', status: 'added', additions: 12 }] } });
+      assert.deepEqual((await targetOf(page.menus, rowOf('notes/new.txt'))).value.changes, [{ list: 'unstaged', status: 'untracked' }], 'no count is carried that Git did not give');
+      assert.deepEqual((await targetOf(page.menus, rowOf('gone.txt'))).value.changes, [{ list: 'unstaged', status: 'deleted' }]);
+      // What the menu offers follows: a change that is gone has no way into the editor; one that is there has.
+      const items = async path => { await rightClickOn(rowOf(path)); const { target } = page.menus.opened.at(-1); return pathMenuActions(target, { t: locale.t, page: pathMenuPage(target), notify: page.menus.notify }); };
+      assert.deepEqual([(await items('gone.txt')).map(item => item.id), (await items('src/app.js')).map(item => item.id)], [['copyPath', 'copyRelativePath', 'reference'], ['open', 'copyPath', 'copyRelativePath', 'reference']]);
+      // The way into the editor is the one under the diff: the file is opened in the view below the tree, and nothing is staged or committed.
+      const askedBefore = asked('gitStatus').length;
+      await act(async () => { await page.menus.choose((await items('notes/new.txt'))[0]); }); await settle();
+      assert.deepEqual([page.view(), asked('sessionFiles').filter(args => args.action === 'read').at(-1), page.editor().value, asked('gitStatus').length - askedBefore],
+        [t('files.view.files'), { sessionId: 's1', action: 'read', path: 'notes/new.txt' }, 'new\n', 0]);
+      assert.deepEqual([...new Set(requests.map(request => request.method))].filter(method => /^git/.test(method)).sort(), ['gitStatus'], 'the Host is asked nothing of Git but the status it was asked for to draw the view');
     } finally { await page.unmount(); }
   });
 }

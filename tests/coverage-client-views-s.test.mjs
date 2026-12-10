@@ -77,6 +77,8 @@ if (!installed || !uiDeps) {
   const { NAMESPACE } = await import('../src/client/shared.js');
   const { apply } = await import('../src/client/index.js');
   const { messages: settingsMessages } = await import('../src/client/settings.js');
+  // The app's context-menu service, stood in by tests/helpers/context-menu.mjs: the page of the files gets from it the bindings a row spreads to have the menu.
+  const { createMenuService } = await import('./helpers/context-menu.mjs');
   const { messages: fileMessages } = await import('../src/client/files.js');
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
@@ -194,7 +196,8 @@ if (!installed || !uiDeps) {
     slots.register = (options, component) => { const registration = { slot: options.name, options, component, face: undefined }; slots.registrations.push(registration); changed();
       return () => { const at = slots.registrations.indexOf(registration); if (at < 0) return; slots.registrations.splice(at, 1); changed(); }; };
     const language = observable('zh');
-    const app = { calls, slots, tabTypes, closeHandlers, menus, tables, services, configForms, crashed: [], expanded: false,
+    const menuService = createMenuService();
+    const app = { calls, slots, tabTypes, closeHandlers, menus, menuService, tables, services, configForms, crashed: [], expanded: false,
       // A word of the plugin, in the language the app is showing.
       t: (key, params = {}) => word(language.getSnapshot(), key, params),
       showLanguage: value => language.set(value),
@@ -244,7 +247,7 @@ if (!installed || !uiDeps) {
 
   // ---- The app's renderer for a seat ----
   // What the app gives everything a plugin registers: the plugin's words, and the sources it declares for every plugin.
-  const standard = app => ({ useSessions: hookOf(app.rows), usePanelInfo: hookOf(app.panelInfo), inputActions: { insertQuote() {} },
+  const standard = app => ({ useSessions: hookOf(app.rows), usePanelInfo: hookOf(app.panelInfo), inputActions: { insertQuote() {} }, useContextMenu: app.menuService.useContextMenu,
     // The app's own control a page asks for by name (a menu's button): stood in by a button that says what it is for.
     renderFactorySlot: (name, props) => React.createElement('button', { type: 'button', 'data-factory-slot': name, 'data-target': JSON.stringify(props.target) }, props.label) });
   // The properties of one registered entry: what it asked for (`inject`, read once per registration as the app reads it),

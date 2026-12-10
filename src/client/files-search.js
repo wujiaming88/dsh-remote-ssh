@@ -136,6 +136,9 @@ export function WorkspaceSearch(props) {
     const count = answer.result.results.length, files = groups.length;
     return kind === 'names' ? t('search.summaryNames', { files }) : t('search.summary', { matches: count, files });
   };
+  // Each result — a file found by its name, a file found by its content, and each of its matching lines — has the menu of its file
+  // (src/client/workspace-path-menu.js): the file is what is downloaded, copied, referenced and asked about, never a line.
+  const menu = path => props.contextMenu(path, 'file');
   let row = -1;
   return h('div', { className: 'rssh-ws', 'aria-label': t('search.title'), 'aria-busy': running },
     h('div', { className: 'rssh-ws-bar' },
@@ -158,12 +161,12 @@ export function WorkspaceSearch(props) {
           // A file found by its name is itself the result, with the matched part of its name in another colour.
           // A file found by its content heads its matching lines: named whole, since nothing in it was matched, and opened at a click.
           named
-            ? h(ui.Button, { variant: 'ghost', className: 'rssh-files-row', title: group.path, 'data-selected': row === selected, onClick: () => { onView(view => ({ ...view, selected: row })); open({ path: group.path }); } },
+            ? h(ui.Button, { variant: 'ghost', className: 'rssh-files-row', title: group.path, 'data-selected': row === selected, ...menu(group.path), onClick: () => { onView(view => ({ ...view, selected: row })); open({ path: group.path }); } },
                 h(FileGlyph, { name: group.path }), h('span', { className: 'rssh-files-name' }, emphasise(group.path, answer.search)))
-            : h(ui.Button, { variant: 'ghost', className: 'rssh-files-row', title: group.path, onClick: () => open({ path: group.path }) },
+            : h(ui.Button, { variant: 'ghost', className: 'rssh-files-row', title: group.path, ...menu(group.path), onClick: () => open({ path: group.path }) },
                 h(FileGlyph, { name: group.path }), h('span', { className: 'rssh-files-name' }, group.path), h('span', { className: 'rssh-ws-count' }, group.lines.length)),
           group.lines.map(line => { const at = ++row;
-            return h('button', { key: line.line, type: 'button', className: 'rssh-ws-line', role: 'option', 'aria-selected': at === selected, 'data-selected': at === selected, title: line.text,
+            return h('button', { key: line.line, type: 'button', className: 'rssh-ws-line', role: 'option', 'aria-selected': at === selected, 'data-selected': at === selected, title: line.text, ...menu(group.path),
               onClick: () => { onView(view => ({ ...view, selected: at })); open({ path: group.path, line: line.line }); } },
               h('span', { className: 'rssh-ws-line-number' }, line.line),
               h('span', { className: 'rssh-ws-line-text' }, emphasise(line.text, answer.search)));

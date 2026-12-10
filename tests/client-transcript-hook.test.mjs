@@ -77,7 +77,9 @@ function renderLiveTranscript(items,turns,read,stateSlots=[]){
   const dependencies={React,h,transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals,
     acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,
     activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity,thoughtIsStreaming,
-    Disclosure:'Disclosure',FlowIcon:'FlowIcon',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({})};
+    Disclosure:'Disclosure',FlowIcon:'FlowIcon',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({}),
+    // No path of the conversation was reported by a tool in these renders, so the text of a reply is given no way to a file (path-mentions.js).
+    reportedToolPaths:()=>new Set(),PathMention:'PathMention'};
   const previous=Object.fromEntries(Object.keys(dependencies).map(key=>[key,globalThis[key]]));Object.assign(globalThis,dependencies);
   try{const tree=TranscriptView({items,running:true,turns,preferences:{transcriptView:'standard'},t:key=>key,labels:{markdown:{}},
     openFile:()=>{},renderFactorySlot:()=>null,rootSessionId:'root',attachmentContext:null});return read(tree);}

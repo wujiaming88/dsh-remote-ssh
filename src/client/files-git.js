@@ -9,7 +9,7 @@
 // takes a fixed share of the view's height and scrolls on its own, so that the way into the editor stays within reach.
 import React from 'react';
 import { h, ui, api, useT, formatError, FileGlyph, NativeIcon } from './shared.js';
-import { gitDiffView, withReason, gitFileChanges, gitFiles, gitListsOf, isAttachment, ATTACHMENTS } from './workspace-views-model.js';
+import { gitDiffView, withReason, gitFileChanges, gitChangeFacts, gitFiles, gitListsOf, isAttachment, ATTACHMENTS } from './workspace-views-model.js';
 import { moment } from './conversation-header-model.js';
 import { statusUnread, statusReadAt } from './workspace-views-store.js';
 
@@ -134,11 +134,13 @@ export function WorkspaceGit(props) {
   const readAt = statusReadAt(read, now, t);
   // Every file once, in Git's order: those not staged yet, then those only staged; what was uploaded is kept apart.
   const paths = gitFiles(report, filter), uploaded = paths.filter(isAttachment), others = paths.filter(path => !isAttachment(path));
+  // A row has the menu of a file Git reported as changed, with what Git said of it (src/client/workspace-path-menu.js); the row
+  // that stands for what was uploaded has the menu of the folder it is.
   const row = path => h(ui.Button, { key: path, variant: 'ghost', className: 'rssh-files-row', title: path, role: 'option', 'aria-selected': selected === path,
-    'data-selected': selected === path, onClick: () => open(path) },
+    'data-selected': selected === path, ...props.contextMenu(path, 'change', gitChangeFacts(report, path)), onClick: () => open(path) },
     h(FileGlyph, { name: path }), h('span', { className: 'rssh-files-name' }, path), h(GitMarks, { changes: gitFileChanges(report, path, t), detail: true }));
   // Where Git lists what was uploaded, which is first of all: the row that stands for it, which opens to show the files Git reported.
-  const uploadedRow = h(ui.Button, { key: ATTACHMENTS, variant: 'ghost', className: 'rssh-files-row', title: ATTACHMENTS, 'aria-expanded': !attachments, onClick: foldAttachments },
+  const uploadedRow = h(ui.Button, { key: ATTACHMENTS, variant: 'ghost', className: 'rssh-files-row', title: ATTACHMENTS, 'aria-expanded': !attachments, ...props.contextMenu(ATTACHMENTS, 'directory'), onClick: foldAttachments },
     h(FileGlyph, { directory: true, name: ATTACHMENTS, open: !attachments }), h('span', { className: 'rssh-files-name' }, t('git.attachments', { count: uploaded.length })));
   const rows = uploaded.length === 0 ? others.map(row) : [uploadedRow, ...(attachments ? [] : uploaded.map(row)), ...others.map(row)];
   // The changes of the file selected: read for one of the lists it is in, whichever is shown.

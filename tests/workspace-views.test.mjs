@@ -4,6 +4,9 @@ import { GIT_STATUS, gitEntryView, gitFileChanges, gitDiffView, gitFiles, gitLis
 import { emptyWorkspaceViews, sameSearch, answerIsFor, statusUnread, statusRead, statusReadAt, statusReloaded, unsavedFiles, withShown, withoutKept } from '../src/client/workspace-views-store.js';
 import { ROOT, beingRead, folderRead, folderReading, foldersOf, revealed, sortedEntries, toggled, treeRows } from '../src/client/files-tree-model.js';
 import { headerMessages } from '../src/client/conversation-header-model.js';
+import { gitChangeFacts } from '../src/client/workspace-views-model.js';
+import { PATH_MENU_TARGET, MENU_ICON_PREFIX, pathMenuTarget, publishPathMenuPage, pathMenuPage, absolutePath, pathReference, pathMenuActions } from '../src/client/workspace-path-menu.js';
+import { showComposer, composerState, draftWithText, insertIntoDraft } from '../src/client/draft-bridge.js';
 
 const t = (key, args) => args ? key + ' ' + JSON.stringify(args) : key;
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
@@ -300,4 +303,151 @@ test('why something failed is shown after a colon, and a reason written in Engli
   assert.equal(withReason('搜索没有完成','“ripgrep” 没有找到'),'搜索没有完成：“ripgrep” 没有找到');
   // The reason is passed on as the Host gave it, with nothing added to it and nothing taken away.
   assert.equal(withReason('Could not read','offline — ssh: connect to host example.test port 22: Connection refused'),'Could not read： offline — ssh: connect to host example.test port 22: Connection refused');
+});
+
+// ---- The menu of a path (src/client/workspace-path-menu.js) ----
+
+test('what Git said of a change is kept list by list, in Git\u2019s own terms — the list, the status — with each count only where Git gave a whole number for it', () => {
+  const report = { unstaged: [{ path: 'src/a.js', status: 'modified', additions: 3, deletions: 1 }, { path: 'notes/new.txt', status: 'untracked' },
+    { path: 'odd.js', status: 'modified', additions: '3', deletions: 2.5 }, { path: 'bin.dat', status: 'modified', binary: true }],
+  staged: [{ path: 'src/a.js', status: 'added', additions: 12 }, { path: 'both.txt', status: 'renamed', from: 'old.txt', additions: 4, deletions: 2 }] };
+  assert.deepEqual(gitChangeFacts(report, 'src/a.js'), [{ list: 'unstaged', status: 'modified', additions: 3, deletions: 1 }, { list: 'staged', status: 'added', additions: 12 }], 'the list not staged yet, then the staged one');
+  assert.deepEqual(gitChangeFacts(report, 'notes/new.txt'), [{ list: 'unstaged', status: 'untracked' }], 'a file Git counted nothing of has no count');
+  assert.deepEqual(gitChangeFacts(report, 'odd.js'), [{ list: 'unstaged', status: 'modified' }], 'a count that is not a whole number is not a count');
+  assert.deepEqual(gitChangeFacts(report, 'bin.dat'), [{ list: 'unstaged', status: 'modified' }], 'nor is a binary file given numbers');
+  assert.deepEqual(gitChangeFacts(report, 'both.txt'), [{ list: 'staged', status: 'renamed', additions: 4, deletions: 2 }]);
+  assert.deepEqual([gitChangeFacts(report, 'elsewhere.js'), gitChangeFacts(report, 'src/A.js'), gitChangeFacts({ ok: false, error: 'git failed' }, 'src/a.js'), gitChangeFacts(undefined, 'src/a.js')],
+    [[], [], [], []], 'a file Git did not report has nothing said of it, as a report that did not come');
+});
+
+test('a row\u2019s menu target is plain data naming the conversation, the tab, the path as reported and what the row is; the page that shows the row gives its ways under the same names, and takes them back', () => {
+  assert.equal(PATH_MENU_TARGET, 'remote-workspace-path');
+  assert.deepEqual(pathMenuTarget('s1', 'files', { path: 'src/a.js', entry: 'file' }), { kind: 'remote-workspace-path', value: { sessionId: 's1', tab: 'files', path: 'src/a.js', entry: 'file', changes: [] } });
+  assert.deepEqual(pathMenuTarget(7, null, { path: 'a', entry: 'change', changes: [{ list: 'staged', status: 'added' }] }).value,
+    { sessionId: '7', tab: '', path: 'a', entry: 'change', changes: [{ list: 'staged', status: 'added' }] }, 'as plain data: the conversation and the tab by name, a tab that is none by an empty name');
+  // The page's ways are found by the conversation and the tab together, and only while the page gives them.
+  const ways = { current: { root: '/work/app', busy: false } }, target = pathMenuTarget('s1', 'files', { path: 'a.txt', entry: 'file' });
+  assert.equal(pathMenuPage(target), undefined, 'no page shows it yet');
+  const takeBack = publishPathMenuPage('s1', 'files', ways);
+  assert.equal(pathMenuPage(target), ways.current);
+  assert.equal(pathMenuPage(pathMenuTarget('s2', 'files', { path: 'a.txt', entry: 'file' })), undefined, 'another conversation\u2019s page is not this one');
+  assert.equal(pathMenuPage(pathMenuTarget('s1', 'other', { path: 'a.txt', entry: 'file' })), undefined, 'nor another tab\u2019s');
+  // The page drawn again gives its ways as they stand now.
+  ways.current = { root: '/work/app', busy: true };
+  assert.equal(pathMenuPage(target).busy, true);
+  // A page that gives its ways again replaces the old giving, and the old one\u2019s taking back takes away nothing of the new.
+  const again = { current: { root: '/somewhere/else', busy: false } }, takeBackAgain = publishPathMenuPage('s1', 'files', again);
+  assert.equal(pathMenuPage(target), again.current);
+  takeBack();
+  assert.equal(pathMenuPage(target), again.current, 'the earlier giving\u2019s taking back does not take the later one');
+  takeBackAgain();
+  assert.equal(pathMenuPage(target), undefined, 'nothing of the page is left once it takes its ways back');
+});
+
+test('where a path is on the host is where the Host said the workspace is, then the path as reported below it; nothing is made up where the Host has not said', () => {
+  assert.equal(absolutePath('/work/app', 'src/a.js'), '/work/app/src/a.js');
+  assert.equal(absolutePath('/work/app/', 'src/a.js'), '/work/app/src/a.js', 'one separator, however the root was named');
+  assert.equal(absolutePath('/work/app/', '/src/a.js'), '/work/app/src/a.js');
+  assert.equal(absolutePath('/work/app', '.'), '/work/app/.'); // as the Host itself names the root
+  assert.deepEqual([absolutePath('', 'a.js'), absolutePath(undefined, 'a.js'), absolutePath(null, 'a.js')], ['', '', '']);
+});
+
+test('the items of the menu of a path are offered only where they apply, and each does on the page what it says', async () => {
+  const calls = [], notices = [], written = [];
+  const page = { root: '/work/app', busy: false, download: path => { calls.push(['download', path]); }, open: path => { calls.push(['open', path]); }, say: text => { calls.push(['say', text]); } };
+  const ask = text => { calls.push(['ask', text]); };
+  const items = (value, { ways = page, toSideChat } = {}) => pathMenuActions(pathMenuTarget('s1', 'files', value), { t, page: ways, ask: toSideChat, notify: (...notice) => { notices.push(notice); } });
+  const ids = list => list.map(item => item.id);
+  // A menu that outlives the page whose row opened it offers nothing: there is nowhere left for an item to act.
+  assert.deepEqual(pathMenuActions(pathMenuTarget('s1', 'files', { path: 'a.txt', entry: 'file' }), { t, page: pathMenuPage(pathMenuTarget('s1', 'files', { path: 'a.txt', entry: 'file' })), notify() { assert.fail('nothing is said'); } }), []);
+  const change = { path: 'src/a.js', entry: 'change', changes: [{ list: 'unstaged', status: 'modified', additions: 3, deletions: 1 }] };
+  const file = items({ path: 'src/a.js', entry: 'file' });
+  // A file: its download, its two paths, and a reference; the side chat only where the conversation shows its chat.
+  assert.deepEqual(ids(file), ['download', 'copyPath', 'copyRelativePath', 'reference']);
+  assert.deepEqual(file.map(item => [item.label, item.icon, !!item.failureLabel]), [['pathMenu.download', { key: MENU_ICON_PREFIX + 'download' }, false], ['pathMenu.copyPath', { key: MENU_ICON_PREFIX + 'copy' }, false],
+    ['pathMenu.copyRelativePath', { key: MENU_ICON_PREFIX + 'copy' }, false], ['pathMenu.reference', { key: MENU_ICON_PREFIX + 'reference' }, false]]);
+  assert.deepEqual(file.map(item => !!item.separatorBefore), [false, true, false, true], 'each group of items is set apart from the one before it');
+  assert.deepEqual(ids(items({ path: 'src/a.js', entry: 'file' }, { toSideChat: ask })), ['download', 'copyPath', 'copyRelativePath', 'reference', 'sideChat'], 'the question stands with the reference');
+  assert.equal(items({ path: 'src/a.js', entry: 'file' }, { toSideChat: ask }).at(-1).label, 'acp.askInSideChat', 'named as the conversation names its way to the side chat');
+  // A folder has only its two paths.
+  assert.deepEqual(ids(items({ path: 'docs', entry: 'directory' }, { toSideChat: ask })), ['copyPath', 'copyRelativePath']);
+  assert.equal(items({ path: 'docs', entry: 'directory' }).some(item => item.separatorBefore), false);
+  // A change has the way into the editor in place of the download; one Git reports as deleted has none.
+  assert.deepEqual(ids(items(change)), ['open', 'copyPath', 'copyRelativePath', 'reference']);
+  assert.deepEqual(ids(items({ ...change, changes: [{ list: 'staged', status: 'deleted' }] })), ['copyPath', 'copyRelativePath', 'reference']);
+  // Where the Host has not said where the workspace is, the absolute path is not offered; while a transfer or a read is under way, the download is offered and not available.
+  assert.deepEqual(ids(items({ path: 'a.txt', entry: 'file' }, { ways: { ...page, root: '' } })), ['download', 'copyRelativePath', 'reference']);
+  assert.deepEqual(items({ path: 'a.txt', entry: 'file' }, { ways: { ...page, busy: true } }).map(item => item.disabled ?? null), [true, null, null, null]);
+  // Nothing here creates, renames, moves, deletes, stages or commits: the items are these, and no others.
+  assert.deepEqual(new Set([...file, ...items(change), ...items({ path: 'a.txt', entry: 'file' }, { toSideChat: ask })].map(item => item.id)), new Set(['download', 'open', 'copyPath', 'copyRelativePath', 'reference', 'sideChat']));
+  // What the items do, on the page that shows the path.
+  await file[0].run(); await items(change)[0].run();
+  assert.deepEqual(calls, [['download', 'src/a.js'], ['open', 'src/a.js']], 'the page\u2019s own download and opening, for the path as reported');
+  // Copying: each path as it stands goes to the clipboard, and that it was copied is said briefly.
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async text => { written.push(text); } } } });
+  try {
+    await file[1].run(); await file[2].run();
+    assert.deepEqual([written, notices], [['/work/app/src/a.js', 'src/a.js'], [['pathMenu.copied', true], ['pathMenu.copied', true]]]);
+    // The browser does not let the page copy: the path is said on the page, to be copied by hand, and nothing says it was copied.
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async () => { throw new Error('Document is not focused.'); } } } });
+    await file[1].run(); await file[2].run();
+    assert.deepEqual([calls.slice(2), notices.length, written.length], [[['say', 'pathMenu.copyRefused {"path":"/work/app/src/a.js"}'], ['say', 'pathMenu.copyRefused {"path":"src/a.js"}']], 2, 2]);
+    delete globalThis.navigator;
+    await file[2].run();
+    assert.equal(calls.at(-1)[0], 'say', 'a browser with no clipboard to offer is refused all the same');
+  } finally { if (descriptor) Object.defineProperty(globalThis, 'navigator', descriptor); else delete globalThis.navigator; }
+  // A reference: the path as reported — for a change, with what Git said of it — goes into the draft of the conversation, and nothing is sent.
+  assert.equal(pathReference({ path: 'src/a.js', entry: 'file' }, t), '`src/a.js`');
+  assert.equal(pathReference(change, t), '`src/a.js`（git.unstaged：git.status.modified git.additions {"count":3} git.deletions {"count":1}）');
+  const reference = pathReference(change, t);
+  await items(change)[3].run();
+  assert.deepEqual([calls.at(-1), notices.at(-1)], [['say', 'pathMenu.copyRefused {"path":"src/a.js"}'], ['pathMenu.noComposer', false]], 'no page of the conversation shows its composer: said, and nothing written anywhere');
+  const held = { sending: false, draft: 'look at' }, writes = [];
+  const composer = { getSnapshot: () => ({ sending: held.sending, draft: held.draft }), setDraft: update => { writes.push(1); held.draft = update(held.draft); } };
+  const shown = showComposer('s1', composer);
+  try {
+    await items(change)[3].run();
+    assert.deepEqual([held, notices.length], [{ sending: false, draft: 'look at ' + reference }, 3], 'set apart from what the draft holds; nothing is said, for it is on screen');
+    // A question to the side chat carries the same words, and writes nothing into the draft.
+    const withChat = items(change, { toSideChat: ask });
+    await withChat[4].run();
+    assert.deepEqual([calls.at(-1), writes.length], [['ask', reference], 1]);
+    // While a message is on its way the draft cannot change: said, and nothing written.
+    held.sending = true;
+    await items(change)[3].run();
+    assert.deepEqual([notices.at(-1), writes.length, held.draft], [['pathMenu.sending', false], 1, 'look at ' + reference]);
+  } finally { shown(); }
+  assert.equal(composerState('s1'), 'absent');
+});
+
+// ---- The composer of the conversation, for the plugin's other parts (src/client/draft-bridge.js) ----
+
+test('text is put after what the draft of a conversation holds, set apart from it by a space unless the draft is empty or already ends in a space; and only while the conversation\u2019s page shows its composer and no message is on its way', () => {
+  assert.deepEqual([draftWithText('', '`a.js`'), draftWithText(undefined, '`a.js`'), draftWithText(null, '`a.js`'), draftWithText('see', '`a.js`'), draftWithText('see ', '`a.js`'), draftWithText('see\n', '`a.js`')],
+    ['`a.js`', '`a.js`', '`a.js`', 'see `a.js`', 'see `a.js`', 'see\n`a.js`']);
+  assert.deepEqual([composerState('s1'), insertIntoDraft('s1', '`a.js`')], ['absent', 'absent'], 'no page shows the composer: nothing is written');
+  const held = { sending: false, draft: '' };
+  const composer = { getSnapshot: () => held, setDraft: update => { held.draft = typeof update === 'function' ? update(held.draft) : update; } };
+  const unshow = showComposer('s1', composer);
+  assert.deepEqual([composerState('s1'), composerState(1), insertIntoDraft('s1', '`a.js`'), held.draft, insertIntoDraft('s1', '`b.js`'), held.draft], ['shown', 'absent', 'added', '`a.js`', 'added', '`a.js` `b.js`'], 'the conversation is named as it was given: 1 and "s1" are not the same');
+  held.sending = true;
+  assert.deepEqual([composerState('s1'), insertIntoDraft('s1', '`c.js`'), held.draft], ['sending', 'sending', '`a.js` `b.js`']);
+  unshow();
+  assert.equal(composerState('s1'), 'absent');
+  // A page that shows the composer again replaces the showing before it; the taking back of the one replaced takes away nothing of
+  // the one that stands, and takes back itself only.
+  const second = showComposer('s1', composer);
+  const standing = showComposer('s1', { getSnapshot: () => ({ sending: true, draft: 'other' }), setDraft() { assert.fail('a composer whose page stopped showing it is not written to'); } });
+  second();
+  assert.equal(composerState('s1'), 'sending', 'the showing that stands is kept');
+  assert.equal(insertIntoDraft('s1', '`c.js`'), 'sending');
+  assert.equal(held.draft, '`a.js` `b.js`', 'and the composer it replaced is not written to');
+  standing();
+  assert.equal(composerState('s1'), 'absent');
+  const again = showComposer('s1', composer);
+  held.sending = false;
+  assert.deepEqual([insertIntoDraft('s1', '`d.js`'), held.draft], ['added', '`a.js` `b.js` `d.js`']);
+  again();
+  assert.equal(composerState('s1'), 'absent');
 });

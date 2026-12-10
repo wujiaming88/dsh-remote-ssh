@@ -16,6 +16,14 @@ const text = value => typeof value === 'string' && value.trim() ? value : '';
 const firstText = (...values) => values.map(text).find(Boolean) || '';
 const joinUnique = values => [...new Set(values.filter(Boolean))].join(' · ');
 
+/**
+ * The line a structured location names, for going to it in the file: a whole number from the first line on. A file has no
+ * line 0, so a location that names none is shown as it was (`pathLabel`) but goes to no line.
+ */
+export function locationLine(location) {
+  return Number.isSafeInteger(location?.line) && location.line > 0 ? location.line : undefined;
+}
+
 function locationPaths(locations) {
   if (!Array.isArray(locations)) return [];
   const seen = new Set();
@@ -27,14 +35,16 @@ function locationPaths(locations) {
     const identity = JSON.stringify([path, line]);
     if (seen.has(identity)) return [];
     seen.add(identity);
-    return [{path, pathLabel: line === undefined ? path : `${path}:${line}`}];
+    const target = locationLine(location);
+    return [{path, ...(target === undefined ? {} : {line: target}), pathLabel: line === undefined ? path : `${path}:${line}`}];
   });
 }
 
 /**
  * Pure compact-header presentation. `summary` is the complete visible summary;
  * `path`, when present, is the unchanged first structured location path;
- * `pathLabel` appends its supplied nonnegative integer line for display.
+ * `pathLabel` appends its supplied nonnegative integer line for display, and
+ * `line` is that line when it names one a file has (locationLine), to open the file at.
  * A renderer may link summary when it equals pathLabel. Do not render path
  * again alongside summary, or link an entire multi-location summary to path.
  *

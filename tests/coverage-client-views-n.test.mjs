@@ -165,6 +165,9 @@ if (!installed || !uiDeps) {
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
   const { messages: workspaceFlowMessages } = await import('../src/client/workspaces.js');
+  const { createMenuService } = await import('./helpers/context-menu.mjs');
+  const { pathMenuActions, pathMenuPage, pathMenuTarget } = await import('../src/client/workspace-path-menu.js');
+  const { showComposer, composerState } = await import('../src/client/draft-bridge.js');
   // The plugin's words as the app shows them in Chinese, from the shipped tables; what is looked at is structure and behaviour.
   const { default: baseMessages } = await import('../src/client/zh.js');
   const table = { ...baseMessages, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...workspaceFlowMessages.zh };
@@ -203,12 +206,16 @@ if (!installed || !uiDeps) {
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const text = (selector, root) => $(selector, root).textContent;
 
-  // The files tab of one conversation, as the app mounts it: told which Session it is for, and which tab and navigation it shows.
+  // The files tab of one conversation, as the app mounts it: told which Session it is for, which tab and navigation it shows, and —
+  // as the app hands every plugin's component — the bindings of its context-menu service. A test that looks at the menu hands its own
+  // stand-in for that service in (`menus`); every other page has one that is never used.
+  const appMenus = createMenuService();
+  const Files = props => React.createElement(RemoteFilesSidebar, { useContextMenu: appMenus.useContextMenu, ...props });
   async function openFiles(props = {}) {
-    const navigation = { revision: 1, params: {} };
-    const page = await mount(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation } }), ...props });
+    const navigation = { revision: 1, params: {} }, menus = props.menus || createMenuService();
+    const page = await mount(Files, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation } }), useContextMenu: menus.useContextMenu, ...props });
     const files = () => page.container.querySelector('section.rssh-session-files');
-    return { ...page, navigation, files,
+    return { ...page, navigation, files, menus,
       rows: () => $$('.rssh-files-row', page.container),
       row: name => $$('.rssh-files-row', page.container).find(row => row.title === name),
       footer: () => $('.rssh-files-footer', page.container)?.textContent ?? '',
@@ -894,7 +901,7 @@ if (!installed || !uiDeps) {
     try {
       assert.equal(await clickNow(downloadButton(page), () => picks.length), 1);
       // The tab is moved to another conversation while the save dialog is open.
-      const moved = sessionId => page.rerender(RemoteFilesSidebar, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) });
+      const moved = sessionId => page.rerender(Files, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) });
       await moved('s2'); await settle();
       assert.deepEqual([page.rows().map(row => row.title), page.files().getAttribute('aria-busy')], [['plan.md'], 'false'], 'the new conversation is not held back');
       await answered(() => choosing.resolve({ name: 'plan.md' }));
@@ -925,7 +932,7 @@ if (!installed || !uiDeps) {
     try {
       await clickOn(downloadButton(page)); await settle();
       const saving = transfers.at(-1);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       await answered(() => saving.progress(100, 1000));
       assert.equal($('progress', page.container), null, 'its progress is not shown here');
       await answered(() => saving.answer(200, new Blob([file, receipt({ ok: true, version: 'sha256:1' })])));
@@ -934,7 +941,7 @@ if (!installed || !uiDeps) {
       await clickOn(page.row('plan.md')); await settle();
       await clickOn(downloadButton(page)); await settle();
       const ending = transfers.at(-1);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       await answered(() => ending.abort());
       assert.deepEqual([page.alert(), page.files().getAttribute('aria-busy'), saved.length], ['', 'false', 1]);
     } finally { await page.unmount(); }
@@ -1001,24 +1008,24 @@ if (!installed || !uiDeps) {
     try {
       await settle();
       assert.deepEqual(asked('sessionFiles'), [{ sessionId: 's1', action: 'list', path: '.' }]);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's2', action: 'list', path: '.' }, 'the new conversation\u2019s files are asked for it');
       page.navigation.params.path = 'docs/notes.txt'; page.navigation.revision = 2;
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       assert.deepEqual(asked('sessionFiles').find(args => args.action === 'read'), { sessionId: 's2', action: 'read', path: 'docs/notes.txt' }, 'a navigation that names a file opens it');
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's2', action: 'list', path: 'docs' }, 'and opens the folders on its way, which are listed');
       assert.equal(page.editor().value, 'of s2');
       assert.equal($('.rssh-files-document-path', page.container).getAttribute('title'), '/home/me/proj/docs/notes.txt', 'the path the Host resolved');
       // The same navigation again is not a new request.
       const before = asked('sessionFiles').length;
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       assert.equal(asked('sessionFiles').length, before);
       // An answer for a conversation that is no longer shown is not drawn.
       const slow = deferred(); answer('sessionFiles', () => slow.promise);
       page.navigation.revision = 3;
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       answer('sessionFiles', args => args.action === 'read' ? readFile('of s3', { size: 5 }) : listing([entry('b.txt', 'file', 4)]));
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: { ...page.navigation, params: {} } } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: { ...page.navigation, params: {} } } }) }); await settle();
       await answered(() => slow.resolve(readFile('late answer of s2', { size: 21 })));
       assert.equal(page.editor(), null, 'a late answer for another conversation is dropped');
       assert.deepEqual(page.rows().map(row => row.title), ['b.txt'], 'what the new conversation asked for is what is shown');
@@ -1074,7 +1081,7 @@ if (!installed || !uiDeps) {
     // The app navigates the tab, or moves it to another conversation, as it does from outside the page.
     const navigate = async (sessionId, revision, path) => {
       const navigation = { revision, params: path ? { path } : {} };
-      await page.rerender(RemoteFilesSidebar, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation } }) }); await settle();
     };
     try {
       await settle(); await clickOn(page.row('a.txt')); await settle();
@@ -1144,5 +1151,235 @@ if (!installed || !uiDeps) {
       assert.deepEqual([requests.length, transfers.length], [sent, 2], 'nothing is sent, and nothing is asked');
       assert.equal(page.footer(), '');
     } finally { await page.unmount(); }
+  });
+  // ---- The menu of a path ----
+  // A gesture on a row, as a browser makes it: a right-click at a point of the row, or the menu key on it (Shift+F10).
+  const rightClickOn = element => act(async () => { element.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 })); });
+  const menuKeyOn = element => act(async () => { element.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'F10', shiftKey: true })); });
+  // The items of the menu the service opened last, asked as the plugin's entry asks for them (index.js, which tests/coverage-client-views-r
+  // drives as it is) with the page's real ways: the way to the side chat is handed only where the conversation shows its chat, and here
+  // keeps what it is offered.
+  const sideChat = [];
+  const itemsOf = menus => { const { target } = menus.opened.at(-1); return pathMenuActions(target, { t: locale.t, page: pathMenuPage(target),
+    ask: composerState(target.value.sessionId) === 'absent' ? undefined : text => { sideChat.push(text); return true; }, notify: menus.notify }); };
+  const ids = items => items.map(item => item.id);
+  // An item chosen, as the service runs it, within React's scope — for what it does to the page is drawn at once.
+  const chosen = async (menus, action) => { await act(async () => { await menus.choose(action); }); };
+  // A composer of the conversation on screen, as the conversation's page shows it (src/client/draft-bridge.js): what it holds, how often
+  // it was written to, and whether a message is on its way.
+  function composerOf(draft = '') {
+    const held = { sending: false, draft, writes: 0 };
+    const composer = { getSnapshot: () => ({ sending: held.sending, draft: held.draft }), setDraft(update) { held.writes++; held.draft = typeof update === 'function' ? update(held.draft) : update; } };
+    return { held, show: () => showComposer('s1', composer) };
+  }
+
+  test('a row of the tree has the app\u2019s own context menu: a right-click hands the service what the row is — the conversation, the tab, the path as the tree reported it and whether it is a file or a folder — and so does the menu key; and the menu offers an item only where it applies', async () => {
+    answer('sessionFiles', () => listing([entry('docs', 'directory'), entry('a.txt', 'file', 12)]));
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    try {
+      await settle();
+      await rightClickOn(page.row('docs'));
+      assert.deepEqual([menus.opened.length, menus.opened[0].point, menus.opened[0].target], [1, { x: 30, y: 40 },
+        { kind: 'remote-workspace-path', value: { sessionId: 's1', tab: 'files', path: 'docs', entry: 'directory', changes: [] } }]);
+      // The menu key opens it below the row, for the same row.
+      await menuKeyOn(page.row('a.txt'));
+      assert.deepEqual([menus.opened.length, menus.opened[1].point, menus.opened[1].target.value], [2, { key: true }, { sessionId: 's1', tab: 'files', path: 'a.txt', entry: 'file', changes: [] }]);
+      const of = target => pathMenuActions(target, { t: locale.t, page: pathMenuPage(target), notify: menus.notify });
+      // A folder has its two paths, and nothing else: it is not downloaded, referenced or asked about.
+      const folder = of(menus.opened[0].target);
+      assert.deepEqual([ids(folder), folder.map(item => item.label), folder.some(item => item.separatorBefore)], [['copyPath', 'copyRelativePath'], [t('pathMenu.copyPath'), t('pathMenu.copyRelativePath')], false]);
+      // A file: its download, its two paths, and the way to reference it. No question to a side chat: no conversation is showing its chat here.
+      const file = of(menus.opened[1].target);
+      assert.deepEqual([ids(file), file.map(item => !!item.separatorBefore)], [['download', 'copyPath', 'copyRelativePath', 'reference'], [false, true, false, true]], 'each group is set apart from the one before it');
+      assert.deepEqual([file[0].label, file[0].icon, file[0].disabled, file[3].label], [t('pathMenu.download'), { key: 'remote-ssh.menu.download' }, false, t('pathMenu.reference')]);
+      // The items are decided as the page stands when the menu opens: while a read is under way the download is offered and not available, as the document\u2019s own download is.
+      const reading = deferred(); answer('sessionFiles', () => reading.promise);
+      await clickOn(page.row('a.txt'));
+      await rightClickOn(page.row('a.txt'));
+      assert.equal(itemsOf(menus)[0].disabled, true);
+    } finally { await page.unmount(); }
+    // Where the Host has not said where the workspace is, the absolute path is not offered: it is not made up.
+    answer('sessionFiles', () => ({ ok: true, entries: [entry('a.txt', 'file', 12)] }));
+    const unsaid = createMenuService();
+    const unsaidPage = await openFiles({ menus: unsaid });
+    try {
+      await settle(); await rightClickOn(unsaidPage.row('a.txt'));
+      assert.deepEqual(ids(itemsOf(unsaid)), ['download', 'copyRelativePath', 'reference']);
+    } finally { await unsaidPage.unmount(); }
+  });
+
+  test('a file is downloaded from its row without being opened first: where to save is asked for before anything is requested — the file\u2019s own name suggested — then the file is streamed to that place and kept there once the Host\u2019s receipt says it arrived intact; closing the dialog without a place downloads nothing', async () => {
+    const file = bytes('row one\nrow two\n');
+    answer('sessionFiles', args => args.action === 'read' ? readFile('# a plan\n') : listing([entry('docs', 'directory'), entry('a.txt', 'file', file.length)]));
+    const choosing = deferred();
+    offerSavePicker(() => choosing.promise);
+    const sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+    disk.set('a.txt', 'what was there');
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    try {
+      await settle(); await rightClickOn(page.row('a.txt'));
+      const download = itemsOf(menus)[0];
+      assert.equal(download.id, 'download');
+      assert.equal(page.control(t('agents.download')), undefined, 'the file is not open, so the document\u2019s own download is not on the page');
+      // Choosing the item asks the browser where to save, by the file\u2019s name; nothing is asked of the Host, and no byte of the file is requested.
+      await act(async () => { await chosen(menus, download); });
+      const seen = [picks.map(pick => pick.name), fetched(), page.files().getAttribute('aria-busy')];
+      assert.deepEqual(seen, [['a.txt'], 0, 'true'], 'in the choice\u2019s own call stack the place is asked for');
+      assert.deepEqual([asked('sessionFiles').filter(args => args.action === 'read'), $('progress', page.container)], [[], null], 'the file is not opened, or read, to be downloaded; and nothing is counted');
+      await answered(() => choosing.resolve({ name: 'a.txt' }));
+      assert.deepEqual([fetched(), requests.find(request => request.method === 'session-download').url, writables.length], [1, BASE + '/session-download?sessionId=s1&path=a.txt&receipt=1', 1], 'only once a place is chosen is the file asked for, to be written there');
+      assert.equal(page.footer(), t('files.downloading', { name: 'a.txt' }) + t('acp.stop'));
+      await answered(() => sending.send(file, receipt({ ok: true, version: 'sha256:1' }))); await answered(() => sending.end());
+      assert.deepEqual([writables[0].closed, disk.get('a.txt')], [true, file]);
+      assert.deepEqual([page.files().getAttribute('aria-busy'), page.alert(), page.notice(), page.editor(), asked('sessionFiles').filter(args => args.action === 'read').length], ['false', '', null, null, 0], 'the page is as it was, with no file opened');
+      assert.equal(closeTab(page), 'closed');
+      // The dialog is closed without choosing a place: nothing is requested and nothing written, and it is said as a stopped download is.
+      offerSavePicker(Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }));
+      await rightClickOn(page.row('a.txt'));
+      await act(async () => { await chosen(menus, itemsOf(menus)[0]); }); await settle();
+      assert.deepEqual([fetched(), writables.length, disk.get('a.txt'), page.notice()?.textContent.trim(), page.files().getAttribute('aria-busy')], [1, 1, file, t('files.downloadStopped'), 'false']);
+    } finally { await page.unmount(); }
+  });
+
+  test('from the menu a path is copied as the tree reported it, and — where the Host said where the workspace is — as it is on the host; that it was copied is said briefly. Where the browser does not let the page copy, the path is shown on the page, to be copied by hand, and that is said', async () => {
+    answer('sessionFiles', args => args.action === 'list' && args.path === 'docs' ? listing([entry('a.txt', 'file', 12)], 'docs') : listing([entry('docs', 'directory')]));
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    const copied = [];
+    try {
+      await settle(); await clickOn(page.row('docs')); await settle();
+      await rightClickOn(page.row('docs/a.txt'));
+      const items = itemsOf(menus), item = id => items.find(item => item.id === id);
+      // The browser lets the page copy: each path as it stands, and a word that it was copied.
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied.push(text); } } });
+      await chosen(menus, item('copyRelativePath')); await chosen(menus, item('copyPath'));
+      assert.deepEqual([copied, menus.notices], [['docs/a.txt', '/home/me/proj/docs/a.txt'], [{ message: t('pathMenu.copied'), success: true }, { message: t('pathMenu.copied'), success: true }]]);
+      // The browser refuses: the path is on the page, in a line that can be read and selected, and it says why. Nothing says it was copied.
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new DOMException('Document is not focused', 'NotAllowedError'); } } });
+      await chosen(menus, item('copyPath'));
+      assert.deepEqual([copied.length, menus.notices.length, $('span', page.notice()).textContent, page.notice().getAttribute('role')], [2, 2, t('pathMenu.copyRefused', { path: '/home/me/proj/docs/a.txt' }), 'status']);
+      await chosen(menus, item('copyRelativePath'));
+      assert.equal($('span', page.notice()).textContent, t('pathMenu.copyRefused', { path: 'docs/a.txt' }), 'the line follows the last path that could not be copied');
+      // A browser with no clipboard to offer the page is refused all the same.
+      delete navigator.clipboard;
+      await chosen(menus, item('copyRelativePath'));
+      assert.deepEqual([$('span', page.notice()).textContent, copied.length], [t('pathMenu.copyRefused', { path: 'docs/a.txt' }), 2]);
+    } finally { delete navigator.clipboard; await page.unmount(); }
+  });
+
+  test('a path is referenced in the composer of its conversation only while that conversation shows its composer, and a message is not on its way: what goes into the draft is the path as reported — for a file Git reported as changed, with what Git said of it, and no number Git did not give — and nothing is sent or attached. Where it cannot go in, that is said. A question to the side chat, carrying the same words, is offered only where the conversation shows its chat', async () => {
+    answer('sessionFiles', () => listing([entry('docs', 'directory'), entry('a.txt', 'file', 12)]));
+    answer('gitStatus', { ok: true, branch: 'main', unstaged: [{ path: 'src/app.js', status: 'modified', additions: 3, deletions: 1 }, { path: 'notes/new.txt', status: 'untracked' }, { path: 'gone.txt', status: 'deleted' }],
+      staged: [{ path: 'src/app.js', status: 'added', additions: 12 }, { path: 'both.txt', status: 'renamed', from: 'old.txt', additions: 4, deletions: 2 }] });
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    const by = (items, id) => items.find(item => item.id === id);
+    try {
+      await settle();
+      // No page of the conversation shows its composer: the item is there, and choosing it says that nothing was written.
+      await rightClickOn(page.row('a.txt'));
+      const unshown = itemsOf(menus);
+      assert.deepEqual([ids(unshown), unshown.some(item => item.id === 'sideChat')], [['download', 'copyPath', 'copyRelativePath', 'reference'], false], 'no side chat is offered where the conversation shows no chat');
+      await chosen(menus, by(unshown, 'reference'));
+      assert.deepEqual(menus.notices, [{ message: t('pathMenu.noComposer'), success: false }]);
+      assert.deepEqual([composerState('s1'), sideChat], ['absent', []]);
+      // The conversation shows its composer: the reference goes after what the draft holds, set apart from it; nothing is said, for it is on screen.
+      const composer = composerOf('look at this: '), shown = composer.show();
+      await rightClickOn(page.row('a.txt'));
+      const file = itemsOf(menus);
+      assert.deepEqual([ids(file), file.at(-1).label], [['download', 'copyPath', 'copyRelativePath', 'reference', 'sideChat'], t('acp.askInSideChat')]);
+      await chosen(menus, by(file, 'reference'));
+      assert.deepEqual([composer.held, menus.notices.length], [{ sending: false, draft: 'look at this: `a.txt`', writes: 1 }, 1]);
+      assert.equal(asked('sessionFiles').length, 1, 'nothing is sent, and no file is attached: the Host is asked for nothing');
+      // A change: the menu of its row has the way into the editor, and its reference carries what Git said of it, list by list — the
+      // status, and each count where Git counted it.
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      const rowOf = path => $$('.rssh-files-row', page.container).find(row => row.title === path);
+      const menuFor = async path => { await rightClickOn(rowOf(path)); return itemsOf(menus); };
+      const both = await menuFor('src/app.js');
+      assert.deepEqual([ids(both), both[0].label], [['open', 'copyPath', 'copyRelativePath', 'reference', 'sideChat'], t('git.openFile')]);
+      assert.deepEqual(menus.opened.at(-1).target.value.changes, [{ list: 'unstaged', status: 'modified', additions: 3, deletions: 1 }, { list: 'staged', status: 'added', additions: 12 }]);
+      await chosen(menus, by(both, 'reference'));
+      assert.equal(composer.held.draft, 'look at this: `a.txt` `src/app.js`（未暂存：修改 +3 −1；已暂存：新增 +12）', 'a count Git did not give is not written: the version in the index has no deletions to its name');
+      await chosen(menus, by(await menuFor('notes/new.txt'), 'reference'));
+      assert.equal(composer.held.draft.endsWith('`notes/new.txt`（未暂存：未跟踪）'), true, 'a file Git counts nothing of has no number');
+      await chosen(menus, by(await menuFor('both.txt'), 'reference'));
+      assert.equal(composer.held.draft.endsWith('`both.txt`（已暂存：重命名 +4 −2）'), true);
+      // A file Git reports as deleted has nothing to open in the editor, as the button under its diff has not; what became of it is still referenced.
+      const gone = await menuFor('gone.txt');
+      assert.deepEqual([ids(gone), by(gone, 'reference').label], [['copyPath', 'copyRelativePath', 'reference', 'sideChat'], t('pathMenu.reference')]);
+      // The way into the editor is the one under the diff: the file is opened in the view below the tree, in the files view.
+      await chosen(menus, by(await menuFor('src/app.js'), 'open'));
+      await settle();
+      assert.deepEqual([page.tab(t('files.view.files')).getAttribute('aria-selected'), asked('sessionFiles').find(args => args.action === 'read')], ['true', { sessionId: 's1', action: 'read', path: 'src/app.js' }]);
+      // The question to the side chat carries the same words as the reference does.
+      sideChat.length = 0;
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      await chosen(menus, by(await menuFor('src/app.js'), 'sideChat'));
+      assert.deepEqual(sideChat, ['`src/app.js`（未暂存：修改 +3 −1；已暂存：新增 +12）']);
+      assert.equal(composer.held.writes, 4, 'a question to the side chat writes nothing into the draft of the conversation');
+      // While a message of the conversation is on its way the draft cannot change: that is said, and nothing is written.
+      composer.held.sending = true;
+      await chosen(menus, by(await menuFor('src/app.js'), 'reference'));
+      assert.deepEqual([menus.notices.at(-1), composer.held.writes], [{ message: t('pathMenu.sending'), success: false }, 4]);
+      composer.held.sending = false;
+      // The conversation stops showing its composer: no question is offered any more, and a reference says it went nowhere.
+      shown();
+      const left = await menuFor('src/app.js');
+      assert.deepEqual([ids(left), composerState('s1')], [['open', 'copyPath', 'copyRelativePath', 'reference'], 'absent']);
+      await chosen(menus, by(left, 'reference'));
+      assert.equal(menus.notices.at(-1).message, t('pathMenu.noComposer'));
+    } finally { await page.unmount(); }
+  });
+
+  test('a navigation the app asks of the tab that names a line with its path — as a tool of the conversation does — brings the file to that line once it is shown; one that names no line, or none a file has, opens the file as before', async () => {
+    const code = 'const one = 1;\nconst two = 2;\nconst three = 3;\nconst four = 4;\n', text = 'alpha\nbeta\ngamma\ndelta\n';
+    answer('sessionFiles', args => args.action === 'read' ? readFile(args.path === 'app.js' ? code : text) : listing([entry('app.js', 'file', code.length), entry('notes.txt', 'file', text.length)]));
+    const page = await openFiles();
+    const show = async params => { page.navigation.params = params; page.navigation.revision++; await page.rerender(Files, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle(); };
+    try {
+      await settle();
+      // A code preview has one element to a line: that line is scrolled to and marked.
+      await show({ path: 'app.js', line: 3 });
+      const line = $('.rssh-files-code-line[data-line="3"]', page.container);
+      // (The row of the file in the tree is brought into view too, as the current one.)
+      assert.deepEqual([asked('sessionFiles').find(args => args.action === 'read'), scrolledIntoView.filter(([element]) => element.hasAttribute('data-line')).map(([element, options]) => [element.dataset.line, options.block]), line.classList.contains('rssh-files-line-target')],
+        [{ sessionId: 's1', action: 'read', path: 'app.js' }, [['3', 'center']], true]);
+      // A plain editor has one text area: the line is selected, which brings it into view.
+      await show({ path: 'notes.txt', line: 2 });
+      const selected = () => page.editor().value.slice(page.editor().selectionStart, page.editor().selectionEnd);
+      assert.equal(selected(), 'beta');
+      // With no line named, the file opens as it did: no line is looked for — none is selected, and the editor is left as it was.
+      let selections = 0;
+      const editor = page.editor(), select = editor.setSelectionRange.bind(editor);
+      editor.setSelectionRange = (...range) => { selections++; select(...range); };
+      await show({ path: 'notes.txt' });
+      assert.deepEqual([selections, selected()], [0, 'beta']);
+      // A line that is no line of a file — a file has no line 0, and a line is a whole number — is not looked for either.
+      await show({ path: 'notes.txt', line: 0 }); await show({ path: 'notes.txt', line: '2' }); await show({ path: 'notes.txt', line: 2.5 });
+      assert.deepEqual([selections, selected()], [0, 'beta'], 'no line is selected: the file is opened as it is');
+    } finally { await page.unmount(); }
+  });
+
+  test('what the page gives the menu is the page as it stands — where the Host said the workspace is, and its download, its opening and its notice line — and it is taken back when the page goes', async () => {
+    const root = deferred(); answer('sessionFiles', () => root.promise);
+    const page = await openFiles();
+    const target = pathMenuTarget('s1', 'files', { path: 'a.txt', entry: 'file' });
+    try {
+      assert.equal(pathMenuPage(target).root, '', 'the Host has not yet said where the workspace is');
+      await answered(() => root.resolve(listing([entry('a.txt', 'file', 12)])));
+      assert.equal(pathMenuPage(target).root, '/home/me/proj');
+      pathMenuPage(target).say('a word about the page');
+      await settle();
+      assert.equal($('span', page.notice()).textContent, 'a word about the page');
+      await act(async () => { pathMenuPage(target).open('a.txt'); }); await settle();
+      assert.equal(asked('sessionFiles').at(-1).action, 'read');
+      // Another conversation\u2019s tab, or another tab, is not this page.
+      assert.equal(pathMenuPage(pathMenuTarget('s2', 'files', { path: 'a.txt', entry: 'file' })), undefined);
+      assert.equal(pathMenuPage(pathMenuTarget('s1', 'other', { path: 'a.txt', entry: 'file' })), undefined);
+    } finally { await page.unmount(); }
+    assert.equal(pathMenuPage(target), undefined, 'nothing of the page is left for a menu to act on');
   });
 }

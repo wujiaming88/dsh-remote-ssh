@@ -200,3 +200,34 @@ test('where a way to go to a line is given, the number of each line of a diff th
   assert.deepEqual(read, []);
   assert.match(css, /button\.rssh-native-read-gutter\.rssh-native-diff-goto \{/, 'and the control is drawn as the number it is');
 });
+
+// ---- A span of code that is a way to something ----
+// What a reply holds in back ticks is code; where the conversation reported exactly that path, the text is still code and a way to
+// the file (src/client/path-mentions.js). The renderer of markdown is given a way to draw such a span, and uses it only where it
+// draws something.
+test('a span of code in back ticks is drawn by the renderCode given for it where it draws something, and as code where it draws nothing or none is given; the way reaches code in a paragraph, a list item and a table cell, and is not offered the code inside a link', () => {
+  // Drawn with just enough of React to hold the tree, as the blocks above are.
+  const React = { Fragment: 'Fragment', createElement: (type, props, ...children) => { const drawn = { ...(props || {}), children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false) }; return typeof type === 'function' ? type(drawn) : { type, props: drawn }; },
+    useState: initial => [initial, () => {}], useId: () => 'text', useMemo: make => make() };
+  const h = React.createElement;
+  const { MarkdownText } = createNativeTextControls(React, { Button: 'Button', Icon: 'Icon', CopyButton: 'CopyButton' });
+  const seen = [];
+  const renderCode = (token, index) => { seen.push([token.type, token.text, index]); return token.text.startsWith('/') ? h('mark', { key: index }, token.text) : undefined; };
+  const flat = node => typeof node !== 'object' || !node ? [] : [node, ...(node.props?.children || []).flatMap(flat)];
+  const drawn = tree => flat(tree).filter(node => node.type === 'code' || node.type === 'mark').map(node => [node.type, node.props.children[0]]);
+  const text = 'See `/work/app/a.js` and `b.js`.\n\n- item `c.js`\n\n| head |\n|---|\n| `d.js` |\n';
+  assert.deepEqual(drawn(MarkdownText({ text, renderCode })), [['mark', '/work/app/a.js'], ['code', 'b.js'], ['code', 'c.js'], ['code', 'd.js']]);
+  assert.deepEqual(seen.map(([type, path]) => [type, path]), [['code', '/work/app/a.js'], ['code', 'b.js'], ['code', 'c.js'], ['code', 'd.js']], 'each span of code is offered to the way, with its place');
+  assert.deepEqual(drawn(MarkdownText({ text })), [['code', '/work/app/a.js'], ['code', 'b.js'], ['code', 'c.js'], ['code', 'd.js']], 'with no way given, every span is code, as it was');
+  // A link whose own text is code is a link still.
+  seen.length = 0;
+  const link = flat(MarkdownText({ text: '[`/work/app/a.js`](https://example.test)', renderCode })).filter(node => node.type === 'a');
+  assert.deepEqual([link.length, link[0].props.href, flat(link[0]).filter(node => node.type === 'code').map(node => node.props.children[0]), seen.map(([type, path]) => path)],
+    [1, 'https://example.test', ['/work/app/a.js'], []], 'the link is drawn as the app draws links, and the code in it stays code: a way drawn there would be a control inside the link');
+});
+test('a reported path in the text of a reply keeps the look of code and is marked as a way: a dotted underline, a ring when focused by the keyboard, and its note in the secondary colour', () => {
+  const link = css.slice(css.indexOf('.rssh-path-mention-link {'), css.indexOf('.rssh-path-mention-note {'));
+  for (const rule of ['font: inherit;', 'color: inherit;', 'text-decoration: underline dotted var(--dsw-alias-link);', 'cursor: pointer;', 'overflow-wrap: anywhere;']) assert.ok(link.includes(rule), rule);
+  assert.match(css, /\.rssh-path-mention-link:focus-visible \{\s*outline: 2px solid/);
+  assert.match(css, /\.rssh-path-mention-note \{\s*color: var\(--dsw-alias-label-secondary\);/);
+});

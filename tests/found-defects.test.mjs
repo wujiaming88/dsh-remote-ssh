@@ -19,7 +19,7 @@ test('search results that were found are drawn, each on its own row with its pat
   const {useWorkspaceViews}=await import('../src/client/files.js');
   const {react:React}=globalThis.__ecStandins;
   // Drawn in one hook context: the store's hooks, then the view's, as a page and its view keep theirs for as long as the page is shown.
-  const SearchPage=props=>{const store=useWorkspaceViews('s1');const handle=React.useRef(null);return WorkspaceSearch({...props,view:store.views.search,onView:store.search,scroll:store.searchScroll,handle});};
+  const SearchPage=props=>{const store=useWorkspaceViews('s1');const handle=React.useRef(null);return WorkspaceSearch({contextMenu:()=>({}),...props,view:store.views.search,onView:store.search,scroll:store.searchScroll,handle});};
   transport(method=>method!=='workspaceSearch'?{ok:true}:{ok:true,results:[{path:'src/a.js',line:3,text:'needle here'},{path:'src/deep/b.js',line:7,text:'a needle too'}]});
   t.after(unmountAll);const none=rejections(t);const hooks=newHooks();
   // The pause before a search is the request to search: it is not waited for here.

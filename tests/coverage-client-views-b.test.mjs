@@ -370,7 +370,7 @@ if (!installed || !uiDeps) {
     const link = () => $('.rssh-native-tool-file-link', card);
     assert.equal(link().textContent, 'src/app.ts:3'); absent('.rssh-flow-sr', card, 'completed: nothing to announce');
     await click(link());
-    assert.deepEqual(opened, [['src/app.ts', 'proof-1']], 'the link opens the path it names, with the proof');
+    assert.deepEqual(opened, [['src/app.ts', 'proof-1', 3]], 'the link opens the path it names, with the proof and at the line the tool named');
     assert.equal(card.hasAttribute('data-open'), false, 'opening the file does not also expand the row');
 
     await open(view);
@@ -383,7 +383,7 @@ if (!installed || !uiDeps) {
     absent('.rssh-native-tool-io-card', card, 'a file is shown as its lines, not repeated as output prose');
     assert.deepEqual(texts('.rssh-tool-flow > .rssh-flow-body > .rssh-flow-text', card).filter(text => text === 'Read'), ['Read'], 'the original title is kept once, below');
     await click(buttonNamed('src/app.ts:3', card));
-    assert.deepEqual(opened.at(-1), ['src/app.ts', 'proof-1'], 'the location button opens the same file');
+    assert.deepEqual(opened.at(-1), ['src/app.ts', 'proof-1', 3], 'the location button opens the same file, at the same line');
     absent('.rssh-flow-command', card, 'a read has no command'); assert.equal($('.rssh-native-tool-error-detail', card), null);
     assert.equal(textContent('details.rssh-flow-raw summary', card), t('acp.rawDetails'));
 

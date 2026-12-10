@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.0.0-rc.128 — a file, a search result and a change in the side panel can be downloaded, copied, brought to the Agent or asked about; and no test is skipped
+
+The last step of the plan the owner chose for the side panel (3.0.0-rc.126 and 3.0.0-rc.127 held the first four), and a rule the owner set for the tests: *不要跳过*.
+
+- **A menu on the rows of the tree, of the search results and of the changes**, the app's own menu, with what applies to the row:
+  - a file: 「下载」 — the place is asked for first and nothing is requested before it is chosen, and the file need not be open — 「复制路径」, 「复制相对路径」, 「在输入框中引用」, and 「在侧边聊天中提问」 where the conversation shows its composer;
+  - a folder: the two ways of copying its path;
+  - a change: 「在编辑器中打开」 (not for a file Git reports as deleted), the two ways of copying, the reference and the question.
+  Nothing creates, renames, moves, deletes, stages or commits. A copied path is said in a brief toast; when the browser refuses the copy, the path is shown in the notice line to be copied by hand. The absolute path is the root the Host reported plus the reported relative path, and is not offered before the Host has said where the workspace is.
+- **Bringing something to the Agent.** 「在输入框中引用」 puts the path into the composer's draft as text the person can edit — for a change, followed by the status and the additions and deletions Git reported, list by list, and never a number Git did not give. It sends nothing and attaches nothing; when the composer is not shown or a message is being sent, a notice says so. 「在侧边聊天中提问」 carries the same words through the channel the plugin already uses for asking about selected text, and opens the side chat beside the files.
+- **A line number reaches the file.** A tool's row in the conversation, when it carries a structured position with a line, opens the file in the panel at that line; until now the number was shown and dropped. A line of 0 is shown but not passed on.
+- **Paths in a reply.** A path in back ticks is a link only when it equals, exactly, a path a tool named in a structured location of this conversation — never by guessing a suffix or a folder. The plugin keeps no other list of the paths a conversation reported, so none was invented.
+- **No test is skipped.** Two tests need a real host and were skipped unless one was named; the owner does not want a test skipped. The rule is written into `AGENTS.md`, and the whole suite is now run with a host named — the owner's devbox-krb, with the Agent `pi`. The three tests that need a real host ran on it: a Session whose owner is lost is rebuilt and answers again (26 s), a side conversation beside a busy one (17 s), and a forward that carries a request to a service of the host and nothing once stopped.
+- **The trade-off.** The tests on a real host start real Agents on it, so the whole suite now needs that host to be reachable, and takes about 45 seconds longer. A path mentioned in a reply is a link only where a tool named it in a structured location; the files of the tree and the changes are not linked from the conversation. Downloads are not offered on the row of a change.
+- **Coverage, by the rules.** The lines this release adds or modifies: 368 executable lines, all covered by tests.
+- Tests: 1885 passing with a real host named (0 skipped), 13 more than 3.0.0-rc.127.
+- **Existing tests changed.** None was loosened. The assertions that described what this step replaced now describe its replacement: a tool row and its buttons hand a line on with the path, and a file is opened with a line. Harness stand-ins were given the new required properties, which changed no assertion.
+- **Known and left.** One test of the Host's recovery — an owner still starting its Agent is reported as that — fails now and then when the machine is busy: once in the two runs of this release, and four times in all today, each time while other work was running. It passes alone and in the final run. Its cause has not been found and it is not fixed here.
+- **Not verified.** Nothing was seen in the app's window: the menu, the toast and their icons were exercised against a stand-in for the app's menu service, written from that service's own source. The refusal of the clipboard and the saving dialog were exercised through stand-ins. The three tests on the real host ran on one host only, with one Agent.
+
 ## 3.0.0-rc.127 — the files of a remote workspace are one tree, its changes one list, and the header of a conversation has no second menu
 
 The owner chose to make the side panel one workspace view, delivered in steps (3.0.0-rc.126 held the first two). This release holds the third and the fourth, and a change the owner asked for on the way: *去掉「会话操作」菜单*.

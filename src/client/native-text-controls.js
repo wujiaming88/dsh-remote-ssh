@@ -150,25 +150,31 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
         outputRows(window.tail, window.head.length + window.hidden))
         : h('div', {className: 'rssh-native-terminal-empty'}, textControlLabel(labels, 'noOutput', 'No output')));
   }
-  function renderInline(tokens, renderImage) {
+  // `renderCode`, where one is given, draws a span of code in back ticks that is a way to something — a path the conversation
+  // reported (src/client/path-mentions.js) — and returns nothing for any other.
+  function renderInline(tokens, renderImage, renderCode) {
     return tokens.map((token, index) => {
       if (token.type === 'text') return token.text;
-      if (token.type === 'code') return h('code', {key: index}, token.text);
+      if (token.type === 'code') {
+        const opened = typeof renderCode === 'function' ? renderCode(token, index) : undefined;
+        return opened === undefined ? h('code', {key: index}, token.text) : opened;
+      }
       // Images are never navigation targets, even when no scoped renderer is supplied.
       if (token.image) return typeof renderImage === 'function' ? renderImage(token, index)
-        : h('span', {key: index, className: 'rssh-markdown-image-unavailable'}, renderInline(token.children, renderImage));
+        : h('span', {key: index, className: 'rssh-markdown-image-unavailable'}, renderInline(token.children, renderImage, renderCode));
+      // The text of a link is not offered to renderCode: a way drawn in it would be a control inside the link's own.
       if (token.type === 'link') return h('a', {key: index, href: token.href, title: token.title,
         target: /^https?:/i.test(token.href) ? '_blank' : undefined,
         rel: /^https?:/i.test(token.href) ? 'noopener noreferrer' : undefined}, renderInline(token.children, renderImage));
-      return h(token.type, {key: index}, renderInline(token.children, renderImage));
+      return h(token.type, {key: index}, renderInline(token.children, renderImage, renderCode));
     });
   }
-  function renderBlocks(blocks, labels, renderImage) {
+  function renderBlocks(blocks, labels, renderImage, renderCode) {
     return blocks.map((block, index) => {
-      if (block.type === 'paragraph') return h('p', {key: index}, renderInline(inlineTokens(block.text), renderImage));
-      if (block.type === 'heading') return h('h' + block.level, {key: index}, renderInline(inlineTokens(block.text), renderImage));
+      if (block.type === 'paragraph') return h('p', {key: index}, renderInline(inlineTokens(block.text), renderImage, renderCode));
+      if (block.type === 'heading') return h('h' + block.level, {key: index}, renderInline(inlineTokens(block.text), renderImage, renderCode));
       if (block.type === 'hr') return h('hr', {key: index});
-      if (block.type === 'quote') return h('blockquote', {key: index}, renderBlocks(block.children, labels, renderImage));
+      if (block.type === 'quote') return h('blockquote', {key: index}, renderBlocks(block.children, labels, renderImage, renderCode));
       if (block.type === 'code') {
         const codeLabels = labels?.code || {}, toolbar = codeLabels.toolbarLabels || {};
         return h(TextBlock, {key: index, lang: block.language, copyText: block.text,
@@ -177,16 +183,16 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
       }
       if (block.type === 'list') return h(block.ordered ? 'ol' : 'ul', {key: index, start: block.ordered ? block.start : undefined, 'data-loose': !!block.loose},
         block.items.map((item, n) => h('li', {key: n}, item.checked == null ? null
-          : h('input', {type: 'checkbox', checked: item.checked, disabled: true, 'aria-label': item.children[0]?.text || undefined}), renderBlocks(item.children, labels, renderImage))));
+          : h('input', {type: 'checkbox', checked: item.checked, disabled: true, 'aria-label': item.children[0]?.text || undefined}), renderBlocks(item.children, labels, renderImage, renderCode))));
       if (block.type === 'table') return h('div', {key: index, className: 'rssh-native-markdown-table-scroll', tabIndex: 0}, h('table', null,
-        h('thead', null, h('tr', null, block.headers.map((cell, n) => h('th', {key: n, scope: 'col', style: {textAlign: block.align[n] || 'left'}}, renderInline(inlineTokens(cell), renderImage))))),
-        h('tbody', null, block.rows.map((row, n) => h('tr', {key: n}, block.headers.map((_, column) => h('td', {key: column, style: {textAlign: block.align[column] || 'left'}}, renderInline(inlineTokens(row[column] || ''), renderImage))))))));
+        h('thead', null, h('tr', null, block.headers.map((cell, n) => h('th', {key: n, scope: 'col', style: {textAlign: block.align[n] || 'left'}}, renderInline(inlineTokens(cell), renderImage, renderCode))))),
+        h('tbody', null, block.rows.map((row, n) => h('tr', {key: n}, block.headers.map((_, column) => h('td', {key: column, style: {textAlign: block.align[column] || 'left'}}, renderInline(inlineTokens(row[column] || ''), renderImage, renderCode))))))));
       return null;
     });
   }
   function MarkdownText(props) {
     const blocks = React.useMemo(() => parseMarkdown(props.text), [props.text]);
-    return h('div', {className: classes('rssh-native-markdown', props.className), style: props.style}, renderBlocks(blocks, props.labels, props.renderImage));
+    return h('div', {className: classes('rssh-native-markdown', props.className), style: props.style}, renderBlocks(blocks, props.labels, props.renderImage, props.renderCode));
   }
   return {TextBlock, ReadBlock, DiffBlock, TerminalBlock, MarkdownText};
 }

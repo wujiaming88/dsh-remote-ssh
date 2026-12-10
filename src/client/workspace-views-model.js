@@ -5,13 +5,35 @@ export const GIT_STATUS = Object.freeze({
   conflict: { key: 'git.status.conflict', tone: 'warning' }, untracked: { key: 'git.status.untracked', tone: 'added' },
 });
 
+// What is said of a status Git reported that this plugin has no word for: as a modification, as the list always showed it.
+const UNNAMED_STATUS = Object.freeze({ key: 'git.status.modified', tone: 'changed' });
+const statusOf = status => (Object.hasOwn(GIT_STATUS, status) ? GIT_STATUS[status] : UNNAMED_STATUS);
+/** The word of the interface for what Git said happened to a file. */
+export const gitStatusKey = status => statusOf(status).key;
+
 /** What one line of a status list says: what happened to the file, and how much of it where Git could count. */
 export function gitEntryView(entry, t) {
-  const status = GIT_STATUS[entry.status] || { key: 'git.status.modified', tone: 'changed' };
+  const status = statusOf(entry.status);
   const counted = Number.isSafeInteger(entry.additions) || Number.isSafeInteger(entry.deletions);
   return { key: entry.path, path: entry.path, label: t(status.key), tone: status.tone,
     ...(entry.from ? { detail: t('git.renamedFrom', { from: entry.from }) } : {}),
     ...(counted ? { additions: entry.additions ?? 0, deletions: entry.deletions ?? 0 } : entry.binary ? { detail: t('git.binary') } : {}) };
+}
+
+/**
+ * What Git reported of one file, for each list it is in — the one not staged yet, then the one staged — and nothing for a file
+ * Git did not report, each as Git reported it and in Git's own terms: the list, the status, and each count where Git counted
+ * it. A count Git did not give is not there at all: nothing stands in for it.
+ */
+export function gitChangeFacts(report, path) {
+  const facts = [];
+  for (const list of ['unstaged', 'staged']) {
+    const entry = report?.[list]?.find(entry => entry.path === path);
+    if (!entry) continue;
+    const counted = name => Number.isSafeInteger(entry[name]) ? { [name]: entry[name] } : {};
+    facts.push({ list, status: entry.status, ...counted('additions'), ...counted('deletions') });
+  }
+  return facts;
 }
 
 /**

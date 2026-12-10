@@ -83,6 +83,31 @@
 .rssh-native-markdown-file-mention:focus-visible {
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
+/* A path in back ticks in the text of a reply that the conversation reported (src/client/path-mentions.js): still code, in the
+   text's own colour, and a way to the file — said so by a dotted underline, as a link in the text is. What keeps it from being
+   opened is said right after it, as a limit of the view rather than a failure. */
+.rssh-path-mention-link {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline dotted var(--dsw-alias-link);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.rssh-path-mention-link:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.rssh-path-mention-note {
+  color: var(--dsw-alias-label-secondary);
+}
 .rssh-native-markdown-link-icon {
   flex: none;
   width: 1.1em;
