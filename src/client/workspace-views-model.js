@@ -62,6 +62,13 @@ export function searchSteps(groups) {
   return groups.flatMap(group => group.lines.length ? group.lines.map(line => ({ path: group.path, line: line.line, text: line.text })) : [{ path: group.path }]);
 }
 
+// Why something failed, as the Host said it, after the words naming what failed. A reason that begins with a Latin letter or a
+// digit is set apart by a space after the colon: a full-width colon alone leaves it looking glued to the words before it. One that
+// begins with a Chinese character, or with a mark of its own such as a quote, is set apart already.
+export function withReason(words, reason) {
+  return words + '：' + (/^(?:[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]|\p{P})/u.test(reason) ? '' : ' ') + reason;
+}
+
 /**
  * Open a terminal on the host of a Session's workspace, in DSH's own terminal panel.
  *

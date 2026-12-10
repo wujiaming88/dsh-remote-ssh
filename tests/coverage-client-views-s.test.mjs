@@ -341,21 +341,24 @@ if (!installed || !uiDeps) {
   // Closing a tab as the app does: the plugin's close handler for that kind of tab is asked first, and a refusal keeps the tab.
   const closeTab = (app, kind, sessionId, tab) => { let closed; tells(() => { closed = app.closeHandlers.get(kind)(sessionId, tab); }); return closed; };
 
-  test('the files tab offers a terminal on the host of its conversation only where this DSH has a terminal panel; each way opening one can go wrong is said in its own words, with the reason DSH or the plugin gave', async () => {
-    host({});
-    const openTerminalOf = app => faceOf(app.entries('sidebar.right.pane.tab').find(candidate => candidate.options.key === FILES)).openTerminal;
-    // No terminal panel in this DSH: the page is given no way to open one, and offers no button for it.
+  test('the files tab is given no way to open a terminal, and its page offers none; the terminal of a conversation is opened from the conversation\u2019s own view, and each way opening one can go wrong is said in its own words, with the reason DSH or the plugin gave', async () => {
+    host({ s1: bound('s1') });
+    // The files page: nothing is injected into it, and it has no button for a terminal.
     const without = boot();
+    const filesTab = app => app.entries('sidebar.right.pane.tab').find(candidate => candidate.options.key === FILES);
     const bare = await openFilesTab(without);
     try {
       answer('sessionFiles', listing([entry('a.txt', 'file', 8)])); await settle();
-      assert.equal(openTerminalOf(without), undefined, 'the page is given no way to open a terminal');
-      assert.equal($('.rssh-ws-terminal', bare.container), null, 'no button for a terminal this DSH cannot show');
+      assert.deepEqual(faceOf(filesTab(without)), {}, 'nothing is injected into the files page');
+      assert.equal($('.rssh-ws-terminal', bare.container), null); assert.equal(bare.control(zh['files.openTerminal']), undefined, 'and no button for a terminal is on it');
     } finally { await bare.unmount(); }
-    // With a terminal panel. What the Host says of the terminal, and what DSH's terminal service does, stand in for both.
+    // The terminal of a conversation is opened by its own view, where DSH has a terminal panel. What the Host says of the terminal, and what DSH's terminal service does, stand in for both.
     const service = terminals();
     const app = boot({ webTerminals: service });
-    const openTerminal = openTerminalOf(app); assert.equal(typeof openTerminal, 'function');
+    // The conversation's view is what the app gives this way of opening a terminal to.
+    const conversation = await openConversation(app);
+    const openTerminal = faceOf(app.entries('main.conversation')[0]).openTerminal; assert.equal(typeof openTerminal, 'function');
+    await conversation.unmount();
     const report = []; const said = () => report.at(-1);
     const tryOpening = () => openTerminal('s1', message => report.push(message));
     // The plugin's own backend gave no terminal status: named, with its reason.
@@ -395,17 +398,51 @@ if (!installed || !uiDeps) {
     assert.equal(outcome, 'not answered', 'it opened: nothing is reported'); assert.equal(report.length, 5);
     assert.equal(service.watcher(), null, 'and the service is not watched any longer');
     assert.deepEqual(service.calls.select.slice(-2), ['/bin/zsh', '/bin/bash']);
-    // The page's own button says what went wrong, on its own line, and DSH opened nothing.
-    const page = await openFilesTab(app);
+  });
+
+  test('the files tab gives the app a refresh command and takes it back when its page goes: it reads again what the page shows — the folder, the open file, the search, or the Git status', async () => {
+    host({});
+    const app = boot();
+    // What the app does with a command a tab gives it: keeps the last ones, and is told when they are taken back.
+    const given = [], takenBack = [];
+    const tab = { id: 'tab-1', navigation: { revision: 1, params: {} }, actions: { bindCommands: commands => { given.push(commands); return () => takenBack.push(commands); } } };
+    const page = await openFilesTab(app, { tab });
+    const refresh = () => act(async () => { given.at(-1).refresh(); await settle(); });
     try {
       answer('sessionFiles', listing([entry('a.txt', 'file', 8)])); await settle();
-      const button = page.control(zh['files.openTerminal']); assert.ok(button, 'the page offers the terminal');
-      const opened = app.calls.openTabIn.length;
-      answer('remoteTerminal', failed('ssh_failed', 'offline'));
-      await clickOn(button); await settle();
-      assert.equal(page.notice(), zh['files.terminalBackendFailed'] + '（offline）');
-      assert.equal(app.calls.openTabIn.length, opened); assert.equal(button.disabled, false, 'the button can be used again');
+      assert.deepEqual([given.length, typeof given[0].refresh, takenBack.length], [1, 'function', 0], 'one refresh command is the app\u2019s while the page is shown');
+      await refresh();
+      assert.deepEqual(asked('sessionFiles'), [{ sessionId: 's1', action: 'list', path: '.' }, { sessionId: 's1', action: 'list', path: '.' }], 'the folder is listed again');
+      // While that read is under way the command waits, as the page's own refresh button does: nothing is asked twice.
+      const slow = deferred(); answer('sessionFiles', () => slow.promise);
+      await refresh();
+      const underWay = asked('sessionFiles').length;
+      await refresh();
+      assert.equal(asked('sessionFiles').length, underWay, 'a refresh while a read is under way asks nothing more');
+      slow.resolve(listing([entry('a.txt', 'file', 8)])); await settle();
+      // A file open in the page is read again.
+      answer('sessionFiles', args => args.action === 'read' ? readFile('content') : listing([entry('a.txt', 'file', 8)]));
+      await clickOn(page.row('a.txt')); await settle();
+      const reads = asked('sessionFiles').filter(args => args.action === 'read').length;
+      await refresh();
+      assert.equal(asked('sessionFiles').filter(args => args.action === 'read').length, reads + 1, 'the file open in the page is read again');
+      // The search: for the search as it stands.
+      answer('workspaceSearch', { ok: true, results: [] });
+      await clickOn(page.control(zh['files.view.search'])); await settle();
+      const field = $('input[aria-label="' + zh['search.title'] + '"]', page.container);
+      await typeInto(field, 'needle', window.HTMLInputElement);
+      await use(field, new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await settle();
+      assert.deepEqual(asked('workspaceSearch'), [{ sessionId: 's1', query: 'needle', kind: 'content', caseSensitive: false }]);
+      await refresh();
+      assert.equal(asked('workspaceSearch').length, 2, 'the search is asked for again, for the same words');
+      // The Git changes: their status is read again.
+      answer('gitStatus', { ok: true, unstaged: [], staged: [], branch: 'main' });
+      await clickOn(page.control(zh['files.view.git'])); await settle();
+      assert.deepEqual(asked('gitStatus'), [{ sessionId: 's1' }]);
+      await refresh();
+      assert.equal(asked('gitStatus').length, 2, 'the status is read again');
     } finally { await page.unmount(); }
+    assert.deepEqual([given.length, takenBack.length], [1, 1], 'the command is taken back when the page goes');
   });
 
   test('before one of its tabs closes the app asks the plugin: a files tab with an unsaved edit, or with a write under way, stays open and its page says why; closing a side chat ends that side chat on the Host, once for each close', async () => {

@@ -351,7 +351,7 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('what is typed is the person\u2019s until it is saved: it is called unsaved, holds the other places and views, keeps the tab from closing, and is saved with the version that was read', async () => {
+  test('what is typed is the person\u2019s until it is saved: it is called unsaved, keeps its file from being read again and the tab from closing while the tree and the other views stay open, and is saved with the version that was read', async () => {
     const writing = deferred();
     answer('sessionFiles', args => args.action === 'write' ? writing.promise : args.action === 'read' ? readFile('original') : listing([entry('a.txt', 'file', 8)]));
     const page = await openFiles();
@@ -364,8 +364,10 @@ if (!installed || !uiDeps) {
       assert.equal(page.editor().value, 'edited');
       assert.equal(page.meta(), t('files.modified')); assert.equal(page.footer(), t('files.modified'));
       assert.equal(leaving(), true, 'the browser is asked to confirm leaving');
-      for (const label of [t('agents.refresh'), t('agents.parent'), t('agents.upload'), t('files.root')]) assert.equal(page.control(label).disabled, true, label + ' waits for the edit');
-      for (const label of [t('files.view.search'), t('files.view.git')]) assert.equal(page.tab(label).disabled, true, label + ' waits for the edit');
+      // The edit belongs to its file: reading that file again, and a transfer, wait for it; the tree and the other views do not.
+      for (const label of [t('agents.refresh'), t('agents.upload')]) assert.equal(page.control(label).disabled, true, label + ' waits for the edit');
+      for (const label of [t('agents.parent'), t('files.root')]) assert.equal(page.control(label).disabled, false, label + ' stays open while the edit waits');
+      for (const label of [t('files.view.search'), t('files.view.git')]) assert.equal(page.tab(label).disabled, false, label + ' stays open while the edit waits');
       assert.equal(page.control(t('acp.saveFile')).disabled, false); assert.ok(page.control(t('acp.saveFile')).classList.contains('rssh-native-button-primary'), 'saving is the way forward');
       assert.equal(page.control(t('acp.discardFile')).disabled, false);
       // The tab cannot be closed over an unsaved edit, and the page says why.
@@ -462,7 +464,7 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'const x = 2;\n');
       assert.equal(page.control(t('files.preview')).disabled, true, 'an edit is kept in the source until it is saved or discarded');
       assert.equal($('.rssh-files-code-preview', page.container), null);
-      assert.equal(page.control(t('agents.parent')).disabled, true, 'nor is the file left with its edit unsaved');
+      assert.equal(page.control(t('agents.parent')).disabled, false, 'and the file can be left with its edit unsaved: the edit waits with it');
       await clickOn(page.control(t('acp.discardFile'))); await settle();
       assert.equal(page.editor().value, 'const x = 1;\nif (x) console.log(x);', 'the edit is gone; the source view the person chose stays');
       await clickOn(page.control(t('files.preview'))); await settle();
@@ -560,10 +562,11 @@ if (!installed || !uiDeps) {
       await clickOn(page.control(t('agents.refresh'))); await settle();
       assert.equal(page.rows().length, 1, 'the rows stay'); assert.equal(page.alert(), 'offline');
       assert.equal(page.footer(), t('files.items', { count: 1 }));
-      // A failure with no words is named by the plugin.
+      // A failure with no words is named by the plugin: that the remote files could not be read — in those words, not as a detection that failed.
+      assert.equal(t('files.failed'), '无法读取远端文件');
       answer('sessionFiles', () => ({ ok: false }));
       await clickOn(page.control(t('files.retry'))); await settle();
-      assert.equal(page.alert(), t('agents.detectFailed'));
+      assert.equal(page.alert(), t('files.failed'));
     } finally { await page.unmount(); }
   });
 
@@ -922,43 +925,23 @@ if (!installed || !uiDeps) {
     await use(input, new window.Event('change', { bubbles: true }));
   }
 
-  test('the remote terminal is offered only where DSH has a terminal panel; while it opens the button waits, and whatever came of it is said on its own line until dismissed', async () => {
-    const plain = await openFiles();
+  test('the files page offers no remote terminal of its own; a word about the page itself, such as a stopped upload, is said on its own line until it is dismissed', async () => {
+    answer('sessionFiles', () => listing([entry('a.txt', 'file', 1)]));
+    const page = await openFiles({ openTerminal: () => { throw new Error('the files page does not open a terminal any more'); } });
     try {
       await settle();
-      assert.equal($('.rssh-ws-terminal', plain.container), null, 'no terminal panel in this DSH: no entry');
-    } finally { await plain.unmount(); }
-    answer('sessionFiles', () => listing([entry('a.txt', 'file', 8)]));
-    const opening = deferred(); const askedToOpen = [];
-    const page = await openFiles({ openTerminal: (sessionId, report) => { askedToOpen.push(sessionId); return opening.promise.then(() => report('The remote terminal did not open.')); } });
-    try {
-      await settle();
-      const terminal = () => page.control(t('files.openTerminal'));
-      assert.equal(terminal().textContent.trim(), t('files.openTerminal')); assert.equal(terminal().disabled, false);
+      const tabs = $('[role="tablist"].rssh-ws-bar', page.container);
+      assert.deepEqual([tabs.children.length, $$('button', tabs).map(node => node.textContent.trim())], [3, [t('files.view.files'), t('files.view.search'), t('files.view.git')]], 'the bar over the page holds its three views, and nothing else');
       assert.equal(page.notice(), null, 'nothing to say yet');
-      await clickOn(terminal());
-      assert.deepEqual(askedToOpen, ['s1'], 'opened for this conversation');
-      assert.equal(terminal().disabled, true, 'it cannot be asked twice at once'); assert.equal(terminal().textContent.trim(), t('files.openingTerminal'));
-      assert.ok($('.rssh-ws-terminal svg.rssh-native-spinner', page.container));
-      assert.equal(page.alert(), '', 'a word about the terminal is not a failed directory listing');
-      await answered(() => opening.resolve());
-      assert.equal(terminal().disabled, false); assert.equal(terminal().textContent.trim(), t('files.openTerminal'));
-      assert.equal(text('.rssh-files-notice span', page.container), 'The remote terminal did not open.');
-      assert.equal(page.notice().getAttribute('role'), 'status');
-      assert.equal(page.alert(), '', 'still not a failed listing');
+      await choose($('input[type="file"]', page.container), new window.File(['0123456789'], 'big.bin')); await settle();
+      await clickOn(page.control(t('acp.stop'))); await settle();
+      assert.equal(text('.rssh-files-notice span', page.container), t('files.uploadStopped'), 'said on its own line, as a notice'); assert.equal(page.notice().getAttribute('role'), 'status');
       await clickOn(page.control(t('files.noticeClose')));
-      assert.equal(page.notice(), null);
-      // Asking again clears what was said before.
-      const second = deferred();
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }), openTerminal: () => second.promise });
-      await settle(); await clickOn(terminal()); await settle();
-      assert.equal(page.notice(), null);
-      await answered(() => second.resolve());
-      assert.equal(page.notice(), null, 'nothing to report: nothing is said');
+      assert.equal(page.notice(), null, 'and dismissed from there');
     } finally { await page.unmount(); }
   });
 
-  test('the page has three views of one workspace, chosen by its tabs, and they cannot be changed while a request is under way or an edit is unsaved', async () => {
+  test('the page has three views of one workspace, chosen by its tabs; they cannot be changed while a request is under way, and can be while an edit is unsaved', async () => {
     const pending = deferred(), pendingGit = deferred();
     answer('sessionFiles', () => pending.promise); answer('gitStatus', () => pendingGit.promise);
     const page = await openFiles();
@@ -980,7 +963,14 @@ if (!installed || !uiDeps) {
       assert.ok($('.rssh-files-toolbar', page.container));
       await clickOn(page.row('a.txt')); await settle();
       await typeInto(page.editor(), 'x');
-      assert.equal(page.tab(t('files.view.search')).disabled, true); assert.equal(page.tab(t('files.view.git')).disabled, true);
+      assert.equal(page.tab(t('files.view.search')).disabled, false); assert.equal(page.tab(t('files.view.git')).disabled, false, 'the edit does not hold the other views back');
+      await clickOn(page.tab(t('files.view.search'))); await settle();
+      assert.equal($('.rssh-ws[aria-label="' + t('search.title') + '"]', page.container) !== null, true, 'the search is shown');
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      assert.deepEqual(asked('gitStatus'), [{ sessionId: 's1' }], 'the Git changes are read for this conversation');
+      await clickOn(page.tab(t('files.view.files'))); await settle();
+      assert.equal(page.editor().value, 'x', 'and the edit is still on the page when the person comes back');
+      assert.equal(page.meta(), t('files.modified'));
     } finally { await page.unmount(); }
   });
 
@@ -1015,7 +1005,45 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('a navigation the app asks of the tab while a save or an upload is under way, or over an unsaved edit, is not followed and the page says why; a save or an upload under way for the conversation the tab has left does not hold the new one back, and its answer is not shown; a file picker closed without a file sends nothing', async () => {
+  test('an unsaved edit stays with its file: the file can be left for its folder, where it says it is modified, and it opens again with the edit without being read', async () => {
+    answer('sessionFiles', args => args.action === 'write' ? { ok: true, version: 'sha256:2', size: 5 } : args.action === 'read' ? readFile('original', { path: args.path }) : listing([entry('a.txt', 'file', 8), entry('b.txt', 'file', 8)]));
+    const page = await openFiles();
+    try {
+      await settle(); await clickOn(page.row('a.txt')); await settle();
+      await typeInto(page.editor(), 'typed');
+      // The way out of a folder says where it goes, not merely that it is up.
+      const up = page.control(t('agents.parent')); assert.deepEqual([t('agents.parent'), up.getAttribute('aria-label'), up.title], ['返回上级目录', '返回上级目录', '返回上级目录']);
+      await clickOn(page.control(t('agents.parent'))); await settle();
+      assert.deepEqual([page.editor(), page.rows().map(row => row.title), text('.rssh-files-dirty', page.row('a.txt'))], [null, ['a.txt', 'b.txt'], t('files.modified')], 'left for its folder, where the file says it is modified');
+      assert.equal($('.rssh-files-dirty', page.row('b.txt')), null, 'and the other file, which has no edit, does not say so');
+      assert.throws(() => closeTab(page), /Save or discard/); await settle();
+      assert.equal(page.alert(), t('acp.unsavedFile'), 'the tab still cannot be closed over the edit that was left with its file');
+      // Another file opens meanwhile, as clean as the Host has it; the edit goes on waiting with its own file.
+      await clickOn(page.row('b.txt')); await settle();
+      assert.deepEqual([page.editor().value, page.meta(), page.footer()], ['original', '8 B', t('files.saved')]);
+      await clickOn(page.control(t('agents.parent'))); await settle();
+      const reads = () => asked('sessionFiles').filter(args => args.action === 'read').length;
+      const before = reads();
+      await clickOn(page.row('a.txt')); await settle();
+      assert.deepEqual([reads(), page.editor().value, page.meta(), page.footer(), page.alert()], [before, 'typed', t('files.modified'), t('files.modified'), ''], 'opened again with its edit, as it was left: not read again, and nothing said against it');
+      // Saved from there, with the version that was read when the file was first opened.
+      await clickOn(page.control(t('acp.saveFile'))); await settle();
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'write', path: 'a.txt', content: 'typed', expectedVersion: 'sha256:1' });
+      assert.equal(page.footer(), t('files.saved')); assert.equal(closeTab(page), 'closed', 'and nothing is unsaved any more');
+      await clickOn(page.control(t('agents.parent'))); await settle();
+      assert.equal($('.rssh-files-dirty', page.container), null, 'nor does the file go on saying so in its folder');
+      // A file the Host named no path for beyond the workspace opens again under its path in the workspace, edit and all.
+      answer('sessionFiles', args => args.action === 'read' ? { ...readFile('original', { path: args.path }), remotePath: undefined } : listing([entry('a.txt', 'file', 8), entry('b.txt', 'file', 8)]));
+      await clickOn(page.row('b.txt')); await settle();
+      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), 'b.txt');
+      await typeInto(page.editor(), 'typed too'); await clickOn(page.control(t('agents.parent'))); await settle();
+      const askedBefore = asked('sessionFiles').length;
+      await clickOn(page.row('b.txt')); await settle();
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, $('.rssh-files-path', page.container).getAttribute('title')], [askedBefore, 'typed too', 'b.txt'], 'opened again with its edit, and not read again');
+    } finally { await page.unmount(); }
+  });
+
+  test('a navigation the app asks of the tab while a save or an upload is under way, or to the file that has an unsaved edit, is not followed and the page says why; one to another file over an unsaved edit is followed, and the edit waits with its file; a save or an upload under way for the conversation the tab has left does not hold the new one back, and its answer is not shown; a file picker closed without a file sends nothing', async () => {
     const writes = [];
     const tree = { s1: [entry('a.txt', 'file', 8)], s2: [entry('b.txt', 'file', 4)], s3: [entry('c.txt', 'file', 2)], s4: [entry('d.txt', 'file', 1)] };
     answer('sessionFiles', args => {
@@ -1043,18 +1071,31 @@ if (!installed || !uiDeps) {
       await answered(() => writes[0].resolve({ ok: true, version: 'sha256:2', size: 6 }));
       assert.equal(page.alert(), '', 'once the save is done, nothing is said against moving on');
       assert.equal(page.footer(), t('files.saved'));
-      // Over an edit that is not saved.
+      // Over an edit that is not saved: another file opens, and the edit waits with its own file.
       await typeInto(page.editor(), 'more');
       await navigate('s1', 3, 'other.txt');
-      assert.equal(asked('sessionFiles').length, askedBefore); assert.equal(page.alert(), t('acp.unsavedFile'), 'the page says the edit is not saved');
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'other.txt' }, 'the navigation is followed');
+      assert.equal(page.editor().value, 'original s1', 'the other file is shown'); assert.equal(page.alert(), '', 'nothing is held back, so nothing is said');
+      assert.throws(() => closeTab(page), /Save or discard/, 'and the tab still cannot be closed: the edit of the first file is not saved'); await settle();
+      assert.equal(page.alert(), t('acp.unsavedFile'));
+      // Back to that file: it is shown as it was left, with its edit, and is not read again.
+      const reads = asked('sessionFiles').length;
+      await navigate('s1', 4, 'a.txt');
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, page.alert()], [reads, 'more', ''], 'nothing is asked of the Host for it, and nothing is said against the edit');
+      // Asked to read again the file whose edit is on the page and not saved, the tab does not: what was typed would be replaced.
+      await navigate('s1', 5, 'a.txt');
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, page.alert()], [reads, 'more', t('acp.unsavedFile')], 'nothing is read, the edit is as it was, and that is why');
       await clickOn(page.control(t('acp.discardFile'))); await settle();
-      assert.equal(page.alert(), '', 'and nothing more once the edit is discarded');
+      assert.equal(page.editor().value, 'edited'); assert.equal(page.alert(), '', 'and nothing more once the edit is discarded');
       // The tab moves to another conversation while a save of the one before is under way: the new conversation is not held back by it, and the answer to the save is not shown there.
       await typeInto(page.editor(), 'again'); await clickOn(page.control(t('acp.saveFile'))); await settle();
       assert.equal(writes.length, 2);
       await navigate('s2', 1);
       assert.deepEqual(page.rows().map(row => row.title), ['b.txt'], 'the files of the new conversation are shown');
       assert.equal(page.footer(), t('files.items', { count: 1 }), 'not still saying a file is being saved');
+      // The edit that was under way for the conversation before is not kept for this one, under its path or any other: nothing of it waits here.
+      assert.doesNotThrow(() => act(() => { assertFileCloseAllowed('s2', { id: 'files' }); }), 'nothing holds this conversation\u2019s tab open');
+      assert.equal(page.control(t('agents.upload')).disabled, false, 'and no edit waits for a transfer');
       await answered(() => writes[1].resolve({ ok: false, error: { code: 'file_conflict', message: 'changed on the host' } }));
       assert.equal(page.alert(), '', 'the refusal of the save of the conversation before is not shown');
       assert.deepEqual(page.rows().map(row => row.title), ['b.txt']);

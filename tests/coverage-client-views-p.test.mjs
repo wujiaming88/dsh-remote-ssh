@@ -74,13 +74,14 @@ if (!installed || !uiDeps) {
   const { ui, locale } = await import('../src/client/shared.js');
   const { WorkspaceSearch } = await import('../src/client/files-search.js');
   const { WorkspaceGit } = await import('../src/client/files-git.js');
-  const { RemoteFilesSidebar } = await import('../src/client/files.js');
+  const { RemoteFilesSidebar, useWorkspaceViews } = await import('../src/client/files.js');
   const { messages: fileMessages } = await import('../src/client/files.js');
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
+  const { headerMessages, moment } = await import('../src/client/conversation-header-model.js');
   // The plugin's words as the app shows them in Chinese, from the shipped tables; what is looked at is structure and behaviour.
   const { default: baseMessages } = await import('../src/client/zh.js');
-  const table = { ...baseMessages, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh };
+  const table = { ...baseMessages, ...headerMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh };
   locale.t = (key, params = {}) => (table[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
   const t = locale.t;
 
@@ -117,14 +118,20 @@ if (!installed || !uiDeps) {
 
   // ---- WorkspaceSearch --------------------------------------------------------------------------------------------
 
+  // Each view with the page's own store under it (useWorkspaceViews, src/client/files.js), as RemoteFilesSidebar holds it.
+  // What the page gives a view for the app's refresh: the place it leaves its way to read again.
+  const searchHandle = { current: null }, gitHandle = { current: null };
+  function SearchHost(props) { const store = useWorkspaceViews(); return React.createElement(WorkspaceSearch, { ...props, view: store.views.search, onView: store.search, scroll: store.searchScroll, handle: searchHandle }); }
+  function GitHost(props) { const store = useWorkspaceViews(); return React.createElement(WorkspaceGit, { ...props, view: store.views.git, onView: store.git, handle: gitHandle }); }
   async function openSearch(props = {}) {
     const opened = [];
-    const page = await mount(WorkspaceSearch, { sessionId: 's1', onOpen: result => opened.push(result), ...props });
+    const page = await mount(SearchHost, { sessionId: 's1', onOpen: result => opened.push(result), ...props });
     const field = () => $('input.rssh-native-input', page.container);
-    return { ...page, opened, field,
+    return { ...page, opened, field, refresh: () => searchHandle.current?.(),
       root: () => $('.rssh-ws[aria-label="' + t('search.title') + '"]', page.container),
       summary: () => text('.rssh-ws-summary', page.container),
-      alert: () => $('.rssh-ws-error', page.container)?.textContent ?? '',
+      alert: () => $('.rssh-ws-error > span', page.container)?.textContent ?? '',
+      retry: () => page.button(t('search.retry')),
       note: () => $$('.rssh-ws-note', page.container).map(note => note.textContent).join(' | '),
       lines: () => $$('.rssh-ws-line', page.container),
       files: () => $$('.rssh-files-row', page.container),
@@ -168,7 +175,13 @@ if (!installed || !uiDeps) {
       assert.deepEqual($$('.rssh-ws-hit', groups[0]).map(hit => hit.textContent), ['needle', 'needle'], 'the matched text stands out');
       assert.equal($('.rssh-ws-results', page.container).getAttribute('role'), 'listbox');
       assert.deepEqual(page.selected(), ['a needle here'], 'the first result is the one Enter opens');
-      assert.equal(page.alert(), ''); assert.equal(page.note(), t('search.rules'), 'how the search works is said beside its results, and nothing of "none" or "failed"');
+      assert.equal(page.alert(), ''); assert.equal(page.note(), '', 'nothing else is said with the results: neither how the search works, nor anything of "none" or "failed"');
+      assert.equal(page.field().title, t('search.rules'), 'how the search works is said to whoever rests on the search field, not on a line of the results');
+      // The file that heads its matching lines is named whole — nothing in that name was matched — and opens at a click.
+      const heading = $('.rssh-files-row', groups[0]);
+      assert.deepEqual([heading.tagName, $$('.rssh-ws-hit', heading).length, text('.rssh-files-name', heading)], ['BUTTON', 0, 'src/a.js']);
+      await clickOn(heading);
+      assert.deepEqual(page.opened.map(result => [result.path, result.line]), [['src/a.js', undefined]], 'opened as its file, at no line in particular');
       // A long line is cut to a window around its match, and says so on both sides.
       answer('workspaceSearch', found(content('long.txt', 2, 'x'.repeat(200) + 'target' + 'y'.repeat(200))));
       await typeInto(page.field(), 'target'); await waitOutThePause();
@@ -192,16 +205,26 @@ if (!installed || !uiDeps) {
       assert.equal(page.summary(), ''); assert.equal(page.lines().length, 0);
       answer('workspaceSearch', { ok: false, error: { code: 'rg_failed', message: 'ripgrep is not installed on the host' } });
       await typeInto(page.field(), 'quietly'); await waitOutThePause();
-      assert.equal(page.alert(), t('search.failed') + '：' + 'ripgrep is not installed on the host', 'with the host\u2019s reason');
+      assert.equal(page.alert(), t('search.failed') + '： ' + 'ripgrep is not installed on the host', 'with the host\u2019s reason, set apart from the words before it');
       assert.equal(page.note(), '', 'a failed search is not one that found nothing');
       assert.equal(page.root().getAttribute('aria-busy'), 'false');
+      // With a way to try again, which searches for the same words.
+      const retry = $$('button', page.container).find(button => button.textContent.trim() === t('search.retry'));
+      assert.equal(retry.closest('[role="alert"]') !== null, true, 'the way to try again is beside what failed');
+      answer('workspaceSearch', found(content('a.txt', 1, 'quietly')));
+      await clickOn(retry); await settle();
+      assert.deepEqual([asked('workspaceSearch').at(-1), page.alert(), page.lines().map(line => line.title)], [{ sessionId: 's1', query: 'quietly', kind: 'content', caseSensitive: false }, '', ['quietly']], 'asking again searches for the same words, and replaces the failure');
+      // A failure whose reason is in Chinese needs no space to be set apart.
+      answer('workspaceSearch', { ok: false, error: { code: 'rg_failed', message: '远端主机没有安装 ripgrep' } });
+      await typeInto(page.field(), 'quieter'); await waitOutThePause();
+      assert.equal(page.alert(), t('search.failed') + '：远端主机没有安装 ripgrep');
       answer('workspaceSearch', found(content('a.txt', 1, 'quiet')));
       await typeInto(page.field(), 'quiet'); await waitOutThePause();
       assert.equal(page.alert(), ''); assert.equal(page.lines().length, 1, 'searching again replaces the failure');
     } finally { await page.unmount(); }
   });
 
-  test('Enter opens the result that is selected, the arrow keys move the selection and stop at the ends, a click opens that line, and the pointer selects a row it passes', async () => {
+  test('Enter opens the result that is selected, the arrow keys move the selection and stop at the ends, and a click opens that line; the pointer resting on a row selects nothing', async () => {
     answer('workspaceSearch', found(content('src/a.js', 3, 'first'), content('src/a.js', 9, 'second'), content('docs/b.md', 1, 'third')));
     const page = await openSearch();
     try {
@@ -218,15 +241,36 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.selected(), ['first'], 'and the first is as far back');
       await keyOn(page.field(), 'Enter');
       assert.deepEqual(page.opened.at(-1), { path: 'src/a.js', line: 3 });
-      // A click opens the line clicked, wherever the selection was: the pointer is over a row before it can be clicked, and that selects it.
+      // A click opens the line clicked, wherever the selection was. The pointer resting on a row selects nothing: only the
+      // arrow keys and a click do, so a selection is never moved by the pointer on its way somewhere else.
       await use(page.lines()[2], new window.MouseEvent('mouseover', { bubbles: true }));
+      assert.deepEqual(page.selected(), ['first'], 'the pointer resting on a row does not select it');
       await clickOn(page.lines()[2]);
       assert.deepEqual(page.opened.at(-1), { path: 'docs/b.md', line: 1 });
       assert.equal(page.lines()[2].getAttribute('aria-selected'), 'true', 'and that is the row selected now');
       await use(page.lines()[1], new window.MouseEvent('mouseover', { bubbles: true }));
-      assert.deepEqual(page.selected(), ['second'], 'the pointer selects the row it passes');
+      assert.deepEqual(page.selected(), ['third'], 'the pointer passing over another row leaves the selection where it is');
       await keyOn(page.field(), 'Enter');
-      assert.deepEqual(page.opened.at(-1), { path: 'src/a.js', line: 9 }, 'and Enter opens what the pointer selected');
+      assert.deepEqual(page.opened.at(-1), { path: 'docs/b.md', line: 1 }, 'and Enter opens the row that is selected, not the one under the pointer');
+    } finally { await page.unmount(); }
+  });
+
+  test('a result moved to with the arrow keys is brought into view; a row the pointer passes over is neither selected nor scrolled to', async () => {
+    answer('workspaceSearch', found(...Array.from({ length: 12 }, (_, index) => content('src/a.js', index + 1, 'needle ' + index))));
+    const page = await openSearch();
+    try {
+      await typeInto(page.field(), 'needle'); await waitOutThePause();
+      assert.deepEqual([page.lines().length, page.selected(), scrolledIntoView.length], [12, ['needle 0'], 0], 'twelve results, the first selected, and nothing scrolled to before the person moves the selection');
+      await keyOn(page.field(), 'ArrowDown'); await keyOn(page.field(), 'ArrowDown');
+      assert.deepEqual([page.selected(), scrolledIntoView.map(([element, options]) => [element.title, options.block])], [['needle 2'], [['needle 1', 'nearest'], ['needle 2', 'nearest']]], 'each result the selection moves to is brought into view, by as little as needed');
+      assert.equal(scrolledIntoView.at(-1)[0].classList.contains('rssh-ws-line'), true);
+      // The pointer passing over a row selects nothing, and so scrolls to nothing.
+      const row = page.lines()[7];
+      await use(row, new window.MouseEvent('mouseover', { bubbles: true })); await use(row, new window.MouseEvent('mouseenter', { bubbles: true })); await settle();
+      assert.deepEqual([page.selected(), scrolledIntoView.length], [['needle 2'], 2], 'the selection, and the view, stay where the arrow keys left them');
+      // A result opened by a click is selected by that click, as before.
+      await clickOn(row);
+      assert.deepEqual([page.selected(), page.opened.at(-1)], [['needle 7'], { path: 'src/a.js', line: 8 }]);
     } finally { await page.unmount(); }
   });
 
@@ -312,8 +356,11 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.lines().map(line => line.title), ['ne here'], 'the list does not blink');
       assert.deepEqual($$('.rssh-ws-hit', page.container).map(hit => hit.textContent), ['ne'], 'still marked as the match of the search it answers');
       third.resolve({ ok: true, truncated: true, results: [content('c.js', 1, 'nex'), content('c.js', 2, 'nex')] }); await settle();
-      assert.ok(page.note().includes(t('search.resultsTruncated', { count: 2 })), 'the cut is disclosed, with how many are shown');
-      assert.ok(page.note().includes(t('search.rules')));
+      const notes = $$('.rssh-ws-note', page.container);
+      assert.deepEqual(notes.map(note => note.textContent), [t('search.resultsTruncated', { count: 2 })], 'the cut is disclosed with how many are shown, and nothing else is said with the results');
+      assert.equal(notes[0].closest('.rssh-ws-results'), $('.rssh-ws-results', page.container), 'said inside the list');
+      assert.ok(page.lines().every(line => line.compareDocumentPosition(notes[0]) & window.Node.DOCUMENT_POSITION_FOLLOWING), 'after the last of them, where the list ends');
+      assert.equal(notes[0].nextElementSibling, null);
       assert.equal(page.lines().length, 2);
       // An answer to the text just before the last change, arriving while the next search still waits for its pause: it is not shown for the new text.
       const stale = deferred(); answer('workspaceSearch', () => stale.promise);
@@ -338,9 +385,9 @@ if (!installed || !uiDeps) {
 
   async function openGit(props = {}) {
     const opened = [];
-    const page = await mount(WorkspaceGit, { sessionId: 's1', onOpen: result => opened.push(result), ...props });
+    const page = await mount(GitHost, { sessionId: 's1', onOpen: result => opened.push(result), ...props });
     const root = () => $('.rssh-ws', page.container);
-    return { ...page, opened, root,
+    return { ...page, opened, root, refresh: () => gitHandle.current?.(),
       rows: () => $$('.rssh-files-row', page.container),
       tabs: () => $$('[role="tab"]', page.container),
       tab: label => $$('[role="tab"]', page.container).find(button => button.textContent.trim().startsWith(label)),
@@ -368,11 +415,51 @@ if (!installed || !uiDeps) {
       assert.equal(page.button(t('git.refresh')).disabled, false);
       answer('gitStatus', () => failed('git_failed', 'git exited with 128')); await clickOn(page.button(t('git.refresh'))); await settle();
       const alert = $('.rssh-ws-summary[role="alert"]', page.container);
-      assert.equal(alert.textContent, t('git.failed') + '：' + 'git exited with 128', 'the failure, and why');
+      assert.equal(alert.textContent, t('git.failed') + '： ' + 'git exited with 128', 'the failure, and why, set apart from the words before it');
       assert.equal(asked('gitStatus').length, 2);
+      // With a way to read again beside it, which does read again.
+      assert.equal(page.button(t('git.retry'))?.closest('.rssh-ws-bar') !== null, true, 'the way to read again is in the heading');
+      await clickOn(page.button(t('git.retry'))); await settle();
+      assert.equal(asked('gitStatus').length, 3, 'asking again reads the status again'); assert.equal($('.rssh-ws-summary[role="alert"]', page.container) !== null, true, 'which fails the same way until the Host answers otherwise');
       answer('gitStatus', { ok: true, unstaged: [], staged: [], branch: '' }); await clickOn(page.button(t('git.refresh'))); await settle();
+      // The app's own refresh reads the status again too.
+      await act(async () => { page.refresh(); }); await settle();
+      assert.equal(asked('gitStatus').length, 5);
       assert.equal($('.rssh-ws-summary[role="alert"]', page.container), null);
       assert.equal(text('.rssh-ws-summary', page.container), '', 'no branch reported: none named');
+    } finally { await page.unmount(); }
+  });
+
+  test('while the Git status is read again the heading and the lists stay in place, and the list says that it is being read; a list the Host could not complete says so where it ends', async () => {
+    let reads = 0; const slow = deferred();
+    answer('gitStatus', () => ++reads === 1 ? { ok: true, branch: 'main', unstaged: [{ path: 'a.js', status: 'modified' }], staged: [] } : slow.promise);
+    answer('gitFile', () => gitFile('a.js', 'old\n', 'new\n'));
+    const page = await openGit();
+    const saying = () => $('.rssh-ws-results > p[role="status"]', page.container);
+    try {
+      await settle();
+      await clickOn(page.rows()[0]); await settle();
+      assert.equal($('.rssh-ws-diff', page.container) !== null, true, 'the changes of a file are open');
+      await clickOn(page.button(t('git.refresh'))); await settle();
+      assert.equal(page.root().getAttribute('aria-busy'), 'true');
+      assert.deepEqual([page.tabs().map(tab => tab.textContent.trim()), page.summary(), page.rows().map(row => row.title)], [[t('git.unstaged') + ' 1', t('git.staged') + ' 0'], t('git.branch', { branch: 'main' }), ['a.js']], 'the heading and the list stay as they were while it is read again');
+      assert.equal($('.rssh-ws-diff', page.container) !== null, true, 'and so does what was open in the list: all of it belongs to the report on hand until another is');
+      assert.equal(saying()?.textContent.trim(), t('git.loading'), 'and the list says that it is being read');
+      assert.equal(saying()?.querySelector('svg.rssh-native-spinner')?.getAttribute('data-state'), 'ongoing');
+      assert.equal(saying()?.nextElementSibling.classList.contains('rssh-files-row'), true, 'said at the head of the list, over the rows that stay');
+      slow.resolve({ ok: true, truncated: true, branch: 'main', unstaged: [{ path: 'a.js', status: 'modified' }, { path: 'b.js', status: 'added' }], staged: [] }); await settle();
+      assert.deepEqual([page.root().getAttribute('aria-busy'), saying() !== null], [null, false], 'and stops saying so once the answer is on hand');
+      assert.equal($('.rssh-ws-diff', page.container) !== null, false, 'with what was open in the list before: it was read against the report before');
+      assert.deepEqual(page.rows().map(row => row.title), ['a.js', 'b.js'], 'with what was read now');
+      const notes = $$('.rssh-ws-results > .rssh-ws-note', page.container);
+      assert.deepEqual(notes.map(note => note.textContent), [t('git.truncated')], 'that the Host could not list every change is said, and it is the Host that says so');
+      assert.equal(notes[0].nextElementSibling, null, 'where the list ends');
+      assert.equal(page.rows().every(row => row.compareDocumentPosition(notes[0]) & window.Node.DOCUMENT_POSITION_FOLLOWING), true, 'after every row');
+      // A list the Host completed says nothing of the kind; one with nothing in it says only that.
+      answer('gitStatus', { ok: true, truncated: false, branch: 'main', unstaged: [{ path: 'b.js', status: 'added' }], staged: [] }); await clickOn(page.button(t('git.refresh'))); await settle();
+      assert.equal($('.rssh-ws-results > .rssh-ws-note', page.container) !== null, false, 'nothing is said of a cut there was none of');
+      await clickOn(page.tab(t('git.staged'))); await settle();
+      assert.equal(text('.rssh-ws-results > .rssh-ws-note', page.container), t('git.none'));
     } finally { await page.unmount(); }
   });
 
@@ -391,7 +478,8 @@ if (!installed || !uiDeps) {
       assert.equal(page.root().getAttribute('aria-label'), t('git.title'));
       assert.deepEqual(page.tabs().map(tab => [tab.textContent.trim(), tab.getAttribute('aria-selected')]), [[t('git.unstaged') + ' 4', 'true'], [t('git.staged') + ' 1', 'false']], 'each list with how many files are in it');
       assert.equal(page.summary(), t('git.branch', { branch: 'feature/search' }));
-      assert.ok(page.notes().includes(t('git.readOnly')), 'and that nothing is staged or committed here');
+      assert.equal($('.rssh-ws-bar', page.container).title, t('git.readOnly'), 'and that nothing is staged or committed here is said to whoever rests on the heading of the lists');
+      assert.equal(page.notes(), '', 'not on a line of its own above them');
       assert.deepEqual(page.rows().map(row => [row.title, text('.rssh-ws-detail', row) || '', text('.rssh-ws-added', row) || '', text('.rssh-ws-deleted', row) || '', text('.rssh-ws-state', row)]), [
         ['src/a.js', '', '+3', '−1', t('git.status.modified')],
         ['renamed.js', t('git.renamedFrom', { from: 'old-name.js' }), '', '', t('git.status.renamed')],
@@ -431,11 +519,14 @@ if (!installed || !uiDeps) {
       assert.equal(text('.rssh-ws-diff p', page.container), t('git.same'));
       await clickOn(page.rows()[3]); await settle();
       answer('gitFile', () => failed('git_failed', 'could not diff')); await clickOn(page.rows()[3]); await settle();
-      assert.equal(text('.rssh-ws-error', page.container), t('git.openFailed') + '：' + 'could not diff', 'the failure, and why, where the diff would be');
+      assert.equal(text('.rssh-ws-error > span', page.container), t('git.openFailed') + '： could not diff', 'the failure, and why, where the diff would be');
       assert.equal($('.rssh-ws-diff', page.container), null);
       answer('gitFile', () => ({ ok: false }));
       await clickOn(page.rows()[3]); await settle();
-      assert.equal(text('.rssh-ws-error', page.container), t('git.openFailed') + '：' + 'Request failed', 'with no reason given, the usual words');
+      assert.equal(text('.rssh-ws-error > span', page.container), t('git.openFailed') + '： Request failed', 'with no reason given, the usual words');
+      // With a way to try again beside it, which reads that file's changes once more.
+      answer('gitFile', () => gitFile('gone.txt', 'same', 'same')); await clickOn(page.button(t('git.retry'))); await settle();
+      assert.equal(text('.rssh-ws-diff p', page.container), t('git.same')); assert.equal($('.rssh-ws-error', page.container), null);
 
       // The staged list: its own files, read as staged, and the open diff of the other list is not kept.
       await clickOn(page.tab(t('git.staged'))); await settle();
@@ -461,7 +552,8 @@ if (!installed || !uiDeps) {
     const empty = await openGit();
     try {
       await settle();
-      assert.equal(empty.notes(), t('git.readOnly') + ' | ' + t('git.none'), 'a repository with nothing changed: the list says so, and stays read-only');
+      assert.equal(empty.notes(), t('git.none'), 'a repository with nothing changed: the list says so');
+      assert.equal($('.rssh-ws-bar', empty.container).title, t('git.readOnly'), 'and that the view is read-only is said over its heading, not on a line of its own');
       assert.equal(empty.summary(), ''); assert.equal(empty.tab(t('git.unstaged')).textContent.trim(), t('git.unstaged') + ' 0');
     } finally { await empty.unmount(); }
     // A status whose kind is not known is listed as changed, not dropped.
@@ -480,7 +572,7 @@ if (!installed || !uiDeps) {
     const page = await openGit();
     try {
       // The tab moves to another conversation while the status of the first is still being read.
-      await page.rerender(WorkspaceGit, { sessionId: 's2', onOpen: () => {} });
+      await page.rerender(GitHost, { sessionId: 's2', onOpen: () => {} });
       fresh.resolve({ ok: true, unstaged: [{ path: 'b.js', status: 'modified', additions: 1, deletions: 0 }], staged: [] }); await settle();
       assert.deepEqual(page.rows().map(row => row.title), ['b.js']);
       slow.resolve({ ok: true, unstaged: [{ path: 'a.js', status: 'modified', additions: 1, deletions: 0 }], staged: [] }); await settle();
@@ -500,12 +592,28 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('a diff still being read when the person moves to the other list is not shown in that list, and nothing of it waits there', async () => {
+    answer('gitStatus', { ok: true, unstaged: [{ path: 'a.js', status: 'modified' }], staged: [{ path: 'b.js', status: 'added' }] });
+    const slow = deferred(); answer('gitFile', () => slow.promise);
+    const page = await openGit();
+    try {
+      await settle(); await clickOn(page.rows()[0]); await settle();
+      assert.deepEqual([page.rows()[0].getAttribute('data-selected'), $('.rssh-ws-results + p[role="status"]', page.container) !== null], ['true', true], 'the diff of a.js is being read');
+      await clickOn(page.tab(t('git.staged'))); await settle();
+      slow.resolve(gitFile('a.js', 'old\n', 'new\n')); await settle();
+      assert.deepEqual([page.rows().map(row => row.title), page.rows()[0].getAttribute('data-selected'), $('.rssh-ws-diff', page.container) !== null, $('.rssh-ws-results + p[role="status"]', page.container) !== null],
+        [['b.js'], 'false', false, false], 'the other list, with nothing of the diff that was being read for the list before');
+    } finally { await page.unmount(); }
+  });
+
   // ---- A result opened in the file view ---------------------------------------------------------------------------
 
-  // The files page with its three views, as the app mounts it; the Host answers a tree, files and searches from tables.
-  async function openWorkspace({ files = {}, searches = {}, unreadable = [] } = {}) {
+  // The files page with its three views, as the app mounts it; the Host answers a tree, files, searches and Git from tables.
+  async function openWorkspace({ files = {}, searches = {}, unreadable = [], git = {} } = {}) {
     answer('sessionFiles', args => args.action === 'read' ? (args.path in files ? readFile(args.path, files[args.path]) : failed('permission_denied', 'Permission denied')) : listing([entry('src', 'directory'), ...[...Object.keys(files), ...unreadable].filter(path => !path.includes('/')).map(name => entry(name, 'file', 10))]));
     answer('workspaceSearch', args => searches[args.query] || found());
+    answer('gitStatus', () => git.status || { ok: true, unstaged: [], staged: [] });
+    answer('gitFile', args => git.files?.[args.path] || failed('git_failed', 'could not diff'));
     const page = await mount(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: { revision: 1, params: {} } } }) });
     await settle();
     const tab = label => $$('[role="tab"]', page.container).find(button => button.textContent.trim() === label);
@@ -517,6 +625,11 @@ if (!installed || !uiDeps) {
       editor: () => $('textarea.rssh-file-editor', page.container),
       marked: () => $$('.rssh-files-line-target', page.container),
       target: line => $('.rssh-files-code-line[data-line="' + line + '"]', page.container),
+      lines: () => $$('.rssh-ws-line', page.container),
+      selected: () => $$('.rssh-ws-line, .rssh-files-row', page.container).filter(row => row.getAttribute('data-selected') === 'true').map(row => row.title),
+      rows: () => $$('.rssh-files-row', page.container),
+      control: label => $$('button', page.container).find(button => button.getAttribute('aria-label') === label || button.textContent.trim() === label),
+      toggle: label => $$('button.rssh-ws-toggle', page.container).find(button => button.textContent.trim() === label),
     };
   }
 
@@ -593,6 +706,169 @@ if (!installed || !uiDeps) {
       assert.equal(start, 'alpha\nbeta\n'.length, 'the writing position is at the end of what is there');
       assert.equal(document.activeElement, page.editor(), 'and the editor has taken the focus');
       assert.equal($('.rssh-files-feedback', page.container), null, 'nothing failed on the way');
+    } finally { await page.unmount(); }
+  });
+  // ---- Coming back to a view ----------------------------------------------------------------------------------------
+  // What each view keeps is kept by the page, above the views (useWorkspaceViews, src/client/files.js), so it is looked at
+  // through the page: a view is left for another, and returned to.
+
+  test('coming back to the search from a file shows it as it was left — the text and the choices, what was found, the result selected and where the list was scrolled — and asks nothing again', async () => {
+    const page = await openWorkspace({ files: { 'src/a.js': 'one\ntwo needle\nthree\nfour needle\nfive\n', 'docs/b.md': 'needle here\n' },
+      searches: { needle: found(content('src/a.js', 2, 'two needle'), content('src/a.js', 4, 'four needle'), content('docs/b.md', 1, 'needle here')) } });
+    try {
+      await page.search('needle');
+      assert.equal(page.lines().length, 3);
+      await keyOn(page.field(), 'ArrowDown');
+      assert.deepEqual(page.selected(), ['four needle']);
+      // The person scrolls the list; where it is left is where it is found again.
+      const list = $('.rssh-ws-results', page.container);
+      list.scrollTop = 137; await use(list, new window.Event('scroll', { bubbles: true }));
+      await page.enter();
+      assert.equal(page.view(), t('files.view.files'), 'Enter opened the result selected: the file view is shown');
+      await settle();
+      await clickOn(page.tab(t('files.view.search'))); await settle();
+      assert.equal(page.view(), t('files.view.search'));
+      assert.equal(page.field().value, 'needle', 'the text as it was typed');
+      assert.equal(page.toggle(t('search.content')).getAttribute('aria-pressed'), 'true', 'and the choices as they were made');
+      assert.deepEqual(page.lines().map(line => line.title), ['two needle', 'four needle', 'needle here'], 'what was found');
+      assert.deepEqual(page.selected(), ['four needle'], 'the result selected');
+      assert.equal($('.rssh-ws-results', page.container).scrollTop, 137, 'and where the list was left');
+      assert.equal(asked('workspaceSearch').length, 1, 'nothing is asked again: the answer on hand answers the search as it stands');
+      assert.equal(text('.rssh-ws-summary', page.container), t('search.summary', { matches: 3, files: 2 }));
+      // Enter opens the result selected, as it would have before leaving.
+      await page.enter(); await settle();
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'src/a.js' }, 'the file of that result');
+      assert.deepEqual(scrolledIntoView.at(-1), [page.target(4), { block: 'center' }], 'brought to the line of that result');
+    } finally { await page.unmount(); }
+  });
+
+  test('a search left before its answer came is asked for again on coming back, and the answer to the request that was cancelled is not shown over it; a search that failed is left as it was, with its reason', async () => {
+    const page = await openWorkspace({ files: { 'a.txt': 'needle\n' }, searches: { needle: found(content('a.txt', 1, 'needle')) } });
+    try {
+      await page.search('needle');
+      const before = asked('workspaceSearch').length;
+      const late = deferred(); answer('workspaceSearch', () => late.promise);
+      await typeInto(page.field(), 'needles'); await waitOutThePause();
+      assert.equal(asked('workspaceSearch').length, before + 1, 'asked for');
+      // The person goes to the file view before its answer comes.
+      await clickOn(page.tab(t('files.view.files'))); await settle();
+      assert.equal(requests.at(-1).signal.aborted, true, 'the request is cancelled with the view');
+      answer('workspaceSearch', found(content('a.txt', 2, 'needles here')));
+      await clickOn(page.tab(t('files.view.search'))); await settle();
+      assert.equal(page.field().value, 'needles');
+      assert.deepEqual(asked('workspaceSearch').at(-1), { sessionId: 's1', query: 'needles', kind: 'content', caseSensitive: false }, 'asked for again at once: no answer on hand is an answer to it');
+      late.resolve(found(content('a.txt', 1, 'needle'))); await settle();
+      assert.deepEqual(page.lines().map(line => line.title), ['needles here'], 'and what the cancelled request found is not shown over it');
+      // A search that failed is as it was on coming back — its reason is still said — and is not asked for again on its own.
+      answer('workspaceSearch', () => ({ ok: false, error: { code: 'rg_failed', message: 'ripgrep is not installed on the host' } }));
+      await typeInto(page.field(), 'again'); await waitOutThePause();
+      const reason = t('search.failed') + '： ripgrep is not installed on the host';
+      assert.equal(text('.rssh-ws-error > span', page.container), reason);
+      const soFar = asked('workspaceSearch').length;
+      await clickOn(page.tab(t('files.view.files'))); await settle(); await clickOn(page.tab(t('files.view.search'))); await settle();
+      assert.deepEqual([text('.rssh-ws-error > span', page.container), asked('workspaceSearch').length], [reason, soFar], 'the failure and its reason are still there, with the way to try again');
+      assert.equal($$('button', page.container).some(button => button.textContent.trim() === t('search.retry')), true);
+    } finally { await page.unmount(); }
+  });
+
+  test('coming back to the Git changes from the editor shows what Git reported, the file selected in it and its diff as they were; the status is read again only when asked', async () => {
+    const page = await openWorkspace({ files: { 'src/app.js': 'const one = 2;\n' },
+      git: { status: { ok: true, branch: 'feature/search', unstaged: [{ path: 'src/app.js', status: 'modified', additions: 1, deletions: 0 }], staged: [] }, files: { 'src/app.js': gitFile('src/app.js', 'const one = 1;\n', 'const one = 2;\n') } } });
+    try {
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      await clickOn(page.rows()[0]); await settle();
+      assert.equal(text('.rssh-ws-diff', page.container).includes('const one = 2;'), true, 'the diff of the file selected');
+      // To the editor, and back.
+      await clickOn(page.control(t('git.openFile')));
+      assert.equal(page.view(), t('files.view.files')); await settle();
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      assert.deepEqual([asked('gitStatus').length, asked('gitFile').length], [1, 1], 'neither the status nor the diff is read again for coming back');
+      assert.deepEqual(page.rows().map(row => [row.title, row.getAttribute('data-selected')]), [['src/app.js', 'true']], 'the file selected in the list, as it was');
+      assert.equal(text('.rssh-ws-diff', page.container).includes('const one = 2;'), true, 'and its diff, still open');
+      assert.equal(text('.rssh-ws-summary', page.container), t('git.branch', { branch: 'feature/search' }));
+      // Asked for: read again — and what was open, read against the report before, is closed with it.
+      await clickOn(page.control(t('git.refresh'))); await settle();
+      assert.deepEqual([asked('gitStatus').length, $('.rssh-ws-diff', page.container) !== null], [2, false], 'read again, and what was open — read against the report before — is closed with it');
+    } finally { await page.unmount(); }
+  });
+
+  test('a diff whose answer had not come when the person left the Git changes is read again on coming back, and the answer to the read before is not shown over it', async () => {
+    const slow = deferred();
+    const page = await openWorkspace({ files: { 'a.txt': 'x\n' }, git: { status: { ok: true, unstaged: [{ path: 'a.txt', status: 'modified', additions: 1, deletions: 0 }], staged: [] } } });
+    try {
+      answer('gitFile', () => slow.promise);
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      await clickOn(page.rows()[0]); await settle();
+      assert.deepEqual([asked('gitFile').length, $('.rssh-ws-diff', page.container) !== null], [1, false], 'nothing is drawn as the diff before its answer');
+      await clickOn(page.tab(t('files.view.files'))); await settle();
+      answer('gitFile', () => gitFile('a.txt', 'x\n', 'x\ny\n'));
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      assert.equal(asked('gitFile').length, 2, 'read again on coming back');
+      assert.match(text('.rssh-native-diff-line[data-kind="add"]', page.container), /y$/, 'and shown from the answer that came: the line it says was added');
+      slow.resolve(gitFile('a.txt', 'x\n', 'STALE\n')); await settle();
+      assert.equal(text('.rssh-ws-diff', page.container).includes('STALE'), false, 'not from the answer to the read that was left behind');
+    } finally { await page.unmount(); }
+  });
+
+  test('a result that names the file whose unsaved edits are on the page brings that file to its line as it is: nothing is read again, the edit stays, and nothing is said against it', async () => {
+    const page = await openWorkspace({ files: { 'notes.txt': 'alpha\nbeta\n' }, searches: { beta: found(content('notes.txt', 2, 'beta')) } });
+    try {
+      await clickOn($$('.rssh-files-row', page.container).find(row => row.title === 'notes.txt')); await settle();
+      await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(page.editor(), 'alpha\nbeta\nedited'); page.editor().dispatchEvent(new window.Event('input', { bubbles: true })); });
+      const reads = asked('sessionFiles').length;
+      await page.search('beta'); await page.enter(); await settle();
+      assert.equal(page.view(), t('files.view.files'));
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, text('.rssh-files-feedback > span', page.container), text('.rssh-files-dirty', page.container)], [reads, 'alpha\nbeta\nedited', '', t('files.modified')], 'the file as it is on the page, edit and all: not read again');
+      const [start, end] = [page.editor().selectionStart, page.editor().selectionEnd];
+      assert.deepEqual([page.editor().value.slice(start, end), start], ['beta', 'alpha\n'.length], 'and brought to the line that was found');
+    } finally { await page.unmount(); }
+  });
+
+  test('nothing of the search or the Git changes outlives the conversation: for another conversation the page has nothing asked, answered or selected', async () => {
+    const page = await openWorkspace({ files: { 'a.txt': 'needle\n' }, searches: { needle: found(content('a.txt', 1, 'needle')) },
+      git: { status: { ok: true, unstaged: [{ path: 'a.txt', status: 'modified', additions: 1, deletions: 0 }], staged: [] }, files: { 'a.txt': gitFile('a.txt', 'needle\n', 'needle\nmore\n') } } });
+    try {
+      await page.search('needle');
+      await clickOn(page.tab(t('files.view.git'))); await settle(); await clickOn(page.rows()[0]); await settle();
+      assert.equal($('.rssh-ws-diff', page.container) !== null, true);
+      const searches = asked('workspaceSearch').length;
+      // The tab moves to another conversation while its Git changes are shown; the status of that conversation takes a moment to come.
+      const theirs = deferred(); answer('gitStatus', () => theirs.promise);
+      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: { revision: 1, params: {} } } }) }); await settle();
+      assert.deepEqual([asked('gitStatus').at(-1), asked('gitStatus').length], [{ sessionId: 's2' }, 2], 'the status of the new conversation is what is read now');
+      assert.deepEqual([$('.rssh-files-row', page.container) !== null, $('.rssh-ws-when', page.container) !== null, $('.rssh-ws-diff', page.container) !== null], [false, false, false],
+        'and nothing of the conversation before is shown while it is read: no list, no moment of a report, no diff');
+      theirs.resolve({ ok: true, unstaged: [{ path: 'a.txt', status: 'modified', additions: 1, deletions: 0 }], staged: [] }); await settle();
+      assert.deepEqual([page.rows().map(row => row.getAttribute('data-selected')), $('.rssh-ws-diff', page.container) !== null, asked('gitFile').length], [['false'], false, 1],
+        'what it reported is listed with nothing selected, and no diff of the conversation before is open');
+      assert.equal(text('.rssh-ws-when', page.container), t('git.readAt', { ago: t('header.justNow') }), 'and the moment said is that of this conversation\u2019s report');
+      await clickOn(page.tab(t('files.view.search'))); await settle();
+      assert.deepEqual([page.field().value, page.lines().length, asked('workspaceSearch').length], ['', 0, searches], 'the search starts over, and asks nothing on its own');
+    } finally { await page.unmount(); }
+  });
+
+  test('the heading of the Git changes says when the report on hand was read, in words of how long ago; the words follow the clock at the heading\u2019s next look, and nothing is said while no report is kept', async context => {
+    // The clock is moved by hand: the page reads it, and its heading looks again every quarter minute.
+    context.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.UTC(2026, 11, 10, 3, 0, 0) });
+    const at = Date.now();
+    const first = deferred(); answer('gitStatus', () => first.promise);
+    const page = await openGit();
+    try {
+      assert.equal($('.rssh-ws-when', page.container), null, 'nothing is said while the first read is under way');
+      first.resolve({ ok: true, unstaged: [], staged: [], branch: 'main' }); await settle();
+      const when = () => $('.rssh-ws-when', page.container);
+      assert.equal(when().textContent, t('git.readAt', { ago: t('header.justNow') }), 'the moment the answer came, by the page\u2019s clock');
+      assert.equal(when().title, t('git.readAtFull', { time: moment(at, Date.now()) }), 'and the moment itself, for whoever rests on the words');
+      // Three minutes pass without the heading looking again: its words wait for its next look.
+      context.mock.timers.setTime(at + 3 * 60000);
+      assert.equal(when().textContent, t('git.readAt', { ago: t('header.justNow') }), 'not before the heading looks again');
+      await act(async () => { context.mock.timers.tick(15000); await sleep(5); });
+      assert.equal(when().textContent, t('git.readAt', { ago: t('header.minutesAgo', { count: 3 }) }), 'three minutes on, at the next look');
+      // Read again on request: the moment of the new answer is the one said, not that of the report it replaced.
+      context.mock.timers.setTime(at + 20 * 60000);
+      await clickOn(page.button(t('git.refresh'))); await settle();
+      assert.equal(when().textContent, t('git.readAt', { ago: t('header.justNow') }), 'a report read again is dated by the moment its answer came');
+      assert.equal(when().title, t('git.readAtFull', { time: moment(at + 20 * 60000, Date.now()) }));
     } finally { await page.unmount(); }
   });
 }

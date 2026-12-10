@@ -163,8 +163,9 @@ export function apply(ctx) {
       report(locale.t(TERMINAL_FAILURES[result.code] || 'files.terminalFailed') + (result.error ? '（' + result.error + '）' : ''));
     }
   } : undefined;
+  // The files page asks the app itself for what it needs (its tab's navigation and actions), so nothing is injected into it.
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
-    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({ openTerminal }) }, guarded(RemoteFilesSidebar)));
+    key: '@wujiaming88/dsh-remote-ssh/files', locale: NAMESPACE, inject: () => ({}) }, guarded(RemoteFilesSidebar)));
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-files', assertFileCloseAllowed));
   // A side chat ends when its tab is closed, and at no other time that it leaves the screen: the app asks here first.
   ctx.effect(() => ctx.sidebarRight.registerCloseHandler('remote-side-chat', (sessionId) => { api('sideChatEnd', { dshSessionId: sessionId }).catch(() => {}); }));
