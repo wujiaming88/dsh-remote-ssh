@@ -17,7 +17,7 @@ import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from '.
 import {OutputImage} from './output-image.js';
 import {reportedToolPaths,reportedPath,PathMention} from './path-mentions.js';
 import {markdownImageAlt} from './output-image-model.js';
-import {activeRootScope,actionLabel,conversationActivity,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionPresentation} from './stream-view-model.js';
+import {activeRootScope,actionLabel,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionPresentation} from './stream-view-model.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
   commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
 
@@ -32,10 +32,14 @@ export const messages={
     'flow.turnCompleted':'已完成','flow.turnTook':'已完成，用时 ','flow.turnFailed':'已失败','flow.durationGap':'','flow.turnProcessToggle':'展开或收起本轮执行过程',
     'flow.usage':'用量','flow.usageHint':'本轮 stop 时协议报告的 token 明细；缺失字段保持为空，不做估算。','flow.completedAt':'完成于',
     'flow.turnUsage':'本轮用量','flow.usageModel':'提供方 / 模型','flow.cacheHit':'缓存命中','flow.uncachedInput':'未缓存输入','flow.cacheRead':'缓存读取','flow.cacheWrite':'缓存写入','flow.outputTokens':'输出',
-    'flow.ended':'已结束','flow.hadFailures':'含失败记录','flow.thinking':'思考中','flow.runningCount':'项进行中',
+    'flow.ended':'已结束','flow.hadFailures':'含失败记录','flow.thinking':'思考中',
     'flow.permissionRecorded':'权限确认已处理','flow.permissionAllowed':'已允许此操作','flow.permissionDenied':'已拒绝此操作','flow.questionRecorded':'提问已处理','flow.questionDeclined':'已跳过此问题','flow.permissionCancelled':'权限确认已取消','flow.questionCancelled':'提问已取消',
-    'flow.runStatus':'运行状态','flow.turnRunning':'本轮进行中','flow.turnWaiting':'等待你的操作','flow.turnElapsed':'本轮用时','flow.elapsedHint':'从本轮实际开始执行时计算，包含等待和连接中断时间，不代表模型推理耗时。','flow.hour':'小时','flow.minute':'分','flow.second':'秒',
-    'flow.latest':'回到最新消息','flow.replying':'正在生成回复','flow.waitingPermission':'等待权限确认','flow.waitingQuestion':'等待你的回答',
+    'flow.runStatus':'运行状态','flow.turnElapsed':'本轮用时','flow.elapsedHint':'从本轮开始时计算，包含等待审批和等待回答的时间，不代表模型推理耗时。','flow.hour':'小时','flow.minute':'分','flow.second':'秒',
+    'flow.latest':'回到最新消息','flow.replying':'正在生成回复',
+    // The running line. DSH's own words for a waiting person (approval card, question row), for a running tool (`message.stepProcess.*`), for a compaction and a retried model request, and its sentence for an open Turn (`chat.deepDivingFor`).
+    'flow.waitingApproval':'等待审批','flow.waitingAnswer':'等待回答','flow.deepDiving':'深度求索中','flow.deepDivingJoin':'，','flow.durationWord':'用时','flow.turnJoin':'，','flow.runningDots':' ···','flow.toolCount':'等 {count} 项',
+    'flow.runningTool.execute':'正在运行命令','flow.runningTool.read':'正在读取文件','flow.runningTool.search':'正在搜索代码','flow.runningTool.edit':'正在编辑文件','flow.runningTool.fetch':'正在访问网页','flow.runningTool.other':'正在调用工具',
+    'flow.compacting':'正在压缩…','flow.retrying':'正在重试模型请求',
     'flow.working':'等待 Agent 进展','flow.connecting':'正在连接','flow.connection':'正在恢复连接','flow.remoteConnecting':'正在建立远端 SSH 连接','flow.remoteResuming':'正在恢复远端会话','flow.remoteReconnecting':'正在恢复远端 SSH 连接','flow.syncConnecting':'正在连接会话消息流','flow.syncResuming':'正在续接会话消息流','flow.syncReconnecting':'正在恢复会话消息同步','flow.source':'来源未关联'},
   en:{'flow.you':'Your message','flow.agent':'Agent response','flow.copy':'Copy','flow.copied':'Copied','flow.copyFailed':'Copy failed. Select the text and copy manually.',
     'flow.copyCommand':'Copy command','flow.copyPart':'Copy this response','flow.copyTurn':'Copy turn responses','flow.process':'Activity','flow.processCount':'records','flow.stopped':'Stopped','flow.interrupted':'Interrupted',
@@ -47,10 +51,13 @@ export const messages={
     'flow.turnCompleted':'Completed','flow.turnTook':'Completed in ','flow.turnFailed':'Failed','flow.durationGap':' ','flow.turnProcessToggle':'Expand or collapse this turn’s activity',
     'flow.usage':'Usage','flow.usageHint':'Token details reported by the protocol when this turn stopped; missing fields stay empty rather than being estimated.','flow.completedAt':'Completed at',
     'flow.turnUsage':'Turn usage','flow.usageModel':'Provider / model','flow.cacheHit':'Cache hit','flow.uncachedInput':'Uncached input','flow.cacheRead':'Cache read','flow.cacheWrite':'Cache write','flow.outputTokens':'Output',
-    'flow.ended':'Ended','flow.hadFailures':'Includes failed steps','flow.thinking':'Thinking','flow.runningCount':'active',
+    'flow.ended':'Ended','flow.hadFailures':'Includes failed steps','flow.thinking':'Thinking',
     'flow.permissionRecorded':'Permission request handled','flow.permissionAllowed':'Operation allowed','flow.permissionDenied':'Operation denied','flow.questionRecorded':'Question handled','flow.questionDeclined':'Question skipped','flow.permissionCancelled':'Permission request cancelled','flow.questionCancelled':'Question cancelled',
-    'flow.runStatus':'Run status','flow.turnRunning':'Turn in progress','flow.turnWaiting':'Awaiting your action','flow.turnElapsed':'Turn elapsed','flow.elapsedHint':'Time since this turn actually started, including waits and connection interruptions; not model reasoning time.','flow.hour':'h','flow.minute':'m','flow.second':'s',
-    'flow.latest':'Jump to latest','flow.replying':'Generating a response','flow.waitingPermission':'Awaiting permission','flow.waitingQuestion':'Awaiting your answer',
+    'flow.runStatus':'Run status','flow.turnElapsed':'turn elapsed','flow.elapsedHint':'Time since this turn started, including time spent waiting for approval or an answer; not model reasoning time.','flow.hour':'h','flow.minute':'m','flow.second':'s',
+    'flow.latest':'Jump to latest','flow.replying':'Generating a response',
+    'flow.waitingApproval':'Waiting for approval','flow.waitingAnswer':'Waiting for an answer','flow.deepDiving':'Deep diving','flow.deepDivingJoin':' ','flow.durationWord':'for','flow.turnJoin':', ','flow.runningDots':' ···','flow.toolCount':', {count} in progress',
+    'flow.runningTool.execute':'Running commands','flow.runningTool.read':'Reading files','flow.runningTool.search':'Searching code','flow.runningTool.edit':'Editing files','flow.runningTool.fetch':'Visiting web pages','flow.runningTool.other':'Calling tools',
+    'flow.compacting':'Compacting context…','flow.retrying':'Retrying model request',
     'flow.working':'Waiting for Agent progress','flow.connecting':'Connecting','flow.connection':'Reconnecting','flow.remoteConnecting':'Connecting to remote SSH','flow.remoteResuming':'Restoring remote session','flow.remoteReconnecting':'Restoring remote SSH connection','flow.syncConnecting':'Connecting to session message stream','flow.syncResuming':'Reattaching session message stream','flow.syncReconnecting':'Restoring session message sync','flow.source':'Unlinked source'},
 };
 
@@ -272,37 +279,59 @@ function sameTranscript(previous,next) {
 // a new items array and render normally.
 export const Transcript=React.memo(TranscriptView,sameTranscript);
 
-function RunningDots() { return h('span',{className:'rssh-running-dots','aria-hidden':true},...[0,1,2].map(key=>h('span',{key},'·'))); }
-function RunningGlyph({kind}) {
-  if(['connecting','reconnecting'].includes(kind))return h(ui.StateDot,{state:'ongoing',size:16,className:'rssh-running-glyph'});
-  const name=kind==='mark'?'running':['permission','question'].includes(kind)?'pause':kind==='activity'?'tool':kind==='replying'?'message':kind==='thinking'?'thought':'clock';
-  return h(NativeIcon,{name,size:16,className:'rssh-running-glyph'});
+// COPY: DSH 0.2.2-rc.5 ui-chat RunningWhaleTail.tsx. The tail at rest is what is drawn wherever its animation
+// cannot run (src/client/styles.css): reduced motion, forced colours, no mask support, or a Session out of reach.
+// Its drawing is the app's own, kept in the icon table (native-icons.js, running-tail).
+function RunningWhaleTail() {
+  return h('span',{className:'rssh-running-icon','aria-hidden':true},
+    h('span',{className:'rssh-running-whale-animated'}),
+    h(NativeIcon,{name:'running-tail',size:14,className:'rssh-running-whale-still'}));
 }
+// COPY/ADAPT: DSH 0.2.2-rc.5 native.css TextShimmer (_root_1rdzk_1 … _highlight_1rdzk_54). A copy of the words in
+// the sweep's colour lies behind a moving mask and travels against it (the highlight's block, styles.css), so it
+// stays on the words while the highlight passes over them.
+function RunningText({shimmer,pieces}) {
+  return h('span',{className:'rssh-running-text','data-shimmer':shimmer||undefined},
+    h('span',{className:'rssh-running-text-base'},pieces),
+    shimmer?h('span',{className:'rssh-running-text-decoration','aria-hidden':true,inert:''},
+      h('span',{className:'rssh-running-sweep'},h('span',{className:'rssh-running-highlight'},h('span',{className:'rssh-running-text-base'},pieces)))):null);
+}
+const RUNNING_WORDS={approval:'flow.waitingApproval',answer:'flow.waitingAnswer',compaction:'flow.compacting',retry:'flow.retrying',diving:'flow.deepDiving'};
 
+// The last line of the conversation while a Turn runs or waits: DSH's RunningStatus — one row, the whale tail,
+// the Turn's own clock and one sentence — with the sentence saying what was reported (running-tail-model.js).
 export function RunningTail({state,t}) {
-  const activity=conversationActivity(state);
-  const presentation=runningTailPresentation(state,activity);
-  const [,tick]=React.useState(0);
-  React.useEffect(()=>presentation?.clock?subscribeRunningClock(()=>tick(value=>value+1)):undefined,[presentation?.clock,presentation?.scope,presentation?.startedAt]);
-  // Connection health is rendered once by the status bar. Rendering it here
-  // too produced two contradictory notices at the same time. During the silent
-  // re-attach grace window neither renders: the transcript is on screen and
-  // nothing is wrong, so no indicator is owed.
-  if(!presentation||connectionPresentation(state,{now:Date.now}))return null;
-  if(activity.kind==='reconnecting'||activity.kind==='connecting')return null;
-  const keys={permission:'flow.waitingPermission',question:'flow.waitingQuestion',replying:'flow.replying',thinking:'flow.thinking',working:'flow.working'};
-  const label=activity.kind==='activity'?[actionLabel(activity.item,t),activity.count>1?`${activity.count} ${t('flow.runningCount')}`:null].filter(Boolean).join(' · '):t(keys[activity.kind]);
+  // The clock reads the wall clock only while the Session can be observed, and keeps its last reading while it
+  // cannot. A page opened with the Session already out of reach takes the instant the client recorded for the
+  // loss; without one no reading is known, and none is shown.
+  const [clock,setClock]=React.useState(()=>{
+    const lost=Number.isFinite(state.disconnectedAt)?state.disconnectedAt:state.connectingAt;
+    return runningTailPresentation(state)?.unobservable?(Number.isFinite(lost)?lost:null):Date.now();
+  });
+  const presentation=runningTailPresentation(state,Date.now(),clock);
+  React.useEffect(()=>presentation?.ticking?subscribeRunningClock(()=>setClock(Date.now())):undefined,[presentation?.ticking,presentation?.scope,presentation?.startedAt]);
+  if(!presentation)return null;
+  const waiting=presentation.waiting;
+  const count=presentation.tools?.count>1?presentation.tools.count:0;
+  // The state's words, without the time: what is announced, once for each change of them.
+  const announced=t(presentation.state==='tools'?`flow.runningTool.${presentation.tools.kind}`:RUNNING_WORDS[presentation.state])+(count?t('flow.toolCount',{count}):'');
   const elapsed=formatTurnElapsed(presentation.seconds,t);
-  return h('div',{className:'rssh-running-tail',role:'group','aria-label':t('flow.runStatus'),'data-phase':presentation.phase},
-    presentation.showActivity?h('div',{className:'rssh-running-activity',role:'status','aria-live':'polite','aria-atomic':true},
-      h(RunningGlyph,{kind:activity.kind}),h('span',{className:'rssh-running-activity-text',title:label},label)):null,
-    presentation.footer?h('div',{className:'rssh-running-footer','aria-live':'off'},
-      h(RunningGlyph,{kind:presentation.phase==='waiting'?activity.kind:'mark'}),
-      h('div',{className:'rssh-running-caption'},
-        h('span',{role:'status','aria-live':'polite','aria-atomic':true},
-          t(presentation.phase==='waiting'?'flow.turnWaiting':'flow.turnRunning'),
-          presentation.activeCount!==null?` · ${presentation.activeCount} ${t('flow.runningCount')}`:null),
-        elapsed!==null?h('span',{className:'rssh-running-elapsed',role:'timer','aria-live':'off',title:t('flow.elapsedHint')},
-          ' · ',t('flow.turnElapsed'),' ',h('time',{dateTime:`PT${presentation.seconds}S`},elapsed)):null,
-        presentation.animate?h(RunningDots):null)):null);
+  // The state's words, the clock's name and the time itself are pieces that never break inside; a narrow window
+  // breaks only between them, so a number is never split.
+  const timed=elapsed!==null,diving=presentation.state==='diving';
+  const parts=[announced+(timed?t(diving?'flow.deepDivingJoin':'flow.turnJoin'):'')];
+  if(timed)parts.push(t(diving?'flow.durationWord':'flow.turnElapsed')+' ');
+  const pieces=parts.map((text,index)=>h('span',{key:index,className:'rssh-running-piece'},text));
+  if(timed)pieces.push(h('span',{key:'time',className:'rssh-running-piece'},
+    h('time',{dateTime:`PT${presentation.seconds}S`,role:'timer','aria-live':'off',title:t('flow.elapsedHint')},elapsed),
+    waiting?'':t('flow.runningDots')));
+  // A person's wait is still; the Agent's work moves, unless the Session is out of reach.
+  const shimmer=!waiting&&!presentation.unobservable&&!presentation.holding;
+  return h('div',{className:'rssh-running-tail',role:'group','aria-label':t('flow.runStatus'),'data-state':presentation.state,
+      'data-waiting':waiting?'':undefined,'data-still':presentation.unobservable?'':undefined,'data-holding':presentation.holding?'':undefined,
+      'aria-hidden':presentation.holding||undefined},
+    presentation.holding?null:h('span',{className:'rssh-flow-sr',role:'status','aria-live':'polite','aria-atomic':true},announced),
+    h('span',{className:'rssh-running-row'},
+      waiting?h(ui.StateDot,{state:'warning',className:'rssh-running-waiting'}):h(RunningWhaleTail),
+      h(RunningText,{shimmer,pieces})));
 }

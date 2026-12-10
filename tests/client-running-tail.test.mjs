@@ -1,144 +1,275 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {initialState,reduceEvent,replay} from '../src/client/events.js';
-import {conversationActivity,actionLabel} from '../src/client/stream-view-model.js';
+import {initialState,reduceEvent,replay,applySnapshot} from '../src/client/events.js';
+import {connectionPresentation,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from '../src/client/running-tail-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=(patch={})=>({...initialState(),connected:true,running:true,binding:{sessionId:'root',startedAt:10},turns:{[scope]:{status:'running',startSeq:1,startedAt:1000}},...patch});
-const view=(s=state(),now=13000)=>runningTailPresentation(s,conversationActivity(s),now);
+const view=(s=state(),now=13000,clock=now)=>runningTailPresentation(s,now,clock);
 const event=(seq,patch)=>({seq,generation:'g',sessionId:'root',turnId:'turn',...patch});
+// The calls as the four Agents send them, trimmed from the owner's journal: Claude reports a call `pending` and
+// completes it with an update; Codex, Pi and TRAE report `in_progress`; TRAE's carry no tool name.
+const call=(seq,patch={})=>event(seq,{type:'tool_call',toolCallId:'c1',title:'Read File',status:'pending',...patch});
+const update=(seq,patch={})=>event(seq,{type:'tool_call_update',toolCallId:'c1',...patch});
+const done=(seq,patch={})=>update(seq,{status:'completed',...patch});
+const tool=(seq,patch={})=>({type:'tool',key:`g:${seq}`,seq,tool:{sessionId:'root',turnId:'turn',toolCallId:`c${seq}`,title:'A tool',status:'in_progress',seq,...patch}});
+const wordsOf=value=>value===null?'nothing':value.state+(value.tools?`/${value.tools.kind}×${value.tools.count}`:'');
 
-test('running footer uses actual root turn time, not session age or mount time',()=>{
-  const s=state(),a=view(s);
-  assert.equal(a.phase,'running');assert.equal(a.seconds,12);assert.equal(a.startedAt,1000);
-  assert.equal(a.clock,true);assert.equal(a.animate,true);assert.equal(a.footer,true);
-  assert.equal(view(s,13999).seconds,12);assert.equal(view(s,14000).seconds,13);
+// ---- The states, from the events the Agents send ---------------------------------------------------------------------------------
+
+test('a call each Agent reports running is said by its kind, and stops being said when the Agent reports it done',()=>{
+  const agents=[
+    ['Claude',call(2,{name:'Read',kind:'read',locations:[]}),done(3,{title:'Read notes.md',locations:[{path:'notes.md',line:1}],diffs:[],terminals:[],output:'1\t{'})],
+    ['Codex',call(2,{name:'exec_command',kind:'execute',diffs:[],status:'in_progress'}),done(3,{output:'PyPI version: 0.9.6'})],
+    ['Pi',call(2,{name:'read',kind:'read',status:'in_progress',locations:[{path:'src/a.ts',line:null}]}),done(3,{output:'export {}'})],
+    ['TRAE',call(2,{kind:'edit',status:'in_progress'}),done(3,{diffs:[],terminals:[]})],
+  ];
+  for(const [agent,started,finished] of agents){
+    let s=reduceEvent(state(),started);
+    assert.equal(wordsOf(view(s)),'tools/'+({Claude:'read',Codex:'execute',Pi:'read',TRAE:'edit'}[agent])+'×1',agent);
+    s=reduceEvent(s,finished);
+    assert.equal(wordsOf(view(s)),'diving',agent+': the call is done');
+  }
 });
-test('queued input is not submitted execution and never starts an invented stopwatch',()=>{
+test('the kind is the Agent\'s own, in DSH\'s words; a kind DSH has no sentence for, or none reported, is a tool being called',()=>{
+  for(const [kind,expected] of [['execute','execute'],['read','read'],['search','search'],['edit','edit'],['fetch','fetch'],['think','other'],['other','other'],['delete','other'],['', 'other']]){
+    const s=state({items:[tool(2,{kind,name:kind?'Tool':'',title:'Whatever the Agent titled it'})]});
+    const v=view(s);
+    assert.equal(wordsOf(v),'tools/'+expected+'×1',JSON.stringify(kind));
+    assert.equal(JSON.stringify(v).includes('Whatever the Agent titled it'),false,'the call\'s title is not the line\'s to say');
+  }
+});
+test('a call an Agent reports only once it is completed was never running as far as the line knows',()=>{
+  const s=state({items:[tool(2,{kind:'search',name:'grep',status:'completed'})]});
+  assert.equal(wordsOf(view(s)),'diving');
+});
+test('a call that failed is not running; one still pending or in progress is',()=>{
+  for(const status of ['failed','completed'])assert.equal(wordsOf(view(state({items:[tool(2,{kind:'execute',status})]}))),'diving',status);
+  for(const status of ['pending','in_progress'])assert.equal(wordsOf(view(state({items:[tool(2,{kind:'execute',status})]}))),'tools/execute×1',status);
+  // A call whose exit the Agent reported as failed is over, whatever its status still says.
+  assert.equal(wordsOf(view(state({items:[tool(2,{kind:'execute',status:'in_progress',exitStatus:1})]}))),'diving');
+});
+test('a reply, a thought or a plan arriving while nothing runs leaves the sentence that claims nothing more than an open Turn',()=>{
+  for(const item of [
+    {type:'assistant',key:'a',sessionId:'root',turnId:'turn',seq:2,text:'A reply being written',lastSeq:2},
+    {type:'thought',key:'t',sessionId:'root',turnId:'turn',seq:2,text:'Thinking',streaming:true},
+    {type:'plan',key:'p',sessionId:'root',turnId:'turn',seq:2,entries:[{status:'in_progress',content:'Step'}]},
+  ])assert.equal(wordsOf(view(state({items:[item]}))),'diving',item.type);
+});
+test('a subagent the Agent reports ongoing is one of the Turn\'s running calls; one that has ended is not',()=>{
+  const subagent=status=>({type:'subagent',key:'s',seq:2,identity:'child',subagent:{sessionId:'root',turnId:'turn',id:'child',title:'Inspect code',status,seq:2}});
+  assert.deepEqual(view(state({items:[subagent('running')]})).tools,{kind:'other',count:1});
+  assert.equal(wordsOf(view(state({items:[subagent('completed')]}))),'diving');
+});
+
+// ---- A person's answer outranks the Agent's work --------------------------------------------------------------------------------
+
+test('a permission request outranks the running call it is about, and ends the moment it is answered',()=>{
+  let s=reduceEvent(state(),call(2,{name:'exec_command',kind:'execute',status:'in_progress',diffs:[]}));
+  s=reduceEvent(s,event(3,{type:'permission',requestId:'p1',tool:{toolCallId:'c1',kind:'execute',status:'pending'},options:[{optionId:'allow_once',name:'Allow',kind:'allow_once'}]}));
+  let v=view(s,31000);
+  assert.equal(wordsOf(v),'approval');assert.equal(v.waiting,true);assert.equal(v.seconds,30,'the clock counts the wait');assert.equal(v.ticking,true);
+  s=reduceEvent(s,event(4,{type:'permission_resolved',requestId:'p1',outcome:'selected',optionId:'allow_once'}));
+  assert.equal(wordsOf(view(s)),'tools/execute×1');
+  s=reduceEvent(s,event(5,{type:'permission',requestId:'p2',toolCallId:'c1',tool:{toolCallId:'c1',kind:'execute',status:'pending'}}));
+  assert.equal(wordsOf(view(s)),'approval');
+  assert.equal(wordsOf(view(reduceEvent(s,event(6,{type:'permission_cancelled',requestId:'p2'})))),'tools/execute×1','a request the Agent cancelled is no longer waited for');
+  assert.equal(wordsOf(view(applySnapshot(s,{busy:true,pendingPermissions:[]}))).slice(0,5),'tools','nor one that the Host snapshot no longer holds');
+});
+test('a question waits for an answer until it is answered, declined or cancelled; a permission outranks it',()=>{
+  const question=event(2,{type:'elicitation',requestId:'q1',message:'Which runtime?',requestedSchema:{type:'object',properties:{}},supported:true});
+  let s=reduceEvent(state(),question),v=view(s,61000);
+  assert.equal(wordsOf(v),'answer');assert.equal(v.waiting,true);assert.equal(v.seconds,60);
+  for(const [type,action] of [['elicitation_resolved','accept'],['elicitation_resolved','decline'],['elicitation_cancelled',undefined]]){
+    assert.equal(wordsOf(view(reduceEvent(s,event(3,{type,requestId:'q1',action})))),'diving',type+' '+(action||''));
+  }
+  s=reduceEvent(s,{...question,requestId:'q2',seq:3});
+  s=reduceEvent(s,event(4,{type:'permission',requestId:'p1',toolCallId:'c9',tool:{toolCallId:'c9',kind:'execute',status:'pending'}}));
+  assert.equal(wordsOf(view(s)),'approval');
+  // An Agent that does not support questions leaves nothing to wait for.
+  assert.equal(wordsOf(view(reduceEvent(state(),{...question,supported:false}))),'diving');
+});
+test('a wait outside any running Turn is still said, with no clock: nothing has started',()=>{
+  const v=view(state({running:false,permissions:[{}]}),13000);
+  assert.equal(wordsOf(v),'approval');assert.equal(v.seconds,null);assert.equal(v.ticking,false);assert.equal(v.holding,false);
+});
+
+// ---- Several calls ---------------------------------------------------------------------------------------------------------------
+
+test('with several calls running the latest one names the kind and the count is said; one call is not a count',()=>{
+  const first=tool(10,{kind:'execute',name:'exec_command',title:'npm test'}),second=tool(12,{kind:'read',name:'Read',title:'a.js'});
+  assert.deepEqual(view(state({items:[second,first]})).tools,{kind:'read',count:2},'the latest call by sequence, whatever the order of the list');
+  // The first reports progress and is the latest again.
+  assert.deepEqual(view(state({items:[second,{...first,tool:{...first.tool,seq:13}}]})).tools,{kind:'execute',count:2});
+  // One call finishes: one is left, and it is not a count.
+  assert.deepEqual(view(state({items:[{...first,tool:{...first.tool,status:'completed'}},second]})).tools,{kind:'read',count:1});
+  assert.deepEqual(view(state({items:[tool(10,{kind:'fetch'}),tool(11,{kind:'fetch'})]})).tools,{kind:'fetch',count:2});
+});
+test('only this Turn\'s calls count: another Turn\'s, and a subagent Session\'s, do not',()=>{
+  const mine=tool(10,{kind:'execute'});
+  const oldTurn={...mine,key:'old',tool:{...mine.tool,toolCallId:'old',turnId:'old'}};
+  const child={...mine,key:'child',rootSessionId:'root',inherited:true,tool:{...mine.tool,toolCallId:'child',sessionId:'root:inherited:child',turnId:'turn:inherited:child'}};
+  assert.deepEqual(view(state({items:[mine,oldTurn,child]})).tools,{kind:'execute',count:1});
+});
+
+// ---- Ended ----------------------------------------------------------------------------------------------------------------------
+
+test('a Turn that stopped ends the line — completed, cancelled or failed — and so does a Session that says it is idle',()=>{
+  for(const stopReason of ['end_turn','cancelled','error'])assert.equal(view(reduceEvent(state(),event(2,{type:'stop',stopReason,busy:false,pendingTurns:0,ts:14000}))),null,stopReason);
+  assert.equal(view(applySnapshot(state(),{busy:false})),null,'the Host\'s word that nothing runs closes the Turn in the same step');
+  assert.equal(view(state({running:false,turns:{}})),null);
+  assert.equal(view(state({binding:{id:'b',sessionId:'root',status:'closed'},running:false})),null,'a Session that ended is read-only history');
+});
+test('when the Host says the Session is not running before its Turn closes, the row keeps its slot unseen: no clock, no shimmer, nothing to announce',()=>{
+  for(const s of [reduceEvent(state(),event(2,{type:'error',fatal:true,message:'The remote agent ended'})),reduceEvent(state(),event(2,{type:'state',state:'idle'}))]){
+    assert.equal(s.running,false);assert.equal(s.turns[scope].status,'running','the Turn itself is still open');
+    const v=view(s,13000,13000);
+    assert.equal(wordsOf(v),'diving');assert.equal(v.holding,true);assert.equal(v.ticking,false);assert.equal(v.seconds,null,'nothing runs, so no time is counted');
+  }
+});
+
+// ---- The clock ------------------------------------------------------------------------------------------------------------------
+
+test('the clock is the Turn\'s time from its own start, never the Session\'s age or the mount, and shows at least one second as DSH does',()=>{
+  const s=state(),v=view(s);
+  assert.equal(v.startedAt,1000);assert.equal(v.seconds,12);assert.equal(v.scope,scope);assert.equal(v.ticking,true);
+  assert.equal(view(s,1999).seconds,1);assert.equal(view(s,1000).seconds,1);assert.equal(view(s,13999).seconds,12);assert.equal(view(s,14000).seconds,13);
+});
+test('missing, invalid and future starts never make a time',()=>{
+  for(const startedAt of [null,undefined,NaN,Infinity,0,-1,'1000']){
+    const v=view(state({turns:{[scope]:{status:'running',startSeq:1,startedAt}}}));
+    assert.equal(wordsOf(v),'diving',String(startedAt));assert.equal(v.startedAt,null,String(startedAt));assert.equal(v.seconds,null);assert.equal(v.ticking,false);
+  }
+  // A start ahead of this clock says the two clocks disagree, not that the Turn has run for no time.
+  const ahead=view(state({turns:{[scope]:{status:'running',startSeq:1,startedAt:14000}}}));
+  assert.equal(ahead.startedAt,14000);assert.equal(ahead.seconds,null);assert.equal(ahead.ticking,false);
+  assert.equal(view(state({turns:{[scope]:{status:'running',startSeq:1,startedAt:14000}}}),14000).seconds,1,'once the clock reaches it, one second, as DSH shows');
+});
+test('queued input is not a running Turn and never starts an invented stopwatch',()=>{
   let s=state({running:false,turns:{}});
   s=reduceEvent(s,event(1,{type:'user_message',requestId:'r',delivery:'queued',ts:1000,text:'Work'}));
-  assert.equal(view(s).phase,'pending');assert.equal(view(s).seconds,null);assert.equal(view(s).animate,false);assert.equal(view(s).footer,false);
+  // The prompt is sent but no Turn has begun: the Session is said to run, and no clock has anything to count from.
+  let v=view(s);
+  assert.equal(wordsOf(v),'diving');assert.equal(v.seconds,null);assert.equal(v.startedAt,null);assert.equal(v.ticking,false);
   s=reduceEvent(s,event(2,{type:'turn_start',requestId:'r',ts:12000}));
-  assert.equal(view(s).seconds,1);assert.equal(view(s).phase,'running');
+  v=view(s);
+  assert.equal(v.seconds,1);assert.equal(v.startedAt,12000);assert.equal(wordsOf(v),'diving');
 });
-test('newer children and old turns cannot change the active root clock',()=>{
-  const s=state();s.turns['["child","child-turn"]']={status:'running',startSeq:900,startedAt:12000};
-  s.turns['["root","old"]']={status:'completed',startSeq:1000,startedAt:12000};
-  assert.equal(view(s).scope,scope);assert.equal(view(s).seconds,12);
-});
-test('missing root identity never borrows a child start',()=>{
-  const s=state({binding:{id:'native-session'},turns:{'["child","child-turn"]':{status:'running',startSeq:900,startedAt:1000}}});
-  assert.equal(view(s).scope,null);assert.equal(view(s).seconds,null);assert.equal(view(s).clock,false);
-});
-test('a later submitted root turn gets its own clock without carrying queue or previous elapsed time',()=>{
-  let s=state();
-  s=reduceEvent(s,event(2,{type:'stop',stopReason:'end_turn',pendingTurns:1,ts:18000}));
-  assert.equal(view(s,19000).phase,'pending');assert.equal(view(s,19000).seconds,null);
+test('a later Turn gets its own clock; between two Turns only the Host\'s word that the Session runs is known',()=>{
+  let s=reduceEvent(state(),event(2,{type:'stop',stopReason:'end_turn',pendingTurns:1,busy:true,ts:18000}));
+  let v=view(s,19000);
+  assert.equal(s.running,true,'a queued Turn keeps the Session running');
+  assert.equal(wordsOf(v),'diving');assert.equal(v.scope,null);assert.equal(v.seconds,null,'no Turn is open: no time is invented for the gap');
   s=reduceEvent(s,event(3,{type:'turn_start',turnId:'next',ts:20000}));
   assert.equal(view(s,22000).seconds,2);assert.equal(view(s,22000).scope,'["root","next"]');
 });
-test('completed, cancelled, idle and fatal results remove the running tail',()=>{
-  for(const stopReason of ['end_turn','cancelled','error']){
-    const s=reduceEvent(state(),event(2,{type:'stop',stopReason,ts:14000}));assert.equal(view(s),null);
-  }
-  assert.equal(view(reduceEvent(state(),event(2,{type:'state',state:'idle'}))),null);
-  assert.equal(view(reduceEvent(state(),event(2,{type:'error',fatal:true}))),null);
+test('a history that no longer holds the Turn\'s start shows the sentence with no time, and no kind, rather than a guessed one',()=>{
+  const s=state({turns:{},items:[{type:'assistant',key:'a',sessionId:'root',turnId:'turn',text:'Live answer',seq:500},tool(501,{kind:'execute'})]});
+  const v=view(s);
+  assert.equal(wordsOf(v),'diving');assert.equal(v.seconds,null);assert.equal(v.scope,null);
 });
-test('permission and question waits remain explicit and static, while elapsed includes the wait',()=>{
-  for(const field of ['permissions','elicitations']){
-    const s=state({[field]:[{}]});const v=view(s,31000);
-    assert.equal(v.phase,'waiting');assert.equal(v.seconds,30);assert.equal(v.animate,false);assert.equal(v.footer,true);
-  }
-  const outsideTurn=view(state({running:false,permissions:[{}]}));
-  assert.equal(outsideTurn.phase,'waiting');assert.equal(outsideTurn.seconds,null);assert.equal(outsideTurn.clock,false);
+test('newer children and old Turns cannot change the active root clock; without the root\'s identity a child\'s start is not borrowed',()=>{
+  const s=state();s.turns['["child","child-turn"]']={status:'running',startSeq:900,startedAt:12000};s.turns['["root","old"]']={status:'completed',startSeq:1000,startedAt:12000};
+  assert.equal(view(s).scope,scope);assert.equal(view(s).seconds,12);
+  const v=view(state({binding:{id:'native-session'},turns:{'["child","child-turn"]':{status:'running',startSeq:900,startedAt:1000}}}));
+  assert.equal(v.scope,null);assert.equal(v.seconds,null);
 });
-test('connection interruption hides progress and timing; reconnect uses original start',()=>{
-  const s=state({connected:false,everConnected:true});const v=view(s);
-  assert.equal(v.phase,'connection');assert.equal(v.seconds,null);assert.equal(v.clock,false);assert.equal(v.animate,false);assert.equal(v.footer,false);
-  assert.equal(view({...s,connected:true},33000).seconds,32);
-});
-test('missing, invalid and future timestamps never fabricate zero seconds',()=>{
-  for(const startedAt of [null,undefined,NaN,Infinity,0,-1,'1000',14000]){
-    const v=view(state({turns:{[scope]:{status:'running',startSeq:1,startedAt}}}));
-    assert.equal(v.phase,'running');assert.equal(v.seconds,null);assert.equal(v.clock,false);
-  }
-  assert.equal(view(state(),1000).seconds,0);
-});
-test('truncated history without turn_start never substitutes Session startedAt',()=>{
-  const s=state({turns:{},items:[{type:'assistant',sessionId:'root',turnId:'turn',text:'Live answer',seq:500}]});
-  assert.equal(view(s).seconds,null);assert.equal(view(s).clock,false);
-});
-test('history replay and duplicate sequence delivery retain the original event timestamp',()=>{
+test('history replay and a duplicate delivery keep the original event timestamp',()=>{
   const start=event(1,{type:'turn_start',ts:1000});
   const loaded=replay([start],{sessionId:'root',busy:true});loaded.connected=true;
   assert.equal(view(loaded).seconds,12);
   assert.equal(view(reduceEvent(loaded,{...start,ts:12000})).seconds,12);
 });
-test('current activity comes from structured records, not invented analysis phases',()=>{
-  let s=state({items:[{type:'thought',sessionId:'root',turnId:'turn',text:'Working',seq:2}]});
-  assert.equal(conversationActivity(s).kind,'thinking');
-  s=reduceEvent(s,event(3,{type:'tool_call',toolCallId:'t',status:'in_progress',title:'Run regression tests'}));
-  const activity=conversationActivity(s);assert.equal(activity.kind,'activity');assert.equal(actionLabel(activity.item,key=>key),'Run regression tests');
-  assert.equal(view(s).seconds,12);
+
+// ---- The Session cannot be observed --------------------------------------------------------------------------------------------
+
+test('while the status bar says why the Session cannot be observed, the row keeps its words, its clock stops where the client recorded the loss, and it moves again from the original start',()=>{
+  const s=state({connected:false,everConnected:true,disconnectedAt:9000});
+  assert.equal(connectionPresentation(s,{now:()=>13000}).kind,'syncing','the bar is showing');
+  const v=view(s,13000,9000);
+  assert.equal(v.unobservable,true);assert.equal(wordsOf(v),'diving');assert.equal(v.seconds,8,'as of the loss, not of the clock now');assert.equal(v.ticking,false);
+  assert.equal(view(state({...s,items:[tool(2,{kind:'execute'})]}),13000,9000).unobservable,true,'a running call is kept as it was last said');
+  // Inside the bar's silent grace window nothing is wrong yet, and the clock runs on.
+  const grace=state({connected:false,everConnected:true,disconnectedAt:13000-SYNC_GRACE_MS+500});
+  assert.equal(view(grace,13000,13000).unobservable,false);assert.equal(view(grace,13000,13000).ticking,true);
+  // Observable again: the same start, and no time carried over from the gap.
+  assert.equal(view({...s,connected:true,disconnectedAt:null},33000).seconds,32);
 });
-test('generic progress waiting is omitted once a real running footer is available',()=>{
-  const s=state(),v=view(s);
-  assert.equal(conversationActivity(s).kind,'working');
-  assert.equal(v.showActivity,false);assert.equal(v.footer,true);
-  assert.equal(v.seconds,12);assert.equal(v.clock,true);assert.equal(v.activeCount,null);
-  const unknownTime=view(state({turns:{[scope]:{status:'running',startSeq:1}}}));
-  assert.equal(unknownTime.showActivity,false);assert.equal(unknownTime.footer,true);
-  assert.equal(unknownTime.seconds,null);assert.equal(unknownTime.clock,false);
+test('a lost SSH link is a bar\'s to explain too, though the browser stream is up and no instant was recorded',()=>{
+  const s=state({binding:{sessionId:'root',startedAt:10,status:'ready',transportState:'reconnecting',remoteExecution:{id:'owner'}}});
+  assert.equal(s.connected,true);
+  const v=view(s,13000,null);
+  assert.equal(v.unobservable,true);assert.equal(wordsOf(v),'diving');assert.equal(v.seconds,null,'with no reading and no recorded loss, no time is shown');assert.equal(v.ticking,false);
 });
-test('progress gaps stay quiet while intervention and reconnect feedback return without resetting the clock',()=>{
-  const s=state();
-  assert.equal(view(s).showActivity,false);
-  for(const patch of [{permissions:[{}]},{elicitations:[{}]},{connected:false,everConnected:true}]){
-    assert.equal(view({...s,...patch}).showActivity,true);
-    assert.equal(view(s,19000).showActivity,false);assert.equal(view(s,19000).seconds,18);
-  }
-  const pending=view(state({turns:{}}));
-  assert.equal(pending.showActivity,true);assert.equal(pending.footer,false);assert.equal(pending.seconds,null);
+
+// ---- What only some Agents report ----------------------------------------------------------------------------------------------
+
+test('a compaction the Agent reports in progress is said while it runs — not before, not after, and not another Session\'s',()=>{
+  let s=reduceEvent(state(),event(2,{type:'compaction',compactionId:'k1',status:'in_progress',error:''}));
+  assert.equal(wordsOf(view(s)),'compaction');assert.equal(view(s).seconds,12,'its time is the Turn\'s');
+  for(const status of ['completed','failed','cancelled'])assert.equal(wordsOf(view(reduceEvent(s,event(3,{type:'compaction',compactionId:'k1',status,error:''})))),'diving',status);
+  for(const status of ['','pending','unknown'])assert.equal(wordsOf(view(reduceEvent(state(),event(2,{type:'compaction',compactionId:'k2',status,error:''})))),'diving',status||'none');
+  const foreign=event(2,{type:'compaction',compactionId:'k3',status:'in_progress',error:'',inherited:true,sessionId:'root:inherited:child',turnId:'turn:inherited:child'});
+  assert.equal(wordsOf(view(reduceEvent(state(),foreign))),'diving','a subagent\'s compaction is not this Turn\'s');
+  assert.equal(wordsOf(view(reduceEvent(state(),{...foreign,inherited:undefined,sessionId:'root',turnId:'old'}))),'diving','nor an older Turn\'s that never reported its end');
 });
-test('duplicate command summary is omitted while the real footer and turn clock remain',()=>{
-  const s=reduceEvent(state(),event(3,{type:'tool_call',toolCallId:'t',status:'in_progress',title:'cd workspace && git diff HEAD'}));
-  const activity=conversationActivity(s),v=view(s);
-  assert.equal(activity.kind,'activity');assert.equal(actionLabel(activity.item,key=>key),'cd workspace && git diff HEAD');
-  assert.equal(v.showActivity,false);assert.equal(v.activeCount,null);
-  assert.equal(v.footer,true);assert.equal(v.seconds,12);assert.equal(v.clock,true);
+test('a running call outranks a compaction, and a compaction outranks a retried model request',()=>{
+  const compaction={type:'compaction',key:'k',sessionId:'root',turnId:'turn',compactionId:'k1',status:'in_progress',seq:2};
+  assert.equal(wordsOf(view(state({items:[compaction,tool(3,{kind:'read'})]}))),'tools/read×1');
+  const retry=event(3,{type:'error',code:'agent_error',message:'Reconnecting... 1/5',retryable:true});
+  assert.equal(wordsOf(view(reduceEvent(state({items:[compaction]}),retry))),'compaction');
+  // The other way round in time — the retry reported first, then the compaction — reads the same.
+  assert.equal(wordsOf(view(reduceEvent(reduceEvent(state(),{...retry,seq:2}),event(3,{...compaction,seq:3})))),'compaction');
 });
-test('concurrent active operations retain their factual count in the footer without a repeated title',()=>{
-  const items=['Run tests','Read result'].map((title,index)=>({type:'tool',tool:{sessionId:'root',turnId:'turn',toolCallId:String(index),title,status:'in_progress',seq:10+index}}));
-  const s=state({items});assert.equal(conversationActivity(s).count,2);
-  assert.equal(view(s).showActivity,false);assert.equal(view(s).activeCount,2);
-  assert.equal(view(state({items:items.slice(0,1)})).activeCount,null);
-  const tail=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8').split('export function RunningTail')[1];
-  assert.match(tail,/presentation\.showActivity\?h\('div',\{className:'rssh-running-activity'/);
-  assert.match(tail,/presentation\.activeCount!==null\?` · \$\{presentation\.activeCount\} \$\{t\('flow.runningCount'\)\}/);
+test('Codex saying it will retry is said until the model answers again; an error without that word, or another Session\'s, is not a retry',()=>{
+  let s=reduceEvent(state(),event(2,{type:'error',code:'agent_error',message:'Reconnecting... 1/5',retryable:true,sessionUpdate:'session_info_update'}));
+  assert.equal(wordsOf(view(s)),'retry');assert.equal(view(s).seconds,12);
+  s=reduceEvent(s,event(3,{type:'notice',severity:'info',title:'Context',description:''}));
+  assert.equal(wordsOf(view(s)),'retry','a notice is not the model answering');
+  s=reduceEvent(s,event(4,{type:'thought',text:'Once more',messageId:'m2'}));
+  assert.equal(wordsOf(view(s)),'diving','a thought is');
+  for(const error of [{fatal:false,message:'Internal error: API Error 429'},{fatal:false,message:'x',retryable:false},{message:'x',retryable:'true'}])
+    assert.equal(wordsOf(view(reduceEvent(state(),event(2,{type:'error',...error})))),'diving',JSON.stringify(error));
+  const foreign=event(2,{type:'error',message:'Reconnecting... 1/5',retryable:true,inherited:true,sessionId:'root:inherited:child',turnId:'turn:inherited:child'});
+  assert.equal(wordsOf(view(reduceEvent(state(),foreign))),'diving','a subagent\'s retry is not this Turn\'s');
 });
-test('connection, intervention and unconfirmed execution feedback are not removed with the duplicate row',()=>{
-  for(const patch of [{connected:false},{connected:false,everConnected:true},{permissions:[{}]},{elicitations:[{}]},{turns:{}}]){
-    const v=view(state(patch));assert.equal(v.showActivity,true);assert.equal(v.activeCount,null);
-  }
-  assert.equal(view(state({turns:{}})).footer,false);
-});
-test('thinking duplicates the running footer for every Agent, while replying feedback remains useful',()=>{
-  const items=[{type:'subagent',subagent:{sessionId:'root',turnId:'turn',id:'child',title:'Inspect code',status:'running',seq:2}}];
-  assert.equal(conversationActivity(state({items})).kind,'activity');
-  assert.equal(view(state({items})).showActivity,false);
-  const thought=view(state({items:[{type:'thought',sessionId:'root',turnId:'turn',text:'Live',seq:2}]}));
-  assert.equal(conversationActivity(state({items:[{type:'thought',sessionId:'root',turnId:'turn',text:'Live',seq:2}]})).kind,'thinking');
-  assert.equal(thought.showActivity,false);assert.equal(thought.footer,true);assert.equal(thought.seconds,12);
-  const replying=view(state({items:[{type:'assistant',sessionId:'root',turnId:'turn',text:'Live',seq:2}]}));
-  assert.equal(replying.showActivity,true);assert.equal(replying.footer,true);
-});
-test('elapsed formatting supports seconds, minutes and hours without rounding early',()=>{
+
+// ---- The words and the picture --------------------------------------------------------------------------------------------------
+
+test('elapsed time is spelled in whole units, largest first, and is absent when there is no whole number of seconds',()=>{
   const zh=key=>({'flow.hour':'小时','flow.minute':'分','flow.second':'秒'})[key];
   assert.equal(formatTurnElapsed(0,zh),'0 秒');assert.equal(formatTurnElapsed(12,zh),'12 秒');
-  assert.equal(formatTurnElapsed(60,zh),'1 分 0 秒');assert.equal(formatTurnElapsed(3662,zh),'1 小时 1 分 2 秒');
+  assert.equal(formatTurnElapsed(59,zh),'59 秒');assert.equal(formatTurnElapsed(60,zh),'1 分 0 秒');assert.equal(formatTurnElapsed(3662,zh),'1 小时 1 分 2 秒');
   for(const v of [null,undefined,-1,NaN,Infinity,1.5])assert.equal(formatTurnElapsed(v,zh),null);
 });
+test('the line keeps the app\'s own rule for its picture, its colour tokens with the theme\'s formula as the fallback, and no border or primary blue',()=>{
+  const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
+  const block=css.slice(css.indexOf('.rssh-running-tail {'),css.indexOf('.rssh-jump-latest {'));
+  assert.match(block,/@supports \(mask-mode: alpha\) and \(mask-image: url\(''\)\) \{\s*@media \(prefers-reduced-motion: no-preference\) and \(forced-colors: none\) \{/,'the app\'s own conditions for the animation');
+  assert.match(block,/mask: url\('\.\/assets\/running-whale@2x\.png'\) center \/ 100% 100% no-repeat;\s*mask-mode: alpha;/,'the app\'s picture, by the same reference the build inlines');
+  assert.match(block,/\.rssh-running-tail:not\(\[data-still\]\) \.rssh-running-whale-still \{ display: none; \}/,'still — the Session out of reach — keeps the tail at rest');
+  assert.match(css,/\.rssh-transcript-column > \.rssh-transcript-item:has\(\+ \.rssh-running-tail\) \{ margin-bottom: 0; \}/,'the line is 12px from the row above it, whichever margin that row otherwise keeps');
+  assert.match(block,/color: var\(--dsw-alias-label-deep-diving, color-mix\(in srgb, rgb\(65 118 230\) 70%, rgb\(23 37 84\)\)\);/,'the label token; without it what the theme computes for it');
+  assert.match(block,/color: var\(--dsw-alias-label-deep-diving-shimmer, color-mix\(in srgb, rgb\(65 118 230\) 30%, rgb\(23 37 84\)\)\);/,'the sweep token, likewise');
+  assert.match(block,/min-height: calc\(28px \+ var\(--dsh-content-font-delta, 0px\)\)/);assert.match(block,/font-size: calc\(var\(--dsh-content-font-size, 14px\) - 2px\)/);
+  assert.match(block,/\.rssh-running-piece \{ flex: none; white-space: nowrap; \}/,'a number never breaks');assert.match(block,/\.rssh-running-icon \{[^}]*flex: none;/,'the icon does not shrink');
+  assert.match(block,/@media \(prefers-reduced-motion: reduce\) \{\s*\.rssh-running-text-decoration \{ display: none; \}/);
+  assert.doesNotMatch(block,/border|state-business-primary|#[\da-f]{3,8}\b|rgb\(\d+,\s*\d+,\s*\d+\)|position: fixed/,'no border, no primary blue, no colour of this plugin\'s own');
+});
+test('the built bundle carries the app\'s picture byte for byte',()=>{
+  const picture=readFileSync(new URL('../src/client/assets/running-whale@2x.png',import.meta.url));
+  assert.equal(createHash('sha256').update(picture).digest('hex'),'0fd990d118113d19af7af4480f2b55d610b103451a08be6f7bf5a146823f8bd3','the picture as the app ships it');
+  const bundle=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8');
+  const inlined=bundle.match(/data:image\/png;base64,([A-Za-z0-9+/=]+)/);
+  assert.ok(inlined,'the build puts the picture\'s bytes where the stylesheet refers to it');
+  assert.equal(createHash('sha256').update(Buffer.from(inlined[1],'base64')).digest('hex'),createHash('sha256').update(picture).digest('hex'));
+  assert.equal(bundle.includes('assets/running-whale@2x.png'),false,'no path is left that the published package could not serve');
+});
+
+// ---- The clock's subscription --------------------------------------------------------------------------------------------------
+
 function clockFixture(initialVisible=true){
   let visible=initialVisible,ticks=0,id=0;const timers=new Map(),listeners=new Set();
   const cleanup=subscribeRunningClock(()=>ticks++,{visible:()=>visible,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},schedule:(fn,ms)=>{assert.equal(ms,1000);const key=id++;timers.set(key,fn);return key;},clear:key=>timers.delete(key)});
@@ -155,37 +286,4 @@ test('hidden mount does not tick and cleanup makes queued old callbacks harmless
   const f=clockFixture(false);assert.equal(f.ticks,0);assert.equal(f.timers.size,0);
   f.visibility(true);const late=[...f.timers.values()][0],visibility=[...f.listeners][0],ticks=f.ticks;
   f.cleanup();late();visibility();f.visibility(true);assert.equal(f.ticks,ticks);assert.equal(f.timers.size,0);assert.equal(f.listeners.size,0);
-});
-test('running UI keeps elapsed outside live announcements and uses native motion primitives',()=>{
-  const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  const tail=source.slice(source.indexOf('export function RunningTail'));
-  assert.match(tail,/role:'status','aria-live':'polite'/);assert.match(tail,/role:'timer','aria-live':'off'/);
-  assert.match(tail,/presentation\?\.clock\?subscribeRunningClock/);assert.match(tail,/presentation\?\.scope,presentation\?\.startedAt/);
-  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null/);assert.doesNotMatch(tail,/ui\.StateDot|setInterval|new SessionClient/);
-  assert.match(tail,/presentation.animate\?h\(RunningDots\)/);
-  assert.match(tail,/formatTurnElapsed\(presentation.seconds,t\)/);
-  const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
-  const block=css.slice(css.indexOf('.rssh-running-tail {'),css.indexOf('.rssh-jump-latest {'));
-  assert.match(block,/flex-direction: column/);assert.match(block,/var\(--dsw-alias-state-business-primary\)/);
-  assert.match(block,/overflow-wrap: anywhere/);assert.match(block,/font-variant-numeric: tabular-nums/);
-  assert.match(block,/\.rssh-running-activity > \.rssh-flow-icon \{[^}]*margin-right: 0/);
-  assert.match(block,/@media \(prefers-reduced-motion: reduce\).*animation: none/);
-  assert.doesNotMatch(block,/#[\da-f]{3,8}\b|rgb\(|shimmer|position: fixed|background-image/i);
-});
-test('remote restoration is rendered once by the status bar, never duplicated in the tail',()=>{
-  const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  const tail=source.slice(source.indexOf('export function RunningTail'));
-  assert.match(tail,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
-  assert.doesNotMatch(tail,/connectionLabelKey/,'tail never renders a connection label');
-  assert.doesNotMatch(tail,/connection\?h\(RunningDots\)/,'no connection-scoped dots in the tail');
-  assert.match(tail,/presentation\.animate\?h\(RunningDots\):null/,'in-progress motion is preserved');
-  assert.doesNotMatch(tail,/progress|percentage|setInterval/);
-  const bar=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
-  const body=bar.slice(bar.indexOf('export function ConnectionStatusBar'));
-  assert.match(body,/role:'alert','aria-live':'assertive'/);assert.match(body,/role:'status','aria-live':'polite'/,'fixed-role regions, never a role mutation');
-  assert.equal(body.split('h(ui.Button').length-1,1,'exactly one action, the manual Retry');
-  assert.match(body,/manual&&onRetry\?h\(ui\.Button/,'Retry is gated on a real failure');
-  assert.doesNotMatch(body,/onAbort|onCancel|stop\(|abort\(/,'automatic recovery offers no cancel action');
-  const native=readFileSync(new URL('../src/client/native-controls.css',import.meta.url),'utf8');
-  assert.match(native,/@keyframes rssh-native-state-dot-spin/);assert.match(native,/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.rssh-native-spinner-motion/);
 });

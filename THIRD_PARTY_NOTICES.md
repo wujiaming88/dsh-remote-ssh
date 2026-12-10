@@ -17,6 +17,18 @@ These are local adaptations, not an endorsement or a supported import of DSH's
 internal Client modules. Source identification and adaptation boundaries are
 recorded in the [native UI adaptation notes](docs/NATIVE_UI.md).
 
+One picture is copied as it is. The whale-tail animation of the conversation's
+running line, [running-whale@2x.png](src/client/assets/running-whale@2x.png), is
+the running picture of DSH's own chat view
+(`@deepseek-ai/dsh-client-ui-chat` 0.2.2-rc.5, `src/client/assets/running-whale@2x.png`,
+shipped there as `lib/assets/running-whale@2x-06738fa29b2f.png`): a 28 × 28 APNG of
+60 frames, 21,631 bytes, SHA-256
+`0fd990d118113d19af7af4480f2b55d610b103451a08be6f7bf5a146823f8bd3`, not modified.
+The drawing of the tail at rest and the rules that choose between the two
+(`RunningWhaleTail.tsx`, `ChatView.module.css` 218–317) are adapted in
+[transcript.js](src/client/transcript.js) and [styles.css](src/client/styles.css);
+the build puts the picture's own bytes into the bundle in place of the reference.
+
 The following license is reproduced from the installed
 `@deepseek-ai/dsh-web-frontend/LICENSE`:
 

@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {acpItemId} from '../src/client/presentation.js';
-import {conversationActivity,responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,connectionGraceRemaining,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
+import {responseCopyParts,activeRootScope,actionLabel,processTreeSummary,connectionLabelKey,connectionPresentation,connectionGraceRemaining,remoteRecoveryRequired,streamDiagnostic,transportDiagnostic,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 import {toolFlowModel,toolBodyParts,rawDetailEntries} from '../src/client/tool-model.js';
+import {runningTailPresentation} from '../src/client/running-tail-model.js';
+const tail=patch=>runningTailPresentation(state(patch));
 const scope=JSON.stringify(['root','turn']);
 const state=patch=>({connected:true,running:true,binding:{sessionId:'root'},turns:{[scope]:{status:'running',startSeq:10}},items:[],permissions:[],elicitations:[],...patch});
 const assistant=(sessionId,turnId,text,seq)=>({type:'assistant',key:'a'+seq,sessionId,turnId,text,seq,lastSeq:seq});
@@ -16,7 +18,7 @@ test('connection labels distinguish browser message subscription from remote SSH
   assert.equal(connectionLabelKey(state({binding})) ,null);
   const detached={...binding,transportState:'detached'};
   assert.equal(connectionLabelKey(state({binding:detached,resuming:true,connected:false})),'flow.remoteResuming');
-  assert.equal(conversationActivity(state({binding:detached,resuming:true,connected:false})).kind,'reconnecting');
+  assert.equal(tail({binding:detached,resuming:true,connected:false}).unobservable,true,'a binding being resumed is a connection state, not progress');
 });
 test('healthy durable owner acquisition is message connection, not remote recovery',()=>{
   for(const binding of [
@@ -35,7 +37,7 @@ test('healthy durable owner acquisition is message connection, not remote recove
   const retrying=state({binding,connecting:true,connected:false,everConnected:false});
   assert.equal(connectionLabelKey(retrying),'flow.syncConnecting');
   assert.equal(connectionPresentation(retrying).manual,false);
-  assert.equal(conversationActivity(retrying).kind,'connecting');
+  assert.equal(runningTailPresentation(retrying).unobservable,true,'the first connection being made is the bar\'s to say; the row waits still');
   assert.equal(connectionLabelKey(state({binding,connecting:true,connected:false,everConnected:true})),'flow.syncResuming');
 });
 test('connection presentation is mutually exclusive and offers Retry only for real failures',()=>{
@@ -63,10 +65,11 @@ test('actual SSH transport recovery takes precedence over subscription state',()
 });
 test('running tail defers every connection notice to the single status bar',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
-  // The tail yields whenever the bar is owed, and during the silent re-attach
-  // grace window it yields too (neither renders: nothing is wrong).
-  assert.match(source,/if\(!presentation\|\|connectionPresentation\(state,\{now:Date\.now\}\)\)return null;/);
-  assert.match(source,/if\(activity\.kind==='reconnecting'\|\|activity\.kind==='connecting'\)return null;/,'no spinner while the bar is deliberately silent');
+  // The row keeps its place and its last words whenever the bar is owed, and is still; during the silent
+  // re-attach grace window the bar shows nothing and the row moves on, because nothing is wrong.
+  assert.match(source,/'data-still':presentation\.unobservable\?'':undefined/,'the row is still exactly when the bar is owed');
+  assert.match(source,/const presentation=runningTailPresentation\(state,Date\.now\(\),clock\)/);
+  assert.equal(runningTailPresentation(state({connected:false,everConnected:true,disconnectedAt:Date.now()-500})).unobservable,false,'not still while the bar is deliberately silent');
   assert.doesNotMatch(source,/connectionLabelKey/,'tail never renders a connection label');
   for(const key of ['remoteConnecting','remoteResuming','remoteReconnecting','syncConnecting','syncResuming','syncReconnecting'])assert.equal(source.split(`'flow.${key}':`).length-1,2);
 });
@@ -77,37 +80,40 @@ test('default response copy is precisely the visible part; whole turn is explici
   assert.deepEqual(responseCopyParts(item,{responseTail:false,responseText:'First part\n\nSecond part'}),{part:'Second part',turn:null});
   assert.deepEqual(responseCopyParts(item,{responseTail:true,responseText:'Second part'}),{part:'Second part',turn:null});
 });
-test('idle connection does not display a spinner, even with old output or background child activity',()=>{
-  assert.equal(conversationActivity(state({running:false,items:[assistant('root','old','Old reply',99)]})).kind,'idle');
-  assert.equal(conversationActivity(state({running:false,items:[{type:'subagent',subagent:{state:'running',sessionId:'child'}}]})).kind,'idle');
+test('an idle Session with no open Turn has no running line, even with old output or background child activity',()=>{
+  assert.equal(tail({running:false,turns:{},items:[assistant('root','old','Old reply',99)]}),null);
+  assert.equal(tail({running:false,turns:{},items:[{type:'subagent',subagent:{state:'running',sessionId:'child'}}]}),null);
 });
-test('connection and structured pending requests take precedence over task progress',()=>{
-  assert.equal(conversationActivity(state({connected:false,everConnected:true,permissions:[{}]})).kind,'reconnecting');
-  assert.equal(conversationActivity(state({connected:false})).kind,'connecting');
-  assert.equal(conversationActivity(state({running:false,permissions:[{}],elicitations:[{}]})).kind,'permission');
-  assert.equal(conversationActivity(state({running:false,elicitations:[{}]})).kind,'question');
+test('a connection notice keeps the line still, and structured pending requests take precedence over task progress',()=>{
+  const lost=tail({connected:false,everConnected:true,permissions:[{}]});
+  assert.equal(lost.unobservable,true);assert.equal(lost.ticking,false,'the clock does not run while the Session cannot be observed');
+  assert.equal(lost.state,'approval','the words stay what was last true: a person is waited for');
+  assert.equal(tail({connected:false}).unobservable,true);
+  assert.equal(tail({running:false,permissions:[{}],elicitations:[{}]}).state,'approval');
+  assert.equal(tail({running:false,elicitations:[{}]}).state,'answer');
 });
 test('plain external authorization prose does not synthesize waiting or approval state',()=>{
   const items=[assistant('root','turn','请授权 https://accounts.example.test/verify?code=DEMO',11)];
-  assert.equal(conversationActivity(state({items})).kind,'replying');
-  assert.equal(conversationActivity(state({items,running:false})).kind,'idle');
+  const line=tail({items});
+  assert.equal(line.state,'diving');assert.equal(line.waiting,false,'prose is not a request');
+  assert.equal(tail({items,running:false,turns:{}}),null);
 });
 test('active root turn never borrows reply status from history or children',()=>{
   const items=[assistant('root','old','Old reply',12),assistant('child','child-turn','Child reply',13)];
-  assert.equal(conversationActivity(state({items})).kind,'working');
-  assert.equal(conversationActivity(state({items,turns:{}})).kind,'working');
+  assert.equal(tail({items}).state,'diving');assert.equal(tail({items}).scope,scope,'the open Turn is the root one');
+  assert.equal(tail({items,turns:{}}).scope,null);
   assert.equal(activeRootScope({[scope]:{status:'running',startSeq:1},'["child","c"]':{status:'running',startSeq:50}},'root'),scope);
 });
 test('explicit running tool progress wins over interleaved commentary and reflects updates',()=>{
-  const a={type:'tool',key:'tool1',tool:{sessionId:'root',turnId:'turn',status:'in_progress',title:'Run tests',seq:20}};
+  const a={type:'tool',key:'tool1',tool:{sessionId:'root',turnId:'turn',status:'in_progress',title:'Run tests',kind:'execute',seq:20}};
   const b={type:'tool',key:'tool2',tool:{sessionId:'root',turnId:'turn',status:'pending',title:'Read file',seq:19}};
-  const result=conversationActivity(state({items:[a,b,assistant('root','turn','Commentary',21)]}));
-  assert.equal(result.kind,'activity');assert.equal(result.count,2);assert.equal(result.item,a);
+  const result=tail({items:[a,b,assistant('root','turn','Commentary',21)]});
+  assert.equal(result.state,'tools');assert.equal(result.tools.count,2);assert.equal(result.tools.kind,'execute','the latest running call is the one named');
 });
 test('stopped thoughts and non-text plan updates do not masquerade as active reply generation',()=>{
   const items=[assistant('root','turn','Commentary',11),{type:'plan',sessionId:'root',turnId:'turn',seq:12}];
-  assert.equal(conversationActivity(state({items})).kind,'working');
-  assert.equal(conversationActivity(state({items:[{type:'thought',sessionId:'root',turnId:'turn',seq:15,streaming:false}]})).kind,'working');
+  assert.equal(tail({items}).state,'diving');
+  assert.equal(tail({items:[{type:'thought',sessionId:'root',turnId:'turn',seq:15,streaming:false}]}).state,'diving');
 });
 test('mixed tool results expose every diff, terminal and distinct text section',()=>{
   const parts=toolBodyParts(toolFlowModel({diffs:[{path:'x',newText:'new'}],terminals:[{output:'first',exitStatus:0},{output:'second',exitStatus:2}],output:'Additional explanation',status:'completed'}));

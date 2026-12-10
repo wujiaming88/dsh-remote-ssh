@@ -6,6 +6,8 @@
  * Symbol-to-semantic-role mapping is explicit below. $stroke is the original
  * regular/medium parameter (1 / 1.3). No native CSS hash classes are required.
  * Spinner animation belongs to the caller; running is the static FishLogo.
+ * The whale tail at rest (running-tail) is copied from the same release's
+ * @deepseek-ai/dsh-client-ui-chat, chat/RunningWhaleTail.tsx.
  * File sheet marks alone replace private static neutral tokens with a host alias.
  */
 import React from 'react';
@@ -1845,6 +1847,27 @@ export const NATIVE_ICON_DATA = freeze({
       ]
     ]
   ],
+  // COPY: installed @deepseek-ai/dsh-client-ui-chat 0.2.2-rc.5, chat/RunningWhaleTail.tsx:4 (REST_PATH): the whale tail at rest of
+  // the app's own running line, drawn wherever its animated picture is not played. The app fixes the stroke at 1, so
+  // there is no $stroke to scale here.
+  "whale-tail-at-rest": [
+    "svg",
+    {
+      "viewBox": "0 0 16 16",
+      "fill": "none"
+    },
+    [
+      [
+        "path",
+        {
+          "d": "M8.844 13.742C8.967 12.328 8.45 10.4 8.45 9.65C8.45 8.94 8.88 8.43 9.6 8.43C11.285 8.43 12.106 8.281 12.685 8.104C13.71 7.791 14.585 6.768 15.055 5.945C15.137 5.803 14.99 5.641 14.829 5.671C13.829 5.86 12.828 5.376 11.827 4.978C10.659 4.514 9.491 4.707 8.935 4.876C8.805 4.915 8.658 4.819 8.636 4.686C8.468 3.643 7.405 2.615 5.498 2.238C4.54 2.048 3.748 1.574 3.347 1.202C3.252 1.113 3.088 1.125 3.03 1.242C2.628 2.059 2.168 3.82 5.248 6.115C5.82 6.494 6.31 6.785 6.574 7.637C6.72 8.104 6.157 9.168 6.061 9.368C5.157 11.27 5.089 12.19 4.926 13.742",
+          "stroke": "currentColor",
+          "strokeWidth": 1
+        },
+        []
+      ]
+    ]
+  ],
   "skill-outline": [
     "svg",
     {
@@ -2256,6 +2279,13 @@ export const NATIVE_ICON_SOURCES = freeze({
     "compiled": "WH / fb",
     "line": 18363,
     "note": "Static native brand mark, not the animated Chat APNG."
+  },
+  "running-tail": {
+    "key": "whale-tail-at-rest",
+    "symbol": "RunningWhaleTail REST_PATH",
+    "compiled": "ui-chat chat/RunningWhaleTail.tsx",
+    "line": 4,
+    "note": "The tail at rest of the app's own running line (the same release's @deepseek-ai/dsh-client-ui-chat), drawn wherever its animated picture is not played."
   },
   "skill": {
     "key": "skill-outline",

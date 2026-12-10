@@ -17,3 +17,5 @@
 *.md    text eol=lf
 *.txt   text eol=lf
 LICENSE text eol=lf
+# 从 DSH 复制的图片是二进制文件：显式标记为 binary，任何 autocrlf 设置都不得改写它的字节（与安装包逐字节一致是可核验的事实）。
+*.png binary

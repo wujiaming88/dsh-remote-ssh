@@ -863,50 +863,92 @@ button.rssh-stat-pill { cursor: pointer; }
   font-size: 11px;
   overflow-wrap: anywhere;
 }
+/* COPY/ADAPT: DSH 0.2.2-rc.5 ui-chat ChatView.module.css:218–317 (.running, .runningContent, .runningText,
+   .runningIcon, .runningWhaleAnimated, .runningWhaleStill) and the TextShimmer adaptation of native-tool-row.css.
+   Local adaptations: the row stands in this transcript's column, whose 4px gap and an 8px margin make the app's
+   12px above the row, measured from the row above as the app's flow gap is (so that row keeps no margin of its
+   own below it while the line follows); the words and the time are pieces that break only between them, for a narrow window; the
+   picture is the app's running-whale@2x.png, which build-client.mjs inlines; the row keeps its slot unseen after
+   the Session stops and before its Turn closes (data-holding), and is still while the Session cannot be observed
+   (data-still). A wait for a person takes the approval card's warning dot and the label colour for warnings.
+   Copyright (c) 2026 DeepSeek. MIT: THIRD_PARTY_NOTICES.md. */
+/* The column gives each kind of row its own margin below it (12px after a person's message, 8px after a reply, none
+   after a group); the app's flow rows have none. While the line follows a row it takes that margin away, so the line
+   is 12px from every kind of row, as in the app. An engine without :has() keeps the margin, and the line sits lower. */
+.rssh-transcript-column > .rssh-transcript-item:has(+ .rssh-running-tail) { margin-bottom: 0; }
 .rssh-running-tail {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  margin-top: 16px;
-  padding-bottom: 8px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
-}
-.rssh-running-activity, .rssh-running-footer {
-  display: flex;
   align-items: flex-start;
-  gap: 8px;
   min-width: 0;
+  margin-top: 8px;
+  /* DSW's own colour for the running sentence, computed as the theme computes it when the page does not define the token. */
+  color: var(--dsw-alias-label-deep-diving, color-mix(in srgb, rgb(65 118 230) 70%, rgb(23 37 84)));
+  font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
+  line-height: calc(22px + var(--dsh-content-font-delta, 0px));
 }
-.rssh-running-glyph, .rssh-running-activity > .rssh-flow-icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin-top: 2px;
-  margin-right: 0;
-}
-.rssh-running-activity-text {
+/* After the Session stops running and before its Turn's summary arrives, the row keeps its slot unseen, so the tail does not shrink for that interval. */
+.rssh-running-tail[data-holding] { visibility: hidden; }
+.rssh-running-tail[data-waiting] { color: var(--dsw-alias-state-warn-label); }
+.rssh-running-row {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+  margin-top: 4px;
+  min-height: calc(28px + var(--dsh-content-font-delta, 0px));
+}
+.rssh-running-waiting { flex: none; }
+.rssh-running-text { position: relative; display: inline-grid; min-width: 0; font-variant-numeric: tabular-nums; }
+.rssh-running-text-base { display: inline-flex; flex-wrap: wrap; min-width: 0; }
+/* The copy takes the row's width exactly, so that it breaks where the words break, even where a piece is wider than the window. */
+.rssh-running-highlight > .rssh-running-text-base { width: 100%; }
+.rssh-running-piece { flex: none; white-space: nowrap; }
+.rssh-running-text-decoration { position: absolute; inset: 0; overflow: clip; pointer-events: none; user-select: none; }
+.rssh-running-sweep {
+  position: absolute;
+  inset: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--dsw-alias-label-deep-diving-shimmer, color-mix(in srgb, rgb(65 118 230) 30%, rgb(23 37 84)));
+  mask-image: linear-gradient(105deg, transparent 0%, black 40% 60%, transparent 100%);
+  transform: translate(-100%);
+  animation: rssh-running-sweep 1.5s steps(48, end) 0.3s infinite;
 }
-.rssh-running-footer {
-  border-top: 1px solid var(--dsw-alias-border-l1);
-  padding-top: 12px;
-  color: var(--dsw-alias-state-business-primary);
+/* A block, as the app's own highlight is: only then does its travel against the sweep apply, and the copy stays on the words. */
+.rssh-running-highlight { display: block; width: 100%; height: 100%; transform: translate(100%); animation: rssh-running-highlight 1.5s steps(48, end) 0.3s infinite; }
+@keyframes rssh-running-sweep { 0% { transform: translate(-100%); } 66.6667%, to { transform: translate(100%); } }
+@keyframes rssh-running-highlight { 0% { transform: translate(100%); } 66.6667%, to { transform: translate(-100%); } }
+.rssh-running-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: calc(14px + var(--dsh-content-font-delta, 0px));
+  height: calc(14px + var(--dsh-content-font-delta, 0px));
+  /* The fixed footprint contains the animation's layout and paint. */
+  contain: strict;
+  overflow: hidden;
 }
-.rssh-running-tail[data-phase=waiting] .rssh-running-footer { color: var(--dsw-alias-state-warn-label); }
-.rssh-running-caption { min-width: 0; overflow-wrap: anywhere; }
-.rssh-running-elapsed { font-variant-numeric: tabular-nums; }
-.rssh-running-dots { display: inline-flex; margin-left: 6px; gap: 2px; }
-.rssh-running-dots > span { animation: rssh-running-dot 1.8s ease-in-out infinite; }
-.rssh-running-dots > span:nth-child(2) { animation-delay: .2s; }
-.rssh-running-dots > span:nth-child(3) { animation-delay: .4s; }
-@keyframes rssh-running-dot { 0%, 80%, 100% { opacity: .35; } 40% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .rssh-running-dots > span { animation: none; opacity: 1; } }
+.rssh-running-whale-animated { display: none; position: absolute; inset: 0; }
+.rssh-running-whale-still { display: initial; }
+/* The app's own rule for its picture: the animation wherever a mask animation is supported and neither reduced motion nor forced colours is asked for; the tail at rest otherwise. */
+@supports (mask-mode: alpha) and (mask-image: url('')) {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .rssh-running-tail:not([data-still]) .rssh-running-whale-animated {
+      display: block;
+      background: currentColor;
+      mask: url('./assets/running-whale@2x.png') center / 100% 100% no-repeat;
+      mask-mode: alpha;
+      /* Keep animated-mask repaints on an icon-sized composited layer. */
+      will-change: transform;
+    }
+    .rssh-running-tail:not([data-still]) .rssh-running-whale-still { display: none; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rssh-running-text-decoration { display: none; }
+  .rssh-running-sweep, .rssh-running-highlight { animation: none; }
+}
 .rssh-jump-latest {
   position: absolute;
   bottom: 12px;
