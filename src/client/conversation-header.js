@@ -66,13 +66,13 @@ function usePooledClient(clients, backend) {
  * gathered for it. `active` is whether the conversation is on screen: the host
  * is read only then.
  */
-export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, moreMenu, timing }) {
+export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, timing }) {
   const client = usePooledClient(clients, backend);
   const snapshot = useSessionSnapshot(client);
   const statusEntry = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]) || null;
   const updatedAt = useSessions(value => value.byId[sessionId]?.updatedAt) || 0;
   const metrics = useHostMetrics({ sessionId, active: !!(active && backend), timing });
-  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, moreMenu, timing });
+  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing });
 }
 
 /** One thing reported about the Session: its icon, its value, the details on hover, and its name for what cannot see the icon. */
@@ -93,10 +93,9 @@ function Fact({ icon, item, title, label, children }) {
  * @param onTerminal      opens a remote terminal, where the app has one; undefined where it has none
  * @param onFiles         shows the files of the workspace
  * @param newSession      the control that starts a new conversation in the same place
- * @param moreMenu        the menu the app gives a Session
  * @param timing          how old a reading may be to still be shown; a test shortens it
  */
-export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, moreMenu, timing = {} }) {
+export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing = {} }) {
   const t = useT();
   // The header looks again at what it states every quarter minute, so that the words of a moment keep up, and once more at
   // the moment a reading of the host grows too old. Each look reads the clock as it is then (`now` below): the time is never
@@ -143,7 +142,8 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
       // How long ago the conversation was last active — said in full to what cannot see the clock beside it; when it was created is said on hover.
       active ? h('div', { className: 'rssh-header-group', 'data-group': 'time', key: 'time' },
         h(Fact, { icon: 'clock-outline', label: t('header.updatedAt', { ago: active }), title: [t('header.updatedAtFull', { time: moment(updatedAt, now) }), Number.isFinite(created) ? t('header.createdAtFull', { time: moment(created, now) }) : ''].filter(Boolean).join('\n') }, active)) : null),
-    // What can be done, from the left: a terminal only where the app has one, the files, a new conversation in the same place, and the menu the app gives a Session.
+    // The ways into the workspace, from the left: a terminal only where the app has one, the files, and a new conversation in the same place.
+    // The Session's own menu is not among them: the app keeps it for the conversation, where it is opened on the conversation itself.
     h('div', { className: 'rssh-header-actions' },
       terminalFailure ? h('span', { role: 'alert', className: 'rssh-header-notice' }, terminalFailure) : null,
       onTerminal ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.terminal'), title: t('header.terminal'), loading: openingTerminal,
@@ -153,5 +153,5 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
           finally { setOpeningTerminal(false); }
         } }, h(NativeIcon, { name: 'terminal', size: 15 })) : null,
       h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.files'), title: t('header.files'), onClick: onFiles }, h(NativeIcon, { name: 'folder-open', size: 15 })),
-      newSession, moreMenu));
+      newSession));
 }

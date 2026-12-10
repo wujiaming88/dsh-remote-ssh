@@ -976,4 +976,70 @@ if (!installed || !uiDeps) {
       assert.ok(buttonLabelled(running.view(), '发送'), 'and the composer offers to send again');
     } finally { await running.unmount(); }
   });
+  // ---- A file the conversation names ----
+  const tool = (seq, path, line, extra = {}) => event(seq, { type: 'tool_call', toolCallId: 'c' + seq, name: 'Read', kind: 'read', title: path, status: 'completed', locations: line === undefined ? [{ path }] : [{ path, line }], ...extra });
+  // A conversation whose journal holds `events`, its work opened. Where `open` is given, it is what the way to a file does once
+  // asked (by path and line, both recorded); with none given, the way is the harness's own, which records the path alone.
+  async function withJournal(t, events, open) {
+    const opened = [];
+    const page = await up(t, { answered: { sessionBackend: () => ({ ok: true, canonicalRemotePath: '/work/app' }),
+      acpEvents: { ok: true, events, cursor: { generation: 'g1', seq: events.length }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: events.length } }) } },
+      ...(open === undefined ? {} : { props: { openRemoteFile: (path, line) => { opened.push([path, line]); return open(); } } }) });
+    // The work of the turn is one process, folded until it is opened.
+    for (const toggle of all(page.view(), '.rssh-process-disclosure .rssh-flow-toggle')) await clickOn(toggle);
+    await settle(20);
+    return { page, opened };
+  }
+
+  test('a tool whose location names a line with its file opens the file at that line — from the file button of its row, and from the button of that location in the tool\u2019s details; a location that names no line a file has opens the file as before', async t => {
+    const events = [event(1, { type: 'turn_start' }), tool(2, '/work/app/lib/b.js', 12), tool(3, 'notes.md'), tool(4, 'zero.js', 0), tool(5, '/work/app/lib/d.js', 7, { rawInput: { offset: 3 } }), event(6, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    const { page, opened } = await withJournal(t, events, 'opened');
+    try {
+      const link = path => all(page.view(), '.rssh-native-tool-file-link').find(button => button.textContent === path);
+      // The row of the tool: its file button carries the line on.
+      assert.equal(link('/work/app/lib/b.js:12').title, '/work/app/lib/b.js:12');
+      await clickOn(link('/work/app/lib/b.js:12'));
+      assert.deepEqual(opened, [['lib/b.js', 12]], 'opened by its path in the workspace, at the twelfth line');
+      // The button of that same location among the tool\u2019s locations, in its details.
+      await clickOn(buttonNamed(page.view(), '/work/app/lib/b.js:12'));
+      assert.deepEqual(opened.at(-1), ['lib/b.js', 12]);
+      // The other locations in the details each carry their own line.
+      await clickOn(buttonNamed(page.view(), '/work/app/lib/d.js:7'));
+      assert.deepEqual(opened.at(-1), ['lib/d.js', 7]);
+      // A location that names no line, and one that names none a file has (a file has no line 0, though the label shows it): the file opens without a line.
+      assert.equal(link('zero.js:0').title, 'zero.js:0', 'shown as the tool named it');
+      await clickOn(link('zero.js:0'));
+      await clickOn(link('notes.md'));
+      await clickOn(buttonNamed(page.view(), 'notes.md'));
+      assert.deepEqual(opened, [['lib/b.js', 12], ['lib/b.js', 12], ['lib/d.js', 7], ['zero.js', undefined], ['notes.md', undefined], ['notes.md', undefined]], 'only the lines a file has were passed on');
+    } finally { await page.unmount(); }
+  });
+
+  test('a path the Agent writes in back ticks in the text of a reply is a way to the file only when it is exactly a path a tool of this conversation reported: one that only ends like it, or lies in a folder of it, or that nothing reported, stays text', async t => {
+    const reply = 'Changed `/work/app/lib/b.js` and `/etc/hosts`; not `lib/b.js`, `app/lib/b.js`, `b.js`, `/work/app/lib/`, `/work/app/lib/c.js` or `notes.md`.';
+    const events = [event(1, { type: 'turn_start' }), tool(2, '/work/app/lib/b.js'), tool(3, '/etc/hosts'), event(4, { type: 'text', messageId: 'm1', text: reply }), event(5, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    const { page, opened } = await withJournal(t, events, () => 'opened');
+    try {
+      const replyText = one(page.view(), '.rssh-native-assistant .rssh-native-markdown');
+      // Exactly the two paths tools reported — nothing that merely looks like them.
+      assert.deepEqual(all(replyText, '.rssh-path-mention-link').map(button => button.textContent), ['/work/app/lib/b.js', '/etc/hosts']);
+      assert.deepEqual(all(replyText, 'code').map(code => code.textContent), ['/work/app/lib/b.js', '/etc/hosts', 'lib/b.js', 'app/lib/b.js', 'b.js', '/work/app/lib/', '/work/app/lib/c.js', 'notes.md'], 'the rest is code, as it was');
+      assert.equal(all(replyText, 'a').length, 0, 'it is not a link of the web');
+      assert.equal(one(replyText, '.rssh-path-mention-link').title, '/work/app/lib/b.js', 'and the whole path is said to whoever rests on it');
+      // The file of the workspace opens, by its path in the workspace.
+      await clickOn(all(replyText, '.rssh-path-mention-link')[0]);
+      assert.deepEqual([opened, one(replyText, '.rssh-path-mention-note')], [[['lib/b.js', undefined]], null], 'nothing is said against it');
+      // A path outside the workspace is said to be that, where it was clicked.
+      await clickOn(all(replyText, '.rssh-path-mention-link')[1]);
+      assert.deepEqual([opened.length, all(replyText, '.rssh-path-mention-note').map(note => [note.getAttribute('role'), note.textContent])], [1, [['status', '无法在这里打开：　它在远端工作区之外，侧边栏只能浏览工作区内的文件。']]], 'nothing is asked of the files for it');
+      // Only the text of a reply: the same path in the body of a tool is not a way anywhere.
+      assert.equal(all(page.view(), '.rssh-path-mention-link').length, 2);
+    } finally { await page.unmount(); }
+    // A way to the file that itself fails is said beside the path, with why; one that lies outside the workspace is said to be that.
+    const thrown = await withJournal(t, events, () => { throw new Error('The panel is away'); });
+    try {
+      await clickOn(all(thrown.page.view(), '.rssh-path-mention-link')[0]);
+      assert.deepEqual(all(thrown.page.view(), '.rssh-path-mention-note').map(note => [note.getAttribute('role'), note.textContent]), [['alert', '输出没有打开：The panel is away']]);
+    } finally { await thrown.page.unmount(); }
+  });
 }

@@ -19,20 +19,24 @@ test('remote header begins with its title and retains only the requested right-s
   // The header begins with the title, is still the area the window is dragged by, and holds no navigation control.
   assert.match(header,/h\('header', \{ className: 'rssh-conversation-header', 'data-window-drag': '' \},\s*h\('span', \{ className: 'rssh-conversation-title'/);
   assert.doesNotMatch(header,/toggleNavigation|IconSidebarOutlineRegular|acp\.navigation/);
-  // What can be done, from the left: a terminal only where the app has one, the files, then what the entry gives — a new conversation in the same place and the menu the app gives a Session.
+  // The ways into the workspace, from the left: a terminal only where the app has one, the files, then what the entry gives — a new conversation in the same place.
   // Each is one of the app's own header controls: a compact button with an icon and its name, and no words.
+  // The menu of the Session itself is not in the header: it is the app's own, opened on the conversation (src/client/session-actions.js), and is registered there as before.
   assert.match(header,/onTerminal \? h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t\('header\.terminal'\), title: t\('header\.terminal'\)/);
   assert.match(header,/h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t\('header\.files'\), title: t\('header\.files'\), onClick: onFiles \}/);
-  assert.match(header,/newSession, moreMenu\)\);/);
+  assert.match(header,/\n\s+newSession\)\);\n\}/,'the actions end with the new conversation');
+  assert.doesNotMatch(header,/moreMenu/,'the header has no control for the Session\u2019s menu');
+  assert.doesNotMatch(entry,/moreMenu|contextMenu\.button|session\.more/,'nor does the entry give it one');
+  const actions=readFileSync(new URL('../src/client/session-actions.js',import.meta.url),'utf8');
+  assert.match(actions,/ctx\.contextMenus\.register\(\{id:'remote-session\.actions',target:'remote-agent-session'/,'the Session\u2019s menu is still registered with the app, to be opened on a conversation');
+  assert.doesNotMatch(actions,/session\.more/,'and its words for the header control are gone with it');
   assert.doesNotMatch(header,/rssh-header-divider/,'no divider: the app\u2019s own header parts its controls by one gap');
   // The new conversation is started by the app's own mark for it, named as before for what cannot see the mark.
   const newSession=readFileSync(new URL('../src/client/new-session.js',import.meta.url),'utf8');
   assert.match(newSession,/className: 'rssh-header-control', 'aria-label': t\('session\.setup\.new'\)/);
   assert.match(newSession,/h\(NativeIcon, \{ name: 'new-session'/);
   assert.doesNotMatch(newSession,/\}, t\('session\.setup\.new'\)\)/,'the control has no words of its own');
-  assert.match(entry,/size:'sm',className:'rssh-header-control'\}/,'the menu the app gives a Session is drawn to the same size');
   assert.match(entry,/h\(NewRemoteSession,/);
-  assert.match(entry,/renderFactorySlot\('contextMenu\.button', \{target:\{kind:'remote-agent-session'/);
   assert.match(entry,/beginNavigation: \(\) => ctx\.layout\.beginNavigation\(\)/);
 });
 

@@ -32,7 +32,8 @@
 }
 /* Toolbar actions use the copied native small/ghost Button. Only icon-only
    width/padding and remote navigator layout belong to this sheet. */
-.rssh-files-root { flex: none; }
+.rssh-files-root { flex: none; display: flex; align-items: center; gap: 4px; color: var(--dsw-alias-label-secondary); }
+.rssh-files-root > svg { flex: none; display: inline-flex; color: var(--dsw-alias-label-tertiary); }
 .rssh-files-path { display: flex; min-width: 0; overflow: hidden; white-space: nowrap; }
 .rssh-files-path-parent { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-tertiary); }
 .rssh-files-path-leaf { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); }
@@ -43,6 +44,9 @@
   flex: none;
 }
 .rssh-file-editor:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
+/* The tree of the workspace and, when a file is open, the file below it: two parts of one body, each with its own share of the
+   height and scrolling by itself, so that a long file never pushes the tree away or is cut off. Without a file the tree has it all. */
+.rssh-files-body { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; }
 .rssh-files-list {
   flex: 1 1 0;
   min-height: 0;
@@ -53,8 +57,13 @@
   padding: 8px 0 8px 8px;
   margin-right: 2px;
 }
-/* COPY: sidebar-files FileTree.module.css row/action. The remote flat browser
-   uses one Button rather than native tree row+action, so reset its fixed height. */
+/* With a file open below it, the tree takes two parts of the body's height to the file's three. */
+.rssh-files-body[data-document] > .rssh-files-list { flex: 2 1 0; }
+.rssh-files-tree { margin: 0; list-style: none; }
+.rssh-files-item { margin: 0; padding: 0; }
+/* COPY: sidebar-files FileTree.module.css row/action. The remote tree uses one
+   Button rather than native tree row+action, so reset its fixed height. A row is
+   indented by its depth in the tree; the rows of the other views have depth 0. */
 .rssh-files-row {
   height: auto;
   display: flex;
@@ -64,7 +73,7 @@
   min-width: 0;
   min-height: 30px;
   gap: 6px;
-  padding: 5px 10px;
+  padding: 5px 10px 5px calc(10px + var(--rssh-files-depth, 0) * 16px);
   border: 0;
   border-radius: var(--dsw-radius-md);
   background: transparent;
@@ -74,7 +83,13 @@
 }
 .rssh-files-row > svg, .rssh-files-glyph { flex: none; display: inline-flex; color: var(--dsw-alias-label-tertiary); }
 .rssh-files-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rssh-files-size { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* The file open in the view, in the tree: filled as the app's own tree fills its current row. */
+.rssh-files-row[aria-current="page"] { background: var(--dsw-alias-interactive-bg-active); }
+/* A line under an open folder saying how it stands: being read, not read, empty, or cut short. */
+.rssh-files-note { display: flex; align-items: center; gap: 6px; margin: 0; padding: 3px 10px 3px calc(18px + var(--rssh-files-depth, 0) * 16px); font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.rssh-files-note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rssh-files-note[role="alert"] { color: var(--dsw-alias-state-error-primary); }
+.rssh-files-retry { flex: none; height: 22px; padding: 0 6px; font-size: 12px; }
 .rssh-files-footer {
   flex: none;
   display: flex;
@@ -115,7 +130,8 @@
   color: var(--dsw-alias-label-secondary);
 }
 .rssh-files-empty p { margin: 0; }
-.rssh-file-document { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden; }
+/* The file open in the view, under the tree: the larger share of the body's height, never more and never less. */
+.rssh-file-document { display: flex; flex-direction: column; flex: 3 1 0; min-height: 0; min-width: 0; overflow: hidden; border-top: .5px solid var(--dsw-alias-border-l3); }
 .rssh-files-document-bar {
   display: flex;
   flex: none;
@@ -125,6 +141,7 @@
   padding: 6px 10px;
   border-bottom: .5px solid var(--dsw-alias-border-l3);
 }
+.rssh-files-document-path { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-secondary); }
 .rssh-files-document-meta { flex: 1 1 100px; min-width: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; overflow-wrap: anywhere; }
 .rssh-files-document-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .rssh-files-dirty { color: var(--dsw-alias-state-warn-label, var(--dsw-alias-label-secondary)); }
@@ -151,8 +168,10 @@
 .rssh-files-image-view { flex: 1 1 0; min-height: 0; min-width: 0; overflow: auto; padding: 16px; display: grid; place-items: safe center; }
 .rssh-files-image { display: block; max-width: 100%; height: auto; }
 @container rssh-files (max-width: 300px) {
-  .rssh-files-root-label, .rssh-files-size { display: none; }
+  .rssh-files-root-label { display: none; }
   .rssh-files-toolbar { padding-left: 6px; }
+  .rssh-files-row { padding-left: calc(10px + var(--rssh-files-depth, 0) * 12px); }
+  .rssh-files-note { padding-left: calc(18px + var(--rssh-files-depth, 0) * 12px); }
 }
 @media (hover: hover) {
   .rssh-files-row:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }

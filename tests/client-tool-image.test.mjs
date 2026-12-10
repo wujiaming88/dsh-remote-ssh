@@ -12,6 +12,7 @@ import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
 
 const read = name => readFileSync(new URL('../src/client/' + name, import.meta.url), 'utf8');
+import { locationLine } from '../src/client/tool-header-model.js';
 const HTTP_BASE = '/remote-ssh/v3';
 
 // The proof of the real tool_call that read /tmp/v2_card2.png (ids abbreviated).
@@ -102,10 +103,13 @@ test('both link targets in the tool row carry the proof; the subagent output but
   // bound `openOutput`, which passes the path AND the proof
   const direct = body.match(/props\.onOpenOutput\??\.?\(/g) || [];
   assert.deepEqual(direct, ['props.onOpenOutput?.('], 'one direct call, in openOutput');
-  assert.match(body, /const openOutput=path=>\{[\s\S]*?props\.onOpenOutput\?\.\(path,props\.toolProof\)/);
+  // The line a tool named with the file goes after the proof: the path and the proof are as they were, and a location that
+  // names no line a file has passes none on.
+  assert.match(body, /const openOutput=\(path,line\)=>\{[\s\S]*?props\.onOpenOutput\?\.\(path,props\.toolProof,line\)/);
   // and openOutput is what both the header link and the location buttons use
   assert.match(body, /onOpenOutput: *props\.onOpenOutput&&openOutput/);
-  assert.match(body, /onClick: *\(\)=>openOutput\(String\(loc\.path\|\|''\)\)/);
+  assert.match(body, /onClick: *\(\)=>openOutput\(String\(loc\.path\|\|''\),locationLine\(loc\)\)/);
+  assert.deepEqual([locationLine({ line: 12 }), locationLine({ line: 0 }), locationLine({})], [12, undefined, undefined], 'a line is passed on only when it is one a file has');
   // The subagent output-file button is not a tool call. It has no proof, and it
   // already passed a second argument before this parameter existed: the
   // subagent's TITLE, a string. openFile must not mistake that for a proof.
@@ -135,7 +139,7 @@ test('the pane opens an image first, and otherwise does exactly what it did befo
   let fn;
   (function walk(n) { if (!n || typeof n !== 'object') return; if (n.type === 'FunctionDeclaration' && n.id.name === 'openFile') fn = n; for (const v of Object.values(n)) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') walk(v); } })(pane);
   assert.ok(fn, 'openFile is declared in the pane');
-  assert.equal(fn.params.length, 2, 'openFile(path, proof)');
+  assert.equal(fn.params.length, 3, 'openFile(path, proof, line): the line a tool named with the file comes after the proof');
   const body = src.slice(fn.body.start, fn.body.end);
   // 1. the image channel is taken before anything else, and needs a proof
   const imageAt = body.indexOf('toolImageSource(proof'), backendAt = body.indexOf("api('sessionBackend'");
@@ -146,9 +150,9 @@ test('the pane opens an image first, and otherwise does exactly what it did befo
   // 3. the old path is intact: an absolute path is made relative to the canonical root
   assert.match(body, /result\.canonicalRemotePath\?\.replace\(\/\\\/\$\/, ''\)/);
   assert.match(body, /relative\.slice\(root\.length \+ 1\)/);
-  assert.match(body, /openRemoteFile\(relative\)/);
+  assert.match(body, /openRemoteFile\(relative,\s*line\)/, 'the file is opened at the line named with it');
   // 4. "outside" is no longer raised in the top banner: that is the point of the change
-  const outsideBranch = body.slice(body.indexOf("relative.startsWith('/')"), body.indexOf('openRemoteFile(relative)'));
+  const outsideBranch = body.slice(body.indexOf("relative.startsWith('/')"), body.indexOf('openRemoteFile(relative, line)'));
   assert.doesNotMatch(outsideBranch, /setError/);
 });
 

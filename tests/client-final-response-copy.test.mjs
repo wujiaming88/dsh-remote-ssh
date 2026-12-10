@@ -118,6 +118,8 @@ test('assistant renderer omits intermediate action containers and copies only fi
   const dependencies={h,turns:state.turns,running:false,activeScope:null,copyableResponses,copyLabels:{},labels:{markdown:{}},fallback:null,id:'id',t:key=>key,
     ancestors:[],rootSessionId:undefined,attachmentContext:null,OutputImage:'OutputImage',markdownImageAlt:()=> '',
     turnMessageMeta: turn => ({tokens:'46.9M',time:'17:10',dateTime:'2026-11-26T09:10:00.000Z'}),
+    // No path of this conversation was reported by a tool, so the text of a reply is not given the way to a file (path-mentions.js).
+    reported:new Set(),PathMention:'PathMention',
     transcriptScope,responseCopyParts,NativeAssistantMessage:'Assistant',NativeMessageActions:'Actions',NativeMessageCopy:'Copy',NativeMessageUsage:'Usage',NativeMessageTime:'Time',ui:{MarkdownText:'Markdown'}};
   const render=new Function('item','entry',...Object.keys(dependencies),assistant);
   const draw=item=>render(item,entries.get(item.key),...Object.values(dependencies));

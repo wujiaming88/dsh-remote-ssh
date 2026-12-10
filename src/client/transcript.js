@@ -15,6 +15,7 @@ import {NativeUserMessage,NativeAssistantMessage,NativeMessageActions,NativeMess
 import {turnMessageMeta} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {OutputImage} from './output-image.js';
+import {reportedToolPaths,reportedPath,PathMention} from './path-mentions.js';
 import {markdownImageAlt} from './output-image-model.js';
 import {activeRootScope,actionLabel,conversationActivity,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionPresentation} from './stream-view-model.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
@@ -94,6 +95,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
   const top=React.useMemo(()=>items.filter(item=>!built.parents[acpItemId(item)]||acpRootReply(item)),[items,built]);
   const finalResponses=React.useMemo(()=>completedResponseFinals(items,turns),[items,turns]);
   const copyableResponses=React.useMemo(()=>new Set([...finalResponses.values()].map(item=>item.key)),[finalResponses]);
+  // The paths the conversation reported — each a path a tool named in a structured location — are the only spans of code in the text
+  // of a reply that are ways to a file (src/client/path-mentions.js): never a path that merely ends like one, nor one in a guessed folder.
+  const reported=React.useMemo(()=>reportedToolPaths(items),[items]);
   const entries=useTranscriptEntries(top,turns,finalResponses);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
   const turnSummaries=settledTurnSummaries(entries,turns,rootSessionId);
@@ -175,7 +179,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
         return h(NativeAssistantMessage,{key:item.key||id,label:t('flow.agent'),streaming,
           source:fallback?h(AcpSourceFallback,{item,fallback,t}):null,
           body:h(ui.MarkdownText,{text:item.text,labels:labels.markdown,renderImage:(token,index)=>h(OutputImage,{
-            key:`${index}:${token.href}`,href:token.href,alt:markdownImageAlt(token),title:token.title,request:imageRequest,t})}),
+            key:`${index}:${token.href}`,href:token.href,alt:markdownImageAlt(token),title:token.title,request:imageRequest,t}),
+            ...reported.size?{renderCode:(token,index)=>{const path=reportedPath(token.text,reported);
+              return path===undefined?undefined:h(PathMention,{key:index,path,openFile,t});}}:{}}),
           actions:copyableResponses.has(item.key)?h(NativeMessageActions,{clock:'end'},
             h(NativeMessageCopy,{text:copy.part,labels:{...copyLabels,copy:t('flow.copyPart')}}),
             h(NativeMessageUsage,{tokens:meta.tokens,usage:meta.usage,label:t('flow.usage'),title:t('flow.turnUsage'),hint:t('flow.usageHint'),

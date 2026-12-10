@@ -165,6 +165,9 @@ if (!installed || !uiDeps) {
   const { messages: searchMessages } = await import('../src/client/files-search.js');
   const { messages: gitMessages } = await import('../src/client/files-git.js');
   const { messages: workspaceFlowMessages } = await import('../src/client/workspaces.js');
+  const { createMenuService } = await import('./helpers/context-menu.mjs');
+  const { pathMenuActions, pathMenuPage, pathMenuTarget } = await import('../src/client/workspace-path-menu.js');
+  const { showComposer, composerState } = await import('../src/client/draft-bridge.js');
   // The plugin's words as the app shows them in Chinese, from the shipped tables; what is looked at is structure and behaviour.
   const { default: baseMessages } = await import('../src/client/zh.js');
   const table = { ...baseMessages, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...workspaceFlowMessages.zh };
@@ -203,12 +206,16 @@ if (!installed || !uiDeps) {
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const text = (selector, root) => $(selector, root).textContent;
 
-  // The files tab of one conversation, as the app mounts it: told which Session it is for, and which tab and navigation it shows.
+  // The files tab of one conversation, as the app mounts it: told which Session it is for, which tab and navigation it shows, and —
+  // as the app hands every plugin's component — the bindings of its context-menu service. A test that looks at the menu hands its own
+  // stand-in for that service in (`menus`); every other page has one that is never used.
+  const appMenus = createMenuService();
+  const Files = props => React.createElement(RemoteFilesSidebar, { useContextMenu: appMenus.useContextMenu, ...props });
   async function openFiles(props = {}) {
-    const navigation = { revision: 1, params: {} };
-    const page = await mount(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation } }), ...props });
+    const navigation = { revision: 1, params: {} }, menus = props.menus || createMenuService();
+    const page = await mount(Files, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation } }), useContextMenu: menus.useContextMenu, ...props });
     const files = () => page.container.querySelector('section.rssh-session-files');
-    return { ...page, navigation, files,
+    return { ...page, navigation, files, menus,
       rows: () => $$('.rssh-files-row', page.container),
       row: name => $$('.rssh-files-row', page.container).find(row => row.title === name),
       footer: () => $('.rssh-files-footer', page.container)?.textContent ?? '',
@@ -228,7 +235,7 @@ if (!installed || !uiDeps) {
   const listing = (entries, path = '') => ({ ok: true, remotePath: '/home/me/proj' + (path && path !== '.' ? '/' + path : ''), entries });
   const readFile = (content, extra = {}) => ({ ok: true, remotePath: '/home/me/proj/a.txt', content, version: 'sha256:1', size: content.length, ...extra });
 
-  test('the files of the workspace are asked for at its root, and nothing is drawn as a file until the Host has answered; then each entry is a row naming itself, with a size only where the Host gave one', async () => {
+  test('the files of the workspace are asked for at its root, and nothing is drawn as a file until the Host has answered; then each entry is a row naming itself, with the mark of its kind and no size, and where the Host said the workspace is heads the page', async () => {
     const pending = deferred();
     answer('sessionFiles', () => pending.promise);
     const page = await openFiles();
@@ -236,7 +243,7 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('sessionFiles'), [{ sessionId: 's1', action: 'list', path: '.' }], 'the root of the workspace is listed for this conversation');
       assert.equal(page.files().getAttribute('aria-label'), t('agents.filesTitle'));
       assert.equal(page.files().getAttribute('aria-busy'), 'true');
-      assert.equal($('.rssh-files-list', page.container), null, 'no list before there is anything to list');
+      assert.equal($('.rssh-files-tree', page.container), null, 'no list before there is anything to list');
       assert.equal($('.rssh-files-empty svg.rssh-native-spinner', page.container)?.getAttribute('data-state'), 'ongoing', 'that it is loading is what is shown');
       assert.equal(text('.rssh-files-empty p', page.container), t('agents.loading'));
       assert.equal(page.footer(), t('agents.loading'));
@@ -246,37 +253,41 @@ if (!installed || !uiDeps) {
       assert.equal(page.files().getAttribute('aria-busy'), 'false');
       assert.equal($('.rssh-files-empty', page.container), null);
       const rows = page.rows();
-      assert.deepEqual(rows.map(row => [row.title, text('.rssh-files-name', row), $('.rssh-files-size', row)?.textContent ?? null]), [
-        ['src', 'src', null], ['README.md', 'README.md', '1.5 KiB'], ['app.js', 'app.js', '20 KiB'], ['link', 'link', null],
-      ], 'each row is named for its entry; a size is shown for a file and only from what the Host said');
-      assert.equal(text('.rssh-files-glyph svg text', rows[1]), 'M\u2193', 'a file is shown with the mark of its type');
-      assert.equal(text('.rssh-files-glyph svg text', rows[2]), 'JS');
+      // The Host listed the files in the order of their bytes; the tree draws them in natural order, whatever their case.
+      assert.deepEqual(rows.map(row => [row.title, text('.rssh-files-name', row)]), [['src', 'src'], ['app.js', 'app.js'], ['link', 'link'], ['README.md', 'README.md']], 'each row is named for its entry, by its path in the workspace');
+      assert.deepEqual(rows.map(row => row.getAttribute('aria-expanded')), ['false', null, null, null], 'a folder says whether it is open, as it is closed here');
+      assert.equal($$('.rssh-files-size', page.container).length, 0, 'and no row shows a size: a tree names its entries');
+      assert.equal(text('.rssh-files-glyph svg text', rows[1]), 'JS', 'a file is shown with the mark of its type');
+      assert.equal(text('.rssh-files-glyph svg text', rows[3]), 'M\u2193');
       assert.equal($('svg text', rows[0]), null, 'a folder is a folder');
-      assert.equal($('.rssh-files-list', page.container).getAttribute('aria-label'), t('agents.filesTitle'));
-      assert.equal(page.footer(), t('files.items', { count: 4 }));
-      // At the root there is no way further up.
-      assert.equal(page.control(t('files.root')).disabled, true); assert.equal(page.control(t('agents.parent')).disabled, true);
-      assert.equal($('.rssh-files-path', page.container), null, 'and no path but the root to show');
+      assert.equal($('.rssh-files-tree', page.container).getAttribute('aria-label'), t('agents.filesTitle'));
+      assert.equal(page.footer(), '', 'nothing is counted: the tree shows what there is');
+      // With a tree there is no way up and no way back to a root that is always shown.
+      assert.equal(page.control(t('files.root')), undefined); assert.equal(page.control(t('agents.parent')), undefined);
+      const path = $('.rssh-files-path', page.container);
+      assert.equal(text('.rssh-files-root-label', path.parentElement), t('files.root'));
+      assert.deepEqual([path.getAttribute('aria-current'), path.getAttribute('title'), text('.rssh-files-path-parent', path), text('.rssh-files-path-leaf', path)], ['page', '/home/me/proj', '/home/me/', 'proj'], 'where the Host said the workspace is, with its whole path for whoever rests on it');
       assert.equal(page.tab(t('files.view.files')).getAttribute('aria-selected'), 'true');
       assert.equal(page.tab(t('files.view.search')).getAttribute('aria-selected'), 'false');
       assert.doesNotMatch(page.files().textContent, /undefined|null|NaN/, 'nothing is drawn that the Host did not say');
     } finally { await page.unmount(); }
   });
 
-  test('an empty directory is said to be empty, and a directory the Host cut short says so instead of a count', async () => {
+  test('an empty workspace is said to be empty, and one the Host cut short says so at the end of the tree instead of a count', async () => {
     answer('sessionFiles', () => listing([]));
     const page = await openFiles();
     try {
       await settle();
-      assert.equal($('.rssh-files-list', page.container), null);
-      assert.equal(text('.rssh-files-empty p', page.container), t('files.empty'));
-      assert.equal(page.footer(), t('files.items', { count: 0 }));
+      assert.equal($('.rssh-files-tree', page.container), null);
+      assert.equal(text('.rssh-files-empty p', page.container), '空目录');
+      assert.equal(page.footer(), '', 'nothing is counted');
       assert.equal($('.rssh-files-empty .rssh-native-spinner', page.container), null, 'nothing is loading any more');
       assert.ok($('.rssh-files-empty svg', page.container), 'an empty folder is shown as a folder');
       answer('sessionFiles', () => ({ ...listing([entry('only', 'file', 1)]), truncated: true }));
       await clickOn(page.control(t('agents.refresh'))); await settle();
       assert.equal(page.rows().length, 1);
-      assert.equal(page.footer(), t('files.truncated'), 'a count would claim to be the whole directory');
+      assert.deepEqual($$('.rssh-files-note', page.container).map(note => [note.getAttribute('data-note'), note.textContent]), [['truncated', '条目太多，只显示了一部分。']], 'said in a line at the end of the tree, with no number made up');
+      assert.equal(page.footer(), '', 'a count would claim to be the whole directory');
       await page.unmount();
     } catch (error) { await page.unmount().catch(() => {}); throw error; }
     // An empty directory reached from its parent.
@@ -284,47 +295,52 @@ if (!installed || !uiDeps) {
     const inner = await openFiles();
     try {
       await settle(); await clickOn(inner.row('empty')); await settle();
-      assert.equal(text('.rssh-files-empty p', inner.container), t('files.empty'));
-      assert.equal(inner.control(t('agents.parent')).disabled, false, 'the way back is open');
-      assert.equal(text('.rssh-files-path-leaf', inner.container), 'empty');
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: 'empty' }, 'the folder is opened where it is, and its entries are asked for');
+      assert.equal($('.rssh-files-empty p', inner.container), null, 'the tree stays: the folder is one of its rows');
+      assert.equal(inner.row('empty').getAttribute('aria-expanded'), 'true');
+      assert.deepEqual($$('.rssh-files-note', inner.container).map(note => [note.getAttribute('data-note'), note.textContent, note.getAttribute('role')]), [['empty', '空目录', 'status']], 'and a line under it says that it is empty');
+      assert.equal(text('.rssh-files-path-leaf', inner.container), 'proj', 'the page still heads with where the workspace is');
     } finally { await inner.unmount(); }
   });
 
-  test('a folder is entered from its row and the location shows the path the Host resolved; the way back goes to its parent, then to the root', async () => {
+  test('a folder opens and closes in place, its entries drawn under it and read once; the page keeps heading with where the workspace is, and refreshing reads again the root and every folder that is open', async () => {
     const tree = {
       '.': listing([entry('src', 'directory')]),
-      src: { ok: true, remotePath: '/home/me/proj/src', entries: [entry('app', 'directory'), entry('a.txt', 'file', 12)] },
+      src: { ok: true, remotePath: '/home/me/proj/src', entries: [entry('a.txt', 'file', 12), entry('app', 'directory')] },
       'src/app': { ok: true, remotePath: '/home/me/proj/src/app', entries: [] },
     };
     answer('sessionFiles', args => tree[args.path] || { ok: false, error: 'No such directory' });
     const page = await openFiles();
+    // How a row's folder is drawn: by the shapes of its icon, which differ between a folder closed and one open.
+    const glyph = row => $('svg', row)?.innerHTML;
     try {
       await settle();
+      const closed = glyph(page.row('src'));
       await clickOn(page.row('src')); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: 'src' }, 'a folder is listed, not read');
-      assert.deepEqual(page.rows().map(row => row.title), ['app', 'a.txt']);
-      const path = $('.rssh-files-path', page.container);
-      assert.equal(path.getAttribute('aria-current'), 'page'); assert.equal(path.getAttribute('title'), '/home/me/proj/src');
-      assert.equal(text('.rssh-files-path-parent', path), '/home/me/proj/'); assert.equal(text('.rssh-files-path-leaf', path), 'src');
-      assert.equal(text('.rssh-files-root-label', page.container), t('files.root'));
-      assert.equal(page.control(t('files.root')).disabled, false); assert.equal(page.control(t('agents.parent')).disabled, false);
-
-      await clickOn(page.row('app')); await settle();
-      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj/src/app');
-      await clickOn(page.control(t('agents.parent'))); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: 'src' }, 'one step up');
-      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj/src');
-      await clickOn(page.control(t('files.root'))); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'the root button returns to the root');
-      assert.equal($('.rssh-files-path', page.container), null);
-      // Refreshing asks for what is shown now.
-      await clickOn(page.row('src')); await settle(); await clickOn(page.control(t('agents.refresh'))); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: 'src' });
+      assert.deepEqual(page.rows().map(row => [row.title, row.getAttribute('aria-expanded')]), [['src', 'true'], ['src/app', 'false'], ['src/a.txt', null]], 'its entries are drawn under it, folders first, by their path in the workspace');
+      assert.deepEqual(page.rows().map(row => row.style.getPropertyValue('--rssh-files-depth')), ['0', '1', '1'], 'each at the depth of its folder');
+      assert.notEqual(glyph(page.row('src')), closed, 'and it is drawn as an open folder');
+      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj', 'the page heads with where the workspace is, wherever in it the person looks');
+      // Closing it, and opening it again: in place both times, and nothing is listed anew.
+      const askedBefore = asked('sessionFiles').length;
+      await clickOn(page.row('src')); await settle();
+      assert.deepEqual(page.rows().map(row => row.title), ['src'], 'it closes in place');
+      await clickOn(page.row('src')); await settle();
+      assert.deepEqual(page.rows().map(row => row.title), ['src', 'src/app', 'src/a.txt']);
+      assert.equal(asked('sessionFiles').length, askedBefore, 'with its entries as they were read');
+      // An empty folder under it says so in a line of its own.
+      await clickOn(page.row('src/app')); await settle();
+      assert.equal($('.rssh-files-note[data-note="empty"]', page.container).textContent, '空目录');
+      // Refreshing reads again what the tree shows: the root and every folder that is open, their rows staying meanwhile.
+      await clickOn(page.control(t('agents.refresh'))); await settle();
+      assert.deepEqual(asked('sessionFiles').slice(-3).map(args => [args.action, args.path]), [['list', '.'], ['list', 'src'], ['list', 'src/app']]);
+      assert.deepEqual(page.rows().map(row => row.title), ['src', 'src/app', 'src/a.txt']);
       assert.equal(page.alert(), '');
     } finally { await page.unmount(); }
   });
 
-  test('a file is opened from its row into the editor with what the Host read, its size, and a download link of the plugin\u2019s own; its folder is one step back', async () => {
+  test('a file is opened from its row into the view below the tree, with what the Host read, its size and a download link of the plugin\u2019s own; the tree stays, marks the file open, and gives the page back when the file is closed', async () => {
     answer('sessionFiles', args => args.action === 'read' ? readFile('first line\nsecond line\n', { size: 24 }) : listing([entry('notes.txt', 'file', 24), entry('src', 'directory')]));
     const page = await openFiles();
     try {
@@ -335,23 +351,32 @@ if (!installed || !uiDeps) {
       assert.ok(editor, 'a text file is an editor'); assert.equal(editor.value, 'first line\nsecond line\n'); assert.equal(editor.getAttribute('aria-label'), 'notes.txt');
       assert.equal(editor.readOnly, false); assert.equal($('.rssh-files-code-preview', page.container), null, 'plain text is not drawn as code');
       assert.equal(page.meta(), '24 B', 'the size the Host reported'); assert.equal(page.footer(), t('files.saved'));
-      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj/a.txt', 'the location is the file');
+      assert.deepEqual([text('.rssh-files-document-path', page.container), $('.rssh-files-document-path', page.container).getAttribute('title')], ['notes.txt', '/home/me/proj/a.txt'], 'the document names the file, and where the Host said it is');
+      // The tree stays on the page with the file, which is the current row of it.
+      assert.deepEqual(page.rows().map(row => [row.title, row.getAttribute('aria-current')]), [['src', null], ['notes.txt', 'page']]);
+      assert.equal($('.rssh-files-body', page.container).getAttribute('data-document'), '');
+      assert.equal($('.rssh-files-tree', page.container) !== null, true);
       const download = page.control(t('agents.download'));
       assert.equal(download.tagName, 'BUTTON'); assert.equal(download.disabled, false); assert.equal(download.title, t('agents.download'));
       assert.equal(remoteFileUrl('s1', 'notes.txt', false), BASE + '/session-download?sessionId=s1&path=notes.txt');
       assert.equal(remoteFileUrl('s1', 'src/a b.txt', true), BASE + '/session-download?sessionId=s1&path=src%2Fa%20b.txt&inline=1', 'a path is carried whole, and inline only when asked');
       assert.equal(page.control(t('acp.saveFile')).disabled, true, 'nothing to save yet'); assert.equal(page.control(t('acp.discardFile')), undefined);
       assert.equal(page.control(t('files.preview')), undefined, 'plain text has no second way to be shown');
-      await clickOn(page.control(t('agents.parent'))); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'the folder a file was opened from the root is the root');
-      assert.equal(page.editor(), null); assert.equal(page.rows().length, 2);
-      // Opening it again, then refreshing: the file is read again, not listed.
-      await clickOn(page.row('notes.txt')); await settle(); await clickOn(page.control(t('agents.refresh'))); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'notes.txt' });
+      // The file leaves the view by its own control: the tree has the page to itself again, and nothing is asked of the Host.
+      const askedBefore = asked('sessionFiles').length;
+      await clickOn(page.control(t('files.closeFile'))); await settle();
+      assert.equal(page.editor(), null); assert.equal($('.rssh-file-document', page.container), null); assert.equal($('.rssh-files-body', page.container).getAttribute('data-document'), null);
+      assert.deepEqual(page.rows().map(row => [row.title, row.getAttribute('aria-current')]), [['src', null], ['notes.txt', null]]);
+      assert.equal(asked('sessionFiles').length, askedBefore);
+      // Opening it again, then refreshing: the open file is read again, and the root is listed again for the tree, its rows staying.
+      await clickOn(page.row('notes.txt')); await settle();
+      await clickOn(page.control(t('agents.refresh'))); await settle();
+      assert.deepEqual(asked('sessionFiles').slice(-2).map(args => [args.action, args.path]), [['read', 'notes.txt'], ['list', '.']]);
+      assert.deepEqual(page.rows().map(row => row.title), ['src', 'notes.txt'], 'the rows already drawn stay while the root is read again');
     } finally { await page.unmount(); }
   });
 
-  test('what is typed is the person\u2019s until it is saved: it is called unsaved, holds the other places and views, keeps the tab from closing, and is saved with the version that was read', async () => {
+  test('what is typed is the person\u2019s until it is saved: it is called unsaved, keeps its file from being read again and the tab from closing while the tree and the other views stay open, and is saved with the version that was read', async () => {
     const writing = deferred();
     answer('sessionFiles', args => args.action === 'write' ? writing.promise : args.action === 'read' ? readFile('original') : listing([entry('a.txt', 'file', 8)]));
     const page = await openFiles();
@@ -364,8 +389,11 @@ if (!installed || !uiDeps) {
       assert.equal(page.editor().value, 'edited');
       assert.equal(page.meta(), t('files.modified')); assert.equal(page.footer(), t('files.modified'));
       assert.equal(leaving(), true, 'the browser is asked to confirm leaving');
-      for (const label of [t('agents.refresh'), t('agents.parent'), t('agents.upload'), t('files.root')]) assert.equal(page.control(label).disabled, true, label + ' waits for the edit');
-      for (const label of [t('files.view.search'), t('files.view.git')]) assert.equal(page.tab(label).disabled, true, label + ' waits for the edit');
+      // The edit belongs to its file: reading that file again, and a transfer, wait for it; the tree and the other views do not.
+      for (const label of [t('agents.refresh'), t('agents.upload')]) assert.equal(page.control(label).disabled, true, label + ' waits for the edit');
+      assert.equal(page.row('a.txt').disabled, false, 'the tree stays open while the edit waits');
+      assert.equal(page.control(t('files.closeFile')).disabled, false, 'and the file can be left for it with its edit');
+      for (const label of [t('files.view.search'), t('files.view.git')]) assert.equal(page.tab(label).disabled, false, label + ' stays open while the edit waits');
       assert.equal(page.control(t('acp.saveFile')).disabled, false); assert.ok(page.control(t('acp.saveFile')).classList.contains('rssh-native-button-primary'), 'saving is the way forward');
       assert.equal(page.control(t('acp.discardFile')).disabled, false);
       // The tab cannot be closed over an unsaved edit, and the page says why.
@@ -386,7 +414,7 @@ if (!installed || !uiDeps) {
       assert.equal(page.editor().readOnly, false); assert.equal(page.editor().value, 'edited');
       assert.equal(page.meta(), '6 B', 'the size is the one the Host reported after saving'); assert.equal(page.footer(), t('files.saved'));
       assert.equal(page.alert(), '', 'a file that has been saved is not gone on being called unsaved'); assert.equal(leaving(), false, 'nothing is unsaved any more');
-      assert.equal(page.control(t('agents.parent')).disabled, false); assert.equal(page.control(t('acp.saveFile')).disabled, true);
+      assert.equal($('.rssh-files-dirty', page.row('a.txt')), null, 'nor does its row in the tree'); assert.equal(page.control(t('acp.saveFile')).disabled, true);
       assert.equal(closeTab(page), 'closed', 'the tab can be closed again');
       // Discarding puts back what the Host last confirmed, and a refusal to close that was about that edit is gone with it.
       await typeInto(page.editor(), 'third');
@@ -449,8 +477,8 @@ if (!installed || !uiDeps) {
       await clickOn(page.control(t('files.preview'))); await settle();
       assert.ok($('.rssh-files-markdown', page.container));
 
-      // The folder of the code file, then the file.
-      await clickOn(page.control(t('agents.parent'))); await settle(); await clickOn(page.row('src')); await settle(); await clickOn(page.row('app.js')); await settle();
+      // The folder of the code file opens in place, then the file under it.
+      await clickOn(page.row('src')); await settle(); await clickOn(page.row('src/app.js')); await settle();
       const code = $('.rssh-files-code-preview', page.container);
       assert.equal(code.getAttribute('data-language'), 'javascript'); assert.equal(code.getAttribute('aria-label'), 'src/app.js', 'named for its path in the workspace');
       assert.deepEqual($$('.rssh-files-code-line', code).map(line => line.getAttribute('data-line')), ['1', '2']);
@@ -462,14 +490,13 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'const x = 2;\n');
       assert.equal(page.control(t('files.preview')).disabled, true, 'an edit is kept in the source until it is saved or discarded');
       assert.equal($('.rssh-files-code-preview', page.container), null);
-      assert.equal(page.control(t('agents.parent')).disabled, true, 'nor is the file left with its edit unsaved');
+      assert.equal(page.control(t('files.closeFile')).disabled, false, 'and the file can be left with its edit unsaved: the edit waits with it');
       await clickOn(page.control(t('acp.discardFile'))); await settle();
       assert.equal(page.editor().value, 'const x = 1;\nif (x) console.log(x);', 'the edit is gone; the source view the person chose stays');
       await clickOn(page.control(t('files.preview'))); await settle();
       assert.ok($('.rssh-files-code-preview', page.container), 'and the coloured view is one click away');
 
-      // JSON is tidied, and the toggle is there for it too.
-      await clickOn(page.control(t('agents.parent'))); await settle(); await clickOn(page.control(t('agents.parent'))); await settle();
+      // JSON is tidied, and the toggle is there for it too. The files at the root have stayed in the tree all along.
       await clickOn(page.row('package.json')); await settle();
       const json = $('.rssh-files-code-preview', page.container);
       assert.equal(json?.getAttribute('data-language'), 'json');
@@ -478,7 +505,7 @@ if (!installed || !uiDeps) {
       await clickOn(page.control(t('files.edit'))); await settle();
       assert.equal(page.editor()?.value, '{"b":1,"a":2}', 'the source is the file as it is');
       // A JSON file that does not parse is shown as it is, coloured like JSON: nothing tidied is made of it.
-      await clickOn(page.control(t('agents.parent'))); await settle(); await clickOn(page.row('broken.json')); await settle();
+      await clickOn(page.row('broken.json')); await settle();
       const broken = $('.rssh-files-code-preview', page.container);
       assert.ok(broken, 'shown in the code view');
       assert.equal(broken.getAttribute('data-language'), 'json');
@@ -498,7 +525,7 @@ if (!installed || !uiDeps) {
       assert.equal(image().getAttribute('src'), BASE + '/session-download?sessionId=s1&path=logo.png&inline=1'); assert.equal(image().getAttribute('alt'), 'logo.png');
       assert.equal(page.editor(), null); assert.equal(page.control(t('acp.saveFile')), undefined, 'a picture is not edited here');
       assert.equal(page.meta(), '2 KiB'); assert.equal(page.footer(), '', 'a picture is neither saved nor unsaved');
-      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj/logo.png');
+      assert.equal($('.rssh-files-document-path', page.container).getAttribute('title'), '/home/me/proj/logo.png', 'the document says where the Host said the picture is');
       const first = image();
       await use(first, new window.Event('error'));
       assert.equal(page.alert(), t('files.imageFailed'));
@@ -522,19 +549,20 @@ if (!installed || !uiDeps) {
       assert.equal(text('.rssh-file-document .rssh-files-empty p', page.container), t('agents.binary'));
       assert.equal($('img', page.container), null); assert.equal(page.editor(), null);
       assert.ok(downloadButton(page), 'it can still be downloaded');
-      await clickOn(page.control(t('agents.parent'))); await settle(); await clickOn(page.row('big.dat')); await settle();
+      // The rows of the tree stay while a file is open: the next file is one click away, and nothing is listed for it.
+      await clickOn(page.row('big.dat')); await settle();
       assert.equal(text('.rssh-file-document .rssh-files-empty p', page.container), t('acp.previewTooLarge'));
       assert.equal($('.rssh-file-document .rssh-files-empty p', page.container).textContent, t('acp.previewTooLarge'), 'one explanation, not two');
       assert.ok(downloadButton(page), 'and a way to download it');
-      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), 'big.dat', 'the file is where the page is, although nothing of it could be read');
-      await clickOn(page.control(t('agents.parent'))); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'back to the folder it is in');
+      assert.equal($('.rssh-files-document-path', page.container).textContent, 'big.dat', 'the file is named in the view although nothing of it could be read');
+      await clickOn(page.control(t('files.closeFile'))); await settle();
+      assert.equal($('.rssh-file-document', page.container), null, 'and it leaves the view, the tree staying');
       // A file that cannot be read at all: said with the Host's words, over the listing, with a retry of that read.
       answer('sessionFiles', () => ({ ok: false, error: { code: 'permission_denied', message: 'Permission denied' } }));
       await clickOn(page.row('gone.txt')); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'gone.txt' });
       assert.equal(page.alert(), 'Permission denied'); assert.equal(page.editor(), null, 'nothing is drawn as the file');
-      assert.ok($('.rssh-files-list', page.container), 'the listing stays');
+      assert.ok($('.rssh-files-tree', page.container), 'the tree stays');
       answer('sessionFiles', args => args.action === 'read' ? readFile('back') : listing([]));
       await clickOn(page.control(t('files.retry'))); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'gone.txt' }, 'the read that failed is the one retried');
@@ -548,9 +576,8 @@ if (!installed || !uiDeps) {
     try {
       await settle();
       assert.equal(text('.rssh-files-empty p', page.container), t('files.failed'));
-      assert.equal(page.alert(), 'No connection to the host'); assert.equal($('.rssh-files-list', page.container), null);
+      assert.equal(page.alert(), t('files.failed') + '： No connection to the host', 'the plugin\u2019s words, then the Host\u2019s reason'); assert.equal($('.rssh-files-tree', page.container), null);
       assert.equal(page.footer(), '', 'no count is given for a directory that was not read');
-      assert.equal(page.control(t('agents.parent')).disabled, true);
       answer('sessionFiles', () => listing([entry('a', 'file', 1)]));
       await clickOn(page.control(t('files.retry'))); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' });
@@ -558,12 +585,16 @@ if (!installed || !uiDeps) {
       // A refresh that fails keeps what was listed.
       answer('sessionFiles', () => ({ ok: false, error: { code: 'ssh_failed', message: 'offline' } }));
       await clickOn(page.control(t('agents.refresh'))); await settle();
-      assert.equal(page.rows().length, 1, 'the rows stay'); assert.equal(page.alert(), 'offline');
-      assert.equal(page.footer(), t('files.items', { count: 1 }));
-      // A failure with no words is named by the plugin.
+      assert.equal(page.rows().length, 1, 'the rows stay');
+      assert.deepEqual($$('.rssh-files-note', page.container).map(note => [note.getAttribute('data-note'), note.getAttribute('role'), note.querySelector('span').textContent, text('.rssh-files-retry', note)]), [['failed', 'alert', t('files.failed') + '： offline', '重试']], 'and the failure is said in a line of the tree, with the Host\u2019s reason and the way to try again');
+      assert.equal(page.footer(), '');
+      // A failure with no words is named by the plugin: that the remote files could not be read — in those words, not as a detection that failed.
+      assert.equal(t('files.failed'), '无法读取远端文件');
       answer('sessionFiles', () => ({ ok: false }));
-      await clickOn(page.control(t('files.retry'))); await settle();
-      assert.equal(page.alert(), t('agents.detectFailed'));
+      await clickOn($('.rssh-files-retry', page.container)); await settle();
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'the line\u2019s own way to try again reads the root again');
+      assert.deepEqual($$('.rssh-files-note', page.container).map(note => [note.getAttribute('data-note'), note.querySelector('span').textContent]), [['failed', '无法读取远端文件']], 'named once, in the plugin\u2019s own words');
+      assert.equal(page.alert(), '');
     } finally { await page.unmount(); }
   });
 
@@ -588,7 +619,7 @@ if (!installed || !uiDeps) {
       assert.deepEqual([$('progress', page.container)?.max, $('progress', page.container)?.value, text('.rssh-files-transfer-counts', page.container)], [8, 4, '4 B / 8 B'], 'bytes so far against the size, both the browser\u2019s own count');
       await answered(() => { uploads++; sent.answer(200, { ok: true, version: 'sha256:5', size: 8 }); });
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'list', path: '.' }, 'the folder is listed again for what is now in it');
-      assert.deepEqual(page.rows().map(row => row.title), ['notes.txt', 'new.txt']); assert.equal(page.alert(), '');
+      assert.deepEqual(page.rows().map(row => row.title), ['new.txt', 'notes.txt'], 'drawn in natural order'); assert.equal(page.alert(), '');
       assert.equal($('progress', page.container), null, 'nothing is on its way any more');
       assert.equal($('dialog', page.container), null, 'nothing was asked');
       // A name that is already there: asked, and nothing sent until it is confirmed.
@@ -646,7 +677,7 @@ if (!installed || !uiDeps) {
       assert.equal(text('.rssh-files-transfer-counts', page.container), '5 B / 10 B');
       assert.throws(() => closeTab(page), /Save or discard/);
       await clickOn(page.control(t('acp.stop'))); await settle();
-      assert.deepEqual([sending.aborted, page.files().getAttribute('aria-busy'), page.footer(), $('progress', page.container)], [true, 'false', t('files.items', { count: 1 }), null]);
+      assert.deepEqual([sending.aborted, page.files().getAttribute('aria-busy'), page.footer(), $('progress', page.container)], [true, 'false', '', null]);
       assert.equal(page.notice()?.textContent.trim(), t('files.uploadStopped'), 'said on its own line, not as a failure');
       assert.equal(page.alert(), ''); assert.equal(transfers.length, 1, 'nothing was sent again');
       assert.deepEqual(asked('sessionFiles'), [{ sessionId: 's1', action: 'list', path: '.' }], 'the folder was not listed again');
@@ -870,13 +901,13 @@ if (!installed || !uiDeps) {
     try {
       assert.equal(await clickNow(downloadButton(page), () => picks.length), 1);
       // The tab is moved to another conversation while the save dialog is open.
-      const moved = sessionId => page.rerender(RemoteFilesSidebar, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) });
+      const moved = sessionId => page.rerender(Files, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) });
       await moved('s2'); await settle();
       assert.deepEqual([page.rows().map(row => row.title), page.files().getAttribute('aria-busy')], [['plan.md'], 'false'], 'the new conversation is not held back');
       await answered(() => choosing.resolve({ name: 'plan.md' }));
       assert.equal(fetched(), 1, 'the file that was asked for is still requested');
       await answered(() => first.send(file.subarray(0, 1000)));
-      assert.deepEqual([$('progress', page.container), page.footer()], [null, t('files.items', { count: 1 })], 'and its progress is not shown here');
+      assert.deepEqual([$('progress', page.container), page.footer()], [null, ''], 'and its progress is not shown here');
       await answered(() => first.send(file.subarray(1000), receipt({ ok: true, version: 'sha256:1' })));
       await answered(() => first.end());
       assert.deepEqual([writables[0].closed, disk.get('plan.md'), page.alert(), page.notice()], [true, file, '', null]);
@@ -901,7 +932,7 @@ if (!installed || !uiDeps) {
     try {
       await clickOn(downloadButton(page)); await settle();
       const saving = transfers.at(-1);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       await answered(() => saving.progress(100, 1000));
       assert.equal($('progress', page.container), null, 'its progress is not shown here');
       await answered(() => saving.answer(200, new Blob([file, receipt({ ok: true, version: 'sha256:1' })])));
@@ -910,7 +941,7 @@ if (!installed || !uiDeps) {
       await clickOn(page.row('plan.md')); await settle();
       await clickOn(downloadButton(page)); await settle();
       const ending = transfers.at(-1);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       await answered(() => ending.abort());
       assert.deepEqual([page.alert(), page.files().getAttribute('aria-busy'), saved.length], ['', 'false', 1]);
     } finally { await page.unmount(); }
@@ -922,43 +953,23 @@ if (!installed || !uiDeps) {
     await use(input, new window.Event('change', { bubbles: true }));
   }
 
-  test('the remote terminal is offered only where DSH has a terminal panel; while it opens the button waits, and whatever came of it is said on its own line until dismissed', async () => {
-    const plain = await openFiles();
+  test('the files page offers no remote terminal of its own; a word about the page itself, such as a stopped upload, is said on its own line until it is dismissed', async () => {
+    answer('sessionFiles', () => listing([entry('a.txt', 'file', 1)]));
+    const page = await openFiles({ openTerminal: () => { throw new Error('the files page does not open a terminal any more'); } });
     try {
       await settle();
-      assert.equal($('.rssh-ws-terminal', plain.container), null, 'no terminal panel in this DSH: no entry');
-    } finally { await plain.unmount(); }
-    answer('sessionFiles', () => listing([entry('a.txt', 'file', 8)]));
-    const opening = deferred(); const askedToOpen = [];
-    const page = await openFiles({ openTerminal: (sessionId, report) => { askedToOpen.push(sessionId); return opening.promise.then(() => report('The remote terminal did not open.')); } });
-    try {
-      await settle();
-      const terminal = () => page.control(t('files.openTerminal'));
-      assert.equal(terminal().textContent.trim(), t('files.openTerminal')); assert.equal(terminal().disabled, false);
+      const tabs = $('[role="tablist"].rssh-ws-bar', page.container);
+      assert.deepEqual([tabs.children.length, $$('button', tabs).map(node => node.textContent.trim())], [3, [t('files.view.files'), t('files.view.search'), t('files.view.git')]], 'the bar over the page holds its three views, and nothing else');
       assert.equal(page.notice(), null, 'nothing to say yet');
-      await clickOn(terminal());
-      assert.deepEqual(askedToOpen, ['s1'], 'opened for this conversation');
-      assert.equal(terminal().disabled, true, 'it cannot be asked twice at once'); assert.equal(terminal().textContent.trim(), t('files.openingTerminal'));
-      assert.ok($('.rssh-ws-terminal svg.rssh-native-spinner', page.container));
-      assert.equal(page.alert(), '', 'a word about the terminal is not a failed directory listing');
-      await answered(() => opening.resolve());
-      assert.equal(terminal().disabled, false); assert.equal(terminal().textContent.trim(), t('files.openTerminal'));
-      assert.equal(text('.rssh-files-notice span', page.container), 'The remote terminal did not open.');
-      assert.equal(page.notice().getAttribute('role'), 'status');
-      assert.equal(page.alert(), '', 'still not a failed listing');
+      await choose($('input[type="file"]', page.container), new window.File(['0123456789'], 'big.bin')); await settle();
+      await clickOn(page.control(t('acp.stop'))); await settle();
+      assert.equal(text('.rssh-files-notice span', page.container), t('files.uploadStopped'), 'said on its own line, as a notice'); assert.equal(page.notice().getAttribute('role'), 'status');
       await clickOn(page.control(t('files.noticeClose')));
-      assert.equal(page.notice(), null);
-      // Asking again clears what was said before.
-      const second = deferred();
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }), openTerminal: () => second.promise });
-      await settle(); await clickOn(terminal()); await settle();
-      assert.equal(page.notice(), null);
-      await answered(() => second.resolve());
-      assert.equal(page.notice(), null, 'nothing to report: nothing is said');
+      assert.equal(page.notice(), null, 'and dismissed from there');
     } finally { await page.unmount(); }
   });
 
-  test('the page has three views of one workspace, chosen by its tabs, and they cannot be changed while a request is under way or an edit is unsaved', async () => {
+  test('the page has three views of one workspace, chosen by its tabs; they cannot be changed while a request is under way, and can be while an edit is unsaved', async () => {
     const pending = deferred(), pendingGit = deferred();
     answer('sessionFiles', () => pending.promise); answer('gitStatus', () => pendingGit.promise);
     const page = await openFiles();
@@ -980,7 +991,14 @@ if (!installed || !uiDeps) {
       assert.ok($('.rssh-files-toolbar', page.container));
       await clickOn(page.row('a.txt')); await settle();
       await typeInto(page.editor(), 'x');
-      assert.equal(page.tab(t('files.view.search')).disabled, true); assert.equal(page.tab(t('files.view.git')).disabled, true);
+      assert.equal(page.tab(t('files.view.search')).disabled, false); assert.equal(page.tab(t('files.view.git')).disabled, false, 'the edit does not hold the other views back');
+      await clickOn(page.tab(t('files.view.search'))); await settle();
+      assert.equal($('.rssh-ws[aria-label="' + t('search.title') + '"]', page.container) !== null, true, 'the search is shown');
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      assert.deepEqual(asked('gitStatus'), [{ sessionId: 's1' }], 'the Git changes are read for this conversation');
+      await clickOn(page.tab(t('files.view.files'))); await settle();
+      assert.equal(page.editor().value, 'x', 'and the edit is still on the page when the person comes back');
+      assert.equal(page.meta(), t('files.modified'));
     } finally { await page.unmount(); }
   });
 
@@ -990,32 +1008,68 @@ if (!installed || !uiDeps) {
     try {
       await settle();
       assert.deepEqual(asked('sessionFiles'), [{ sessionId: 's1', action: 'list', path: '.' }]);
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's2', action: 'list', path: '.' }, 'the new conversation\u2019s files are asked for it');
       page.navigation.params.path = 'docs/notes.txt'; page.navigation.revision = 2;
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
-      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's2', action: 'read', path: 'docs/notes.txt' }, 'a navigation that names a file opens it');
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      assert.deepEqual(asked('sessionFiles').find(args => args.action === 'read'), { sessionId: 's2', action: 'read', path: 'docs/notes.txt' }, 'a navigation that names a file opens it');
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's2', action: 'list', path: 'docs' }, 'and opens the folders on its way, which are listed');
       assert.equal(page.editor().value, 'of s2');
-      assert.equal($('.rssh-files-path', page.container).getAttribute('title'), '/home/me/proj/docs/notes.txt', 'the path the Host resolved');
-      assert.equal(text('.rssh-files-path-leaf', page.container), 'notes.txt');
+      assert.equal($('.rssh-files-document-path', page.container).getAttribute('title'), '/home/me/proj/docs/notes.txt', 'the path the Host resolved');
       // The same navigation again is not a new request.
       const before = asked('sessionFiles').length;
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       assert.equal(asked('sessionFiles').length, before);
       // An answer for a conversation that is no longer shown is not drawn.
       const slow = deferred(); answer('sessionFiles', () => slow.promise);
       page.navigation.revision = 3;
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's2', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle();
       answer('sessionFiles', args => args.action === 'read' ? readFile('of s3', { size: 5 }) : listing([entry('b.txt', 'file', 4)]));
-      await page.rerender(RemoteFilesSidebar, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: { ...page.navigation, params: {} } } }) }); await settle();
+      await page.rerender(Files, { sessionId: 's3', useTabInfo: () => ({ tab: { id: 'files', navigation: { ...page.navigation, params: {} } } }) }); await settle();
       await answered(() => slow.resolve(readFile('late answer of s2', { size: 21 })));
       assert.equal(page.editor(), null, 'a late answer for another conversation is dropped');
       assert.deepEqual(page.rows().map(row => row.title), ['b.txt'], 'what the new conversation asked for is what is shown');
-      assert.equal(page.footer(), t('files.items', { count: 1 }));
     } finally { await page.unmount(); }
   });
 
-  test('a navigation the app asks of the tab while a save or an upload is under way, or over an unsaved edit, is not followed and the page says why; a save or an upload under way for the conversation the tab has left does not hold the new one back, and its answer is not shown; a file picker closed without a file sends nothing', async () => {
+  test('an unsaved edit stays with its file: the file can be left for its folder, where it says it is modified, and it opens again with the edit without being read', async () => {
+    answer('sessionFiles', args => args.action === 'write' ? { ok: true, version: 'sha256:2', size: 5 } : args.action === 'read' ? readFile('original', { path: args.path }) : listing([entry('a.txt', 'file', 8), entry('b.txt', 'file', 8)]));
+    const page = await openFiles();
+    try {
+      await settle(); await clickOn(page.row('a.txt')); await settle();
+      await typeInto(page.editor(), 'typed');
+      // The file leaves the view by a control that says what it does.
+      const close = page.control(t('files.closeFile')); assert.deepEqual([close.getAttribute('aria-label'), close.title], [t('files.closeFile'), t('files.closeFile')]);
+      await clickOn(close); await settle();
+      assert.deepEqual([page.editor(), page.rows().map(row => row.title), text('.rssh-files-dirty', page.row('a.txt'))], [null, ['a.txt', 'b.txt'], t('files.modified')], 'left for the tree, where the file says on its row that it is modified');
+      assert.equal($('.rssh-files-dirty', page.row('b.txt')), null, 'and the other file, which has no edit, does not say so');
+      assert.throws(() => closeTab(page), /Save or discard/); await settle();
+      assert.equal(page.alert(), t('acp.unsavedFile'), 'the tab still cannot be closed over the edit that was left with its file');
+      // Another file opens meanwhile, as clean as the Host has it; the edit goes on waiting with its own file.
+      await clickOn(page.row('b.txt')); await settle();
+      assert.deepEqual([page.editor().value, page.meta(), page.footer()], ['original', '8 B', t('files.saved')]);
+      await clickOn(page.control(t('files.closeFile'))); await settle();
+      const reads = () => asked('sessionFiles').filter(args => args.action === 'read').length;
+      const before = reads();
+      await clickOn(page.row('a.txt')); await settle();
+      assert.deepEqual([reads(), page.editor().value, page.meta(), page.footer(), page.alert()], [before, 'typed', t('files.modified'), t('files.modified'), ''], 'opened again with its edit, as it was left: not read again, and nothing said against it');
+      // Saved from there, with the version that was read when the file was first opened.
+      await clickOn(page.control(t('acp.saveFile'))); await settle();
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'write', path: 'a.txt', content: 'typed', expectedVersion: 'sha256:1' });
+      assert.equal(page.footer(), t('files.saved')); assert.equal(closeTab(page), 'closed', 'and nothing is unsaved any more');
+      assert.equal($('.rssh-files-dirty', page.container), null, 'nor does the file go on saying so on its row');
+      // A file the Host named no path for beyond the workspace opens again under its path in the workspace, edit and all.
+      answer('sessionFiles', args => args.action === 'read' ? { ...readFile('original', { path: args.path }), remotePath: undefined } : listing([entry('a.txt', 'file', 8), entry('b.txt', 'file', 8)]));
+      await clickOn(page.row('b.txt')); await settle();
+      assert.deepEqual([text('.rssh-files-document-path', page.container), $('.rssh-files-document-path', page.container).getAttribute('title')], ['b.txt', 'b.txt'], 'known to the page by its path in the workspace alone');
+      await typeInto(page.editor(), 'typed too'); await clickOn(page.control(t('files.closeFile'))); await settle();
+      const askedBefore = asked('sessionFiles').length;
+      await clickOn(page.row('b.txt')); await settle();
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, $('.rssh-files-document-path', page.container).getAttribute('title')], [askedBefore, 'typed too', 'b.txt'], 'opened again with its edit, and not read again');
+    } finally { await page.unmount(); }
+  });
+
+  test('a navigation the app asks of the tab while a save or an upload is under way, or to the file that has an unsaved edit, is not followed and the page says why; one to another file over an unsaved edit is followed, and the edit waits with its file; a save or an upload under way for the conversation the tab has left does not hold the new one back, and its answer is not shown; a file picker closed without a file sends nothing', async () => {
     const writes = [];
     const tree = { s1: [entry('a.txt', 'file', 8)], s2: [entry('b.txt', 'file', 4)], s3: [entry('c.txt', 'file', 2)], s4: [entry('d.txt', 'file', 1)] };
     answer('sessionFiles', args => {
@@ -1027,7 +1081,7 @@ if (!installed || !uiDeps) {
     // The app navigates the tab, or moves it to another conversation, as it does from outside the page.
     const navigate = async (sessionId, revision, path) => {
       const navigation = { revision, params: path ? { path } : {} };
-      await page.rerender(RemoteFilesSidebar, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation } }) }); await settle();
+      await page.rerender(Files, { sessionId, useTabInfo: () => ({ tab: { id: 'files', navigation } }) }); await settle();
     };
     try {
       await settle(); await clickOn(page.row('a.txt')); await settle();
@@ -1043,18 +1097,31 @@ if (!installed || !uiDeps) {
       await answered(() => writes[0].resolve({ ok: true, version: 'sha256:2', size: 6 }));
       assert.equal(page.alert(), '', 'once the save is done, nothing is said against moving on');
       assert.equal(page.footer(), t('files.saved'));
-      // Over an edit that is not saved.
+      // Over an edit that is not saved: another file opens, and the edit waits with its own file.
       await typeInto(page.editor(), 'more');
       await navigate('s1', 3, 'other.txt');
-      assert.equal(asked('sessionFiles').length, askedBefore); assert.equal(page.alert(), t('acp.unsavedFile'), 'the page says the edit is not saved');
+      assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'read', path: 'other.txt' }, 'the navigation is followed');
+      assert.equal(page.editor().value, 'original s1', 'the other file is shown'); assert.equal(page.alert(), '', 'nothing is held back, so nothing is said');
+      assert.throws(() => closeTab(page), /Save or discard/, 'and the tab still cannot be closed: the edit of the first file is not saved'); await settle();
+      assert.equal(page.alert(), t('acp.unsavedFile'));
+      // Back to that file: it is shown as it was left, with its edit, and is not read again.
+      const reads = asked('sessionFiles').length;
+      await navigate('s1', 4, 'a.txt');
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, page.alert()], [reads, 'more', ''], 'nothing is asked of the Host for it, and nothing is said against the edit');
+      // Asked to read again the file whose edit is on the page and not saved, the tab does not: what was typed would be replaced.
+      await navigate('s1', 5, 'a.txt');
+      assert.deepEqual([asked('sessionFiles').length, page.editor().value, page.alert()], [reads, 'more', t('acp.unsavedFile')], 'nothing is read, the edit is as it was, and that is why');
       await clickOn(page.control(t('acp.discardFile'))); await settle();
-      assert.equal(page.alert(), '', 'and nothing more once the edit is discarded');
+      assert.equal(page.editor().value, 'edited'); assert.equal(page.alert(), '', 'and nothing more once the edit is discarded');
       // The tab moves to another conversation while a save of the one before is under way: the new conversation is not held back by it, and the answer to the save is not shown there.
       await typeInto(page.editor(), 'again'); await clickOn(page.control(t('acp.saveFile'))); await settle();
       assert.equal(writes.length, 2);
       await navigate('s2', 1);
       assert.deepEqual(page.rows().map(row => row.title), ['b.txt'], 'the files of the new conversation are shown');
-      assert.equal(page.footer(), t('files.items', { count: 1 }), 'not still saying a file is being saved');
+      assert.equal(page.footer(), '', 'not still saying a file is being saved');
+      // The edit that was under way for the conversation before is not kept for this one, under its path or any other: nothing of it waits here.
+      assert.doesNotThrow(() => act(() => { assertFileCloseAllowed('s2', { id: 'files' }); }), 'nothing holds this conversation\u2019s tab open');
+      assert.equal(page.control(t('agents.upload')).disabled, false, 'and no edit waits for a transfer');
       await answered(() => writes[1].resolve({ ok: false, error: { code: 'file_conflict', message: 'changed on the host' } }));
       assert.equal(page.alert(), '', 'the refusal of the save of the conversation before is not shown');
       assert.deepEqual(page.rows().map(row => row.title), ['b.txt']);
@@ -1064,7 +1131,7 @@ if (!installed || !uiDeps) {
       assert.equal(transfers.length, 1, 'the upload is under way'); assert.equal(page.footer(), t('files.uploading', { name: 'new.txt' }) + t('acp.stop'));
       await navigate('s3', 1);
       assert.deepEqual(page.rows().map(row => row.title), ['c.txt'], 'the files of the new conversation are shown');
-      assert.equal(page.footer(), t('files.items', { count: 1 }));
+      assert.equal(page.footer(), '');
       await answered(() => transfers[0].answer(400, { ok: false, error: { code: 'disk_full', message: 'no space left' } }));
       assert.equal(page.alert(), '', 'the refusal of the upload of the conversation before is not shown');
       assert.deepEqual(page.rows().map(row => row.title), ['c.txt']);
@@ -1076,13 +1143,243 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.rows().map(row => row.title), ['d.txt']);
       await answered(() => transfers[1].fail());
       assert.equal(page.alert(), '', 'the failure of the upload of the conversation before is not shown');
-      assert.deepEqual(page.rows().map(row => row.title), ['d.txt']); assert.equal(page.footer(), t('files.items', { count: 1 }));
+      assert.deepEqual(page.rows().map(row => row.title), ['d.txt']);
       // A file picker closed without choosing a file sends nothing.
       Object.defineProperty(input, 'files', { configurable: true, value: [] });
       const sent = requests.length;
       await use(input, new window.Event('change', { bubbles: true })); await settle();
       assert.deepEqual([requests.length, transfers.length], [sent, 2], 'nothing is sent, and nothing is asked');
-      assert.equal(page.footer(), t('files.items', { count: 1 }));
+      assert.equal(page.footer(), '');
     } finally { await page.unmount(); }
+  });
+  // ---- The menu of a path ----
+  // A gesture on a row, as a browser makes it: a right-click at a point of the row, or the menu key on it (Shift+F10).
+  const rightClickOn = element => act(async () => { element.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 })); });
+  const menuKeyOn = element => act(async () => { element.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'F10', shiftKey: true })); });
+  // The items of the menu the service opened last, asked as the plugin's entry asks for them (index.js, which tests/coverage-client-views-r
+  // drives as it is) with the page's real ways: the way to the side chat is handed only where the conversation shows its chat, and here
+  // keeps what it is offered.
+  const sideChat = [];
+  const itemsOf = menus => { const { target } = menus.opened.at(-1); return pathMenuActions(target, { t: locale.t, page: pathMenuPage(target),
+    ask: composerState(target.value.sessionId) === 'absent' ? undefined : text => { sideChat.push(text); return true; }, notify: menus.notify }); };
+  const ids = items => items.map(item => item.id);
+  // An item chosen, as the service runs it, within React's scope — for what it does to the page is drawn at once.
+  const chosen = async (menus, action) => { await act(async () => { await menus.choose(action); }); };
+  // A composer of the conversation on screen, as the conversation's page shows it (src/client/draft-bridge.js): what it holds, how often
+  // it was written to, and whether a message is on its way.
+  function composerOf(draft = '') {
+    const held = { sending: false, draft, writes: 0 };
+    const composer = { getSnapshot: () => ({ sending: held.sending, draft: held.draft }), setDraft(update) { held.writes++; held.draft = typeof update === 'function' ? update(held.draft) : update; } };
+    return { held, show: () => showComposer('s1', composer) };
+  }
+
+  test('a row of the tree has the app\u2019s own context menu: a right-click hands the service what the row is — the conversation, the tab, the path as the tree reported it and whether it is a file or a folder — and so does the menu key; and the menu offers an item only where it applies', async () => {
+    answer('sessionFiles', () => listing([entry('docs', 'directory'), entry('a.txt', 'file', 12)]));
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    try {
+      await settle();
+      await rightClickOn(page.row('docs'));
+      assert.deepEqual([menus.opened.length, menus.opened[0].point, menus.opened[0].target], [1, { x: 30, y: 40 },
+        { kind: 'remote-workspace-path', value: { sessionId: 's1', tab: 'files', path: 'docs', entry: 'directory', changes: [] } }]);
+      // The menu key opens it below the row, for the same row.
+      await menuKeyOn(page.row('a.txt'));
+      assert.deepEqual([menus.opened.length, menus.opened[1].point, menus.opened[1].target.value], [2, { key: true }, { sessionId: 's1', tab: 'files', path: 'a.txt', entry: 'file', changes: [] }]);
+      const of = target => pathMenuActions(target, { t: locale.t, page: pathMenuPage(target), notify: menus.notify });
+      // A folder has its two paths, and nothing else: it is not downloaded, referenced or asked about.
+      const folder = of(menus.opened[0].target);
+      assert.deepEqual([ids(folder), folder.map(item => item.label), folder.some(item => item.separatorBefore)], [['copyPath', 'copyRelativePath'], [t('pathMenu.copyPath'), t('pathMenu.copyRelativePath')], false]);
+      // A file: its download, its two paths, and the way to reference it. No question to a side chat: no conversation is showing its chat here.
+      const file = of(menus.opened[1].target);
+      assert.deepEqual([ids(file), file.map(item => !!item.separatorBefore)], [['download', 'copyPath', 'copyRelativePath', 'reference'], [false, true, false, true]], 'each group is set apart from the one before it');
+      assert.deepEqual([file[0].label, file[0].icon, file[0].disabled, file[3].label], [t('pathMenu.download'), { key: 'remote-ssh.menu.download' }, false, t('pathMenu.reference')]);
+      // The items are decided as the page stands when the menu opens: while a read is under way the download is offered and not available, as the document\u2019s own download is.
+      const reading = deferred(); answer('sessionFiles', () => reading.promise);
+      await clickOn(page.row('a.txt'));
+      await rightClickOn(page.row('a.txt'));
+      assert.equal(itemsOf(menus)[0].disabled, true);
+    } finally { await page.unmount(); }
+    // Where the Host has not said where the workspace is, the absolute path is not offered: it is not made up.
+    answer('sessionFiles', () => ({ ok: true, entries: [entry('a.txt', 'file', 12)] }));
+    const unsaid = createMenuService();
+    const unsaidPage = await openFiles({ menus: unsaid });
+    try {
+      await settle(); await rightClickOn(unsaidPage.row('a.txt'));
+      assert.deepEqual(ids(itemsOf(unsaid)), ['download', 'copyRelativePath', 'reference']);
+    } finally { await unsaidPage.unmount(); }
+  });
+
+  test('a file is downloaded from its row without being opened first: where to save is asked for before anything is requested — the file\u2019s own name suggested — then the file is streamed to that place and kept there once the Host\u2019s receipt says it arrived intact; closing the dialog without a place downloads nothing', async () => {
+    const file = bytes('row one\nrow two\n');
+    answer('sessionFiles', args => args.action === 'read' ? readFile('# a plan\n') : listing([entry('docs', 'directory'), entry('a.txt', 'file', file.length)]));
+    const choosing = deferred();
+    offerSavePicker(() => choosing.promise);
+    const sending = willSend(file.length + TRANSFER_RECEIPT_BYTES);
+    disk.set('a.txt', 'what was there');
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    try {
+      await settle(); await rightClickOn(page.row('a.txt'));
+      const download = itemsOf(menus)[0];
+      assert.equal(download.id, 'download');
+      assert.equal(page.control(t('agents.download')), undefined, 'the file is not open, so the document\u2019s own download is not on the page');
+      // Choosing the item asks the browser where to save, by the file\u2019s name; nothing is asked of the Host, and no byte of the file is requested.
+      await act(async () => { await chosen(menus, download); });
+      const seen = [picks.map(pick => pick.name), fetched(), page.files().getAttribute('aria-busy')];
+      assert.deepEqual(seen, [['a.txt'], 0, 'true'], 'in the choice\u2019s own call stack the place is asked for');
+      assert.deepEqual([asked('sessionFiles').filter(args => args.action === 'read'), $('progress', page.container)], [[], null], 'the file is not opened, or read, to be downloaded; and nothing is counted');
+      await answered(() => choosing.resolve({ name: 'a.txt' }));
+      assert.deepEqual([fetched(), requests.find(request => request.method === 'session-download').url, writables.length], [1, BASE + '/session-download?sessionId=s1&path=a.txt&receipt=1', 1], 'only once a place is chosen is the file asked for, to be written there');
+      assert.equal(page.footer(), t('files.downloading', { name: 'a.txt' }) + t('acp.stop'));
+      await answered(() => sending.send(file, receipt({ ok: true, version: 'sha256:1' }))); await answered(() => sending.end());
+      assert.deepEqual([writables[0].closed, disk.get('a.txt')], [true, file]);
+      assert.deepEqual([page.files().getAttribute('aria-busy'), page.alert(), page.notice(), page.editor(), asked('sessionFiles').filter(args => args.action === 'read').length], ['false', '', null, null, 0], 'the page is as it was, with no file opened');
+      assert.equal(closeTab(page), 'closed');
+      // The dialog is closed without choosing a place: nothing is requested and nothing written, and it is said as a stopped download is.
+      offerSavePicker(Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }));
+      await rightClickOn(page.row('a.txt'));
+      await act(async () => { await chosen(menus, itemsOf(menus)[0]); }); await settle();
+      assert.deepEqual([fetched(), writables.length, disk.get('a.txt'), page.notice()?.textContent.trim(), page.files().getAttribute('aria-busy')], [1, 1, file, t('files.downloadStopped'), 'false']);
+    } finally { await page.unmount(); }
+  });
+
+  test('from the menu a path is copied as the tree reported it, and — where the Host said where the workspace is — as it is on the host; that it was copied is said briefly. Where the browser does not let the page copy, the path is shown on the page, to be copied by hand, and that is said', async () => {
+    answer('sessionFiles', args => args.action === 'list' && args.path === 'docs' ? listing([entry('a.txt', 'file', 12)], 'docs') : listing([entry('docs', 'directory')]));
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    const copied = [];
+    try {
+      await settle(); await clickOn(page.row('docs')); await settle();
+      await rightClickOn(page.row('docs/a.txt'));
+      const items = itemsOf(menus), item = id => items.find(item => item.id === id);
+      // The browser lets the page copy: each path as it stands, and a word that it was copied.
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied.push(text); } } });
+      await chosen(menus, item('copyRelativePath')); await chosen(menus, item('copyPath'));
+      assert.deepEqual([copied, menus.notices], [['docs/a.txt', '/home/me/proj/docs/a.txt'], [{ message: t('pathMenu.copied'), success: true }, { message: t('pathMenu.copied'), success: true }]]);
+      // The browser refuses: the path is on the page, in a line that can be read and selected, and it says why. Nothing says it was copied.
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new DOMException('Document is not focused', 'NotAllowedError'); } } });
+      await chosen(menus, item('copyPath'));
+      assert.deepEqual([copied.length, menus.notices.length, $('span', page.notice()).textContent, page.notice().getAttribute('role')], [2, 2, t('pathMenu.copyRefused', { path: '/home/me/proj/docs/a.txt' }), 'status']);
+      await chosen(menus, item('copyRelativePath'));
+      assert.equal($('span', page.notice()).textContent, t('pathMenu.copyRefused', { path: 'docs/a.txt' }), 'the line follows the last path that could not be copied');
+      // A browser with no clipboard to offer the page is refused all the same.
+      delete navigator.clipboard;
+      await chosen(menus, item('copyRelativePath'));
+      assert.deepEqual([$('span', page.notice()).textContent, copied.length], [t('pathMenu.copyRefused', { path: 'docs/a.txt' }), 2]);
+    } finally { delete navigator.clipboard; await page.unmount(); }
+  });
+
+  test('a path is referenced in the composer of its conversation only while that conversation shows its composer, and a message is not on its way: what goes into the draft is the path as reported — for a file Git reported as changed, with what Git said of it, and no number Git did not give — and nothing is sent or attached. Where it cannot go in, that is said. A question to the side chat, carrying the same words, is offered only where the conversation shows its chat', async () => {
+    answer('sessionFiles', () => listing([entry('docs', 'directory'), entry('a.txt', 'file', 12)]));
+    answer('gitStatus', { ok: true, branch: 'main', unstaged: [{ path: 'src/app.js', status: 'modified', additions: 3, deletions: 1 }, { path: 'notes/new.txt', status: 'untracked' }, { path: 'gone.txt', status: 'deleted' }],
+      staged: [{ path: 'src/app.js', status: 'added', additions: 12 }, { path: 'both.txt', status: 'renamed', from: 'old.txt', additions: 4, deletions: 2 }] });
+    const menus = createMenuService();
+    const page = await openFiles({ menus });
+    const by = (items, id) => items.find(item => item.id === id);
+    try {
+      await settle();
+      // No page of the conversation shows its composer: the item is there, and choosing it says that nothing was written.
+      await rightClickOn(page.row('a.txt'));
+      const unshown = itemsOf(menus);
+      assert.deepEqual([ids(unshown), unshown.some(item => item.id === 'sideChat')], [['download', 'copyPath', 'copyRelativePath', 'reference'], false], 'no side chat is offered where the conversation shows no chat');
+      await chosen(menus, by(unshown, 'reference'));
+      assert.deepEqual(menus.notices, [{ message: t('pathMenu.noComposer'), success: false }]);
+      assert.deepEqual([composerState('s1'), sideChat], ['absent', []]);
+      // The conversation shows its composer: the reference goes after what the draft holds, set apart from it; nothing is said, for it is on screen.
+      const composer = composerOf('look at this: '), shown = composer.show();
+      await rightClickOn(page.row('a.txt'));
+      const file = itemsOf(menus);
+      assert.deepEqual([ids(file), file.at(-1).label], [['download', 'copyPath', 'copyRelativePath', 'reference', 'sideChat'], t('acp.askInSideChat')]);
+      await chosen(menus, by(file, 'reference'));
+      assert.deepEqual([composer.held, menus.notices.length], [{ sending: false, draft: 'look at this: `a.txt`', writes: 1 }, 1]);
+      assert.equal(asked('sessionFiles').length, 1, 'nothing is sent, and no file is attached: the Host is asked for nothing');
+      // A change: the menu of its row has the way into the editor, and its reference carries what Git said of it, list by list — the
+      // status, and each count where Git counted it.
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      const rowOf = path => $$('.rssh-files-row', page.container).find(row => row.title === path);
+      const menuFor = async path => { await rightClickOn(rowOf(path)); return itemsOf(menus); };
+      const both = await menuFor('src/app.js');
+      assert.deepEqual([ids(both), both[0].label], [['open', 'copyPath', 'copyRelativePath', 'reference', 'sideChat'], t('git.openFile')]);
+      assert.deepEqual(menus.opened.at(-1).target.value.changes, [{ list: 'unstaged', status: 'modified', additions: 3, deletions: 1 }, { list: 'staged', status: 'added', additions: 12 }]);
+      await chosen(menus, by(both, 'reference'));
+      assert.equal(composer.held.draft, 'look at this: `a.txt` `src/app.js`（未暂存：修改 +3 −1；已暂存：新增 +12）', 'a count Git did not give is not written: the version in the index has no deletions to its name');
+      await chosen(menus, by(await menuFor('notes/new.txt'), 'reference'));
+      assert.equal(composer.held.draft.endsWith('`notes/new.txt`（未暂存：未跟踪）'), true, 'a file Git counts nothing of has no number');
+      await chosen(menus, by(await menuFor('both.txt'), 'reference'));
+      assert.equal(composer.held.draft.endsWith('`both.txt`（已暂存：重命名 +4 −2）'), true);
+      // A file Git reports as deleted has nothing to open in the editor, as the button under its diff has not; what became of it is still referenced.
+      const gone = await menuFor('gone.txt');
+      assert.deepEqual([ids(gone), by(gone, 'reference').label], [['copyPath', 'copyRelativePath', 'reference', 'sideChat'], t('pathMenu.reference')]);
+      // The way into the editor is the one under the diff: the file is opened in the view below the tree, in the files view.
+      await chosen(menus, by(await menuFor('src/app.js'), 'open'));
+      await settle();
+      assert.deepEqual([page.tab(t('files.view.files')).getAttribute('aria-selected'), asked('sessionFiles').find(args => args.action === 'read')], ['true', { sessionId: 's1', action: 'read', path: 'src/app.js' }]);
+      // The question to the side chat carries the same words as the reference does.
+      sideChat.length = 0;
+      await clickOn(page.tab(t('files.view.git'))); await settle();
+      await chosen(menus, by(await menuFor('src/app.js'), 'sideChat'));
+      assert.deepEqual(sideChat, ['`src/app.js`（未暂存：修改 +3 −1；已暂存：新增 +12）']);
+      assert.equal(composer.held.writes, 4, 'a question to the side chat writes nothing into the draft of the conversation');
+      // While a message of the conversation is on its way the draft cannot change: that is said, and nothing is written.
+      composer.held.sending = true;
+      await chosen(menus, by(await menuFor('src/app.js'), 'reference'));
+      assert.deepEqual([menus.notices.at(-1), composer.held.writes], [{ message: t('pathMenu.sending'), success: false }, 4]);
+      composer.held.sending = false;
+      // The conversation stops showing its composer: no question is offered any more, and a reference says it went nowhere.
+      shown();
+      const left = await menuFor('src/app.js');
+      assert.deepEqual([ids(left), composerState('s1')], [['open', 'copyPath', 'copyRelativePath', 'reference'], 'absent']);
+      await chosen(menus, by(left, 'reference'));
+      assert.equal(menus.notices.at(-1).message, t('pathMenu.noComposer'));
+    } finally { await page.unmount(); }
+  });
+
+  test('a navigation the app asks of the tab that names a line with its path — as a tool of the conversation does — brings the file to that line once it is shown; one that names no line, or none a file has, opens the file as before', async () => {
+    const code = 'const one = 1;\nconst two = 2;\nconst three = 3;\nconst four = 4;\n', text = 'alpha\nbeta\ngamma\ndelta\n';
+    answer('sessionFiles', args => args.action === 'read' ? readFile(args.path === 'app.js' ? code : text) : listing([entry('app.js', 'file', code.length), entry('notes.txt', 'file', text.length)]));
+    const page = await openFiles();
+    const show = async params => { page.navigation.params = params; page.navigation.revision++; await page.rerender(Files, { sessionId: 's1', useTabInfo: () => ({ tab: { id: 'files', navigation: page.navigation } }) }); await settle(); };
+    try {
+      await settle();
+      // A code preview has one element to a line: that line is scrolled to and marked.
+      await show({ path: 'app.js', line: 3 });
+      const line = $('.rssh-files-code-line[data-line="3"]', page.container);
+      // (The row of the file in the tree is brought into view too, as the current one.)
+      assert.deepEqual([asked('sessionFiles').find(args => args.action === 'read'), scrolledIntoView.filter(([element]) => element.hasAttribute('data-line')).map(([element, options]) => [element.dataset.line, options.block]), line.classList.contains('rssh-files-line-target')],
+        [{ sessionId: 's1', action: 'read', path: 'app.js' }, [['3', 'center']], true]);
+      // A plain editor has one text area: the line is selected, which brings it into view.
+      await show({ path: 'notes.txt', line: 2 });
+      const selected = () => page.editor().value.slice(page.editor().selectionStart, page.editor().selectionEnd);
+      assert.equal(selected(), 'beta');
+      // With no line named, the file opens as it did: no line is looked for — none is selected, and the editor is left as it was.
+      let selections = 0;
+      const editor = page.editor(), select = editor.setSelectionRange.bind(editor);
+      editor.setSelectionRange = (...range) => { selections++; select(...range); };
+      await show({ path: 'notes.txt' });
+      assert.deepEqual([selections, selected()], [0, 'beta']);
+      // A line that is no line of a file — a file has no line 0, and a line is a whole number — is not looked for either.
+      await show({ path: 'notes.txt', line: 0 }); await show({ path: 'notes.txt', line: '2' }); await show({ path: 'notes.txt', line: 2.5 });
+      assert.deepEqual([selections, selected()], [0, 'beta'], 'no line is selected: the file is opened as it is');
+    } finally { await page.unmount(); }
+  });
+
+  test('what the page gives the menu is the page as it stands — where the Host said the workspace is, and its download, its opening and its notice line — and it is taken back when the page goes', async () => {
+    const root = deferred(); answer('sessionFiles', () => root.promise);
+    const page = await openFiles();
+    const target = pathMenuTarget('s1', 'files', { path: 'a.txt', entry: 'file' });
+    try {
+      assert.equal(pathMenuPage(target).root, '', 'the Host has not yet said where the workspace is');
+      await answered(() => root.resolve(listing([entry('a.txt', 'file', 12)])));
+      assert.equal(pathMenuPage(target).root, '/home/me/proj');
+      pathMenuPage(target).say('a word about the page');
+      await settle();
+      assert.equal($('span', page.notice()).textContent, 'a word about the page');
+      await act(async () => { pathMenuPage(target).open('a.txt'); }); await settle();
+      assert.equal(asked('sessionFiles').at(-1).action, 'read');
+      // Another conversation\u2019s tab, or another tab, is not this page.
+      assert.equal(pathMenuPage(pathMenuTarget('s2', 'files', { path: 'a.txt', entry: 'file' })), undefined);
+      assert.equal(pathMenuPage(pathMenuTarget('s1', 'other', { path: 'a.txt', entry: 'file' })), undefined);
+    } finally { await page.unmount(); }
+    assert.equal(pathMenuPage(target), undefined, 'nothing of the page is left for a menu to act on');
   });
 }

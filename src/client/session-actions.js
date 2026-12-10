@@ -5,7 +5,7 @@ import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
 
 export const messages={
   zh:{
-    'session.viewSync':'查看同步状态','session.renameUnsynced':'重命名（远端未同步）','session.more':'会话操作','session.rename':'重命名','session.pin':'置顶','session.unpin':'取消置顶',
+    'session.viewSync':'查看同步状态','session.renameUnsynced':'重命名（远端未同步）','session.rename':'重命名','session.pin':'置顶','session.unpin':'取消置顶',
     'session.fork':'分叉','session.remoteFork':'分叉远端会话','session.forkUnavailable':'远端分叉暂不可用',
     'session.renameTitle':'重命名远端会话','session.title':'会话名称','session.save':'保存','session.close':'关闭',
     'session.renameUnknown':'DSH 名称已保存，远端结果尚未确认；可稍后重试同步：','session.renamePartial':'DSH 名称已保存，但远端标题尚未同步：','session.renameFailed':'重命名失败',
@@ -30,7 +30,7 @@ export const messages={
     'session.terminating':'正在确认远端会话结束…','session.terminated':'远端会话已结束，历史记录仍可查看','session.terminateFailed':'未能确认远端会话已结束。恢复信息已保留，请重连后核实。',
   },
   en:{
-    'session.viewSync':'View synchronization','session.renameUnsynced':'Rename (remote unsynced)','session.more':'Session actions','session.rename':'Rename','session.pin':'Pin','session.unpin':'Unpin',
+    'session.viewSync':'View synchronization','session.renameUnsynced':'Rename (remote unsynced)','session.rename':'Rename','session.pin':'Pin','session.unpin':'Unpin',
     'session.fork':'Fork','session.remoteFork':'Fork remote conversation','session.forkUnavailable':'Remote fork unavailable',
     'session.renameTitle':'Rename remote conversation','session.title':'Session name','session.save':'Save','session.close':'Close',
     'session.renameUnknown':'The DSH name was saved; the remote outcome is unconfirmed. Retry synchronization later: ','session.renamePartial':'The DSH name was saved, but the remote title is not synchronized: ','session.renameFailed':'Rename failed',

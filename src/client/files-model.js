@@ -17,10 +17,6 @@ export function formatFileSizeOver(size, limit) {
 export function fileEntryPath(directory, name) {
   return directory === '.' ? name : directory.replace(/\/$/, '') + '/' + name;
 }
-export function fileDirectory(path) {
-  const index = path.lastIndexOf('/');
-  return index < 0 ? '.' : path.slice(0, index) || '/';
-}
 export function fileViewState({ busy, loaded, preview, entries, error }) {
   if (preview) return 'preview';
   if (!loaded && busy) return 'loading';

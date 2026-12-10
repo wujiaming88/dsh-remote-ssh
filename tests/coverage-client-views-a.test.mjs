@@ -612,7 +612,8 @@ if (!installed || !uiDeps) {
 
   test('an open row shows its chevron; a running one shimmers, with a decorative copy that holds no second link; a path summary opens the file', async () => {
     const opened = [], toggled = [];
-    const view = await mount(h(NativeToolRow, { title: 'Read', summary: 'src/a.ts:3', path: 'src/a.ts', pathLabel: 'src/a.ts:3', onOpenOutput: (...args) => opened.push(args), open: true, running: true, toggle: () => toggled.push(1) }));
+    // The row is given the line its location names, as a tool's card gives it (cards.js).
+    const view = await mount(h(NativeToolRow, { title: 'Read', summary: 'src/a.ts:3', path: 'src/a.ts', pathLabel: 'src/a.ts:3', line: 3, onOpenOutput: (...args) => opened.push(args), open: true, running: true, toggle: () => toggled.push(1) }));
     const row = $('.rssh-native-tool-row', view.container);
     assert.equal(row.getAttribute('aria-expanded'), 'true');
     assert.equal($('.rssh-native-tool-icon-idle', view.container), null, 'no glyph while open');
@@ -627,7 +628,7 @@ if (!installed || !uiDeps) {
     const link = $('.rssh-native-tool-file-link', view.container);
     assert.equal(link.textContent, 'src/a.ts:3'); assert.equal(link.getAttribute('title'), 'src/a.ts:3'); assert.equal(link.type, 'button');
     await click(link);
-    assert.deepEqual(opened, [['src/a.ts']]); assert.equal(toggled.length, 0, 'opening the file does not also open the row');
+    assert.deepEqual(opened, [['src/a.ts', 3]], 'the file, and the line its label names, go to the opening'); assert.equal(toggled.length, 0, 'opening the file does not also open the row');
     await press(link, 'Enter'); assert.equal(toggled.length, 0, 'nor does a key pressed on the link');
     await view.unmount();
   });

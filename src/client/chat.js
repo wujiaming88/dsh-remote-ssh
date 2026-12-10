@@ -30,6 +30,7 @@ import {MAX_TEXT_BYTES} from './file-intake.js';
 const sized=details=>details&&Object.fromEntries(Object.entries(details).map(([key,value])=>[key,key==='size'?formatFileSizeOver(value,details.limit):key==='limit'?formatFileSize(value):value]));
 import {usageDetails} from './usage-model.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
+import {showComposer} from './draft-bridge.js';
 
 function useClient(backend,clients) {
   const [client,setClient]=React.useState(()=>clients.peek(backend));
@@ -220,8 +221,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // Returns what happened, so the row that was clicked can say so itself:
   // 'image' | 'opened' | 'outside' | 'unavailable'. The workspace root is only
   // known for sure from the server (the client's copy arrives late), which is
-  // why this stays async and the row cannot know in advance.
-  async function openFile(path, proof) {
+  // why this stays async and the row cannot know in advance. A line the tool
+  // named with the file goes to the panel with it: the file opens at that line.
+  async function openFile(path, proof, line) {
     // A proof is an object. The subagent output button already passed a second
     // argument — the subagent's title, a string — before this parameter existed;
     // anything that is not the proof object falls through to the old path.
@@ -236,9 +238,14 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       if (!root || !relative.startsWith(root + '/')) return 'outside';
       relative = relative.slice(root.length + 1);
     }
-    openRemoteFile(relative);
+    openRemoteFile(relative, line);
     return 'opened';
   }
+  // While the composer is on screen, other parts of the plugin may put text into this conversation's draft (src/client/draft-bridge.js);
+  // where it is not, nothing is. The side chat of a conversation is offered where its composer is shown, as the toolbar for
+  // selected text is.
+  const composerShown = !remoteStatus.closed && !(state.loading || !state.binding || state.failure);
+  React.useLayoutEffect(() => composerShown ? showComposer(sid, composer) : undefined, [sid, composer, composerShown]);
   // A text-like file too large to paste was attached as a file instead; said
   // once, here — for as long as it is still on the message — and forgotten
   // when the message is sent, when an attachment is removed, or with the next files.

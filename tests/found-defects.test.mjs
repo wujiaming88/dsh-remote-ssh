@@ -15,14 +15,19 @@ test('search results that were found are drawn, each on its own row with its pat
   // Before: the glyph before each result was used without being imported, so drawing any result threw
   // "FileGlyph is not defined" and the list stayed empty.
   const {WorkspaceSearch}=await import('../src/client/files-search.js');
+  // What the search keeps is kept by the page's own store (useWorkspaceViews, src/client/files.js): the view is drawn with it above it, as the page holds it.
+  const {useWorkspaceViews}=await import('../src/client/files.js');
+  const {react:React}=globalThis.__ecStandins;
+  // Drawn in one hook context: the store's hooks, then the view's, as a page and its view keep theirs for as long as the page is shown.
+  const SearchPage=props=>{const store=useWorkspaceViews('s1');const handle=React.useRef(null);return WorkspaceSearch({contextMenu:()=>({}),...props,view:store.views.search,onView:store.search,scroll:store.searchScroll,handle});};
   transport(method=>method!=='workspaceSearch'?{ok:true}:{ok:true,results:[{path:'src/a.js',line:3,text:'needle here'},{path:'src/deep/b.js',line:7,text:'a needle too'}]});
   t.after(unmountAll);const none=rejections(t);const hooks=newHooks();
   // The pause before a search is the request to search: it is not waited for here.
   const realsetTimeout=globalThis.setTimeout,pause=()=>new Promise(resolve=>realsetTimeout(resolve,30));
   globalThis.setTimeout=(fn,ms,...rest)=>realsetTimeout(fn,0,...rest);t.after(()=>{globalThis.setTimeout=realsetTimeout;});
-  let tree=mount(WorkspaceSearch,{sessionId:'s1'},hooks);
-  searchBox(tree).props.onChange({target:{value:'needle'}});tree=mount(WorkspaceSearch,{sessionId:'s1'},hooks);
-  await pause();tree=mount(WorkspaceSearch,{sessionId:'s1'},hooks);
+  let tree=mount(SearchPage,{sessionId:'s1'},hooks);
+  searchBox(tree).props.onChange({target:{value:'needle'}});tree=mount(SearchPage,{sessionId:'s1'},hooks);
+  await pause();tree=mount(SearchPage,{sessionId:'s1'},hooks);
   const rows=nodes(tree,node=>node.props?.className==='rssh-files-row');
   assert.equal(rows.length,2,'one row for each result');
   assert.deepEqual(rows.map(row=>text(nodes(row,node=>node.props?.className==='rssh-files-name')[0])),['src/a.js','src/deep/b.js'],'each row names the file it was found in');

@@ -807,8 +807,7 @@ if (!installed || !uiDeps) {
         useRemoteSessionStatuses, useSessions, timing: { delay: () => 40, maxAge: 500 },
         onTerminal: async (sessionId, report) => { opened++; if (terminalFailure) report(terminalFailure); }, onFiles: () => { filed++; },
         // Stood in for, in the shape of the app's own controls: an icon and a name.
-        newSession: React.createElement('button', { 'data-new': '', 'aria-label': '新建会话', className: 'rssh-header-control' }, React.createElement('svg')),
-        moreMenu: React.createElement('button', { 'data-more': '', 'aria-label': '⋯', className: 'rssh-header-control' }, React.createElement('svg')), ...props })); });
+        newSession: React.createElement('button', { 'data-new': '', 'aria-label': '新建会话', className: 'rssh-header-control' }, React.createElement('svg')), ...props })); });
       const facts = () => [...container.querySelectorAll('.rssh-header-fact, .rssh-header-status')];
       // What each thing states: the name of a mark, or the words of an item.
       const stated = () => facts().map(fact => fact.getAttribute('aria-label') || fact.textContent);
@@ -843,8 +842,10 @@ if (!installed || !uiDeps) {
       assert.match(time.textContent, /^5 分钟前$/, 'the header says how long ago; not also when it was created');
       assert.equal(time.getAttribute('aria-label'), '最近活动 5 分钟前', 'said in full to what cannot see the clock');
       assert.match(time.getAttribute('title'), /^最近一次活动：.+\n创建于 .+$/, 'when it was created is said on hover');
-      // What can be done: a terminal where the app has one, the files, a new conversation, the menu the app gives a Session — one kind of control, each with an icon and a name.
-      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '⋯']);
+      // The ways into the workspace: a terminal where the app has one, the files, a new conversation — one kind of control, each with an icon and a name.
+      // The Session's own menu is not among them.
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话']);
+      assert.equal(container.querySelector('[data-factory-slot="contextMenu.button"]'), null, 'no control in the header opens the Session\u2019s menu');
       assert.ok(buttons().every(button => button.classList.contains('rssh-header-control') && button.querySelector('svg') && button.textContent.trim() === ''), 'icon controls, no words: ' + names().join('|'));
       assert.equal(container.querySelector('.rssh-conversation-title').textContent, 'coze 迁移优化');
       await clickOn(buttons()[0]); assert.equal(opened, 1, 'the terminal of the host is asked for');
@@ -857,7 +858,7 @@ if (!installed || !uiDeps) {
       terminalFailure = '';
       // Where the app has no terminal, the control is not there.
       await render({ onTerminal: undefined });
-      assert.deepEqual(names(), ['文件', '新建会话', '⋯']);
+      assert.deepEqual(names(), ['文件', '新建会话']);
 
       // What the Agent reports changes: a sub-agent that is done is no longer running, and nothing running is nothing shown.
       reported = { ...reported, items: [...reported.items, subagentItem('review the cache', 'completed'), subagentItem('tidy the docs', 'completed')] }; await tell();
@@ -917,7 +918,7 @@ if (!installed || !uiDeps) {
       await render({ active: false, backend: null });
       assert.deepEqual(stated(), []);
       assert.equal(container.querySelector('.rssh-conversation-title').textContent, 'coze 迁移优化');
-      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '⋯'], 'what can be done is still there');
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话'], 'the ways into the workspace are still there');
       await snapshot(process.env.DSH_PANEL_SNAPSHOT ? join(dirname(process.env.DSH_PANEL_SNAPSHOT), 'header-bare.html') : join(tmpdir(), 'rssh-header-bare.html'));
       await act(async () => { root.unmount(); });
     } finally {

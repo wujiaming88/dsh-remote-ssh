@@ -230,8 +230,9 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
     } catch (error) { if (alive.current) setFailure({ message: error.message }); }
     finally { if (alive.current) setOpening(false); }
   }
-  // A file a tool row names opens in the files page of the main conversation's workspace, and only inside it.
-  async function openFile(path) {
+  // A file a tool row names opens in the files page of the main conversation's workspace, and only inside it — at the line
+  // the tool named with it, when it named one.
+  async function openFile(path, line) {
     const result = await api('sessionBackend', { sessionId: dshSessionId });
     if (!result?.ok || !openRemoteFile) return 'unavailable';
     let relative = String(path);
@@ -240,7 +241,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
       if (!root || !relative.startsWith(root + '/')) return 'outside';
       relative = relative.slice(root.length + 1);
     }
-    openRemoteFile(relative);
+    openRemoteFile(relative, line);
     return 'opened';
   }
 

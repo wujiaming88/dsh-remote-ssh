@@ -625,6 +625,18 @@ if (!installed || !uiDeps) {
       assert.deepEqual(toggles, [true, false, true]);
     } finally { await tool.unmount(); }
   });
+  test('a tool row given the line a tool named with its file passes that line on when the file is opened from its link; given none, it opens the file as before', async () => {
+    const opened = [];
+    for (const [line, expected] of [[12, 12], [undefined, undefined]]) {
+      // (A row's file is a link when what the row sums up is the file's own label, as a tool's location gives it.)
+      const label = 'src/main.js' + (line ? ':' + line : '');
+      const tool = await mount(ownedDisclosure, { title: 'Read main.js', summary: label, icon: 'i', children: 'lines',
+        nativeTool: { path: 'src/main.js', pathLabel: label, line, onOpenOutput: (path, at) => opened.push([path, at]) } });
+      try { await clickOn(tool.container.querySelector('.rssh-native-tool-file-link')); } finally { await tool.unmount(); }
+      assert.deepEqual(opened.at(-1), ['src/main.js', expected]);
+    }
+  });
+
   test('a running process body opens at its newest output and follows it as it grows, until the reader scrolls away or gestures upward', async () => {
     const reads = [];
     const page = await mount(ownedDisclosure, { title: 'Run', scrollBody: true, scrollRunning: true, running: true, onRead: event => reads.push(event.type), children: 'output' });

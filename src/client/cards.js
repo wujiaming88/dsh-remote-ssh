@@ -5,7 +5,7 @@ import {ownedDisclosure as Disclosure,FlowIcon} from './disclosure.js';
 import {toolFlowModel,toolRowStatus,toolBodyParts,toolDetailTitles,rawDetailEntries,fullPayloadText,processRowSummary} from './tool-model.js';
 import {AcpThought} from './thought.js';
 import {thoughtIsStreaming} from './thought-model.js';
-import {toolHeaderPresentation, toolInputPath} from './tool-header-model.js';
+import {toolHeaderPresentation, toolInputPath, locationLine} from './tool-header-model.js';
 const UiButton=ui.Button, UiInput=ui.Input;
 function AcpMarkdown(props) { return h(ui.MarkdownText, {text:props.text,labels:props.labels}); }
 function payloadItem(props,type,payload) {
@@ -182,14 +182,15 @@ export function AcpToolCard(props) {
   var fullError=acpContentText(tool.errorMessage||tool.error||'');
   // Both of this row's links carry the proof, so the opener can tell an image
   // the agent read (which may sit outside the workspace) from any other path.
-  // The native row takes a plain (path) => void, hence the bound wrapper.
+  // The native row takes a plain (path, line) => void, hence the bound wrapper.
+  // A line the location names goes with the path: the file opens at it.
   // Asked for by a click: an output that could not be opened is said so here, with why — whether opening it threw
   // or answered with a failure.
   const sayOpenFailure=error=>{setOpenFailure(String(error?.message||error));setOpened(true);};
-  const openOutput=path=>{
+  const openOutput=(path,line)=>{
     setUnopened(null); setOpenFailure(null);
     let opening;
-    try{opening=props.onOpenOutput?.(path,props.toolProof);}catch(error){sayOpenFailure(error);return;}
+    try{opening=props.onOpenOutput?.(path,props.toolProof,line);}catch(error){sayOpenFailure(error);return;}
     Promise.resolve(opening).then(outcome=>{
       if(outcome==='outside'){setUnopened(String(path));setOpened(true);}
     },sayOpenFailure);
@@ -206,7 +207,7 @@ export function AcpToolCard(props) {
     h('span',null,t('acp.openOutputFailed'),
       h('code',null,openFailure))):null;
   return h(React.Fragment,null,h(Disclosure,{className:'rssh-tool-flow',icon:h(FlowIcon,{kind:header.icon}),title,
-    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,onOpenOutput:props.onOpenOutput&&openOutput,compact},
+    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,line:header.line,onOpenOutput:props.onOpenOutput&&openOutput,compact},
     // A notice about opening an output is said inside the tool's details: they are opened for it, and closing them puts the notice away.
     open:opened,onOpenChange:value=>{setOpened(value);if(!value){setUnopened(null);setOpenFailure(null);}},children:()=>h(React.Fragment,null,
       sub?h(AcpSubagentMeta,{...props,subagent:sub}):null,
@@ -220,7 +221,7 @@ export function AcpToolCard(props) {
         h('pre',{className:'rssh-flow-command'},h('code',null,model.command)),
         h(ui.CopyButton,{text:model.command,labels:{copy:t('flow.copyCommand'),copied:t('flow.copied'),copyFailed:t('flow.copyFailed')}})):null,
       model.locations.length?h('div',{className:'rssh-flow-locations'},model.locations.map((loc,i)=>h(UiButton,{key:JSON.stringify([loc.path,loc.line,i]),variant:'ghost',size:'sm',
-        onClick:()=>openOutput(String(loc.path||''))},String(loc.path||'')+(loc.line==null?'':':'+loc.line)))):null,
+        onClick:()=>openOutput(String(loc.path||''),locationLine(loc))},String(loc.path||'')+(loc.line==null?'':':'+loc.line)))):null,
       h(AcpToolBody,{model,labels:props.labels,t,rawInput:tool.rawInput}),h(AcpNativeDetails,{t,payload:tool}),nested(props,item))}),
       h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));
 }
