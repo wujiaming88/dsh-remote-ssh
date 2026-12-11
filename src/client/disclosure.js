@@ -4,6 +4,16 @@ import {NativeToolRow} from './native-tool-row.js';
 
 export function FlowIcon({kind='tool'}) { return h(NativeIcon,{name:kind==='state'?'state-check':kind,size:14,className:'rssh-flow-icon'}); }
 
+// COPY/ADAPT: DSH 0.2.2-rc.5 native.css TextShimmer (_root_1rdzk_1 … _highlight_1rdzk_54). A copy of the words in
+// the sweep's colour lies behind a moving mask and travels against it (the highlight's block, styles.css), so it
+// stays on the words while the highlight passes over them.
+export function RunningText({shimmer,pieces}) {
+  return h('span',{className:'rssh-running-text','data-shimmer':shimmer||undefined},
+    h('span',{className:'rssh-running-text-base'},pieces),
+    shimmer?h('span',{className:'rssh-running-text-decoration','aria-hidden':true,inert:''},
+      h('span',{className:'rssh-running-sweep'},h('span',{className:'rssh-running-highlight'},h('span',{className:'rssh-running-text-base'},pieces)))):null);
+}
+
 // Native single-slot leading: glyph at rest, chevron on hover/focus and on touch.
 export function DisclosureLeading({icon}) { return h('span',{className:'rssh-disclosure-leading','aria-hidden':true},h('span',{className:'rssh-disclosure-icon'},icon),h(NativeIcon,{name:'chevron-down',size:14,className:'rssh-disclosure-chevron'})); }
 
@@ -38,7 +48,9 @@ export function processScrollUpdate(metrics,{following,intent=0,previousTop,poin
 
 // Initially lazy, then keep the body mounted even when hidden. Stable item keys and
 // the owning group's stable container preserve child expansion and form state.
-export function ownedDisclosure({title,summary,icon,running=false,failed=false,status,children,defaultOpen=false,open:controlledOpen,onOpenChange,onRead,className='',secondary=false,scrollBody=false,flat=false,hideTrigger=false,scrollRunning=running,nativeTool}) {
+// `shimmer`: the title is the live activity, as a process group's heading is in the app (ChatGroupSeat's
+// ProcessGroupHeader) — it shimmers while running and no separate running mark is drawn beside it.
+export function ownedDisclosure({title,summary,icon,running=false,failed=false,status,children,defaultOpen=false,open:controlledOpen,onOpenChange,onRead,className='',secondary=false,scrollBody=false,flat=false,hideTrigger=false,scrollRunning=running,nativeTool,shimmer=false}) {
   const [localOpen,setOpen]=React.useState(defaultOpen);
   const open=controlledOpen===undefined?localOpen:controlledOpen;
   const [mounted,setMounted]=React.useState(open);
@@ -138,9 +150,10 @@ export function ownedDisclosure({title,summary,icon,running=false,failed=false,s
   return h('section',{className:'rssh-flow '+className,'data-running':running?'':undefined,'data-failed':failed?'':undefined,'data-open':open?'':undefined,'data-summary':summary?'':undefined,'data-secondary':secondary?'':undefined,'data-flat':flat?'':undefined,'data-scroll-body':bounded?'':undefined,
     onKeyDown:event=>{if(open&&event.key==='Tab')read(event);}},
     nativeTool?h(NativeToolRow,{...nativeTool,title,summary,icon,running,failed,status,open,id,trigger,toggle,hidden:flat||hideTrigger}):h('button',{ref:trigger,hidden:flat||hideTrigger,type:'button',className:'rssh-flow-toggle','aria-expanded':open,'aria-controls':id,onClick:toggle},
-      h(DisclosureLeading,{icon:icon||h(FlowIcon)}),h('span',{className:'rssh-flow-title',title},title),
+      h(DisclosureLeading,{icon:icon||h(FlowIcon)}),
+      h('span',{className:'rssh-flow-title',title},shimmer?h(RunningText,{shimmer:running,pieces:title}):title),
       summary?h(React.Fragment,null,h('span',{className:'rssh-flow-separator','aria-hidden':true}),h('span',{className:'rssh-flow-summary',title:summary},summary)):null,
-      status?h('span',{className:failed?'rssh-flow-failure':'rssh-flow-status','data-active':running?'':undefined},status):running?h(ui.StateDot,{state:'ongoing',className:'rssh-flow-active-mark'}):null),
+      status?h('span',{className:failed?'rssh-flow-failure':'rssh-flow-status','data-active':running?'':undefined},status):running&&!shimmer?h(ui.StateDot,{state:'ongoing',className:'rssh-flow-active-mark'}):null),
     h('div',{ref:bodyRef,id,hidden:!open,className:'rssh-flow-body',role:bounded?'region':undefined,tabIndex:bounded?0:undefined,'aria-label':bounded?title:undefined,
       onScroll:bounded?bodyScroll:undefined,onWheel:bodyWheel,
       onTouchStart:bodyTouchStart,onTouchMove:bodyTouchMove,

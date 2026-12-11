@@ -144,8 +144,23 @@ test('missing, invalid and future starts never make a time',()=>{
   }
   // A start ahead of this clock says the two clocks disagree, not that the Turn has run for no time.
   const ahead=view(state({turns:{[scope]:{status:'running',startSeq:1,startedAt:14000}}}));
-  assert.equal(ahead.startedAt,14000);assert.equal(ahead.seconds,null);assert.equal(ahead.ticking,false);
+  assert.equal(ahead.startedAt,14000);assert.equal(ahead.seconds,null);
+  assert.equal(ahead.ticking,true,'no time yet, but the clock is read: the second this clock reaches that start is the clock\'s own to report, not the next repaint\'s');
   assert.equal(view(state({turns:{[scope]:{status:'running',startSeq:1,startedAt:14000}}}),14000).seconds,1,'once the clock reaches it, one second, as DSH shows');
+});
+test('while the Session can be observed the time is read at every rendering from that instant, never from a reading kept from before the Turn began; a kept reading is only what the line stands at while it cannot',()=>{
+  // The page kept its last reading at 5 s. The Turn began at 12 s, and it is now 13 s.
+  const began={status:'running',startSeq:1,startedAt:12000},kept=5000;
+  const seen=view(state({turns:{[scope]:began}}),13000,kept);
+  assert.equal(seen.unobservable,false);assert.equal(seen.seconds,1,'one second — DSH shows at least one — from this rendering\'s own instant');assert.equal(seen.ticking,true,'and the clock is read for it');
+  // The same kept reading while the status bar says why the Session cannot be observed: it predates the Turn.
+  const lost=state({turns:{[scope]:began},connected:false,everConnected:true,disconnectedAt:13000});
+  assert.equal(connectionPresentation(lost,{now:()=>99000}).kind,'syncing','the bar is showing');
+  assert.equal(view(lost,99000,kept).seconds,null,'a reading from before the Turn began says nothing of it, however long the clock has run since');
+  // A kept reading from while the Turn ran is what the line stands at, whatever the clock is now.
+  assert.equal(view(lost,99000,12500).seconds,1);assert.equal(view(lost,99000,19000).seconds,7);
+  // Observable again, the time is the rendering\'s own: nothing is carried over from the gap.
+  assert.equal(view({...lost,connected:true,disconnectedAt:null},99000,19000).seconds,87);
 });
 test('queued input is not a running Turn and never starts an invented stopwatch',()=>{
   let s=state({running:false,turns:{}});

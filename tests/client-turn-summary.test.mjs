@@ -220,6 +220,28 @@ test('turn disclosure defaults closed and protects manual or focused reading of 
   assert.deepEqual(presentation(sample(),{[processKey()]:{open:false,readingFlat:true}}),{open:false,collapsible:true,pin:false});
 });
 
+test('only a completed turn folds at its end; one that was stopped, interrupted or failed keeps its groups as they were and its row is no fold control',()=>{
+  assert.deepEqual(presentation(),{open:false,collapsible:true,pin:false},'a completed turn is folded under a row that is a control');
+  for(const status of ['cancelled','interrupted','failed','error']){
+    const records={[scope()]:{...completed,status}};
+    const entries=transcriptEntries(sampleItems(),{turns:records});
+    const summary=settledTurnSummaries(entries,records,'root').get(scope());
+    assert.equal(summary.status,status);assert.equal(summary.seconds,null);
+    // Whatever the person did with a group, however the view folds, and wherever the focus is: the Turn stays as it was.
+    for(const view of [policy,transcriptPolicy({transcriptView:'compact'}),transcriptPolicy({transcriptView:'detailed'}),transcriptPolicy({transcriptView:'verbose'})]){
+      for(const manual of [{},{[processKey()]:{open:true}},{[processKey()]:{open:false}},{[processKey()]:true},{[processKey()]:{open:true,readingFlat:true}}]){
+        for(const [choice,focused] of [[undefined,false],[false,true],[true,false]]){
+          assert.deepEqual(settledTurnPresentation(summary,entries,view,manual,choice,focused),{open:true,collapsible:false,pin:false},[status,view.mode,JSON.stringify(manual),choice,focused].join(' '));
+        }
+      }
+    }
+  }
+  // Without a group of its own there is still nothing to open.
+  const answer=transcriptEntries([item('assistant','only')],{turns:{[scope()]:{...completed,status:'cancelled'}}});
+  const answerSummary=settledTurnSummaries(answer,{[scope()]:{...completed,status:'cancelled'}}).get(scope());
+  assert.deepEqual(settledTurnPresentation(answerSummary,answer,policy,{},true,true),{open:false,collapsible:false,pin:false});
+});
+
 test('explicit close wins over local open and focus; explicit choices do not pin',()=>{
   const manual={[processKey()]:{open:true}};
   assert.deepEqual(presentation(sample(),manual,false,true),{open:false,collapsible:true,pin:false});

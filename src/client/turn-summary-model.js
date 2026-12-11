@@ -97,6 +97,9 @@ export function settledTurnPresentation(summary,entries,policy,manual,choice,foc
   const groups=entries.filter(entry=>entry.kind==='process'&&entry.scope===summary.scope&&keys.has(entry.key));
   if(!groups.length)return {open:false,collapsible:false,pin:false};
   if(summary.interleaved)return {open:true,collapsible:false,pin:false};
+  // As in the app (turnProcessAlwaysOpen): only a Turn that completed folds at its end. A Turn that was stopped,
+  // interrupted or failed keeps each group as the person left it, and its row is not a fold control.
+  if(summary.status!=='completed')return {open:true,collapsible:false,pin:false};
   const saved=key=>manual instanceof Map?manual.get(key):manual?.[key];
   const flat=groups.some(entry=>processGroupPresentation(entry,policy,saved(entry.key)).flat);
   const reading=focused||groups.some(entry=>{

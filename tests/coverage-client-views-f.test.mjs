@@ -94,6 +94,7 @@ if (!installed || !uiDeps) {
   beforeEach(() => { requests.length = 0; answers = {}; });
 
   const React = await import('react');
+  const { Profiler } = React;
   const { createRoot } = await import('react-dom/client');
   const { act } = await import('react-dom/test-utils');
   const { ui, NativeIcon, locale } = await import('../src/client/shared.js');
@@ -166,7 +167,7 @@ if (!installed || !uiDeps) {
   const wheel = (element, deltaY, more = {}) => use(element, new window.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true, ...more }));
   const settleDom = () => sleep(5);
   const { Transcript, RunningTail } = await import('../src/client/transcript.js');
-  const { initialState } = await import('../src/client/events.js');
+  const { initialState, reduceEvent } = await import('../src/client/events.js');
   const scope = JSON.stringify(['root', 'turn']);
   const base = { sessionId: 'root', turnId: 'turn', generation: 'g' };
   const item = (type, key, patch = {}) => ({ ...base, type, key, ...patch });
@@ -290,6 +291,189 @@ if (!installed || !uiDeps) {
       await page.rerender(Transcript, { items: [...items, reply('a1', 3, 'Done')], turns: completed, running: false, t, labels: { markdown: markdownLabels }, openFile: () => 'opened',
         rootSessionId: 'root', attachmentContext: { id: 'ctx1', dshSessionId: 'dsh1', loadImage: async () => null } });
       assert.equal(page.container.querySelector('.rssh-turn-process-part').hidden, false, 'activity the reader scrolled stays visible when the turn completes');
+    } finally { await page.unmount(); }
+  });
+
+  // ---- A group while its Turn runs, and a Turn's end ----
+  const liveTool = (key, seq, patch = {}) => tool(key, seq, { kind: 'execute', name: 'Bash', title: 'git status', toolCallId: 'c-' + key, status: 'in_progress', locations: [], ...patch });
+  const doneTool = (key, seq, patch = {}) => tool(key, seq, { kind: 'execute', name: 'Bash', title: 'git status', toolCallId: 'c-' + key, status: 'completed', locations: [], ...patch });
+  const transcriptProps = (items, turns, running) => ({ items, turns, running, preferences: { transcriptView: 'standard' }, t, labels: { markdown: markdownLabels }, openFile: () => 'opened',
+    rootSessionId: 'root', attachmentContext: { id: 'ctx1', dshSessionId: 'dsh1', loadImage: async () => null } });
+  const groupsOf = page => [...page.container.querySelectorAll('.rssh-process-group')];
+  const headingOf = group => group.querySelector('.rssh-process-disclosure > .rssh-flow-toggle');
+  const bodyOf = group => group.querySelector('.rssh-process-disclosure > .rssh-flow-body');
+  const partOf = page => page.container.querySelector('.rssh-turn-process-part');
+  // The words of a heading, whichever way they are drawn (a live title is drawn twice: once to read, once for the shimmer).
+  const wordsOf = heading => heading.querySelector('.rssh-flow-title').getAttribute('title');
+  const liveTitleOf = heading => heading.querySelector('.rssh-flow-title > .rssh-running-text[data-shimmer]');
+  const settle = async () => { await act(async () => { await sleep(5); }); };
+  const question = () => item('user', 'u1', { text: 'Check the repository', seq: 1 });
+
+  test('while a turn runs a group stays closed: its heading follows the step that runs — shimmering, without a state word — and nothing opens or folds by itself', async () => {
+    const page = await openTranscript({ items: [question(), thought('t1', 2, { streaming: true })], turns: running, running: true });
+    try {
+      const [group] = groupsOf(page), heading = headingOf(group), body = bodyOf(group);
+      // The first step arrives: a thought being written.
+      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'the group arrives closed, as in the app');
+      assert.equal(body.hidden, true, 'and draws none of its rows until it is opened');
+      assert.equal(page.container.querySelector('.rssh-turn-summary'), null, 'a running turn has no summary row');
+      assert.equal(wordsOf(heading), '思考中', 'the heading names the step that runs');
+      assert.ok(liveTitleOf(heading), 'and the live title carries the shimmer');
+      assert.equal(liveTitleOf(heading).querySelector(':scope > .rssh-running-text-base').textContent, '思考中');
+      assert.ok(liveTitleOf(heading).querySelector(':scope > .rssh-running-text-decoration[aria-hidden="true"][inert] .rssh-running-sweep .rssh-running-highlight > .rssh-running-text-base'), 'through a decorative copy that assistive technology ignores');
+      assert.doesNotMatch(heading.textContent, /运行中/, 'no state word on the heading while a step runs');
+      assert.equal(heading.querySelector('.rssh-flow-status, .rssh-flow-active-mark, .rssh-flow-summary'), null, 'nor a mark, nor a count, beside the title');
+      assert.equal(group.querySelector('.rssh-process-disclosure').hasAttribute('data-running'), true, 'the group itself is still said to be running');
+      // More steps arrive: the same control, still closed, following the step that runs.
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2, { streaming: false }), liveTool('k1', 3)], running, true)); await settle();
+      assert.equal(groupsOf(page).length, 1); assert.equal(headingOf(groupsOf(page)[0]), heading, 'the heading is the same control throughout');
+      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'a new step does not open the group'); assert.equal(body.hidden, true);
+      assert.equal(wordsOf(heading), 'git status', 'the heading follows the step that runs'); assert.ok(liveTitleOf(heading), 'still shimmering');
+      // The step ends and the next has not been reported: the heading sums up the group; nothing opened or folded.
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2, { streaming: false }), doneTool('k1', 3)], running, true)); await settle();
+      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'between two steps nothing opens'); assert.equal(body.hidden, true, 'and nothing folds: the group was closed and stays so');
+      assert.equal(wordsOf(heading), '执行了命令', 'the heading sums up what the group did');
+      assert.equal(heading.querySelector('[data-shimmer]'), null, 'nothing shimmers while no step runs');
+      // The next step begins.
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), liveTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
+      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'the next step does not open the group either'); assert.equal(body.hidden, true);
+      assert.equal(wordsOf(heading), 'npm test', 'the heading follows the new step'); assert.ok(liveTitleOf(heading), 'and shimmers again');
+      // A step that failed earlier is not counted beside the live title; once no step runs, the count is back on the heading.
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3, { status: 'failed' }), liveTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
+      assert.equal(heading.querySelector('.rssh-flow-summary'), null, 'no count beside a live title');
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3, { status: 'failed' }), doneTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
+      assert.equal(heading.querySelector('.rssh-flow-summary').textContent, '含失败记录 1', 'with no step running, the heading tells of the failure as before');
+      // A reply of the Agent cuts the group: the one before it stays as it was, and the one after it arrives closed.
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), reply('a1', 4, 'Working on it.'), liveTool('k2', 5, { title: 'npm test' })], running, true)); await settle();
+      assert.equal(groupsOf(page).length, 2, 'the reply ends one group and the next step starts another');
+      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'the group before the reply stays as it was'); assert.equal(heading.querySelector('[data-shimmer]'), null, 'no step runs in it any more');
+      assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', 'the group after the reply arrives closed');
+      assert.equal(wordsOf(headingOf(groupsOf(page)[1])), 'npm test', 'its heading names the step that runs');
+    } finally { await page.unmount(); }
+  });
+
+  test('a group follows only what the person chose while its turn runs: opened, it stays open and follows its new rows until they leave the foot; closed, it stays closed', async () => {
+    const page = await openTranscript({ items: [question(), thought('t1', 2), liveTool('k1', 3)], turns: running, running: true });
+    try {
+      const [group] = groupsOf(page), heading = headingOf(group), body = bodyOf(group), section = group.querySelector('.rssh-process-disclosure');
+      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'closed to begin with');
+      sizes(body, { scrollHeight: 500, clientHeight: 100 });
+      await clickOn(heading); await settle();
+      assert.equal(heading.getAttribute('aria-expanded'), 'true', 'the person opened it');
+      assert.equal(body.hidden, false, 'and its rows are drawn');
+      assert.ok(section.hasAttribute('data-scroll-body'), 'the open body keeps its cap');
+      assert.equal(body.getAttribute('role'), 'region'); assert.equal(body.tabIndex, 0, 'and scrolls inside, as a region a reader can enter');
+      assert.equal(body.scrollTop, 400, 'opened on running work: at its newest row');
+      // New rows arrive: the body follows them while the person is at its foot.
+      sizes(body, { scrollHeight: 640 });
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), liveTool('k1', 3), liveTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
+      assert.equal(headingOf(groupsOf(page)[0]), heading, 'the same control');
+      assert.equal(heading.getAttribute('aria-expanded'), 'true', 'a new step leaves it open');
+      assert.equal(bodyOf(groupsOf(page)[0]), body); assert.equal(body.scrollTop, 540, 'a new row is followed to the end');
+      // The person scrolls up to read: the body stays where they put it, and no longer follows.
+      sizes(body, { scrollTop: 200 }); await use(body, new window.Event('scroll'));
+      sizes(body, { scrollHeight: 800 });
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), liveTool('k1', 3), liveTool('k2', 4, { title: 'npm test' }), liveTool('k3', 5, { title: 'npm run build' })], running, true)); await settle();
+      assert.equal(body.scrollTop, 200, 'a reader who left the foot is not pulled down to the new rows');
+      assert.equal(wordsOf(heading), 'npm run build', 'while the heading keeps following the step that runs');
+      // A reply of the Agent cuts the group: the one the person opened stays open, without a live title; the next arrives closed.
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), doneTool('k2', 4, { title: 'npm test' }), doneTool('k3', 5, { title: 'npm run build' }), reply('a1', 6, 'Working on it.'), liveTool('k4', 7, { title: 'git diff' })], running, true)); await settle();
+      assert.equal(groupsOf(page).length, 2);
+      assert.equal(headingOf(groupsOf(page)[0]).getAttribute('aria-expanded'), 'true', 'the group the person opened stays open after the reply');
+      assert.equal(bodyOf(groupsOf(page)[0]).hidden, false); assert.equal(headingOf(groupsOf(page)[0]).querySelector('[data-shimmer]'), null, 'its live title is gone with its step');
+      assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', 'the group after the reply arrives closed');
+      // The person closes the first group: it stays closed while the turn runs, whatever arrives.
+      await clickOn(headingOf(groupsOf(page)[0])); await settle();
+      assert.equal(headingOf(groupsOf(page)[0]).getAttribute('aria-expanded'), 'false', 'the person closed it');
+      await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), liveTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
+      assert.equal(headingOf(groupsOf(page)[0]).getAttribute('aria-expanded'), 'false', 'and it stays closed while a step runs');
+      await clickOn(headingOf(groupsOf(page)[0])); await settle();
+      assert.equal(headingOf(groupsOf(page)[0]).getAttribute('aria-expanded'), 'true', 'its heading still opens it when the person asks');
+    } finally { await page.unmount(); }
+  });
+
+  test('a turn that completes folds once, at its end, under its summary row — the one control of the turn\u2019s activity from then on', async () => {
+    const items = [question(), thought('t1', 2), liveTool('k1', 3)];
+    const page = await openTranscript({ items, turns: running, running: true });
+    try {
+      assert.equal(groupsOf(page)[0].hidden, false, 'while the turn runs its groups are in view');
+      assert.equal(page.container.querySelector('.rssh-turn-summary'), null, 'with no summary row yet');
+      await page.rerender(Transcript, transcriptProps([...items, reply('a1', 4, 'Clean.')], completed, false)); await settle();
+      const summary = page.container.querySelector('.rssh-turn-summary');
+      assert.ok(summary, 'the completed turn has its summary row');
+      assert.equal(summary.tagName, 'BUTTON', 'which is the one control of the turn'); assert.match(summary.textContent, /^已完成，用时 /);
+      assert.equal(summary.getAttribute('aria-expanded'), 'false', 'the turn is folded under its row: once, when it ended');
+      assert.equal(partOf(page).hidden, true, 'its groups are folded with it');
+      assert.equal(page.kind('assistant').hasAttribute('hidden'), false, 'the reply stays in view');
+      await clickOn(summary); await settle();
+      assert.equal(summary.getAttribute('aria-expanded'), 'true', 'the row unfolds the turn');
+      assert.equal(partOf(page).hidden, false, 'and the activity with it');
+      // As before this change: inside a completed turn the row is the one control, and a group has no heading of its own.
+      assert.equal(headingOf(groupsOf(page)[0]).hidden, true, 'the group has no heading of its own under the turn\u2019s row');
+      assert.equal(bodyOf(groupsOf(page)[0]).hidden, false, 'and its rows are shown with the turn');
+      await clickOn(summary); await settle();
+      assert.equal(partOf(page).hidden, true, 'and folds it again');
+    } finally { await page.unmount(); }
+  });
+
+  test('a turn that was stopped, interrupted or failed is not folded at its end: its row says how it ended and is no control, and each group stays as the person left it', async () => {
+    for (const [status, words] of [['cancelled', '已停止'], ['interrupted', '已中断'], ['failed', '已失败']]) for (const opened of [false, true]) {
+      const how = [status, opened ? 'a group the person opened' : 'no group opened'].join(', ');
+      const page = await openTranscript({ items: [question(), thought('t1', 2), liveTool('k1', 3)], turns: running, running: true });
+      try {
+        if (opened) { await clickOn(headingOf(groupsOf(page)[0])); await settle(); }
+        // A reply of the Agent splits the turn's work into two groups before the turn ends.
+        await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), reply('a1', 4, 'Working on it.'), thought('t2', 5)], { [scope]: { status, startSeq: 1, endSeq: 6, startedAt: 1000, endedAt: 4000 } }, false)); await settle();
+        const summary = page.container.querySelector('.rssh-turn-summary');
+        assert.ok(summary, how + ': the turn has its row');
+        assert.ok(summary.textContent.startsWith(words), how + ': the row says how the turn ended — ' + summary.textContent);
+        assert.doesNotMatch(summary.textContent, /用时/, 'with no time: the turn did not complete');
+        assert.equal(summary.tagName, 'DIV', how + ': the row is not a control, as in the app, where a stopped or failed turn cannot be folded by its row');
+        assert.equal(summary.hasAttribute('aria-expanded'), false); assert.equal(summary.querySelector('.rssh-turn-summary-chevron'), null, 'and offers no arrow');
+        assert.equal(groupsOf(page).length, 2, how + ': both groups of the turn are there');
+        for (const group of groupsOf(page)) { assert.equal(group.hidden, false, how + ': the group is not folded'); assert.equal(group.querySelector('.rssh-turn-process-part').hidden, false, how + ': its part stays in view'); }
+        assert.equal(headingOf(groupsOf(page)[0]).getAttribute('aria-expanded'), String(opened), how + ': it stays as the person left it');
+        assert.equal(bodyOf(groupsOf(page)[0]).hidden, !opened, how + ': its rows are shown exactly if the person had opened it');
+        assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', how + ': a group the person did not open stays closed');
+        // Clicking the row changes nothing; each group still opens and closes by its own heading.
+        await clickOn(summary); await settle();
+        assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', how + ': the row is no control');
+        await clickOn(headingOf(groupsOf(page)[1])); await settle();
+        assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'true', how + ': a group opens by its own heading');
+        await clickOn(headingOf(groupsOf(page)[1])); await settle();
+        assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', how + ': and closes by it');
+      } finally { await page.unmount(); }
+    }
+  });
+
+  test('in the page\u2019s own stylesheets a live group\u2019s heading keeps its one-line title and takes the app\u2019s shimmer colour for a process group, and an opened body keeps its cap and inner scrollport', async context => {
+    const { readFileSync } = await import('node:fs');
+    const style = document.createElement('style');
+    style.textContent = ['tool-stream.css', 'styles.css'].map(name => readFileSync(new URL('../src/client/' + name, import.meta.url), 'utf8')).join('\n');
+    document.head.append(style);
+    context.after(() => style.remove());
+    const rules = [];
+    const walk = list => { for (const rule of list) { rules.push(rule); if (rule.cssRules) walk(rule.cssRules); } };
+    walk(style.sheet.cssRules);
+    const pick = selector => rules.find(rule => rule.selectorText === selector);
+    // The sweep the heading borrows is the running line's (styles.css); its colour here is the app's own for a process group's label.
+    const sweep = '.rssh-process-disclosure > .rssh-flow-toggle .rssh-running-sweep';
+    assert.ok(pick(sweep), 'the heading\u2019s sweep has a rule of its own');
+    assert.match(pick(sweep).style.cssText, /color:\s*var\(--dsw-alias-label-shimmer\)/, 'the label-shimmer token, as the app\u2019s TextShimmer on a group\u2019s label (native.css _sweep_1rdzk_34)');
+    assert.ok(pick('@media (prefers-reduced-motion: reduce)') || rules.some(rule => rule.conditionText === '(prefers-reduced-motion: reduce)' && /rssh-running-text-decoration/.test(rule.cssText)), 'and it is not drawn under reduced motion, as before');
+    // What the browser computes from them, for a group drawn as the transcript draws it.
+    const page = await openTranscript({ items: [question(), thought('t1', 2), liveTool('k1', 3)], turns: running, running: true });
+    try {
+      const group = groupsOf(page)[0], heading = headingOf(group), title = heading.querySelector('.rssh-flow-title');
+      const computed = element => getComputedStyle(element);
+      assert.equal(computed(title).overflow, 'hidden'); assert.equal(computed(title).textOverflow, 'ellipsis'); assert.equal(computed(title).whiteSpace, 'nowrap', 'a long live title ends in an ellipsis on one line, as before');
+      assert.equal(computed(liveTitleOf(heading)).display, 'inline-grid', 'the shimmering words are one grid, as the running line\u2019s');
+      assert.equal(computed(liveTitleOf(heading).querySelector('.rssh-running-text-decoration')).position, 'absolute', 'and the sweep lies over them');
+      assert.equal(computed(heading).cursor, 'pointer', 'the heading is still the control that opens the group');
+      await clickOn(heading); await settle();
+      const body = bodyOf(group);
+      assert.equal(computed(body).maxHeight, 'min(400px, 50vh)', 'the open body is capped as before');
+      assert.equal(computed(body).overflowY, 'auto', 'and scrolls inside');
     } finally { await page.unmount(); }
   });
 
@@ -472,6 +656,114 @@ if (!installed || !uiDeps) {
       try { assert.equal(said(page), '正在运行命令，本轮用时 9 秒 ···'); assert.ok(row(page).hasAttribute('data-still')); assert.equal(clock.timers.size, 0); } finally { await page.unmount(); }
       page = await tail(at({ items: [command('k1', 2)], connected: false, everConnected: true, connecting: true }));
       try { assert.equal(said(page), '正在运行命令', 'no recorded instant, no reading: no time is invented'); assert.equal(row(page).querySelector('time'), null); } finally { await page.unmount(); }
+    });
+  });
+
+  test('a Turn typed into a page that was already open is timed from its very first rendering, and so is every later Turn: the line is mounted with nothing running, the clock moves on, and only then does a Turn begin', async context => {
+    await withClock(context, async clock => {
+      // The Host stamps each event with its own clock, and here the two agree: an event's `ts` is what the page reads for now.
+      const event = (seq, patch) => ({ seq, generation: 'g', sessionId: 'root', turnId: 'turn', ...patch });
+      // A conversation at rest, and the same conversation with a Turn the Host says began now.
+      const idle = () => live({ running: false, turns: {} });
+      const begins = (state, seq, turnId) => reduceEvent(state, event(seq, { type: 'turn_start', turnId, ts: Date.now() }));
+      // The stream has been down for longer than the status bar stays silent about it.
+      const outOfReach = state => live({ ...state, connected: false, everConnected: true, disconnectedAt: Date.now() - 2000 });
+      // The page's own visibility, as the browser reports it to the line.
+      const visibility = hidden => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' }); return act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); }); };
+      context.after(() => { delete document.visibilityState; });
+      // What each commit of the line put on the page, read as React finishes that commit: the very first rendering of a Turn is the one to judge.
+      const container = document.createElement('div'); document.body.append(container); const root = createRoot(container), commits = [], page = { container };
+      const render = state => act(async () => { root.render(React.createElement(Profiler, { id: 'tail', onRender: () => commits.push(text(container)) }, React.createElement(RunningTail, { state, t }))); });
+      // As the conversation page holds the line (chat.js): mounted with the conversation at rest, and left mounted.
+      await render(idle());
+      try {
+        assert.equal(row(page), null, 'nothing runs, so there is no line'); assert.equal(clock.timers.size, 0);
+        clock.advance(40000);   // the page has been open a while before anything is sent
+        let state = begins(idle(), 1, 'turn'), drawn = commits.length;
+        await render(state);
+        assert.ok(commits.length > drawn, 'the line was drawn');
+        for (const commit of commits.slice(drawn)) assert.equal(commit.split('用时 1 秒').length - 1, 2, 'every commit of that rendering — the very first included — already carries the time, in the words and in their copy');
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'the first rendering of the Turn says its time at once');
+        assert.equal(row(page).querySelector('time').getAttribute('datetime'), 'PT1S'); assert.equal(clock.timers.size, 1, 'and one interval reads the clock for it');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'one second after the start it is still one second, as DSH shows at least one');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'the second after, two: it advances on each tick');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 3 秒 ···');
+        // A permission is asked for: the clock keeps counting the wait.
+        await render(live({ ...state, permissions: [{ requestId: 'p1', toolCallId: 'c-k1' }] }));
+        assert.equal(said(page), '等待审批，本轮用时 3 秒'); assert.equal(clock.timers.size, 1, 'the clock is not stopped by the wait');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '等待审批，本轮用时 4 秒', 'the wait is part of the Turn’s time');
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 4 秒 ···');
+        // A hidden tab stops ticking, and catches up on return from the same start.
+        await visibility(true);
+        assert.equal(clock.timers.size, 0, 'a hidden tab does not tick');
+        clock.advance(5000);
+        assert.equal(said(page), '深度求索中，用时 4 秒 ···', 'nothing moved while it was hidden');
+        await visibility(false);
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'on return it has caught up'); assert.equal(clock.timers.size, 1);
+        // The stream drops: the line stands at its last reading, and a callback queued before the cleanup moves nothing.
+        const queued = [...clock.timers.values()][0].fn;
+        clock.advance(2000);   // the status bar is owed once its grace window has passed
+        await render(outOfReach(state));
+        assert.ok(row(page).hasAttribute('data-still'), 'the row is still');
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'the clock stops at its last reading: the two seconds since are not counted');
+        assert.equal(clock.timers.size, 0, 'and nothing ticks for it');
+        clock.advance(5000);
+        await act(async () => { queued(); });
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'a callback queued before the cleanup does nothing'); assert.equal(clock.timers.size, 0);
+        await render(outOfReach(state));
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'it stays stopped');
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 16 秒 ···', 'observed again: read at once, from the original start');
+        assert.equal(row(page).hasAttribute('data-still'), false); assert.equal(clock.timers.size, 1);
+        // The Turn ends, and a second one is typed a while later.
+        state = reduceEvent(state, event(2, { type: 'stop', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: Date.now() }));
+        await render(state);
+        assert.equal(row(page), null, 'the Turn ended: there is no line'); assert.equal(clock.timers.size, 0);
+        clock.advance(30000);
+        state = begins(state, 3, 'turn-2');
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'the second Turn is timed at once too, from its own start'); assert.equal(clock.timers.size, 1);
+        clock.advance(2000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'and it moves on');
+        // The next message is sent and queued; before its Turn begins, the stream drops and comes back.
+        state = reduceEvent(state, event(4, { type: 'stop', turnId: 'turn-2', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: Date.now() }));
+        state = reduceEvent(state, event(5, { type: 'user_message', requestId: 'r', delivery: 'queued', ts: Date.now(), text: 'And the tests' }));
+        clock.advance(2000);
+        await render(outOfReach(state));
+        assert.equal(said(page), '深度求索中', 'out of reach with no Turn begun: the sentence alone, and no time that nothing reported');
+        assert.equal(row(page).querySelector('time'), null); assert.equal(clock.timers.size, 0);
+        clock.advance(7000);
+        await render(state);
+        assert.equal(said(page), '深度求索中', 'observed again, and still no Turn has begun: no time is invented for the wait');
+        state = reduceEvent(state, event(6, { type: 'turn_start', requestId: 'r', ts: Date.now() }));
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'a Turn that begins right after the Session can be observed again is timed from its own start');
+        clock.advance(2000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'and it moves on');
+        // A Turn's start arrives while an earlier Turn is still open in the history: the newer Turn is the one timed.
+        clock.advance(1000);   // since the clock's last reading
+        state = live({ ...state, turns: { ...state.turns, [JSON.stringify(['root', 'turn-4'])]: { status: 'running', startSeq: 9, startedAt: Date.now() } } });
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'timed at once from the newer Turn’s own start'); assert.equal(clock.timers.size, 1);
+        // The Host's clock is ahead of this one: no time is invented until this clock reaches the start the Host reported.
+        clock.advance(1000);
+        state = live({ turns: { [JSON.stringify(['root', 'turn-5'])]: { status: 'running', startSeq: 12, startedAt: Date.now() + 2000 } } });
+        await render(state);
+        assert.equal(said(page), '深度求索中', 'the two clocks disagree: the sentence alone');
+        assert.equal(row(page).querySelector('time'), null); assert.equal(clock.timers.size, 1, 'and still the clock is read for it');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中', 'this clock has not reached the start yet');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'the clock itself reports the moment it reaches the start');
+        clock.advance(2000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'and moves on from there');
+      } finally { await act(async () => { root.unmount(); }); container.remove(); }
+      assert.equal(clock.timers.size, 0, 'taken away, the line leaves no interval behind');
     });
   });
 
