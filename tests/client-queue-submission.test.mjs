@@ -96,3 +96,19 @@ test('queued messages appear only in the dock until actual turn_start, and remov
   assert.equal(visibleTranscriptItem({...state.items[0],delivery:'cancelled'}),false);
   assert.equal(visibleTranscriptItem({type:'system',submitted:false,stopReason:'cancelled'}),false);
 });
+
+test('while only a turn the Agent began runs, what the person sends is a prompt sent at once, as when nothing runs; a turn of the person’s still queues',async t=>{
+  const f=fixture(t);
+  // What the page holds once the journal said the Agent began a turn of its own (its `turn_start` says so).
+  const opened=reduceEvent({...initialState(),running:true,cursor:{generation:'g',seq:0}},event(1,{type:'turn_start',turnId:'agent-turn',initiator:'agent',submitted:false}));
+  assert.equal(opened.running,true);assert.equal(opened.turns[JSON.stringify(['root','agent-turn'])].initiator,'agent');
+  f.client.publish({running:opened.running,turns:opened.turns});
+  f.composer.setDraft('a new request');await f.client.sendDraft();
+  assert.deepEqual(f.prompts.map(call=>call.method),['acpPrompt'],'nothing is queued behind a turn the Agent began, and nothing is steered into it');
+  assert.equal(f.prompts[0].args.text,'a new request');
+  assert.equal(f.calls.some(call=>['acpQueue','acpSteer'].includes(call.method)),false);assert.equal(f.client.state.running,true,'the Session is still said to run');
+  // A turn of the person's: the draft is queued behind it, as before.
+  f.client.publish({turns:{[JSON.stringify(['root','turn'])]:{status:'running',startSeq:2,startedAt:1}}});
+  f.composer.setDraft('after this');await f.client.sendDraft();
+  assert.equal(f.calls[1].method,'acpQueue');
+});

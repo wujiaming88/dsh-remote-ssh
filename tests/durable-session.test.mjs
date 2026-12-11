@@ -333,3 +333,30 @@ test('a Session whose owner the remote host reports gone keeps that through the 
   assert.equal(notices.length, 1); assert.equal(notices[0].severity, 'warning'); assert.match(notices[0].description, /does not remember what came before/);
   await again.shutdown();
 });
+
+test('a turn the Agent began reaches the Host facade as a running Session, is stopped through the link like any turn, and outlives a Host restart', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0], owner = link.owner;
+  assert.equal(session.state().busy, false);
+  const work = update => { owner.session._emitUpdate({ sessionUpdate: update, content: { type: 'text', text: 'working on its own' } }, { sessionId: owner.session.sessionId }); };
+  const before = session.eventSeq;
+  work('agent_thought_chunk'); await tick();
+  assert.deepEqual(session.eventsSince({ generation: session.generation, seq: before }).events.map(event => [event.type, event.initiator]), [['turn_start', 'agent'], ['thought', undefined]], 'the owner’s journal reaches the facade as it was written');
+  assert.equal(session.state().busy, true, 'the facade reports the Session running while the owner holds the Agent’s turn');
+  assert.equal(runtime.list()[0].busy, true, 'and so does the Host’s list');
+  // Stopping it takes the road a stop always takes: through the link, to the owner.
+  const stopped = await session.stop();
+  assert.equal(stopped.sent, true); assert.equal(stopped.ok, true); assert.equal(owner.cancelled, 1, 'the owner was told to cancel');
+  await tick();
+  assert.equal(session.state().busy, false); assert.equal(runtime.list()[0].busy, false);
+  assert.deepEqual(session.events.filter(event => event.type === 'stop').map(event => [event.initiator, event.stopReason]), [['agent', 'cancelled']]);
+  // The Host lets go while the Agent works on: nothing is sent to the owner, the turn stays open there, and the
+  // resumed facade finds it again.
+  work('agent_message_chunk'); await tick();
+  assert.equal(owner.session.state().busy, true, 'the owner keeps the turn open');
+  await runtime.shutdown();
+  assert.equal(f.newRuntime().list()[0].busy, true, 'the stored record keeps the remote task busy');
+  const restored = f.newRuntime(), resumed = await restored.resume(session.id);
+  assert.equal(resumed.state().busy, true, 'the resumed facade replays the open turn and reports the Session running');
+  assert.equal(resumed.eventsSince(null).events.filter(event => event.type === 'turn_start' && event.initiator === 'agent').length, 2, 'both turns the Agent began are in the journal');
+  await restored.shutdown();
+});

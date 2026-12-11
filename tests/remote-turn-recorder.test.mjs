@@ -102,6 +102,39 @@ if (!process.versions.electron) {
     assert.equal(remote.session.bufferedEvents().filter(event => event.type === 'turn_start').every(event => !Object.hasOwn(event, 'content')), true);
   });
 
+  test('a turn the Agent began is left out of the native log, live and on replay, and the person’s turns around it are still recorded', async t => {
+    const failures = [];
+    const f = await fixture(t), native = f.native('agent-turn'), remote = await f.acp('acp-agent-turn', native.session.id);
+    const recorder = await f.recorder({ onError: error => failures.push(error.code) });
+    const work = update => remote.session._emitUpdate({ sessionUpdate: update, content: { type: 'text', text: 'on its own' } }, { sessionId: 'remote-acp-agent-turn' });
+    recorder.attach(remote.session, native.session); await recorder.flush();
+    work('agent_thought_chunk'); work('agent_message_chunk'); await recorder.flush();
+    assert.equal(remote.session.state().busy, true, 'the Agent is working on its own');
+    assert.deepEqual(native.session.snapshotEvents(), [], 'nothing is written into the native log for a turn nobody asked for: it has no message to record');
+    const asked = remote.session.prompt('real prompt'); await recorder.flush();
+    remote.pending.at(-1).resolve({ stopReason: 'end_turn' }); await asked; await recorder.flush();
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end'], 'the person’s turn that took over is recorded as any turn is');
+    assert.equal(native.session.deriveMessages()[0].content[0].text, 'real prompt');
+    assert.equal(recorder.inspect(native.session).foreign, false);
+    work('agent_message_chunk');
+    remote.session._emitUpdate({ sessionUpdate: 'state_update', state: 'idle' }, { sessionId: 'remote-acp-agent-turn' }); await recorder.flush();
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end'], 'and neither is the turn the Agent reported ended');
+    assert.equal(recorder.inspect(native.session).foreign, false, 'the native Session is not given up as foreign');
+    // A recorder attaching later replays the journal, Agent turns included, and still records what follows.
+    await recorder.dispose();
+    const later = await f.recorder({ onError: error => failures.push(error.code) });
+    later.attach(remote.session, native.session); await later.flush();
+    const next = remote.session.prompt('second real prompt'); await later.flush();
+    remote.pending.at(-1).resolve({ stopReason: 'end_turn' }); await next; await later.flush();
+    const events = native.session.snapshotEvents();
+    assert.deepEqual(events.filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2], 'the native log counts two turns, both the person’s');
+    assert.deepEqual(events.filter(event => event.type === 'turn/end').map(event => event.data.turn), [1, 2]);
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['real prompt', 'second real prompt']);
+    assert.equal(f.nativeCalls(), 0);
+    assert.deepEqual(failures, [], 'no record failed');
+    assert.deepEqual(remote.session.bufferedEvents().filter(event => event.type === 'turn_start').map(event => event.initiator), ['agent', undefined, 'agent', undefined], 'the journal keeps both turns the Agent began and both of the person’s');
+  });
+
   test('public wire exposes only a durable remote fact without marking blank/native sessions or republishing internal changes', async t => {
     const f = await fixture(t), native = f.native('wire-remote'), untouched = f.native('wire-blank'), ordinary = f.native('wire-native');
     const remote = await f.acp('acp-wire', native.session.id), recorder = await f.recorder();

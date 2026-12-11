@@ -838,4 +838,141 @@ if (!installed || !uiDeps) {
       } finally { await page.unmount(); }
     }
   });
+
+  // ---- A turn the Agent began (lib/acp.js `_openAgentTurn`): its `turn_start` says so in `initiator` ----
+  const agentScope = JSON.stringify(['root', 'agent-turn']);
+  const agentItem = (type, key, patch = {}) => ({ ...base, turnId: 'agent-turn', type, key, ...patch });
+  const agentThought = (key, seq) => agentItem('thought', key, { text: 'Working through it', seq });
+  const agentTool = (key, seq, status = 'completed') => agentItem('tool', key, { seq, tool: { kind: 'execute', name: 'Bash', title: 'git status', sessionId: 'root', turnId: 'agent-turn', toolCallId: 'call-' + key, status, locations: [] } });
+  const agentReply = (key, seq) => agentItem('assistant', key, { seq, lastSeq: seq, text: 'The changes are listed.' });
+  const agentTurn = status => ({ status, startSeq: 5, startedAt: new Date(2026, 11, 10, 22, 11).getTime(), initiator: 'agent',
+    ...(status === 'completed' ? { endSeq: 9, endedAt: new Date(2026, 11, 10, 22, 28).getTime() } : {}) });
+  const startRow = page => page.container.querySelector('.rssh-agent-turn-start');
+  const summaryOf = page => page.container.querySelector('.rssh-turn-summary');
+  const endLabel = page => page.container.querySelector('.rssh-native-assistant-stopped');
+
+  test('a turn the Agent began is drawn as a turn while it runs: a row says the Agent began it, at its time; no message of the person is drawn; its steps are one turn’s groups; the running line counts its time', async () => {
+    const page = await openTranscript({ items: [agentThought('t1', 5), agentTool('k1', 6, 'in_progress')], turns: { [agentScope]: agentTurn('running') }, running: true });
+    try {
+      assert.equal(page.kind('user'), null, 'nobody wrote a message for this turn, and none is drawn');
+      const row = startRow(page);
+      assert.ok(row, 'the turn opens with a row of its own');
+      assert.equal(row.tagName, 'DIV'); assert.equal(row.getAttribute('role'), 'note'); assert.equal(row.querySelector('button'), null, 'the row is no control: the Agent reported nothing that could be opened');
+      assert.match(text(row), /Agent 自行开始本轮/, 'it says the Agent began the turn');
+      assert.equal(row.getAttribute('title'), 'Agent 在没有人发送消息的情况下开始工作；唤醒它的原因没有上报。', 'what else is known of it is said in its tooltip');
+      assert.ok(row.querySelector('svg.rssh-agent-turn-icon[aria-hidden="true"]'), 'with the app’s own icon for a request to execute that it cannot name');
+      const clock = row.querySelector('time.rssh-agent-turn-time');
+      assert.equal(clock.textContent, '22:11', 'and the time the Host stamped on the turn’s start');
+      assert.equal(clock.dateTime, new Date(2026, 11, 10, 22, 11).toISOString(), 'as a time the browser can read');
+      assert.deepEqual(page.rows().map(row => row.dataset.flowKind), ['process'], 'its steps are grouped as the steps of any turn are: a thought and the call after it are one group');
+      assert.equal(row.parentElement, groupsOf(page)[0], 'the row stands first in the turn');
+      assert.equal(summaryOf(page), null, 'while it runs there is no summary yet');
+      assert.equal(headingOf(groupsOf(page)[0]).getAttribute('aria-expanded'), 'false', 'and its group stays closed until the person opens it');
+    } finally { await page.unmount(); }
+    const line = await tail(live({ turns: { [agentScope]: { status: 'running', startSeq: 5, startedAt: startedAt(), initiator: 'agent' } }, items: [agentTool('k1', 6, 'in_progress')] }));
+    try {
+      assert.equal(said(line), '正在运行命令，本轮用时 1 分 2 秒 ···', 'the running line says what the Agent reported and how long this turn has run');
+      assert.ok(row(line).querySelector('time[datetime="PT62S"][role="timer"]'), 'timed from the turn’s own start, as for a turn the person began');
+    } finally { await line.unmount(); }
+  });
+
+  test('when nobody reported how such a turn ended, its one row says so and folds nothing, no row carries the reason word, and its reply says the same', async () => {
+    const page = await openTranscript({ items: [agentThought('t1', 5), agentTool('k1', 6), agentReply('a1', 7), agentThought('t2', 8)],
+      turns: { [agentScope]: { ...agentTurn('interrupted'), stopReason: 'idle_unreported' } } });
+    try {
+      const summary = summaryOf(page);
+      assert.ok(summary, 'the ended turn has its one row');
+      assert.ok(text(summary).startsWith('已结束，Agent 未报告结束原因'), 'which says that the Agent reported no reason — ' + text(summary));
+      assert.doesNotMatch(text(summary), /用时|已完成/, 'and claims no completion and no duration');
+      assert.equal(summary.tagName, 'DIV', 'the row is no control, as for a turn the person began that did not complete');
+      assert.equal(page.container.querySelector('[data-flow-kind="system"]'), null, 'no row is drawn for the reason word itself');
+      assert.doesNotMatch(text(page.container), /idle_unreported/);
+      assert.deepEqual(groupsOf(page).map(group => group.hidden), [false, false], 'each group of the turn stays in view, as the person left it');
+      assert.equal(startRow(page) !== null, true, 'and the row that says the Agent began the turn is still first in it');
+      assert.equal(endLabel(page).textContent, '已结束，Agent 未报告结束原因', 'the reply of the turn is marked with the same words');
+      assert.equal(page.kind('user'), null);
+    } finally { await page.unmount(); }
+  });
+
+  test('such a turn that the Agent itself reported complete folds under one row like a turn the person began, and one ended by a new message says that was how it ended', async () => {
+    let page = await openTranscript({ items: [agentThought('t1', 5), agentTool('k1', 6), agentReply('a1', 7)], turns: { [agentScope]: agentTurn('completed') } });
+    try {
+      const toggle = page.container.querySelector('button[aria-expanded].rssh-turn-summary');
+      assert.ok(toggle, 'a completed turn has one control for the whole turn');
+      assert.match(text(toggle), /已完成，用时 17分0秒/, 'with its duration — ' + text(toggle));
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false'); assert.equal(partOf(page).hidden, true, 'folded to begin with');
+      assert.equal(page.kind('assistant').hasAttribute('hidden'), false, 'the reply stays in view');
+      assert.equal(startRow(page).parentElement, groupsOf(page)[0], 'the row that says the Agent began the turn stands above the control, inside the turn');
+      assert.equal(startRow(page).compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
+      await clickOn(toggle); await settle();
+      assert.equal(partOf(page).hidden, false, 'and the control unfolds the turn’s steps');
+      assert.equal(endLabel(page), null, 'a reply nobody interrupted is not marked as interrupted');
+    } finally { await page.unmount(); }
+    page = await openTranscript({ items: [agentThought('t1', 5), agentReply('a1', 6), question(), reply('a2', 8, 'Here it is.')],
+      turns: { [agentScope]: { ...agentTurn('interrupted'), endSeq: 7, endedAt: new Date(2026, 11, 11, 14, 51).getTime(), stopReason: 'superseded' }, [JSON.stringify(['root', 'turn'])]: { status: 'running', startSeq: 7, startedAt: 1000 } } });
+    try {
+      assert.ok(text(summaryOf(page)).startsWith('已结束，由新的消息接替'), 'the turn ended because the person sent a message: its row says so — ' + text(summaryOf(page)));
+      assert.equal(summaryOf(page).tagName, 'DIV', 'it is no fold control: nobody reported this turn complete');
+      assert.equal(endLabel(page).textContent, '已结束，由新的消息接替', 'and its reply is marked with the same words');
+      assert.deepEqual(page.rows().map(row => row.dataset.flowKind), ['process', 'assistant', 'user', 'assistant'], 'the person’s message follows as the next turn’s opening, a bubble of their own');
+      assert.equal(page.container.querySelectorAll('.rssh-agent-turn-start').length, 1, 'and the turn the person began opens with no such row');
+    } finally { await page.unmount(); }
+  });
+  test('read back later: a page that does not reach the turn’s start shows its steps and how it ended but says nothing of how it began; earlier history brings the row and the time; an owner rebuilt on the host has the turn read as ended, never completed', async () => {
+    const { replay } = await import('../src/client/events.js');
+    const at = new Date(2026, 11, 10, 22, 11).getTime();
+    const journal = [
+      { type: 'turn_start', sessionId: 'root', turnId: 'agent-turn', initiator: 'agent', submitted: false, seq: 5, ts: at },
+      { type: 'thought', sessionId: 'root', turnId: 'agent-turn', text: 'Working through it', seq: 6, ts: at + 1000 },
+      { type: 'tool_call', sessionId: 'root', turnId: 'agent-turn', toolCallId: 'call-k1', kind: 'execute', name: 'Bash', title: 'git status', status: 'in_progress', seq: 7, ts: at + 2000 },
+      { type: 'text', sessionId: 'root', turnId: 'agent-turn', text: 'The changes are listed.', seq: 8, ts: at + 3000 },
+      { type: 'stop', sessionId: 'root', turnId: 'agent-turn', initiator: 'agent', stopReason: 'superseded', submitted: false, busy: false, pendingTurns: 0, seq: 9, ts: at + 600000 },
+    ];
+    const open = async state => {
+      const page = await openTranscript({ items: state.items, turns: state.turns, running: state.running });
+      return { ...page, raw: () => text(page.container) };
+    };
+    // Reopened while the turn ran, with only the newest page: it holds the turn's steps, and not its start.
+    let state = replay(journal.slice(1, 4), { busy: true });
+    let page = await open(state);
+    try {
+      assert.equal(state.running, true, 'the Session is running');
+      assert.equal(Object.keys(state.turns).length, 0, 'the page does not hold the turn’s start, so it knows no turn record');
+      assert.equal(startRow(page), null, 'nothing is said about how the turn began: its start is not loaded, and nothing is guessed');
+      assert.equal(groupsOf(page).length, 1, 'its steps are still the steps of one turn');
+      assert.equal(groupsOf(page)[0].hidden, false, 'and they are in view');
+      assert.equal(summaryOf(page), null, 'no row speaks for the whole turn without its record');
+    } finally { await page.unmount(); }
+    // The turn has ended and the newest page holds its end but still not its start.
+    state = replay(journal.slice(1), { busy: false });
+    page = await open(state);
+    try {
+      assert.equal(state.running, false);
+      assert.equal(startRow(page), null, 'still nothing about how it began');
+      assert.ok(text(summaryOf(page)).startsWith('已结束，由新的消息接替'), 'but how it ended is known from its end record, and said — ' + text(summaryOf(page)));
+      assert.doesNotMatch(text(summaryOf(page)), /用时/, 'with no duration: the start is not loaded, and no earlier time stands in for it');
+      assert.equal(endLabel(page).textContent, '已结束，由新的消息接替', 'and its reply is marked with the same words');
+      assert.equal(page.container.querySelector('[data-flow-kind="system"]'), null, 'no row carries the reason word');
+      assert.doesNotMatch(page.raw(), /superseded/);
+    } finally { await page.unmount(); }
+    // Earlier history is loaded.
+    state = replay(journal, { busy: false });
+    page = await open(state);
+    try {
+      assert.equal(state.turns[agentScope].status, 'interrupted'); assert.equal(state.turns[agentScope].stopReason, 'superseded');
+      assert.equal(startRow(page).querySelector('time').textContent, '22:11', 'the turn now opens with the row that says the Agent began it, at its time');
+      assert.ok(text(summaryOf(page)).startsWith('已结束，由新的消息接替'), 'its one row says how it ended');
+      assert.equal(page.kind('user'), null, 'and no message of anyone is drawn for it');
+    } finally { await page.unmount(); }
+    // The owner was lost with the turn open; one rebuilt on the host reports the Session idle.
+    state = replay(journal.slice(0, 4), { busy: false });
+    page = await open(state);
+    try {
+      assert.equal(state.running, false);
+      assert.equal(state.turns[agentScope].status, 'interrupted'); assert.equal(state.turns[agentScope].stopReason, 'lost');
+      assert.ok(text(summaryOf(page)).startsWith('已中断'), 'the turn is read as interrupted, and never as completed — ' + text(summaryOf(page)));
+      assert.doesNotMatch(text(summaryOf(page)), /用时/, 'with no duration');
+      assert.equal(startRow(page).querySelector('time').textContent, '22:11', 'and how it began is still what the journal says');
+    } finally { await page.unmount(); }
+  });
 }

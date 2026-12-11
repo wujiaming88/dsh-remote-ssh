@@ -342,3 +342,65 @@ test('an owner still starting its Agent is reported as that, and the next attach
   const ownerPid = readJson(join(f.directory, 'broker-owner.json')).pid;
   for (let i = 0; i < 100; i++) { try { process.kill(ownerPid, 0); await new Promise(resolve => setTimeout(resolve, 100)); } catch { break; } }
 });
+
+test('work the Agent sends with no prompt in flight is a turn it began on the owner: written by the worker on the host, still open after the Host is replaced, ended by Stop and by the person’s next message', { timeout: 90000 }, async t => {
+  const f = await fixture(t), first = await startHost(f);
+  assert.equal(first.ready.state.status, 'ready', first.ready.state.lastError || JSON.stringify(first.ready.state));
+  assert.equal(first.ready.state.busy, false, 'nothing is in flight when the Session is attached');
+  const journal = () => readLines(join(f.root, 'host-events.ndjson'));
+  assert.equal(journal().some(event => event.type === 'turn_start' && event.initiator === 'agent'), false);
+  // The Agent begins work by itself; no prompt is sent.
+  writeFileSync(join(f.workspace, 'agent-work'), '', { mode: 0o600 });
+  const thought = await first.next(m => m.type === 'event' && m.event.type === 'thought');
+  const turnId = thought.event.turnId;
+  await first.next(m => m.type === 'event' && m.event.type === 'text' && m.event.turnId === turnId);
+  await first.next(m => ['state', 'attached'].includes(m.type) && m.state.busy === true && m.state.pendingTurns === 0);
+  const own = journal().filter(event => event.turnId === turnId);
+  assert.deepEqual(own.map(event => event.type), ['turn_start', 'thought', 'text'], JSON.stringify(own));
+  assert.deepEqual([own[0].initiator, own[0].submitted, own[0].requestId], ['agent', false, undefined], 'the turn is written as the Agent’s own, with no message said to have been sent');
+  assert.equal(journal().some(event => event.type === 'user_message'), false, 'no message anybody wrote is in the journal');
+  assert.equal(readLines(f.tracePath).filter(event => event.type === 'prompt').length, 0, 'and none was sent to the Agent');
+  // The Host is replaced. The owner keeps the turn as it was, and nobody has reported it ended.
+  await first.kill();
+  const second = await startHost(f);
+  assert.equal(second.ready.state.status, 'ready'); assert.equal(second.ready.state.busy, true); assert.equal(second.ready.state.pendingTurns, 0);
+  assert.equal(journal().some(event => event.type === 'stop' && event.turnId === turnId), false);
+  // Stop reaches the Agent as `session/cancel`, the same as for a turn the person began; the turn ends as cancelled.
+  const stopped = await second.request({ action: 'call', method: 'cancel', opId: 'stop-the-agent-work', args: {} });
+  assert.equal(stopped.error, undefined, JSON.stringify(stopped));
+  await second.next(m => ['state', 'attached'].includes(m.type) && m.state.busy === false && m.state.pendingTurns === 0);
+  await untilFile(f.workspace, () => readLines(f.tracePath).find(event => event.type === 'cancel'), 'the cancel reaching the Agent');
+  const stoppedTurn = journal().find(event => event.type === 'stop' && event.turnId === turnId);
+  assert.deepEqual([stoppedTurn.initiator, stoppedTurn.stopReason, stoppedTurn.submitted], ['agent', 'cancelled', false]);
+  assert.equal(journal().filter(event => event.type === 'stop').length, 1, 'the Agent sent nothing after the cancel, so no turn opened again');
+  // The Agent begins again. This time the person sends a message: the turn ends because of it, and theirs follows.
+  writeFileSync(join(f.workspace, 'agent-work'), '', { mode: 0o600 });
+  const again = await second.next(m => m.type === 'event' && m.event.type === 'thought' && m.event.turnId !== turnId);
+  const secondTurn = again.event.turnId;
+  await second.next(m => m.type === 'event' && m.event.type === 'text' && m.event.turnId === secondTurn);
+  writeFileSync(join(f.workspace, 'fast-prompt'), '', { mode: 0o600 });
+  const answer = await second.request({ action: 'call', method: 'prompt', opId: 'after-the-agent-work', args: { text: 'a request of the person', requestId: 'after-the-agent-work' } });
+  assert.equal(answer.value?.stopReason, 'end_turn', JSON.stringify(answer));
+  const events = journal();
+  const agentStop = events.findIndex(event => event.type === 'stop' && event.turnId === secondTurn);
+  const message = events.findIndex(event => event.type === 'user_message');
+  assert.ok(agentStop >= 0 && agentStop < message, 'the turn ends right before the person’s message is written');
+  assert.deepEqual([events[agentStop].initiator, events[agentStop].stopReason, events[agentStop].submitted], ['agent', 'superseded', false]);
+  assert.equal(new Set(events.filter(event => event.type === 'turn_start').map(event => event.turnId)).size, 3, 'two turns of the Agent and one of the person');
+  assert.deepEqual(events.filter(event => event.type === 'stop').map(event => [event.initiator || 'person', event.stopReason]), [['agent', 'cancelled'], ['agent', 'superseded'], ['person', 'end_turn']]);
+  await second.detach();
+  // What the page reads from that journal.
+  const { replay } = await import('../src/client/events.js');
+  const { settledTurnSummaries, turnSummaryText } = await import('../src/client/turn-summary-model.js');
+  const { transcriptEntries } = await import('../src/client/transcript-model.js');
+  const scope = JSON.stringify(['same-remote-session', secondTurn]);
+  const open = replay(events.slice(0, agentStop), { busy: true });
+  assert.equal(open.running, true); assert.equal(open.turns[scope].initiator, 'agent');
+  const page = replay(events, { busy: false });
+  const entries = transcriptEntries(page.items, { turns: page.turns });
+  const ownEntries = entries.filter(entry => entry.scope === scope);
+  assert.deepEqual(ownEntries.map(entry => entry.kind), ['process', 'item']);
+  assert.equal(ownEntries.some(entry => entry.kind === 'item' && entry.item.type === 'user'), false);
+  assert.equal(turnSummaryText(settledTurnSummaries(entries, page.turns).get(scope), key => key).label, 'flow.turnSuperseded');
+  assert.equal(turnSummaryText(settledTurnSummaries(entries, page.turns).get(JSON.stringify(['same-remote-session', turnId])), key => key).label, 'flow.stopped');
+});

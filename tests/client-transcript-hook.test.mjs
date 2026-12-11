@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
 import {transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals} from '../src/client/transcript-model.js';
 import {acpBuildChildMap,acpItemId,acpRootReply} from '../src/client/presentation.js';
-import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen} from '../src/client/turn-summary-model.js';
+import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndText} from '../src/client/turn-summary-model.js';
 import {activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity} from '../src/client/stream-view-model.js';
 import {thoughtIsStreaming} from '../src/client/thought-model.js';
 
@@ -75,7 +75,7 @@ function renderLiveTranscript(items,turns,read,stateSlots=[],running=true){
     useState:initial=>{const index=stateIndex++;if(!stateSlots[index])stateSlots[index]={value:typeof initial==='function'?initial():initial};return [stateSlots[index].value,next=>{stateSlots[index].value=typeof next==='function'?next(stateSlots[index].value):next;}];},useId:()=>`view-${id++}`,useCallback:fn=>fn,
   };
   const dependencies={React,h,transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals,
-    acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,
+    acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndText,
     activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity,thoughtIsStreaming,
     Disclosure:'Disclosure',FlowIcon:'FlowIcon',NativeTurnSummary:'NativeTurnSummary',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({}),
     // No path of the conversation was reported by a tool in these renders, so the text of a reply is given no way to a file (path-mentions.js).

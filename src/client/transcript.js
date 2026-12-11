@@ -4,7 +4,7 @@ import {Guard} from './guard.js';
 import {acpBuildChildMap,acpItemId,acpRootReply} from './presentation.js';
 import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation,responseHidden,completedResponseFinals} from './transcript-model.js';
 import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent,RunningText} from './disclosure.js';
-import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen} from './turn-summary-model.js';
+import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndText} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
 import {AcpThought} from './thought.js';
@@ -12,7 +12,7 @@ import {thoughtIsStreaming} from './thought-model.js';
 import {historyAnchorAttributes} from './history-anchor.js';
 import {SentAttachments} from './sent-attachments.js';
 import {NativeUserMessage,NativeAssistantMessage,NativeMessageActions,NativeMessageCopy,NativeMessageUsage,NativeMessageTime} from './native-message-view.js';
-import {turnMessageMeta} from './message-meta-model.js';
+import {turnMessageMeta,formatTurnTime} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {OutputImage} from './output-image.js';
 import {reportedToolPaths,reportedPath,PathMention} from './path-mentions.js';
@@ -33,6 +33,8 @@ export const messages={
     'flow.usage':'用量','flow.usageHint':'本轮 stop 时协议报告的 token 明细；缺失字段保持为空，不做估算。','flow.completedAt':'完成于',
     'flow.turnUsage':'本轮用量','flow.usageModel':'提供方 / 模型','flow.cacheHit':'缓存命中','flow.uncachedInput':'未缓存输入','flow.cacheRead':'缓存读取','flow.cacheWrite':'缓存写入','flow.outputTokens':'输出',
     'flow.ended':'已结束','flow.hadFailures':'含失败记录','flow.thinking':'思考中',
+    'flow.agentTurn':'Agent 自行开始本轮','flow.agentTurnHint':'Agent 在没有人发送消息的情况下开始工作；唤醒它的原因没有上报。',
+    'flow.turnEndedUnreported':'已结束，Agent 未报告结束原因','flow.turnSuperseded':'已结束，由新的消息接替',
     'flow.permissionRecorded':'权限确认已处理','flow.permissionAllowed':'已允许此操作','flow.permissionDenied':'已拒绝此操作','flow.questionRecorded':'提问已处理','flow.questionDeclined':'已跳过此问题','flow.permissionCancelled':'权限确认已取消','flow.questionCancelled':'提问已取消',
     'flow.runStatus':'运行状态','flow.turnElapsed':'本轮用时','flow.elapsedHint':'从本轮开始时计算，包含等待审批和等待回答的时间，不代表模型推理耗时。','flow.hour':'小时','flow.minute':'分','flow.second':'秒',
     'flow.latest':'回到最新消息','flow.replying':'正在生成回复',
@@ -52,6 +54,8 @@ export const messages={
     'flow.usage':'Usage','flow.usageHint':'Token details reported by the protocol when this turn stopped; missing fields stay empty rather than being estimated.','flow.completedAt':'Completed at',
     'flow.turnUsage':'Turn usage','flow.usageModel':'Provider / model','flow.cacheHit':'Cache hit','flow.uncachedInput':'Uncached input','flow.cacheRead':'Cache read','flow.cacheWrite':'Cache write','flow.outputTokens':'Output',
     'flow.ended':'Ended','flow.hadFailures':'Includes failed steps','flow.thinking':'Thinking',
+    'flow.agentTurn':'The Agent began this turn on its own','flow.agentTurnHint':'The Agent started working with no message sent. What woke it was not reported.',
+    'flow.turnEndedUnreported':'Ended; the Agent reported no reason','flow.turnSuperseded':'Ended; a new message took over',
     'flow.permissionRecorded':'Permission request handled','flow.permissionAllowed':'Operation allowed','flow.permissionDenied':'Operation denied','flow.questionRecorded':'Question handled','flow.questionDeclined':'Question skipped','flow.permissionCancelled':'Permission request cancelled','flow.questionCancelled':'Question cancelled',
     'flow.runStatus':'Run status','flow.turnElapsed':'turn elapsed','flow.elapsedHint':'Time since this turn started, including time spent waiting for approval or an answer; not model reasoning time.','flow.hour':'h','flow.minute':'m','flow.second':'s',
     'flow.latest':'Jump to latest','flow.replying':'Generating a response',
@@ -61,6 +65,19 @@ export const messages={
     'flow.working':'Waiting for Agent progress','flow.connecting':'Connecting','flow.connection':'Reconnecting','flow.remoteConnecting':'Connecting to remote SSH','flow.remoteResuming':'Restoring remote session','flow.remoteReconnecting':'Restoring remote SSH connection','flow.syncConnecting':'Connecting to session message stream','flow.syncResuming':'Reattaching session message stream','flow.syncReconnecting':'Restoring session message sync','flow.source':'Unlinked source'},
 };
 
+// COPY/ADAPT: DSH 0.2.2-rc.5 ui-chat TurnTriggerNodeView.tsx — the row that says what began a Turn nobody
+// asked for, drawn above the Turn's summary. There the row is a control that opens onto the notification that
+// woke the Turn, and an unknown source is titled as a request to execute; here the Agent reported nothing about
+// what woke it, so the row is no control and says only what the Host recorded: that the Agent began the Turn by
+// itself, in the app's own words for a row without a body. The time is the Turn's own start as the Host stamped
+// it; none is drawn without it.
+function AgentTurnStart({turn,t}) {
+  const time=formatTurnTime(turn.startedAt);
+  return h('div',{className:'rssh-agent-turn-start','data-flow-kind':'agent-turn',role:'note','aria-label':t('flow.agentTurn'),title:t('flow.agentTurnHint')},
+    h(NativeIcon,{name:'source',size:14,className:'rssh-agent-turn-icon','aria-hidden':true}),
+    h('span',{className:'rssh-agent-turn-title'},t('flow.agentTurn')),
+    time?h('time',{className:'rssh-agent-turn-time',dateTime:new Date(turn.startedAt).toISOString()},time):null);
+}
 function useTranscriptEntries(items,turns,finalResponses) {
   const previous=React.useRef([]);
   const entries=React.useMemo(()=>transcriptEntries(items,{turns,previousEntries:previous.current,finalResponses}),[items,turns,finalResponses]);
@@ -194,7 +211,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
             h(NativeMessageUsage,{tokens:meta.tokens,usage:meta.usage,label:t('flow.usage'),title:t('flow.turnUsage'),hint:t('flow.usageHint'),
               labels:{model:t('flow.usageModel'),cacheHit:t('flow.cacheHit'),input:t('flow.uncachedInput'),cacheRead:t('flow.cacheRead'),cacheWrite:t('flow.cacheWrite'),output:t('flow.outputTokens')}}),
             h(NativeMessageTime,{time:meta.time,dateTime:meta.dateTime,label:t('flow.completedAt')})):null,
-          interrupted:entry.responseTail&&(turn?.status==='cancelled'||turn?.status==='interrupted')?t(turn.status==='cancelled'?'flow.stopped':'flow.interrupted'):null});
+          interrupted:entry.responseTail&&(turn?.status==='cancelled'||turn?.status==='interrupted')?turnEndText(turn,t):null});
       }
       case 'thought': return h(React.Fragment,{key:item.key},fallback?h(AcpSourceFallback,{item,fallback,t}):null,
         h(AcpThought,{...common,showPreview:policy.showSettledReasoning,running:thoughtIsStreaming(item,items,running)}));
@@ -219,14 +236,25 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
         item.type==='system'&&item.stopReason==='cancelled'?t('flow.stopped'):item.text);
     }
   }
+  // The row that says the Agent began a Turn stands first in that Turn, above its summary, and is drawn once: before
+  // the Turn's first entry. It shares the slot above the Turn's content, so a Turn the person began is laid out
+  // exactly as before.
+  const agentTurnLeads=new Set(),seenScopes=new Set();
+  for(const entry of entries){
+    if(seenScopes.has(entry.scope))continue;
+    seenScopes.add(entry.scope);
+    if(turns[entry.scope]?.initiator==='agent')agentTurnLeads.add(entry.key);
+  }
   return entries.map(entry=>{
     const turnSummary=renderTurnSummary(entry),turnData=turnSummaries.get(entry.scope);
+    const agentTurnStart=agentTurnLeads.has(entry.key)?h(AgentTurnStart,{key:'agent-turn-start',turn:turns[entry.scope],t}):null;
+    const lead=summary=>agentTurnStart?h(React.Fragment,null,agentTurnStart,summary):summary;
     if(entry.kind!=='process'){
       const hidden=responseHidden(entry,policy,foldedScopes),onReveal=()=>revealTurn(entry.scope);
       const content=turnSummary?h(SearchableHidden,{key:'response-content',className:'rssh-folded-response',hidden,onReveal},render(entry.item,entry)):render(entry.item,entry);
       return h(SearchableHidden,{key:entry.key,className:'rssh-transcript-item','data-transcript-anchor':entry.key,...historyAnchorAttributes(entry),'data-flow-kind':entry.item.type,
         hidden:hidden&&!turnSummary,onReveal},
-        turnData?.afterOwner?null:turnSummary,content,turnData?.afterOwner?turnSummary:null);
+        lead(turnData?.afterOwner?null:turnSummary),content,turnData?.afterOwner?turnSummary:null);
     }
     const facts=processTreeSummary(entry,built.map);
     const current=facts.runningItem;
@@ -247,7 +275,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     const coordinated=turnPresentation?.collapsible===true;
     const turnHidden=!!turnPresentation&&!turnPresentation.open;
     return h('div',{key:entry.key,className:'rssh-process-group',hidden:turnHidden&&!turnSummary,'data-transcript-anchor':entry.key,...historyAnchorAttributes(entry),'data-flow-kind':'process'},
-      turnSummary,
+      lead(turnSummary),
       h('div',{key:'process-part',id:processRegionId(entry.key),className:'rssh-turn-process-part',hidden:turnHidden,
         onFocusCapture:()=>{focusedProcess.current={scope:entry.scope,key:entry.key,wasFlat:presentation.flat};},
         onBlurCapture:event=>{if(!event.currentTarget.contains(event.relatedTarget)&&focusedProcess.current?.key===entry.key)focusedProcess.current=null;}},
