@@ -1,5 +1,5 @@
 import { api, stream, responseError, uploadFileAttachment } from './api.js';
-import { initialState, applySnapshot, reduceEvent, replay, reconcileRunningTurns } from './events.js';
+import { initialState, applySnapshot, reduceEvent, replay, reconcileRunningTurns, personTurnRunning } from './events.js';
 import {ComposerSession} from './composer-session.js';
 import {createSentImageLoader} from './sent-image-loader.js';
 import {remoteRecoveryRequired} from './stream-view-model.js';
@@ -416,7 +416,7 @@ export class SessionClient {
       }
     }
     const pendingKind=this.composer.getSnapshot().pendingKind;
-    const kind=mode==='retry'&&pendingKind?pendingKind:this.state.running?(mode==='steer'?'steer':'queue'):'prompt';
+    const kind=mode==='retry'&&pendingKind?pendingKind:personTurnRunning(this.state)?(mode==='steer'?'steer':'queue'):'prompt';
     if(!['queue','steer','retry'].includes(mode))throw Object.assign(new Error('Invalid message submission mode'),{code:'bad_request'});
     if(kind==='steer'&&!pendingKind&&this.state.capabilities?.steering?.supported!==true){
       const error=Object.assign(new Error('This adapter does not advertise native steering. Choose queue instead.'),{code:'steering_unsupported'});
@@ -444,7 +444,7 @@ export class SessionClient {
     this.publish({ error: '' });
     const epoch=this.epoch;
     const payload = { id: this.state.binding.id, dshSessionId: this.backend.sessionId, text, attachments, requestId };
-    const submissionKind=kind||(this.state.running?'queue':'prompt');
+    const submissionKind=kind||(personTurnRunning(this.state)?'queue':'prompt');
     if (submissionKind==='steer'||submissionKind==='queue') {
       const result = await this.action(submissionKind==='steer'?'acpSteer':'acpQueue', payload);
       if(submissionKind==='steer'&&result.requestId===requestId&&result.outcome==='promptRequired')throw Object.assign(new Error('The running turn ended before injection. Your draft was kept; send again or choose queue.'),{code:'steering_not_injected'});

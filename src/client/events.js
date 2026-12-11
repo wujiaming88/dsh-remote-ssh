@@ -63,6 +63,14 @@ export function retirePreviousRunningTurn(turns, sessionId) {
   }
   return changed ? next : turns;
 }
+// Whether a turn the person began is running. A turn the Agent began on its own (`initiator: 'agent'`) keeps the
+// Session running, but nothing can be steered into it or queued behind it: what the person sends then is a prompt.
+export function personTurnRunning(state) {
+  if (!state?.running) return false;
+  // Without a known open turn the Host's word that the Session runs is all there is, and it stands as before.
+  const open = Object.values(state.turns || {}).filter(turn => turn?.status === 'running');
+  return !(open.length && open.every(turn => turn.initiator === 'agent'));
+}
 export function applySnapshot(state, snapshot = {}) {
   const running = snapshot.busy === true || snapshot.status === 'prompting' || snapshot.status === 'starting';
   return { ...state, ...queueProjection(state,snapshot.queuedMessages,snapshot.cursor), binding: { ...state.binding, ...snapshot }, loading: false,
@@ -187,7 +195,7 @@ function reduceReplayEvent(previous, event, context) {
       }
       if (accepted) {remaining.push(accepted);if(context)context.toolIndices=null;}
       return { ...state, running: rootEvent&&event.inherited!==true ? true : state.running,
-        turns: event.turnId ? {...retirePreviousRunningTurn(state.turns,event.sessionId),[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null}} : state.turns,
+        turns: event.turnId ? {...retirePreviousRunningTurn(state.turns,event.sessionId),[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null,...(event.initiator==='agent'?{initiator:'agent'}:{})}} : state.turns,
         items: remaining };
     }
     case 'tool_call': case 'tool_call_update':
@@ -231,9 +239,12 @@ function reduceReplayEvent(previous, event, context) {
       const status=event.stopReason==='cancelled'?'cancelled':event.stopReason==='end_turn'||event.stopReason==='completed'?'completed':'interrupted';
       const previousTurn=state.turns[scope];
       const tokens=normalizeTurnUsage(event.response,state.config?.models?.currentValue||state.config?.model);
+      // How a turn the Agent began ended is said by the Turn's own row (turn-summary-model.js), in words; a row
+      // carrying the reason word is for a turn the person began.
+      const reasonRow=event.stopReason&&event.stopReason!=='end_turn'&&event.initiator!=='agent';
       return { ...state, running: rootEvent&&event.inherited!==true ? event.busy === true || event.pendingTurns > 0 : state.running,
         turns: event.turnId ? {...state.turns,[scope]:{...previousTurn,status,stopReason:event.stopReason,endSeq:event.seq,endedAt:Number.isFinite(event.ts)?event.ts:null,usage:previousTurn?.usage||null,tokens:tokens||previousTurn?.tokens||null}} : state.turns,
-        items: event.stopReason && event.stopReason !== 'end_turn' ? [...updated, { ...event, key, type: 'system', text: event.stopReason }] : updated };
+        items: reasonRow ? [...updated, { ...event, key, type: 'system', text: event.stopReason }] : updated };
     }
     case 'error': return { ...state, error: event.inherited===true?state.error:event.message || event.code || 'Agent error', running: event.inherited===true?state.running:event.fatal ? false : state.running,
       binding: event.inherited!==true&&event.fatal ? { ...state.binding, status: 'error' } : state.binding,

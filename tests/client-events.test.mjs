@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialState, applySnapshot, reduceEvent, replay } from '../src/client/events.js';
+import { initialState, applySnapshot, reduceEvent, replay, personTurnRunning } from '../src/client/events.js';
 import { acpQuestionField, acpQuestionAnswersValid } from '../src/client/presentation.js';
 import { sessionStats, activityReading, usageRollup, usageReading, formatCacheHit } from '../src/client/usage-model.js';
 import { t } from './helpers/usage-locale.mjs';
@@ -323,4 +323,24 @@ test('completed compactions are counted once per id',()=>{
   assert.equal(usageRollup(state).compactions,3);
   // State without the field (an older snapshot) still reads as zero.
   assert.equal(usageRollup({}).compactions,0);
+});
+
+test('a Session that runs because the Agent began a turn is running, but no turn of the person’s is: how such a turn ends is drawn in words',()=>{
+  const agent={status:'running',startSeq:1,startedAt:1,initiator:'agent'},scope=JSON.stringify(['root','agent']);
+  assert.equal(personTurnRunning({running:false,turns:{[scope]:agent}}),false,'nothing runs');
+  assert.equal(personTurnRunning({running:true,turns:{[scope]:agent}}),false,'only the Agent’s turn runs');
+  assert.equal(personTurnRunning({running:true,turns:{[scope]:agent,[JSON.stringify(['root','earlier'])]:{status:'completed'}}}),false,'an ended turn of the person’s beside it changes nothing');
+  assert.equal(personTurnRunning({running:true,turns:{}}),true,'with no open turn known, the Host’s word that the Session runs is all there is');
+  assert.equal(personTurnRunning({running:true,turns:{[scope]:{status:'running'}}}),true,'a turn the person began');
+  // The Agent’s own report that its work is idle ends its turn with the reason it gave; none of these is a row
+  // carrying the reason word, and none is a completion unless the Agent said so.
+  let state={...initialState(),cursor:{generation:'g1',seq:1},turns:{[scope]:agent}};
+  for(const [seq,stopReason] of [[2,'idle_unreported'],[3,'superseded'],[4,'cancelled'],[5,'error'],[6,'lost'],[7,'end_turn']]){
+    state={...state,turns:{[scope]:agent},items:[]};
+    state=reduceEvent(state,event(seq,{type:'stop',turnId:'agent',initiator:'agent',stopReason,submitted:false,busy:false,pendingTurns:0}));
+    assert.equal(state.items.some(item=>item.type==='system'&&item.text===stopReason),false,stopReason+': no row for the reason word');
+    assert.equal(state.turns[JSON.stringify(['root','agent'])].stopReason,stopReason,stopReason+': the reason is kept');
+    assert.equal(state.turns[JSON.stringify(['root','agent'])].initiator,'agent',stopReason+': and so is how the turn began');
+    assert.equal(state.turns[JSON.stringify(['root','agent'])].status===('completed'),stopReason==='end_turn',stopReason+': completed only when the Agent reported that');
+  }
 });

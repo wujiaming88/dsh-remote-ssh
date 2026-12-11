@@ -58,3 +58,11 @@ test('icon buttons use native geometry, accessibility and cancel wiring without 
   assert.match(css,/animation: rssh-native-input-sending 800ms linear infinite/);
   assert.match(css,/@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation-duration: 2400ms/);
 });
+test('while only a turn the Agent began runs the composer keeps Stop and offers a draft as a prompt, never as queued or steered',()=>{
+  for(const mode of ['queue','steer']){
+    const empty=get({running:true,personRunning:false,mode}),draft=get({running:true,personRunning:false,mode,draft:'next'});
+    assert.equal(empty.primaryStops,true,mode);assert.equal(empty.label,'acp.stop');assert.equal(empty.primaryDisabled,false,'the Session runs, so it can be stopped');
+    assert.equal(draft.primaryStops,false);assert.equal(draft.label,'acp.send',mode+': nothing can be queued behind that turn or steered into it');
+  }
+  assert.equal(get({running:true,draft:'next'}).label,'acp.queue','a turn of the person’s, as before when personRunning is not given');
+});

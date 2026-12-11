@@ -1173,3 +1173,23 @@ button.rssh-stat-pill { cursor: pointer; }
   .rssh-session-fork-status:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
 }
 .rssh-session-fork-status:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 1px; }
+
+/* COPY/ADAPT: DSH 0.2.2-rc.5 ui-chat TurnTriggerNodeView.module.css — the row that says what began a Turn
+   nobody asked for (transcript.js AgentTurnStart). The app's row is a control that opens onto the notification
+   that woke the Turn, and takes a hover colour; the Agent here reported none, so the row is not a control and
+   takes none. Its geometry and colours are the app's. */
+.rssh-agent-turn-start {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 12px 16px;
+  border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-turn-trigger-bg, var(--dsw-alias-markdown-code-block));
+  color: var(--dsw-alias-label-tertiary);
+}
+.rssh-agent-turn-icon { display: inline-flex; flex: none; color: inherit; }
+.rssh-agent-turn-title { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--dsh-content-font-size, 14px); }
+.rssh-agent-turn-time { flex: none; margin-left: auto; color: inherit; font: var(--dsw-font-xxs-12); }

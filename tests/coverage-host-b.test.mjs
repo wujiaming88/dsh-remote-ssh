@@ -225,13 +225,20 @@ test('session updates become events only for announced tool calls and never afte
   f.session._emitUpdate(null, {});
   f.session._emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'a', status: 'pending', title: 'Read' }, { sessionId: 'remote-1' });
   f.session._emitUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' }, { sessionId: 'remote-1' });
-  assert.deepEqual(f.session.bufferedEvents().slice(2).map(event => [event.type, event.status]), [['tool_call', 'pending'], ['tool_call_update', 'completed']]);
+  // A call the Agent makes with no prompt in flight is work it began: the turn it opens is written first, and
+  // the call and its result belong to that turn.
+  const agentTurn = f.session.bufferedEvents()[2];
+  assert.deepEqual(f.session.bufferedEvents().slice(2).map(event => [event.type, event.status, event.turnId]),
+    [['turn_start', undefined, agentTurn.turnId], ['tool_call', 'pending', agentTurn.turnId], ['tool_call_update', 'completed', agentTurn.turnId]]);
   for (let i = 0; i < 4097; i++) f.session.announcedToolCalls.add('c' + i);
   f.session._emitUpdate({ sessionUpdate: 'tool_call', toolCallId: 'b' });
   assert.equal(f.session.announcedToolCalls.has('a'), false, 'the announced-call set is bounded: the oldest id is dropped');
   assert.equal(f.session.announcedToolCalls.size, 4098);
-  const before = f.session.bufferedEvents().length;
   await f.session.close();
+  // Closing the Session ends the turn the Agent had open, saying that closing it is how the turn ended.
+  const ended = f.session.bufferedEvents().at(-1);
+  assert.deepEqual([ended.type, ended.turnId, ended.initiator, ended.stopReason], ['stop', agentTurn.turnId, 'agent', 'closed']);
+  const before = f.session.bufferedEvents().length;
   f.session._emitUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } });
   assert.equal(f.session.bufferedEvents().length, before, 'nothing is journaled for a session that closed');
 });

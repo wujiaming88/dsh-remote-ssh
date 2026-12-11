@@ -12,6 +12,7 @@ import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
 import {visibleTranscriptItem} from './transcript-model.js';
+import {personTurnRunning} from './events.js';
 import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
 import {ConnectionStatusBar,useConnectionGrace} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
@@ -85,7 +86,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const composerState=React.useSyncExternalStore(composer.subscribe,composer.getSnapshot,composer.getSnapshot);
   const {draft,quotes,attachments,sending,readingFiles,uploads,pendingKind}=composerState;
   const inputUnavailable=remoteStatus.offline||remoteStatus.closed||!state.connected;
-  const primaryMode=resolveDeliveryMode(busyEnter,state.running);
+  // While only a turn of the Agent's own runs, what the person sends is a prompt, as when nothing runs (events.js).
+  const personRunning=personTurnRunning(state);
+  const primaryMode=resolveDeliveryMode(busyEnter,personRunning);
   const draftRef=React.useRef(draft);draftRef.current=draft;
   const editorRef=React.useRef(null);
   const sectionRef=React.useRef(null);
@@ -179,8 +182,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   function chooseCommand(command) { input(`/${acpCommandName(command)} `); setCommandOpen(false); setCommandDismissed(false); }
   async function send(gesture='enter') {
     if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length)) return;
-    const mode=resolveDeliveryMode(busyEnter,state.running,gesture);
-    if(pendingKind&&gesture==='accelerated'&&deliveryConflicts(pendingKind,mode,state.running)) {
+    const mode=resolveDeliveryMode(busyEnter,personRunning,gesture);
+    if(pendingKind&&gesture==='accelerated'&&deliveryConflicts(pendingKind,mode,personRunning)) {
       setError(t('acp.deliveryLocked'));return;
     }
     setError(''); setIntakeNotice(''); scroll.latest();
@@ -416,7 +419,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         showPlaceholder: !draft && !quotes.length && !attachments.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,
-        primary: h(ComposerControls, {running:state.running,draft,quotes,attachments,sending,readingFiles,busy,status:state.binding.status,
+        primary: h(ComposerControls, {running:state.running,personRunning,draft,quotes,attachments,sending,readingFiles,busy,status:state.binding.status,
           mode:primaryMode,pendingKind,disabled:inputUnavailable,
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
         dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),

@@ -51,16 +51,29 @@ export function settledTurnSummaries(entries,turns,rootSessionId) {
     }
     summaries.set(scope,{scope,ownerKey:(owner||fallback).key,afterOwner:!owner,
       processKeys:group.entries.filter(entry=>entry.kind==='process').map(entry=>entry.key),interleaved,
-      status:turn.status,seconds:completedSeconds(turn)});
+      // How the turn ended travels with its row: a page that has the turn's end but not yet its start must still
+      // say how it ended.
+      status:turn.status,seconds:completedSeconds(turn),...(turn.stopReason===undefined?{}:{stopReason:turn.stopReason})});
   }
   return summaries;
 }
 
+// The words for a Turn by how it ended. A Turn that nobody reported ended, or that a new message took over, says
+// so — the Host records those two reasons only for a turn the Agent began by itself — and is never drawn as
+// completed, nor as interrupted without saying why.
+function turnEndKey(turn) {
+  if(turn.status==='completed')return 'flow.turnCompleted';
+  if(turn.status==='cancelled')return 'flow.stopped';
+  return {idle_unreported:'flow.turnEndedUnreported',superseded:'flow.turnSuperseded'}[turn.stopReason]||
+    (turn.status==='interrupted'?'flow.interrupted':'flow.turnFailed');
+}
+// What a reply's own row says of how its Turn ended when the Turn did not complete: the Turn's row's words.
+export function turnEndText(turn,t) { return t(turnEndKey(turn)); }
+
 // Numeric fragments let the native-style view use tabular code-font digits.
 export function turnSummaryText(summary,t) {
-  const key={completed:'flow.turnCompleted',cancelled:'flow.stopped',interrupted:'flow.interrupted',failed:'flow.turnFailed',error:'flow.turnFailed'}[summary.status];
   const seconds=summary.seconds;
-  if(summary.status!=='completed'||!Number.isSafeInteger(seconds)||seconds<0)return {label:t(key),parts:[]};
+  if(summary.status!=='completed'||!Number.isSafeInteger(seconds)||seconds<0)return {label:t(turnEndKey(summary)),parts:[]};
   const hours=Math.floor(seconds/3600),minutes=Math.floor(seconds%3600/60),rest=seconds%60;
   const units=[];
   if(hours)units.push([hours,'flow.hour']);

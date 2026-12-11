@@ -1,7 +1,7 @@
 /** ACP peer fixture: real SDK, file gates instead of timing assumptions. */
 import { agent, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, writeFileSync, existsSync, watch, readFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync, existsSync, watch, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const workspace = process.cwd();
@@ -18,8 +18,9 @@ function gate(name) {
     if (existsSync(path)) { watcher.close(); resolve(); }
   });
 }
+let connection;
 const app = agent()
-  .onRequest('initialize', () => { trace('initialize'); return { protocolVersion: 1, agentCapabilities: {}, _meta: { steering: { supported: false } } }; })
+  .onRequest('initialize', ctx => { connection = ctx.client; trace('initialize'); return { protocolVersion: 1, agentCapabilities: {}, _meta: { steering: { supported: false } } }; })
   .onRequest('session/new', ctx => {
     trace('new', { cwd: ctx.params.cwd });
     return { sessionId: 'same-remote-session', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'acceptEdits', name: 'Accept Edits' }] } };
@@ -55,9 +56,26 @@ const app = agent()
     trace('completed');
     return { stopReason: 'end_turn' };
   })
+  // ACP has Stop as a notification the Agent is given, not a request it answers.
+  .onNotification('session/cancel', () => { trace('cancel'); })
   .onRequest('session/close', () => { trace('close'); return {}; });
 // A test may make the Agent slow to start, as a real one is under load.
 const startDelayMs = Number(process.env.DSH_TEST_ADAPTER_DELAY_MS) || 0;
 if (startDelayMs > 0) await new Promise(resolve => setTimeout(resolve, startDelayMs));
 trace('started');
+// Work the Agent begins with no prompt in flight. A test that wants it writes the gate file; the Agent then sends
+// a thought and a reply by itself and reports nothing about how that work ended. The gate is taken away as it is
+// read, so a test can have the Agent begin again.
+const agentWork = async () => {
+  for (;;) {
+    await gate('agent-work');
+    rmSync(join(workspace, 'agent-work'), { force: true });
+    if (!connection) throw Error('No connection yet');
+    trace('agent_work');
+    await connection.notify('session/update', { sessionId: 'same-remote-session', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'working on its own' } } });
+    await connection.notify('session/update', { sessionId: 'same-remote-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'a reply nobody asked for' } } });
+    trace('agent_work_sent');
+  }
+};
+agentWork().catch(error => { trace('agent_work_failed', { error: String(error?.message || error) }); });
 app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
