@@ -94,6 +94,7 @@ if (!installed || !uiDeps) {
   beforeEach(() => { requests.length = 0; answers = {}; });
 
   const React = await import('react');
+  const { Profiler } = React;
   const { createRoot } = await import('react-dom/client');
   const { act } = await import('react-dom/test-utils');
   const { ui, NativeIcon, locale } = await import('../src/client/shared.js');
@@ -166,7 +167,7 @@ if (!installed || !uiDeps) {
   const wheel = (element, deltaY, more = {}) => use(element, new window.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true, ...more }));
   const settleDom = () => sleep(5);
   const { Transcript, RunningTail } = await import('../src/client/transcript.js');
-  const { initialState } = await import('../src/client/events.js');
+  const { initialState, reduceEvent } = await import('../src/client/events.js');
   const scope = JSON.stringify(['root', 'turn']);
   const base = { sessionId: 'root', turnId: 'turn', generation: 'g' };
   const item = (type, key, patch = {}) => ({ ...base, type, key, ...patch });
@@ -655,6 +656,114 @@ if (!installed || !uiDeps) {
       try { assert.equal(said(page), '正在运行命令，本轮用时 9 秒 ···'); assert.ok(row(page).hasAttribute('data-still')); assert.equal(clock.timers.size, 0); } finally { await page.unmount(); }
       page = await tail(at({ items: [command('k1', 2)], connected: false, everConnected: true, connecting: true }));
       try { assert.equal(said(page), '正在运行命令', 'no recorded instant, no reading: no time is invented'); assert.equal(row(page).querySelector('time'), null); } finally { await page.unmount(); }
+    });
+  });
+
+  test('a Turn typed into a page that was already open is timed from its very first rendering, and so is every later Turn: the line is mounted with nothing running, the clock moves on, and only then does a Turn begin', async context => {
+    await withClock(context, async clock => {
+      // The Host stamps each event with its own clock, and here the two agree: an event's `ts` is what the page reads for now.
+      const event = (seq, patch) => ({ seq, generation: 'g', sessionId: 'root', turnId: 'turn', ...patch });
+      // A conversation at rest, and the same conversation with a Turn the Host says began now.
+      const idle = () => live({ running: false, turns: {} });
+      const begins = (state, seq, turnId) => reduceEvent(state, event(seq, { type: 'turn_start', turnId, ts: Date.now() }));
+      // The stream has been down for longer than the status bar stays silent about it.
+      const outOfReach = state => live({ ...state, connected: false, everConnected: true, disconnectedAt: Date.now() - 2000 });
+      // The page's own visibility, as the browser reports it to the line.
+      const visibility = hidden => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' }); return act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); }); };
+      context.after(() => { delete document.visibilityState; });
+      // What each commit of the line put on the page, read as React finishes that commit: the very first rendering of a Turn is the one to judge.
+      const container = document.createElement('div'); document.body.append(container); const root = createRoot(container), commits = [], page = { container };
+      const render = state => act(async () => { root.render(React.createElement(Profiler, { id: 'tail', onRender: () => commits.push(text(container)) }, React.createElement(RunningTail, { state, t }))); });
+      // As the conversation page holds the line (chat.js): mounted with the conversation at rest, and left mounted.
+      await render(idle());
+      try {
+        assert.equal(row(page), null, 'nothing runs, so there is no line'); assert.equal(clock.timers.size, 0);
+        clock.advance(40000);   // the page has been open a while before anything is sent
+        let state = begins(idle(), 1, 'turn'), drawn = commits.length;
+        await render(state);
+        assert.ok(commits.length > drawn, 'the line was drawn');
+        for (const commit of commits.slice(drawn)) assert.equal(commit.split('用时 1 秒').length - 1, 2, 'every commit of that rendering — the very first included — already carries the time, in the words and in their copy');
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'the first rendering of the Turn says its time at once');
+        assert.equal(row(page).querySelector('time').getAttribute('datetime'), 'PT1S'); assert.equal(clock.timers.size, 1, 'and one interval reads the clock for it');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'one second after the start it is still one second, as DSH shows at least one');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'the second after, two: it advances on each tick');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 3 秒 ···');
+        // A permission is asked for: the clock keeps counting the wait.
+        await render(live({ ...state, permissions: [{ requestId: 'p1', toolCallId: 'c-k1' }] }));
+        assert.equal(said(page), '等待审批，本轮用时 3 秒'); assert.equal(clock.timers.size, 1, 'the clock is not stopped by the wait');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '等待审批，本轮用时 4 秒', 'the wait is part of the Turn’s time');
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 4 秒 ···');
+        // A hidden tab stops ticking, and catches up on return from the same start.
+        await visibility(true);
+        assert.equal(clock.timers.size, 0, 'a hidden tab does not tick');
+        clock.advance(5000);
+        assert.equal(said(page), '深度求索中，用时 4 秒 ···', 'nothing moved while it was hidden');
+        await visibility(false);
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'on return it has caught up'); assert.equal(clock.timers.size, 1);
+        // The stream drops: the line stands at its last reading, and a callback queued before the cleanup moves nothing.
+        const queued = [...clock.timers.values()][0].fn;
+        clock.advance(2000);   // the status bar is owed once its grace window has passed
+        await render(outOfReach(state));
+        assert.ok(row(page).hasAttribute('data-still'), 'the row is still');
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'the clock stops at its last reading: the two seconds since are not counted');
+        assert.equal(clock.timers.size, 0, 'and nothing ticks for it');
+        clock.advance(5000);
+        await act(async () => { queued(); });
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'a callback queued before the cleanup does nothing'); assert.equal(clock.timers.size, 0);
+        await render(outOfReach(state));
+        assert.equal(said(page), '深度求索中，用时 9 秒 ···', 'it stays stopped');
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 16 秒 ···', 'observed again: read at once, from the original start');
+        assert.equal(row(page).hasAttribute('data-still'), false); assert.equal(clock.timers.size, 1);
+        // The Turn ends, and a second one is typed a while later.
+        state = reduceEvent(state, event(2, { type: 'stop', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: Date.now() }));
+        await render(state);
+        assert.equal(row(page), null, 'the Turn ended: there is no line'); assert.equal(clock.timers.size, 0);
+        clock.advance(30000);
+        state = begins(state, 3, 'turn-2');
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'the second Turn is timed at once too, from its own start'); assert.equal(clock.timers.size, 1);
+        clock.advance(2000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'and it moves on');
+        // The next message is sent and queued; before its Turn begins, the stream drops and comes back.
+        state = reduceEvent(state, event(4, { type: 'stop', turnId: 'turn-2', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: Date.now() }));
+        state = reduceEvent(state, event(5, { type: 'user_message', requestId: 'r', delivery: 'queued', ts: Date.now(), text: 'And the tests' }));
+        clock.advance(2000);
+        await render(outOfReach(state));
+        assert.equal(said(page), '深度求索中', 'out of reach with no Turn begun: the sentence alone, and no time that nothing reported');
+        assert.equal(row(page).querySelector('time'), null); assert.equal(clock.timers.size, 0);
+        clock.advance(7000);
+        await render(state);
+        assert.equal(said(page), '深度求索中', 'observed again, and still no Turn has begun: no time is invented for the wait');
+        state = reduceEvent(state, event(6, { type: 'turn_start', requestId: 'r', ts: Date.now() }));
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'a Turn that begins right after the Session can be observed again is timed from its own start');
+        clock.advance(2000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'and it moves on');
+        // A Turn's start arrives while an earlier Turn is still open in the history: the newer Turn is the one timed.
+        clock.advance(1000);   // since the clock's last reading
+        state = live({ ...state, turns: { ...state.turns, [JSON.stringify(['root', 'turn-4'])]: { status: 'running', startSeq: 9, startedAt: Date.now() } } });
+        await render(state);
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'timed at once from the newer Turn’s own start'); assert.equal(clock.timers.size, 1);
+        // The Host's clock is ahead of this one: no time is invented until this clock reaches the start the Host reported.
+        clock.advance(1000);
+        state = live({ turns: { [JSON.stringify(['root', 'turn-5'])]: { status: 'running', startSeq: 12, startedAt: Date.now() + 2000 } } });
+        await render(state);
+        assert.equal(said(page), '深度求索中', 'the two clocks disagree: the sentence alone');
+        assert.equal(row(page).querySelector('time'), null); assert.equal(clock.timers.size, 1, 'and still the clock is read for it');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中', 'this clock has not reached the start yet');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 1 秒 ···', 'the clock itself reports the moment it reaches the start');
+        clock.advance(2000); await clock.strike();
+        assert.equal(said(page), '深度求索中，用时 2 秒 ···', 'and moves on from there');
+      } finally { await act(async () => { root.unmount(); }); container.remove(); }
+      assert.equal(clock.timers.size, 0, 'taken away, the line leaves no interval behind');
     });
   });
 

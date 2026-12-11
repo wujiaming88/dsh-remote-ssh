@@ -295,8 +295,10 @@ const RUNNING_WORDS={approval:'flow.waitingApproval',answer:'flow.waitingAnswer'
 // The last line of the conversation while a Turn runs or waits: DSH's RunningStatus — one row, the whale tail,
 // the Turn's own clock and one sentence — with the sentence saying what was reported (running-tail-model.js).
 export function RunningTail({state,t}) {
-  // The clock reads the wall clock only while the Session can be observed, and keeps its last reading while it
-  // cannot. A page opened with the Session already out of reach takes the instant the client recorded for the
+  // `clock` is the clock's last reading from while the Session could be observed. While the Session can be observed
+  // the time is read from the wall clock at every rendering (running-tail-model.js), so a Turn that begins after
+  // that reading is timed from its first rendering; only while it cannot be observed does the line stand at the
+  // reading. A page opened with the Session already out of reach takes the instant the client recorded for the
   // loss; without one no reading is known, and none is shown.
   const [clock,setClock]=React.useState(()=>{
     const lost=Number.isFinite(state.disconnectedAt)?state.disconnectedAt:state.connectingAt;

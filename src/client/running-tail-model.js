@@ -40,20 +40,26 @@ function retryReported(items) {
   return latest?.type==='error'&&latest.retryable===true;
 }
 
-// `now` is the wall clock, for the status bar's grace window. `clock` is the clock's last reading from while the
-// Session could be observed: the line stays at it whenever the status bar is showing why it cannot be.
-export function runningTailPresentation(state, now=Date.now(), clock=now) {
+// `now` is the wall clock, for the status bar's grace window and, while the Session can be observed, for the time
+// itself: every rendering reads it afresh. `saved` is the clock's last reading from while the Session could be
+// observed: only while the status bar is showing why it cannot be does the line stand at it.
+export function runningTailPresentation(state, now=Date.now(), saved=now) {
   if(remoteConnectionPresentation(state).closed)return null;
   const unobservable=connectionPresentation(state,{now:()=>now})!==null;
   const root=state.binding?.sessionId,open=root?activeRootScope(state.turns,root):null;
   // A turn's Host event timestamp, never Session age or component mount time.
   const start=state.running&&open?state.turns[open]?.startedAt:null;
   const startedAt=typeof start==='number'&&Number.isFinite(start)&&start>0?start:null;
+  // Never a reading kept from an earlier rendering: one taken before a Turn began says nothing of that Turn.
+  const clock=unobservable?saved:now;
   const elapsed=startedAt!==null&&Number.isFinite(clock)&&clock>=startedAt?Math.floor((clock-startedAt)/1000):null;
   const base={scope:open,startedAt,unobservable,holding:false,waiting:false,
     // As DSH counts it: at least one second, and none when no start or no reading is known.
     seconds:elapsed===null?null:Math.max(1,elapsed)};
-  const settle=value=>value&&{...value,ticking:value.seconds!==null&&!value.unobservable&&!value.holding};
+  // The clock is read from the moment the Turn's start is known — also while that start is still ahead of this
+  // clock and no time can be shown yet — so that reaching it is reported by the clock itself, not by whatever
+  // happens to repaint the row next.
+  const settle=value=>value&&{...value,ticking:value.startedAt!==null&&!value.unobservable&&!value.holding};
   if(state.permissions?.length)return settle({...base,state:'approval',waiting:true});
   if(state.elicitations?.length)return settle({...base,state:'answer',waiting:true});
   // The Host says the Session is not running. A Turn still open keeps the row's slot, unseen, until its
