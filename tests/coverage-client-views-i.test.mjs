@@ -336,7 +336,8 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'see @'); await settle(260);
       assert.deepEqual(page.the.sent('sessionFiles'), [{ sessionId: 'dsh-1', action: 'list', path: '.' }], 'the workspace\'s files are asked of the Host, for this Session');
       assert.equal(panel().getAttribute('role'), 'dialog', 'a panel for files opens');
-      assert.equal(panel().getAttribute('aria-label'), '引用远端工作区文件');
+      // (The panel lists the app's own conversations as well, under 「对话»; coverage-client-views-t.test.mjs.)
+      assert.equal(panel().getAttribute('aria-label'), '引用远端工作区文件或对话');
       assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['readme.md', 'src', 'notes.txt'], 'each entry the Host listed, by name');
       assert.equal(fileRows()[0].title, 'Read me first', 'with the description the Host gave, where the pointer can read it');
       assert.equal(fileRows()[1].title, 'src', 'or the path when it gave none');

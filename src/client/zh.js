@@ -57,7 +57,7 @@ export default {
   "acp.historyRetry": "重试加载",
   "acp.historyStart": "已到达会话开头",
   "acp.chooseAnswer": "请选择",
-  "acp.fileMentions": "引用远端工作区文件",
+  "acp.fileMentions": "引用远端工作区文件或对话",
   "acp.question": "Agent 需要你的回答",
   "acp.unsupportedQuestion": "当前表单包含不支持的字段，不能自动回答。可拒绝后让 Agent 改用文本询问。",
   "acp.answerQuestion": "提交回答",
@@ -193,5 +193,26 @@ export default {
   "acp.terminalId": "终端 ID",
   "acp.nestedCalls": "嵌套调用 {count} 个",
   "acp.nativeEventFallback": "原生事件",
-  "acp.commandsPanel": "命令与技能"
+  "acp.commandsPanel": "命令与技能",
+  // A message that refers to other conversations. 「文件与文件夹」, 「对话」, 「（无工作目录）」, the times, 「引用会话 · {labels}」,
+  // 「保留 {retained} 条 · 省略 {omitted} 条」 and 「已截断」 are the app's own words (DSH 0.2.2-rc.5, dsh-client-ui-reference and
+  // dsh-client-ui-chat).
+  "acp.sectionFiles": "文件与文件夹",
+  "acp.sectionSessions": "对话",
+  "acp.candidateNoCwd": "（无工作目录）",
+  "acp.timeNow": "刚刚",
+  "acp.timeMinutes": "{n}分钟",
+  "acp.timeHours": "{n}小时",
+  "acp.timeDays": "{n}天",
+  "acp.timeMonths": "{n}个月",
+  "acp.timeYears": "{n}年",
+  "acp.noSessions": "无匹配对话",
+  "acp.removeReference": "移除引用的对话",
+  "acp.referenceLimit": "每条消息最多引用 {count} 个对话。",
+  "acp.referenceNoSteer": "引用了对话的消息不能追加到正在运行的一轮，本次未发送。请改为排队发送：本轮结束后它会作为新的消息发送。草稿已保留。",
+  "acp.queueSendNowReference": "这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。",
+  "acp.referenceSummary": "引用会话 · {labels}",
+  "acp.recallCounts": "保留 {retained} 条 · 省略 {omitted} 条",
+  "acp.recallTruncated": "已截断",
+  "acp.referenceUnreadable": "无法读取，未发送"
 };

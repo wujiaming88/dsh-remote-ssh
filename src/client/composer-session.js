@@ -1,5 +1,6 @@
 import {prepareSubmission,acknowledgeSubmission,submissionSignature} from './submission.js';
 import {prepareFileAttachments} from './file-intake.js';
+import {MAX_REFERENCES,readReference} from './session-reference-model.js';
 
 // Draft/ack lifetime is independent of a mounted ChatPane and its HTTP subscription.
 // Only text is persisted; attachment bytes and pending request identities stay in memory.
@@ -7,24 +8,36 @@ export class ComposerSession {
   constructor(sessionId,storage) {
     this.key=`remote-acp.draft.v3.${sessionId}`;
     this.quoteKey=`remote-acp.quotes.v1.${sessionId}`;
+    this.referenceKey=`remote-acp.references.v1.${sessionId}`;
     try { this.storage=storage===undefined?(typeof window==='undefined'?null:window.localStorage):storage; } catch {}
     let draft='';try { draft=this.storage?.getItem(this.key)||''; } catch {}
     let quotes=[];try { const value=JSON.parse(this.storage?.getItem(this.quoteKey)||'[]'); if(Array.isArray(value))quotes=value.filter(q=>q&&typeof q.id==='string'&&typeof q.text==='string').map(q=>({id:q.id,text:q.text,summary:String(q.summary||q.text).slice(0,120)})); } catch {}
-    this.state={draft,quotes,attachments:[],sending:false,readingFiles:false,uploads:{},error:'',pendingKind:null};
+    // The conversations the draft refers to, as they were kept with it: only what a reference is — a conversation's id and the title it was chosen by.
+    let references=[];try { const value=JSON.parse(this.storage?.getItem(this.referenceKey)||'[]'); if(Array.isArray(value))references=value.slice(0,MAX_REFERENCES).flatMap(readReference); } catch {}
+    this.state={draft,quotes,references,attachments:[],sending:false,readingFiles:false,uploads:{},error:'',pendingKind:null};
     this.pending=null;this.attempt=0;this.intakeEpoch=0;this.listeners=new Set();
   }
   getSnapshot=()=>this.state;
   subscribe=listener=>{this.listeners.add(listener);return()=>this.listeners.delete(listener);};
   publish(patch) {
     this.state={...this.state,...patch};
-    this.state.pendingKind=this.pending?.signature===submissionSignature(this.state.draft,this.state.attachments,this.state.quotes)?this.pending.kind:null;
+    this.state.pendingKind=this.pending?.signature===submissionSignature(this.state.draft,this.state.attachments,this.state.quotes,this.state.references)?this.pending.kind:null;
     if(Object.hasOwn(patch,'draft'))try { this.storage?.setItem(this.key,this.state.draft); } catch {}
     if(Object.hasOwn(patch,'quotes'))try { this.storage?.setItem(this.quoteKey,JSON.stringify(this.state.quotes)); } catch {}
+    if(Object.hasOwn(patch,'references'))try { this.storage?.setItem(this.referenceKey,JSON.stringify(this.state.references)); } catch {}
     for(const listener of this.listeners)listener();
   }
   setDraft=value=>this.publish({draft:typeof value==='function'?value(this.state.draft):String(value)});
   addQuote=value=>{if(!value||typeof value.text!=='string'||!value.text.trim())return false;this.publish({quotes:[...this.state.quotes,{id:String(value.id||`q-${Date.now()}`),text:value.text,summary:String(value.summary||value.text).slice(0,120)}]});return true;};
   removeQuote=id=>this.publish({quotes:this.state.quotes.filter(value=>value.id!==id)});
+  // Adds a conversation the draft is to refer to. Answered with false — and nothing added — when the draft already refers to it, or to as many as one message may.
+  addReference=value=>{
+    const [reference]=readReference(value);
+    if(!reference||this.state.references.some(item=>item.sessionId===reference.sessionId)||this.state.references.length>=MAX_REFERENCES)return false;
+    this.publish({references:[...this.state.references,reference]});
+    return true;
+  };
+  removeReference=sessionId=>this.publish({references:this.state.references.filter(value=>value.sessionId!==sessionId)});
   retainedUploads(attachments, pending=this.pending) {
     const ids=new Set([...attachments.map(file=>file.uploadId),...(pending?.attachments||[]).map(file=>file.uploadId)]);
     return Object.fromEntries(Object.entries(this.state.uploads).filter(([id])=>ids.has(id)));
@@ -56,7 +69,7 @@ export class ComposerSession {
   begin(kind) {
     if(this.state.readingFiles)throw new Error('Files are still being read');
     if(this.state.sending)throw new Error('A submission is awaiting acknowledgment');
-    const request=prepareSubmission(this.state.draft,this.state.attachments,this.pending,undefined,this.state.quotes);
+    const request=prepareSubmission(this.state.draft,this.state.attachments,this.pending,undefined,this.state.quotes,this.state.references);
     if(!['prompt','queue','steer'].includes(kind))throw Object.assign(new Error('Invalid message submission mode'),{code:'bad_request'});
     if(request.kind&&request.kind!==kind) {
       const error=Object.assign(new Error('The previous message is awaiting confirmation. Retry its original mode before changing modes.'),{code:'submission_mode_locked'});
@@ -69,7 +82,7 @@ export class ComposerSession {
   }
   acknowledge(requestId) {
     if(this.pending?.requestId!==requestId)return;
-    const next=acknowledgeSubmission(this.state.draft,this.state.attachments,this.pending,this.state.quotes);
+    const next=acknowledgeSubmission(this.state.draft,this.state.attachments,this.pending,this.state.quotes,this.state.references);
     this.pending=null;this.publish({...next,quotes:next.draft===''?[]:this.state.quotes,uploads:this.retainedUploads(next.attachments,null),sending:false,error:''});
   }
   fail(requestId,message=this.state.error) {
@@ -90,6 +103,6 @@ export class ComposerSession {
     else if(error)this.pending={...this.pending,uncertain:true};
     this.publish({sending:false,error:error?.message||''});
   }
-  get hasContent() {return !!(this.state.draft||this.state.attachments.length||this.state.readingFiles||this.pending);}
-  clear() {this.pending=null;this.attempt++;this.intakeEpoch++;this.publish({draft:'',quotes:[],attachments:[],sending:false,readingFiles:false,uploads:{},error:''});}
+  get hasContent() {return !!(this.state.draft||this.state.attachments.length||this.state.references.length||this.state.readingFiles||this.pending);}
+  clear() {this.pending=null;this.attempt++;this.intakeEpoch++;this.publish({draft:'',quotes:[],references:[],attachments:[],sending:false,readingFiles:false,uploads:{},error:''});}
 }

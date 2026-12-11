@@ -439,11 +439,12 @@ export class SessionClient {
     catch(error){failure=error;throw error;}
     finally {this.composer.finish(request,attempt,failure);}
   }
-  async submit({ text, attachments = [], requestId, kind }) {
+  // `references`: the conversations the message refers to, as the draft kept them; the Host reads their text as it admits the message.
+  async submit({ text, attachments = [], references = [], requestId, kind }) {
     if (!this.state.binding) throw new Error('Agent is not connected');
     this.publish({ error: '' });
     const epoch=this.epoch;
-    const payload = { id: this.state.binding.id, dshSessionId: this.backend.sessionId, text, attachments, requestId };
+    const payload = { id: this.state.binding.id, dshSessionId: this.backend.sessionId, text, attachments, ...(references.length ? { references } : {}), requestId };
     const submissionKind=kind||(personTurnRunning(this.state)?'queue':'prompt');
     if (submissionKind==='steer'||submissionKind==='queue') {
       const result = await this.action(submissionKind==='steer'?'acpSteer':'acpQueue', payload);

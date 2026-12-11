@@ -33,6 +33,8 @@ const sized=details=>details&&Object.fromEntries(Object.entries(details).map(([k
 import {usageDetails} from './usage-model.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 import {showComposer} from './draft-bridge.js';
+import {SessionRows,ComposerReferences} from './session-reference.js';
+import {readCandidates,readHome,MAX_REFERENCES} from './session-reference-model.js';
 
 function useClient(backend,clients) {
   const [client,setClient]=React.useState(()=>clients.peek(backend));
@@ -73,6 +75,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const composer=client.composer;
   const composerState=React.useSyncExternalStore(composer.subscribe,composer.getSnapshot,composer.getSnapshot);
   const {draft,quotes,attachments,sending,readingFiles,uploads,pendingKind}=composerState;
+  const references=composerState.references||[];
   const inputUnavailable=remoteStatus.offline||remoteStatus.closed||!state.connected;
   // While only a turn of the Agent's own runs, what the person sends is a prompt, as when nothing runs (events.js).
   const personRunning=personTurnRunning(state);
@@ -120,6 +123,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [commandDismissed,setCommandDismissed]=React.useState(false);
   const [fileQuery, setFileQuery] = React.useState(null);
   const [fileOptions, setFileOptions] = React.useState([]);
+  // The conversations the Host answered for the `@` panel (lib/session-reference.js): their rows and the Host's home directory, or nothing
+  // while the Host has not answered — and nothing either when it failed, for then it has not said that there are none.
+  const [conversations, setConversations] = React.useState(null);
   const [choice, setChoice] = React.useState(0);
   const pickerPanel = React.useRef(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
@@ -135,7 +141,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     load:(page,beforeApply,canApply)=>client.history(page.beforeSeq,{beforeApply,canApply}),
   });
   React.useEffect(() => {
-    if (fileQuery === null) { setFileOptions([]); return; }
+    if (fileQuery === null) { setFileOptions([]); setConversations(null); return; }
     const controller = new AbortController();
     const slash = fileQuery.lastIndexOf('/'), directory = slash < 0 ? '.' : fileQuery.slice(0, slash) || '.';
     const fragment = fileQuery.slice(slash + 1).toLowerCase();
@@ -147,6 +153,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       };
       // A lookup that fails outright leaves the panel empty, as a failed one does: nothing is listed that the Host has not said.
       lookup().catch(() => { if (!controller.signal.aborted) setFileOptions([]); });
+      // The conversations are asked of the Host while the panel is open, by what was typed after `@`.
+      const listing = async () => {
+        const result = await api('sessionReferenceCandidates', { sessionId: sid, query: fileQuery }, controller.signal);
+        if (controller.signal.aborted) return;
+        const candidates = readCandidates(result);
+        // The answer is kept with what was typed when it was asked for: rows are not shown for other words than those.
+        setConversations(candidates && { candidates, home: readHome(result), query: fileQuery });
+      };
+      listing().catch(() => { if (!controller.signal.aborted) setConversations(null); });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [sid, fileQuery]);
@@ -168,9 +183,18 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     input(draftRef.current.replace(/@[^\s]*$/, ''));
   }
   function chooseCommand(command) { input(`/${acpCommandName(command)} `); setCommandOpen(false); setCommandDismissed(false); }
+  // A conversation chosen becomes a block above the composer, kept with the draft; what was typed to find it is taken out of the draft.
+  function chooseSession(candidate) {
+    if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
+    if(composer.addReference(candidate))setError('');
+    else if(!references.some(reference=>reference.sessionId===candidate.sessionId))setError(t('acp.referenceLimit',{count:MAX_REFERENCES}));
+    input(draftRef.current.replace(/@[^\s]*$/,''));
+  }
   async function send(gesture='enter') {
-    if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length)) return;
+    if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length && !references.length)) return;
     const mode=resolveDeliveryMode(busyEnter,personRunning,gesture);
+    // A message that refers to conversations is not steered into a running turn. It is not sent now: the draft keeps it, and the person is told.
+    if(mode==='steer'&&references.length){setError(t('acp.referenceNoSteer'));return;}
     if(pendingKind&&gesture==='accelerated'&&deliveryConflicts(pendingKind,mode,personRunning)) {
       setError(t('acp.deliveryLocked'));return;
     }
@@ -258,18 +282,19 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';
   const remotePath = backend.workspace?.remotePath || backend.canonicalRemotePath || '';
   const startMeta = [agentLabel, remotePath].filter(Boolean).join(' · ');
-  const activeChoice = Math.min(choice, Math.max((fileQuery !== null ? fileOptions : commands).length - 1, 0));
+  const conversationsAnswered = conversations && conversations.query === fileQuery ? conversations : null;
+  const sessionCandidates = conversationsAnswered?.candidates || [];
+  // The highlighted row, by its flat index: the files and then the conversations of the `@` panel, or the commands of the `/` menu.
+  const activeChoice = Math.min(choice, Math.max((fileQuery !== null ? fileOptions.length + sessionCandidates.length : commands.length) - 1, 0));
   React.useLayoutEffect(() => {
     const panel = pickerPanel.current;
-    // Find the row by its flat index, not by child position: the command menu
-    // interleaves section titles between rows, so children[i] is not row i.
-    // (The file panel has no titles and carries no data-index, so it keeps the
-    // child-position lookup.)
-    const selected = fileQuery === null ? panel?.querySelector(`[data-index="${activeChoice}"]`) : panel?.children[activeChoice];
+    // Find the row by its flat index, not by child position: both menus
+    // interleave section titles between rows, so children[i] is not row i.
+    const selected = panel?.querySelector(`[data-index="${activeChoice}"]`);
     if (!selected) return;
     panel.scrollTop = pickerScrollTop({ scrollTop: panel.scrollTop, height: panel.clientHeight,
       itemTop: selected.offsetTop - panel.clientTop, itemHeight: selected.offsetHeight });
-  }, [activeChoice, commandMenuOpen, commandQuery, fileQuery, fileOptions, state.commands]);
+  }, [activeChoice, commandMenuOpen, commandQuery, fileQuery, fileOptions, sessionCandidates.length, state.commands]);
 
   return h('section', { ref: sectionRef, className: 'ra-acp-view', 'aria-label': t('acp.hero') },
     preparePlan ? h(PrepareRuntimeDialog, { plan: preparePlan, onConfirm: () => prepare(true), onClose: () => { if (!busy) setPreparePlan(null); }, busy: !!busy }) : null,
@@ -327,13 +352,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           return result;},t}),
       h(NativeComposerView, {
         editorRef,
-        accessory: quotes.length ? h('div',{className:'rssh-native-composer-quotes'},quotes.map(quote=>
+        accessory: h(React.Fragment,null,
+          references.length?h(ComposerReferences,{references,onRemove:composer.removeReference,t}):null,
+          quotes.length ? h('div',{className:'rssh-native-composer-quotes'},quotes.map(quote=>
           h('div',{key:quote.id,className:'rssh-native-composer-quote'},
             h('span',{className:'rssh-native-composer-quoteMark','aria-hidden':true},'“'),
             h('span',{className:'rssh-native-composer-quoteText'},quote.text),
             h('button',{type:'button',className:'rssh-native-composer-quoteRemove',
               'aria-label':t('acp.removeQuote'),title:t('acp.removeQuote'),
-              onClick:()=>composer.removeQuote(quote.id)},'×')))) : null,
+              onClick:()=>composer.removeQuote(quote.id)},'×')))) : null),
         // The pending-submission notice is the more urgent status; an intake
         // notice waits for it. An error stands above both.
         error,
@@ -347,25 +374,31 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         }},
         overlay: commandMenuOpen || fileQuery !== null ? h('div', { ref: pickerPanel, className: 'ra-acp-cmd-panel' + (fileQuery === null ? ' rssh-cmd-menu' : ''),
           role: fileQuery === null ? 'listbox' : 'dialog', 'aria-label': t(fileQuery !== null ? 'acp.fileMentions' : 'acp.commandsPanel') },
-        fileQuery !== null && fileOptions.length === 0
-          ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noFiles'))
-        : fileQuery === null && commands.length === 0
+        fileQuery === null && commands.length === 0
           ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noCommands'))
         // The command menu: one row per command, sectioned where the agent
         // itself distinguishes skills (see command-menu.js).
         : fileQuery === null
           ? h(CommandMenu, { groups: commandGroups, agent: backend.backend?.type, active: activeChoice,
             onPick: chooseCommand, onHover: setChoice, t })
-        // The file panel keeps its own row: a glyph plus the path.
-        : fileOptions.map((value, index) => h('button', { key: value.path || value.name, type: 'button',
-          className: 'ra-acp-cmd-row' + (index === activeChoice ? ' ra-acp-command-selected' : ''),
-          'aria-current': index === activeChoice ? 'true' : undefined,
-          title: value.description || value.path,
-          onClick: () => chooseFile(value) },
-        h('span', { className: 'ra-acp-cmd-heading' },
-          h(FileGlyph, { directory: value.type === 'directory', name: value.name }),
-          h('span', { className: 'ra-acp-cmd-label' }, value.path)),
-        value.description ? h('small', { className: 'ra-acp-cmd-description' }, value.description) : null))) : null,
+        // The file panel keeps its own row: a glyph plus the path. Its files come first, under the app's title for them; the conversations the
+        // Host answered come after them, under 「对话」. While the Host has not answered — or when it failed — there is no row and no title for
+        // conversations; only an answer that there are none gives the empty words.
+        : h(React.Fragment,null,
+          fileOptions.length ? h('div',{className:'rssh-cmd-section-title',role:'presentation'},t('acp.sectionFiles')) : null,
+          fileOptions.map((value, index) => h('button', { key: value.path || value.name, type: 'button', 'data-index': index,
+            className: 'ra-acp-cmd-row' + (index === activeChoice ? ' ra-acp-command-selected' : ''),
+            'aria-current': index === activeChoice ? 'true' : undefined,
+            title: value.description || value.path,
+            onClick: () => chooseFile(value) },
+          h('span', { className: 'ra-acp-cmd-heading' },
+            h(FileGlyph, { directory: value.type === 'directory', name: value.name }),
+            h('span', { className: 'ra-acp-cmd-label' }, value.path)),
+          value.description ? h('small', { className: 'ra-acp-cmd-description' }, value.description) : null)),
+          fileOptions.length === 0 ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noFiles')) : null,
+          sessionCandidates.length ? h(SessionRows,{candidates:sessionCandidates,offset:fileOptions.length,active:activeChoice,
+            onPick:chooseSession,onHover:setChoice,now:Date.now(),home:conversationsAnswered.home,t}) : null,
+          conversationsAnswered && !sessionCandidates.length ? h('div', { className: 'ra-acp-cmd-empty', role: 'status' }, t('acp.noSessions')) : null)) : null,
         fileInput: h('input',{ref:attachmentInput,type:'file',hidden:true,multiple:true,disabled:sending||readingFiles,
           onChange:event=>{const files=[...event.target.files];event.target.value='';receiveFiles(files);}}),
         attachments: h(AttachmentList,{attachments,uploads,sending,t,onRemove:id=>{
@@ -379,12 +412,14 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             if(event.key==='Enter'&&gesture===null)return;
             if ((commandMenuOpen || fileQuery !== null) && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
               if (event.key === 'Escape') { event.preventDefault(); setCommandOpen(false); setCommandDismissed(true); setFileQuery(null); return; }
-              const values = fileQuery !== null ? fileOptions : commands;
-              if (values.length && !event.shiftKey) {
+              const count = fileQuery !== null ? fileOptions.length + sessionCandidates.length : commands.length;
+              if (count && !event.shiftKey) {
                 event.preventDefault();
-                if (event.key === 'ArrowDown') setChoice((activeChoice + 1) % values.length);
-                else if (event.key === 'ArrowUp') setChoice((activeChoice + values.length - 1) % values.length);
-                else if (fileQuery !== null) chooseFile(values[activeChoice]); else chooseCommand(values[activeChoice]);
+                if (event.key === 'ArrowDown') setChoice((activeChoice + 1) % count);
+                else if (event.key === 'ArrowUp') setChoice((activeChoice + count - 1) % count);
+                else if (fileQuery === null) chooseCommand(commands[activeChoice]);
+                else if (activeChoice < fileOptions.length) chooseFile(fileOptions[activeChoice]);
+                else chooseSession(sessionCandidates[activeChoice - fileOptions.length]);
                 return;
               }
             }
@@ -404,10 +439,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         placeholder: t(!state.connected&&!remoteStatus.offline&&!remoteStatus.closed&&(!connection
             ||connection.titleKey==='flow.connectingTitle'||connection.labelKey==='flow.syncConnecting')?'flow.composerConnecting'
           :!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder':'flow.composerOffline'),
-        showPlaceholder: !draft && !quotes.length && !attachments.length,
+        showPlaceholder: !draft && !quotes.length && !attachments.length && !references.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,
-        primary: h(ComposerControls, {running:state.running,personRunning,draft,quotes,attachments,sending,readingFiles,busy,status:state.binding.status,
+        primary: h(ComposerControls, {running:state.running,personRunning,draft,quotes,attachments,references,sending,readingFiles,busy,status:state.binding.status,
           mode:primaryMode,pendingKind,disabled:inputUnavailable,
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
         dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),

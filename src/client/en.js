@@ -57,7 +57,7 @@ export default {
   "acp.historyRetry": "Retry loading",
   "acp.historyStart": "Beginning of conversation",
   "acp.chooseAnswer": "Choose an answer",
-  "acp.fileMentions": "Reference a remote workspace file",
+  "acp.fileMentions": "Reference a remote workspace file or conversation",
   "acp.question": "The agent needs your input",
   "acp.unsupportedQuestion": "This form contains unsupported fields. Decline and ask the agent to use a text question.",
   "acp.answerQuestion": "Submit answer",
@@ -193,5 +193,26 @@ export default {
   "acp.terminalId": "Terminal ID",
   "acp.nestedCalls": "{count} nested call(s)",
   "acp.nativeEventFallback": "Native event",
-  "acp.commandsPanel": "Commands and skills"
+  "acp.commandsPanel": "Commands and skills",
+  // A message that refers to other conversations. "Files & folders", "Sessions", "(no cwd)", the times, "Referenced session · {labels}",
+  // "{retained} kept · {omitted} omitted" and "truncated" are the app's own words (DSH 0.2.2-rc.5, dsh-client-ui-reference and
+  // dsh-client-ui-chat).
+  "acp.sectionFiles": "Files & folders",
+  "acp.sectionSessions": "Sessions",
+  "acp.candidateNoCwd": "(no cwd)",
+  "acp.timeNow": "now",
+  "acp.timeMinutes": "{n}min",
+  "acp.timeHours": "{n}h",
+  "acp.timeDays": "{n}d",
+  "acp.timeMonths": "{n}mo",
+  "acp.timeYears": "{n}y",
+  "acp.noSessions": "No matching sessions",
+  "acp.removeReference": "Remove referenced conversation",
+  "acp.referenceLimit": "At most {count} conversations can be referenced by one message.",
+  "acp.referenceNoSteer": "A message that references conversations cannot be added to the running turn, so it was not sent. Queue it instead: it is sent as a new message after this turn. Your draft is kept.",
+  "acp.queueSendNowReference": "This message references conversations, so it cannot be sent into the running turn. It remains queued and is sent as a new message after this turn.",
+  "acp.referenceSummary": "Referenced session · {labels}",
+  "acp.recallCounts": "{retained} kept · {omitted} omitted",
+  "acp.recallTruncated": "truncated",
+  "acp.referenceUnreadable": "Could not be read; not sent"
 };
