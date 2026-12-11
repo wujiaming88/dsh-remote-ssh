@@ -23,6 +23,8 @@ import { ConversationStatus } from './status.js';
 import { ConnectionStatusBar, useConnectionGrace } from './connection-status.js';
 import { connectionPresentation } from './stream-view-model.js';
 import { followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from './side-chat-model.js';
+import { tailState } from './session-ledger-model.js';
+import { useTurnLedger } from './session-ledger.js';
 
 const NO_ITEMS = [], NO_PREFERENCES = {};
 /** What is read of a side chat that has not been started: nothing, and nothing changes. */
@@ -152,6 +154,8 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // Read on every render, whether or not a client exists yet: a hook is never called conditionally.
   const state = React.useSyncExternalStore(client ? client.subscribe : NO_CLIENT.subscribe, client ? client.getSnapshot : NO_CLIENT.getSnapshot, client ? client.getSnapshot : NO_CLIENT.getSnapshot);
   const draft = React.useSyncExternalStore(composer.subscribe, composer.getSnapshot, composer.getSnapshot);
+  // The Host's record of the side chat's turns, for its running line (session-ledger.js).
+  const ledger = useTurnLedger(state, dshSessionId);
   // A silent grace window is ended by a clock, not by a change of state: the bar appears when the window lapses.
   useConnectionGrace(state);
   const viewportRef = React.useRef(null), editorRef = React.useRef(null), atEnd = React.useRef(true);
@@ -280,7 +284,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
                 h('div', { className: 'rssh-side-chat-suggest' }, sideChatStarters(t, quotes.length > 0).map(question =>
                   h('button', { key: question.key, type: 'button', className: 'rssh-side-chat-suggestion', disabled: opening || draft.sending,
                     title: t('side.suggestTitle'), onClick: () => ask(question.text) }, question.text)))) : null,
-              state ? h(RunningTail, { state, t }) : null))),
+              state ? h(RunningTail, { state: tailState(state, ledger), t }) : null))),
     state?.permissions?.length || state?.elicitations?.length ? h('div', { className: 'ra-acp-perms' },
       state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: !!action || pendingAnswers.has(request.requestId),
         onAnswer: (request, optionId) => answer(request, { optionId }), onDismiss: request => answer(request, { cancelled: true }) })),

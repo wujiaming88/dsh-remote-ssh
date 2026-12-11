@@ -1,4 +1,4 @@
-// Whole-Session turns for the composer dock.
+// Whole-Session turns for the composer dock and for the running line.
 //
 // The dock counts turns over `state.turns`, and the browser holds only the
 // newest page of a long Session — 6 of 41 turns in the journal this was found
@@ -70,4 +70,25 @@ export function turnSignature(turns) {
     for (const seq of [turn?.startSeq, turn?.endSeq]) if (Number.isSafeInteger(seq) && seq > latest) latest = seq;
   }
   return latest;
+}
+
+// What the running line is given. The browser holds one page of a long Session,
+// and a turn that began before that page has no start the page knows: the line
+// said the app's sentence with no time and no kind for the rest of such a turn
+// — an hour and a half, 133,541 records, on the journal this was found on. With
+// the ledger at hand the line is given the turns the dock counts, merged the
+// same way. Without it — not asked for, not yet answered, unreadable — the line
+// keeps the turns the page itself knows: an empty list is never put in their
+// place, and no time is shown that the Host did not report.
+export function tailState(state, ledger) {
+  if (!state?.hasEarlier || ledger?.status !== 'ready' || !(Number.isSafeInteger(ledger.lastSeq) && ledger.lastSeq > 0)) return state;
+  // A turn the record left running is over once the owner says it is idle —
+  // its stop was lost — as the loaded window already treats its own. Not while
+  // the page itself still shows a turn as open: then the Session stopped
+  // without a stop — a failure, an idle report — and an open turn keeps the
+  // row's slot until its summary takes it (running-tail-model.js), as it does
+  // without a record.
+  const open = Object.values(state.turns || {}).some(turn => turn?.status === 'running');
+  const recorded = state.running === false && !open ? reconcileRunningTurns(ledger.turns, false) : ledger.turns;
+  return { ...state, turns: mergeLedgerTurns(recorded, state.turns, ledger.lastSeq) };
 }
