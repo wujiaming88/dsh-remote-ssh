@@ -66,7 +66,10 @@
 /* A bounded group owns the only vertical scrollport; raw stays bounded elsewhere. */
 .rssh-process-disclosure[data-scroll-body] .rssh-flow-raw-text { max-height: none; overflow: visible; }
 .rssh-flow-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
-/* Activity is static text/mark, never a competing whole-title shimmer. */
+/* COPY/ADAPT: DSH 0.2.2-rc.5 ui-chat ChatGroupSeat.tsx ProcessGroupHeader wraps a live group's label in TextShimmer,
+   whose sweep (native.css _sweep_1rdzk_34) takes the label-shimmer token; the deep-diving token is the running line's
+   own (ChatView.module.css .running). The words and their motion are disclosure.js RunningText (styles.css). */
+.rssh-process-disclosure > .rssh-flow-toggle .rssh-running-sweep { color: var(--dsw-alias-label-shimmer); }
 @media (hover: hover) { .rssh-flow-toggle:hover { color: var(--dsw-alias-label-secondary); } }
 @media (pointer: coarse) { .rssh-flow-toggle, .rssh-thought-toggle { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {

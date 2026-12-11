@@ -3,7 +3,7 @@ import {h,ui,NativeIcon} from './shared.js';
 import {Guard} from './guard.js';
 import {acpBuildChildMap,acpItemId,acpRootReply} from './presentation.js';
 import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation,responseHidden,completedResponseFinals} from './transcript-model.js';
-import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent} from './disclosure.js';
+import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent,RunningText} from './disclosure.js';
 import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
@@ -233,14 +233,14 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     const live=!!(running&&entry.scope===activeScope&&!entry.settled&&current&&
       (current.type!=='thought'||thoughtIsStreaming(current,items,running)));
     const activity=processCategoryPresentation(entry,t,built.map);
+    // While a step of this group runs its heading is the live title alone, as the app's is: no count beside it.
     const title=policy.showProcessSummary?(live?actionLabel(current,t):activity.title):t('flow.process');
-    const summary=facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:'';
+    const summary=!live&&facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:'';
     const iconActivity=live?(current?.type==='thought'?'thinking':processItemActivity(current)||activity.activity):activity.activity;
-    const basePresentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
-    const liveProcess=live;
-    // Native standard grouping keeps ProcessGroupHeader visible while live;
-    // detailed/verbose retain their explicitly flat presentation policy.
-    const presentation=liveProcess&&readingManual[entry.key]===undefined?{...basePresentation,open:true}:basePresentation;
+    // As in the app, a group neither opens nor folds by itself while its Turn runs: the heading above follows the
+    // live step, and only the person's own choice (readingManual) opens or closes the body. Detailed and verbose
+    // keep their flat policy.
+    const presentation=processGroupPresentation(entry,policy,readingManual[entry.key]);
     // Keep this same parent type throughout streaming and completion. Explicit
     // reading pins the group open, so finishing never removes the focused child.
     const turnPresentation=turnData?turnPresentations.get(entry.scope):null;
@@ -253,8 +253,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
         onBlurCapture:event=>{if(!event.currentTarget.contains(event.relatedTarget)&&focusedProcess.current?.key===entry.key)focusedProcess.current=null;}},
       h(Disclosure,{className:'rssh-process-disclosure',title,summary,
         icon:h(FlowIcon,{kind:policy.showProcessSummary?PROCESS_ACTIVITY_ICONS[iconActivity]||'tool':'process'}),...presentation,
-        // An uninterrupted settled Turn has one summary control. Interleaved
-        // steering keeps independent disclosures for its separate process runs.
+        // An uninterrupted Turn that completed has one summary control. A Turn with
+        // interleaved steering, or one that did not complete, keeps an independent
+        // disclosure for each of its process runs.
         hideTrigger:coordinated,open:coordinated?turnPresentation.open:processRunOpen(turnData,turnOpen[entry.scope],readingManual[entry.key],presentation.open),
         onOpenChange:open=>setManual(previous=>({...previous,[entry.key]:{open}})),
         onRead:()=>setManual(previous=>{
@@ -262,7 +263,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
           return saved?.open&&saved.readingFlat===readingFlat?previous:{...previous,[entry.key]:{open:true,readingFlat}};
         }),
         scrollRunning:!!(running&&entry.scope===activeScope&&!entry.settled),
-        running:live,status:entry.settled?(entry.interrupted?t('flow.interrupted'):undefined):live?t('acp.running'):undefined,
+        running:live,status:entry.settled&&entry.interrupted?t('flow.interrupted'):undefined,
+        // The heading of a group whose step runs carries no state word: its live title shimmers, as the app's does.
+        shimmer:live,
         children:()=>entry.items.map(item=>render(item,entry.responses.get(item.key)))})));
   });
 }
@@ -286,15 +289,6 @@ function RunningWhaleTail() {
   return h('span',{className:'rssh-running-icon','aria-hidden':true},
     h('span',{className:'rssh-running-whale-animated'}),
     h(NativeIcon,{name:'running-tail',size:14,className:'rssh-running-whale-still'}));
-}
-// COPY/ADAPT: DSH 0.2.2-rc.5 native.css TextShimmer (_root_1rdzk_1 … _highlight_1rdzk_54). A copy of the words in
-// the sweep's colour lies behind a moving mask and travels against it (the highlight's block, styles.css), so it
-// stays on the words while the highlight passes over them.
-function RunningText({shimmer,pieces}) {
-  return h('span',{className:'rssh-running-text','data-shimmer':shimmer||undefined},
-    h('span',{className:'rssh-running-text-base'},pieces),
-    shimmer?h('span',{className:'rssh-running-text-decoration','aria-hidden':true,inert:''},
-      h('span',{className:'rssh-running-sweep'},h('span',{className:'rssh-running-highlight'},h('span',{className:'rssh-running-text-base'},pieces)))):null);
 }
 const RUNNING_WORDS={approval:'flow.waitingApproval',answer:'flow.waitingAnswer',compaction:'flow.compacting',retry:'flow.retrying',diving:'flow.deepDiving'};
 

@@ -68,7 +68,7 @@ function createRenderer(asComponent=false){
   }};
 }
 
-function renderLiveTranscript(items,turns,read,stateSlots=[]){
+function renderLiveTranscript(items,turns,read,stateSlots=[],running=true){
   let id=0,stateIndex=0;
   active={
     useRef:initial=>({current:initial}),useMemo:factory=>factory(),useLayoutEffect:()=>{},
@@ -77,11 +77,11 @@ function renderLiveTranscript(items,turns,read,stateSlots=[]){
   const dependencies={React,h,transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals,
     acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,
     activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity,thoughtIsStreaming,
-    Disclosure:'Disclosure',FlowIcon:'FlowIcon',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({}),
+    Disclosure:'Disclosure',FlowIcon:'FlowIcon',NativeTurnSummary:'NativeTurnSummary',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({}),
     // No path of the conversation was reported by a tool in these renders, so the text of a reply is given no way to a file (path-mentions.js).
     reportedToolPaths:()=>new Set(),PathMention:'PathMention'};
   const previous=Object.fromEntries(Object.keys(dependencies).map(key=>[key,globalThis[key]]));Object.assign(globalThis,dependencies);
-  try{const tree=TranscriptView({items,running:true,turns,preferences:{transcriptView:'standard'},t:key=>key,labels:{markdown:{}},
+  try{const tree=TranscriptView({items,running,turns,preferences:{transcriptView:'standard'},t:key=>key,labels:{markdown:{}},
     openFile:()=>{},renderFactorySlot:()=>null,rootSessionId:'root',attachmentContext:null});return read(tree);}
   finally{active=null;for(const key of Object.keys(dependencies)){if(previous[key]===undefined)delete globalThis[key];else globalThis[key]=previous[key];}}
 }
@@ -111,51 +111,107 @@ test('process identity commits at layout time and nested lists own independent r
   assert.equal(nestedExtended.entries[0].key,tailKey);
 });
 
-test('standard process headers stay visible for completed, tool-running and thinking groups',()=>{
+test('standard process headers stay visible for completed, tool-running and thinking groups, and none opens by itself',()=>{
   const turns={['["root","turn"]']:{status:'running',startSeq:1,startedAt:1000}};
   const parent={type:'tool',key:'g:2',sessionId:'root',turnId:'turn',tool:{toolCallId:'parent',sessionId:'root',turnId:'turn',kind:'read',status:'completed',title:'Read',seq:2}};
   const child={type:'thought',key:'g:3',sessionId:'root',turnId:'turn',parentToolCallId:'parent',text:'Reasoning',streaming:false};
+  const groupOf=tree=>tree[0].props.children[1].props.children;
   renderLiveTranscript([parent,child],turns,tree=>{
-    assert.equal(tree.length,1);const disclosure=tree[0].props.children[1].props.children;
+    assert.equal(tree.length,1);const disclosure=groupOf(tree);
     assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,false);
     assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
     assert.notEqual(disclosure.props.title,'flow.thinking');
     const [tool]=disclosure.props.children();const nested=tool.props.renderNested([child],[]);
     assert.equal(nested.type,NestedTranscriptEntries);assert.deepEqual(nested.props.children,[child]);
+    assert.equal(disclosure.props.running,false,'nothing runs in this group');assert.equal(disclosure.props.shimmer,false,'so its title does not shimmer');
+    assert.equal(disclosure.props.status,undefined);
   });
   const active={type:'tool',key:'g:4',sessionId:'root',turnId:'turn',tool:{toolCallId:'active',sessionId:'root',turnId:'turn',kind:'execute',status:'in_progress',title:'Run tests',seq:4}};
   renderLiveTranscript([parent,active,child],turns,tree=>{
-    const disclosure=tree[0].props.children[1].props.children;
-    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,true);
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,false,'a step that runs does not open its group by itself, as in the app');
     assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
-    assert.equal(disclosure.props.title,'Run tests');assert.equal(disclosure.props.status,'acp.running');
+    assert.equal(disclosure.props.title,'Run tests','the heading names the step that runs');
+    assert.equal(disclosure.props.status,undefined,'the heading of a running step carries no state word');
+    assert.equal(disclosure.props.running,true);assert.equal(disclosure.props.shimmer,true,'its live title is the activity, and shimmers');
   });
   const thinking={type:'thought',key:'g:5',sessionId:'root',turnId:'turn',text:'Reasoning',streaming:true,seq:5};
   renderLiveTranscript([thinking],turns,tree=>{
-    const disclosure=tree[0].props.children[1].props.children;
-    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,true);
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,false,'a thought being written does not open its group by itself');
     assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
-    assert.equal(disclosure.props.title,'flow.thinking');assert.equal(disclosure.props.status,'acp.running');
+    assert.equal(disclosure.props.title,'flow.thinking');assert.equal(disclosure.props.status,undefined);
+    assert.equal(disclosure.props.running,true);assert.equal(disclosure.props.shimmer,true);
+  });
+  // A step that failed earlier is not counted beside the live title; the count returns to the heading once no step runs.
+  const failed={type:'tool',key:'g:6',sessionId:'root',turnId:'turn',tool:{toolCallId:'failed',sessionId:'root',turnId:'turn',kind:'read',status:'failed',title:'Read config',seq:6}};
+  const finished={...active,tool:{...active.tool,status:'completed'}};
+  renderLiveTranscript([failed,active],turns,tree=>{
+    assert.equal(groupOf(tree).props.title,'Run tests');assert.equal(groupOf(tree).props.summary,'','while a step runs the heading is the live title alone');
+  });
+  renderLiveTranscript([failed,finished],turns,tree=>{
+    assert.notEqual(groupOf(tree).props.title,'Run tests');assert.equal(groupOf(tree).props.summary,'flow.hadFailures 1','with no step running, the heading tells of the failure as before');
+    assert.equal(groupOf(tree).props.shimmer,false);
   });
 });
 
-test('a running process keeps its header but honors explicit collapse and reopen',()=>{
+test('a running group keeps only what the person chose: opened it stays open, closed it stays closed',()=>{
   const turns={['["root","turn"]']:{status:'running',startSeq:1,startedAt:1000}};
   const active={type:'tool',key:'g:4',sessionId:'root',turnId:'turn',tool:{toolCallId:'active',sessionId:'root',turnId:'turn',kind:'execute',status:'in_progress',title:'Run tests',seq:4}};
+  const next={...active,key:'g:5',tool:{...active.tool,toolCallId:'next',status:'in_progress',title:'Run lint',seq:5}};
+  const groupOf=tree=>tree[0].props.children[1].props.children;
   const stateSlots=[];let change;
   renderLiveTranscript([active],turns,tree=>{
-    const disclosure=tree[0].props.children[1].props.children;
-    assert.equal(disclosure.props.open,true);assert.equal(disclosure.props.status,'acp.running');change=disclosure.props.onOpenChange;
-  },stateSlots);
-  change(false);
-  renderLiveTranscript([active],turns,tree=>{
-    const disclosure=tree[0].props.children[1].props.children;
-    assert.equal(disclosure.props.open,false,'explicit collapse must survive the running rerender');
-    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.status,'acp.running');change=disclosure.props.onOpenChange;
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.open,false,'to begin with the group is closed, as in the app');change=disclosure.props.onOpenChange;
   },stateSlots);
   change(true);
   renderLiveTranscript([active],turns,tree=>{
-    const disclosure=tree[0].props.children[1].props.children;
-    assert.equal(disclosure.props.open,true);assert.equal(disclosure.props.status,'acp.running');
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.open,true,'the person opened it: it stays open while the step runs');
+    assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.status,undefined);change=disclosure.props.onOpenChange;
   },stateSlots);
+  const done={...active,tool:{...active.tool,status:'completed'}};
+  renderLiveTranscript([done],turns,tree=>{
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.open,true,'the step ended and none runs: the group stays as the person left it');change=disclosure.props.onOpenChange;
+  },stateSlots);
+  renderLiveTranscript([done,next],turns,tree=>{
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.open,true,'the next step began: still open');assert.equal(disclosure.props.title,'Run lint','and the heading follows it');change=disclosure.props.onOpenChange;
+  },stateSlots);
+  change(false);
+  renderLiveTranscript([done,next],turns,tree=>{
+    const disclosure=groupOf(tree);
+    assert.equal(disclosure.props.open,false,'the person closed it: it stays closed while the step runs');
+    assert.equal(disclosure.props.hideTrigger,false,'its heading is still there to open it again');assert.equal(disclosure.props.title,'Run lint');
+  },stateSlots);
+});
+
+test('a turn that was stopped, interrupted or failed keeps its groups as the person left them, and its row is not a fold control',()=>{
+  const done={type:'tool',key:'g:2',sessionId:'root',turnId:'turn',tool:{toolCallId:'done',sessionId:'root',turnId:'turn',kind:'execute',status:'completed',title:'Run tests',seq:2}};
+  const thought={type:'thought',key:'g:3',sessionId:'root',turnId:'turn',text:'Reasoning',streaming:false};
+  const groupOf=tree=>tree[0].props.children[1].props.children;
+  for(const status of ['cancelled','interrupted','failed','error']){
+    const turns={['["root","turn"]']:{status,startSeq:1,endSeq:4}};
+    const stateSlots=[];let change;
+    renderLiveTranscript([done,thought],turns,tree=>{
+      const [summary,part]=tree[0].props.children;
+      assert.equal(summary.props.collapsible,false,status+': the row is not a control');assert.equal(summary.props.open,true);assert.equal(summary.props.summary.status,status);
+      assert.equal(tree[0].props.hidden,false);assert.equal(part.props.hidden,false,'the turn\u2019s groups stay in view');
+      assert.equal(groupOf(tree).props.hideTrigger,false,'each group keeps its own heading');assert.equal(groupOf(tree).props.open,false,'as the person left it: closed');
+      change=groupOf(tree).props.onOpenChange;
+    },stateSlots,false);
+    change(true);
+    renderLiveTranscript([done,thought],turns,tree=>{
+      assert.equal(groupOf(tree).props.open,true,status+': a group the person opened stays open');assert.equal(tree[0].props.children[1].props.hidden,false);
+    },stateSlots,false);
+  }
+  // A completed turn alone folds at its end, under its row.
+  const turns={['["root","turn"]']:{status:'completed',startSeq:1,endSeq:4,startedAt:1000,endedAt:2000}};
+  renderLiveTranscript([done,thought],turns,tree=>{
+    const [summary,part]=tree[0].props.children;
+    assert.equal(summary.props.collapsible,true);assert.equal(summary.props.open,false,'a completed turn is folded under its row');
+    assert.equal(tree[0].props.hidden,false);assert.equal(part.props.hidden,true);
+  },[],false);
 });

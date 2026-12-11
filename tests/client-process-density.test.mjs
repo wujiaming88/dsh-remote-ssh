@@ -167,7 +167,7 @@ test('production locale dictionaries compose the same three-activity titles as n
   assert.equal(processCategorySummary({items},translateWith(messages.en)),'Read files, searched code, edited files');
 });
 
-test('process headers use native activity titles and icons with quiet completed status',()=>{
+test('process headers use native activity titles and icons; a running step has no state word and no count, a completed one keeps its quiet status',()=>{
   const source=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8'),t=key=>key;
   const titleExpression=source.split('return entries.map(entry=>{')[1].match(/const title=([\s\S]*?);\n    const summary/)?.[1];assert.ok(titleExpression);
   const title=new Function('policy','live','current','entry','activity','t','actionLabel',`return ${titleExpression};`);
@@ -177,8 +177,10 @@ test('process headers use native activity titles and icons with quiet completed 
   assert.equal(renderTitle(false,{settled:false}),'Activity summary');
   assert.equal(renderTitle(false,{settled:true},undefined,false),'flow.process');
   const summaryExpression=source.split('return entries.map(entry=>{')[1].match(/const summary=([\s\S]*?);\n    const iconActivity/)?.[1];assert.ok(summaryExpression);
-  const summary=new Function('facts','t',`return ${summaryExpression};`);
-  assert.equal(summary({failedCount:0},t),'');assert.equal(summary({failedCount:2},t),'flow.hadFailures 2');
+  const summary=new Function('facts','t','live',`return ${summaryExpression};`);
+  assert.equal(summary({failedCount:0},t,false),'');assert.equal(summary({failedCount:2},t,false),'flow.hadFailures 2');
+  // As the app's ProcessGroupHeader: while a step of the group runs the heading is the live title alone.
+  assert.equal(summary({failedCount:0},t,true),'');assert.equal(summary({failedCount:2},t,true),'');
   const iconExpression=source.match(/const iconActivity=([^;]+);/)?.[1];assert.ok(iconExpression);
   const iconActivity=new Function('live','current','activity','processItemActivity',`return ${iconExpression};`);
   assert.equal(iconActivity(true,{type:'tool',tool:{kind:'execute'}},{activity:'read'},processItemActivity),'commands');
@@ -188,7 +190,10 @@ test('process headers use native activity titles and icons with quiet completed 
   const status=new Function('entry','live','t',`return ${statusExpression};`);
   assert.equal(status({settled:true,interrupted:false},false,t),undefined);
   assert.equal(status({settled:true,interrupted:true},false,t),'flow.interrupted');
-  assert.equal(status({settled:false},true,t),'acp.running');
+  // The state word is gone from the heading of a running step: its live title is the activity (it shimmers).
+  assert.equal(status({settled:false},true,t),undefined);
+  assert.doesNotMatch(source,/acp\.running/,'no heading of a group says it is running');
+  assert.match(source,/running:live,status:[^\n]+\n[^\n]*\n\s*shimmer:live,/,'the live title alone carries the activity: it shimmers');
   assert.match(source,/className:'rssh-process-disclosure',title,summary/);
   assert.match(source,/PROCESS_ACTIVITY_ICONS\[iconActivity\]\|\|'tool'/);
   assert.match(source,/children:\(\)=>entry.items.map\(item=>render\(item,entry.responses.get\(item.key\)\)\)/);

@@ -625,6 +625,27 @@ if (!installed || !uiDeps) {
       assert.deepEqual(toggles, [true, false, true]);
     } finally { await tool.unmount(); }
   });
+  test('a disclosure whose title is the activity — as a process group\u2019s heading is in the app — shimmers it while running and draws no separate mark; once nothing runs, its title is plain', async () => {
+    const page = await mount(ownedDisclosure, { title: 'Run tests', running: true, shimmer: true, children: 'output' });
+    try {
+      const section = page.container.querySelector('section.rssh-flow'), trigger = section.querySelector('button.rssh-flow-toggle'), title = trigger.querySelector('.rssh-flow-title');
+      assert.equal(section.getAttribute('data-running'), '', 'it is said to be running');
+      assert.equal(trigger.getAttribute('aria-expanded'), 'false', 'and is closed until it is opened');
+      assert.equal(title.getAttribute('title'), 'Run tests', 'the whole title stays available to a pointer');
+      const live = title.querySelector(':scope > .rssh-running-text[data-shimmer]');
+      assert.ok(live, 'the title shimmers through the running line\u2019s own words');
+      assert.equal(live.querySelector(':scope > .rssh-running-text-base').textContent, 'Run tests');
+      assert.ok(live.querySelector(':scope > .rssh-running-text-decoration[aria-hidden="true"][inert] .rssh-running-sweep .rssh-running-highlight > .rssh-running-text-base'), 'through a decorative copy that assistive technology ignores');
+      assert.equal(live.querySelector('.rssh-running-highlight .rssh-running-text-base').textContent, 'Run tests', 'holding the same words');
+      assert.equal(trigger.querySelector('.rssh-flow-status'), null, 'no status word beside it');
+      assert.equal(trigger.querySelector('.rssh-flow-active-mark'), null, 'and no separate mark: the title itself is the activity');
+      assert.equal(trigger.querySelector('.rssh-flow-summary'), null, 'nor a count');
+      await page.rerender(ownedDisclosure, { title: 'Run tests', running: false, shimmer: true, children: 'output' });
+      assert.equal(section.getAttribute('data-running'), null);
+      assert.equal(title.textContent, 'Run tests', 'once nothing runs, the words are plain');
+      assert.equal(title.querySelector('[data-shimmer]'), null, 'nothing shimmers'); assert.equal(title.querySelector('.rssh-running-text-decoration'), null);
+    } finally { await page.unmount(); }
+  });
   test('a tool row given the line a tool named with its file passes that line on when the file is opened from its link; given none, it opens the file as before', async () => {
     const opened = [];
     for (const [line, expected] of [[12, 12], [undefined, undefined]]) {
