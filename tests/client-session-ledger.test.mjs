@@ -1,15 +1,20 @@
-// Whole-Session turns for the composer dock.
+// Whole-Session turns for the composer dock — and for the running line.
 //
 // The dock counted `state.turns`, and the browser holds one page of a long
 // Session: on the journal this was found on it read "6 轮 · 33.5M tok · 97%"
 // where the Session had 42 turns and 452.5M tokens. The Host now sends the
 // journal's turn boundaries and the client folds them with its own reducer.
+// The running line had the same fault in its own way: a turn that began before
+// the newest page had no start the page knew, so for the rest of such a turn
+// the line said 「深度求索中」 with no time and no kind.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
-import { initialState, replay } from '../src/client/events.js';
-import { foldTurnBoundaries, mergeLedgerTurns, dockState, turnSignature } from '../src/client/session-ledger-model.js';
+import { initialState, replay, applySnapshot, reduceEvent } from '../src/client/events.js';
+import { foldTurnBoundaries, mergeLedgerTurns, dockState, tailState, turnSignature } from '../src/client/session-ledger-model.js';
+import { runningTailPresentation } from '../src/client/running-tail-model.js';
+import { longTurnJournal, tailPage } from './helpers/long-turn-journal.mjs';
 import { usageRollup, sessionStats } from '../src/client/usage-model.js';
 import { projectBoundary } from '../lib/turn-ledger.js';
 import { TURN_BOUNDARY_TYPES } from '../lib/protocol.js';
@@ -181,25 +186,173 @@ test('turnSignature changes when a turn starts or settles, and not when an older
   assert.equal(turnSignature(undefined), 0);
 });
 
-test('the pane asks only while the window is short, drops stale answers, and gives the two counting pills the whole', () => {
-  const src = readFileSync(new URL('../src/client/chat.js', import.meta.url), 'utf8');
+test('the page asks only while the window is short, drops stale answers, and gives the two counting pills the whole', () => {
+  const src = readFileSync(new URL('../src/client/session-ledger.js', import.meta.url), 'utf8');
   const ast = parse(src, { ecmaVersion: 'latest', sourceType: 'module' });
-  const pane = ast.body.find(n => n.type === 'FunctionDeclaration' && n.id.name === 'ConnectedChatPane').body;
-  const body = src.slice(pane.start, pane.end);
-  assert.match(body, /if\(!bindingId\|\|!state\.hasEarlier\)return;/, 'a complete window never asks');
-  assert.match(body, /api\('acpTurnBoundaries',\{id:bindingId,dshSessionId:sid\}\)/, 'asked with the binding and the DSH Session, like every other read');
-  assert.match(body, /if\(!current\)return;/, 'an answer for a binding no longer on screen is dropped');
-  assert.match(body, /\},\(\)=>\{if\(current\)setLedger\(\{bindingId,status:'failed'\}\);\}\);/, 'a failed call is a failed ledger, not a stale one');
-  assert.match(body, /\},\[bindingId,sid,state\.hasEarlier,boundarySeq\]\);/, 'and again when a turn starts or settles');
-  assert.match(body, /const dock=dockState\(state,ledger\?\.bindingId===bindingId\?ledger:null\);/, 'a ledger kept from another binding is not used');
-  assert.match(body, /const bindingId=state\.binding\?\.id, boundarySeq=turnSignature\(state\.turns\);/, 'the signature comes from the loaded turns');
+  const hook = ast.body.find(n => n.type === 'ExportNamedDeclaration' && n.declaration?.id?.name === 'useTurnLedger').declaration.body;
+  const body = src.slice(hook.start, hook.end);
+  assert.match(body, /if\s*\(!bindingId \|\| !state\?\.hasEarlier\) return;/, 'a complete window never asks — nor a page whose state is not there yet');
+  assert.match(body, /api\('acpTurnBoundaries', \{ id: bindingId, dshSessionId \}\)/, 'asked with the binding and the DSH Session, like every other read');
+  assert.match(body, /if \(!current\) return;/, 'an answer for a binding no longer on screen is dropped');
+  // A failed call — refused, unreachable, unsound — is a failed ledger, not a stale one; and no handler for a rejection is
+  // wanted: the page's own `api()` never rejects (src/client/api.js), so such a line would be one no behaviour reaches.
+  assert.match(body, /setLedger\(result\?\.ok && Array\.isArray\(result\.boundaries\)\s*\? \{ bindingId, status: 'ready', lastSeq: result\.lastSeq, \.\.\.foldTurnBoundaries\(result\.boundaries, state\.config\) \}\s*: \{ bindingId, status: 'failed' \}\);/, 'a failed call is a failed ledger, not a stale one');
+  assert.doesNotMatch(body, /\.catch\(|\}, \(\) =>/, 'nothing waits for a rejection that cannot happen');
+  const call = readFileSync(new URL('../src/client/api.js', import.meta.url), 'utf8');
+  assert.match(call, /catch \(error\) \{\s*return \{ ok: false, code: error\.name === 'AbortError' \? 'cancelled' : 'network_error', error: error\.message \};/, 'the page\'s api() answers every failure itself');
+  assert.match(body, /\}, \[bindingId, dshSessionId, state\?\.hasEarlier, boundarySeq\]\);/, 'and again when a turn starts or settles');
+  assert.match(body, /return ledger\?\.bindingId === bindingId \? ledger : null;/, 'a ledger kept from another binding is not used');
+  assert.match(body, /const bindingId = state\?\.binding\?\.id, boundarySeq = turnSignature\(state\?\.turns\);/, 'the signature comes from the loaded turns');
+  // Both places that draw the running line of a remote conversation ask through the one hook.
+  const chat = readFileSync(new URL('../src/client/chat.js', import.meta.url), 'utf8');
+  const pane = chat.slice(chat.indexOf('function ConnectedChatPane'));
+  assert.match(pane, /const ledger=useTurnLedger\(state,sid\);/, 'the conversation page');
+  const side = readFileSync(new URL('../src/client/side-chat.js', import.meta.url), 'utf8');
+  assert.match(side, /const ledger = useTurnLedger\(state, dshSessionId\);/, 'and the side chat, which draws the same line');
+  assert.match(chat, /import \{ useTurnLedger \} from '\.\/session-ledger\.js';/);
+  assert.doesNotMatch(chat, /acpTurnBoundaries|foldTurnBoundaries|turnSignature/, 'the page itself no longer asks: the rule is in one place');
+  // The running line is given the whole Session's turns (tailState), the dock the same (dockState); the transcript is given the page's own.
+  assert.match(pane, /const dock=dockState\(state,ledger\);\s*const tail=tailState\(state,ledger\);/, 'the same ledger for the two');
+  assert.match(pane, /h\(RunningTail,\{state:tail,t\}\)/, 'the running line reads the merged turns');
+  assert.match(side, /h\(RunningTail, \{ state: tailState\(state, ledger\), t \}\)/, 'and so does the side chat\'s');
+  assert.match(pane, /h\(Transcript,\{guardItems:true,items:state\.items,running:state\.running,turns:state\.turns,/, 'the conversation area keeps the turns the page itself loaded (see the test on why, below)');
+  assert.match(chat, /import \{ dockState, tailState \} from '\.\/session-ledger-model\.js';/);
   // the two counting pills read the whole; the context meter reads now
-  assert.match(body, /h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
-  assert.doesNotMatch(body, /h\(SessionStatsPill,\{state\}\)|h\(UsagePill,\{state\}\)/, 'no pill is left counting the page');
-  assert.match(src, /import \{ dockState, foldTurnBoundaries, turnSignature \} from '\.\/session-ledger-model\.js';/);
+  assert.match(pane, /h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
+  assert.doesNotMatch(pane, /h\(SessionStatsPill,\{state\}\)|h\(UsagePill,\{state\}\)/, 'no pill is left counting the page');
   // the usage view itself is untouched: it still reads only what it is given
   const usage = readFileSync(new URL('../src/client/usage.js', import.meta.url), 'utf8');
   assert.match(usage, /const stats=sessionStats\(state\);/);
   assert.match(usage, /const rollup=usageRollup\(state\);/);
   assert.doesNotMatch(usage, /acpTurnBoundaries|hasEarlier|ledger/, 'the view knows nothing of where the turns came from');
+});
+
+test('why the conversation area keeps the page’s own turns: the Host’s record is not the whole history for it', () => {
+  // The transcript reads of a turn what the running line does not: who began it (transcript.js, the row that says the Agent
+  // began the turn) and, for a turn that ended, its start and its end (turn-summary-model.js, the duration on its summary row).
+  // The record is the boundaries as the Host projects them (lib/turn-ledger.js)…
+  const scope = JSON.stringify([owner.sessionId, 'turn-of-the-agent']), cut = owner.events.at(-1).seq + 2;
+  const begun = { seq: cut, generation: owner.generation, sessionId: owner.sessionId, turnId: 'turn-of-the-agent', type: 'turn_start', initiator: 'agent', submitted: false, ts: owner.endedAt };
+  assert.equal(projectBoundary(begun).initiator, undefined, '…and it keeps no word of who began a turn');
+  // …so a turn the Agent began, whose start a page holds, would lose the row that says so on any page shorter than the
+  // Session, where the record’s copy of a turn that has not moved since stands in for the page’s own.
+  const holding = { ...replay([begun], host), connected: true, everConnected: true, hasEarlier: true };
+  const record = { status: 'ready', lastSeq: cut, ...foldTurnBoundaries([projectBoundary(begun)], {}) };
+  assert.equal(holding.turns[scope].initiator, 'agent', 'what the page itself knows');
+  assert.equal(tailState(holding, record).turns[scope].initiator, undefined, 'what the merged turns would tell the transcript');
+  // And a turn that ended after the record was read is the page’s turn wholesale: on a page that does not hold its start,
+  // that turn has no start, where the whole history would give its summary a duration.
+  const scopeLong = JSON.stringify([owner.sessionId, owner.turnId]);
+  const stop = { seq: cut + 1, generation: owner.generation, sessionId: owner.sessionId, turnId: owner.turnId, type: 'stop', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: owner.endedAt + 1000 };
+  const whole = { ...replay([...owner.events, stop], host), connected: true, everConnected: true };
+  const ended = tailState(reduceEvent(page(), stop), ledgerOf(owner.events));
+  assert.equal(typeof whole.turns[scopeLong].startedAt, 'number'); assert.equal(ended.turns[scopeLong].startedAt, undefined);
+  assert.equal(ended.turns[scopeLong].status, 'completed', 'ended, as the page knows — which is all the running line needs');
+});
+
+// ---- The running line --------------------------------------------------------------------------------
+
+// The journal of the owner's case, without its content (tests/fixtures/long-turn-journal.json): three short turns,
+// then a turn that had written 133,541 records in 90.4 minutes when a command was running. A page opened then loads
+// its newest 2,000 records, and among them there is no `turn_start`.
+const owner = longTurnJournal();
+const host = { id: 'binding', sessionId: owner.sessionId, busy: true };
+const whole = () => { const state = replay(owner.events, host); Object.assign(state, { connected: true, everConnected: true }); return state; };
+// What a page opened on that journal holds: its newest page, with the owner's word about the Session standing over the page's.
+const page = ({ busy = true, events = tailPage(owner.events) } = {}) => {
+  const previous = { ...applySnapshot(initialState(), host), connected: true, everConnected: true };
+  return { ...replay(events, null, previous), running: busy, binding: previous.binding, connected: true, everConnected: true, hasEarlier: true };
+};
+const ledgerOf = events => ({ status: 'ready', lastSeq: events.at(-1).seq, ...foldTurnBoundaries(events.filter(e => TURN_BOUNDARY_TYPES.includes(e.type)).map(projectBoundary), {}) });
+const words = (state, now) => { const line = runningTailPresentation(state, now, now); return line === null ? 'nothing' : `${line.state}${line.tools ? `/${line.tools.kind}×${line.tools.count}` : ''} ${line.seconds === null ? 'no time' : line.seconds + 's'}`; };
+
+test('the running line, given the whole Session\'s turns, says of the newest page what it says of the whole history: the kind of the running call and the time since the start the Host recorded', () => {
+  const all = whole(), newest = page(), ledger = ledgerOf(owner.events);
+  assert.equal(tailPage(owner.events).filter(e => e.type === 'turn_start').length, 0, 'the page holds no start of the running turn');
+  assert.equal(Object.keys(newest.turns).length, 1, 'the page knows the turn only by its usage readings');
+  assert.equal(newest.turns[JSON.stringify([owner.sessionId, owner.turnId])].status, undefined, 'and not as open');
+  const now = owner.endedAt;
+  assert.equal(words(all, now), 'tools/execute×1 5422s', 'with the whole history');
+  assert.equal(words(newest, now), 'diving no time', 'with the newest page alone: the app\'s sentence, no time and no kind — the defect');
+  const merged = tailState(newest, ledger);
+  assert.equal(words(merged, now), 'tools/execute×1 5422s', 'with the Host\'s record: as with the whole history');
+  assert.deepEqual(runningTailPresentation(merged, now, now), runningTailPresentation(all, now, now));
+  assert.equal(merged.turns[JSON.stringify([owner.sessionId, owner.turnId])].startedAt, owner.startedAt, 'counted from the start the Host recorded, 1 h 30 min 22 s before');
+  assert.equal(words(merged, now + 1000), 'tools/execute×1 5423s', 'and from that start at every later instant');
+  assert.equal(words(merged, owner.startedAt), 'tools/execute×1 1s', 'at least one second, as DSH shows');
+  assert.equal(words(merged, owner.startedAt - 1), 'tools/execute×1 no time', 'a clock that has not reached the start the Host reported shows no time');
+  // A moment earlier the command had not been announced: the thought was still being written.
+  const before = owner.events.slice(0, -1), beforeWhole = { ...replay(before, host), connected: true, everConnected: true };
+  assert.equal(words(tailState(page({ events: tailPage(before) }), ledgerOf(before)), before.at(-1).ts), 'diving 5422s');
+  assert.equal(words(beforeWhole, before.at(-1).ts), 'diving 5422s', 'as with the whole history, where nothing runs either');
+  // Everything else of the page is the page\'s own.
+  assert.equal(merged.items, newest.items); assert.equal(merged.running, true); assert.equal(merged.binding, newest.binding); assert.equal(merged.usage, newest.usage);
+});
+
+test('tailState: a complete window, or a record not at hand, leaves the state untouched — the page\'s own turns are never replaced by nothing', () => {
+  const newest = page(), ledger = ledgerOf(owner.events), complete = { ...newest, hasEarlier: false };
+  assert.equal(tailState(complete, ledger), complete, 'the page holds the whole Session: nothing to add');
+  assert.equal(tailState(newest, null), newest, 'not asked, or not yet answered');
+  assert.equal(tailState(newest, { bindingId: 'b', status: 'failed' }), newest, 'could not be read');
+  for (const lastSeq of [undefined, null, 0, -1, NaN, '256788', 1.5])
+    assert.equal(tailState(newest, { status: 'ready', turns: ledger.turns, lastSeq }), newest, 'ready without a sound cut (' + lastSeq + ')');
+  assert.equal(tailState(null, ledger), null); assert.equal(tailState(undefined, ledger), undefined);
+  assert.deepEqual(tailState(newest, ledger).turns[JSON.stringify([owner.sessionId, owner.turnId])], { status: 'running', startSeq: owner.events.find(e => e.type === 'turn_start' && e.turnId === owner.turnId).seq, startedAt: owner.startedAt },
+    'at hand: the turn as the Host recorded it, which is also what the whole history knows it as');
+  // The dock counts the same turns it did.
+  assert.equal(Object.values(dockState(newest, ledger).turns).length, 4); assert.equal(Object.values(tailState(newest, ledger).turns).length, 4);
+});
+
+test('a turn the page knows to have ended is never shown as running, whoever knows it first', () => {
+  const newest = page(), ledger = ledgerOf(owner.events), scope = JSON.stringify([owner.sessionId, owner.turnId]);
+  // The stop reaches the page after the record was read: the page's own reading is the newer one.
+  const stop = { seq: owner.events.at(-1).seq + 1, generation: owner.generation, sessionId: owner.sessionId, turnId: owner.turnId, type: 'stop', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: owner.endedAt + 1000 };
+  const ended = reduceEvent({ ...newest, running: true }, stop);
+  assert.equal(ended.turns[scope].status, 'completed');
+  assert.equal(runningTailPresentation(tailState(ended, ledger), stop.ts, stop.ts), null, 'the record still says running: the page\'s turn ended later, and wins');
+  // The same stop, in a record read after it: the record says it too.
+  const later = ledgerOf([...owner.events, stop]);
+  assert.equal(runningTailPresentation(tailState(page({ busy: false }), later), stop.ts, stop.ts), null, 'and no line is left for it');
+  // The Session runs on with a queued message: between two turns there is no open turn to time.
+  const between = { ...ended, running: true };
+  assert.equal(words(tailState(between, ledger), stop.ts), 'diving no time');
+  // The owner says the Session is idle and a stop was lost: a turn only the record knows is over, and there is no line — as with the whole history.
+  const idle = { ...newest, running: false };
+  assert.equal(tailState(idle, ledger).turns[scope].status, 'interrupted');
+  assert.equal(runningTailPresentation(tailState(idle, ledger), owner.endedAt, owner.endedAt), null);
+  const wholeIdle = applySnapshot({ ...whole(), running: true }, { busy: false });
+  assert.equal(wholeIdle.turns[scope].status, 'interrupted'); assert.equal(runningTailPresentation(wholeIdle, owner.endedAt, owner.endedAt), null);
+  // A turn the page itself still shows as open when the Session stops keeps the row\'s slot, as it does without a record. Here the page
+  // was opened just as the long turn began, so its start is on the page; then the Agent failed without a stop.
+  const begun = owner.events.findIndex(e => e.type === 'turn_start' && e.turnId === owner.turnId);
+  const opening = page({ events: owner.events.slice(0, begun + 3), busy: true });
+  assert.equal(opening.turns[scope].status, 'running', 'the page knows the turn as open, from its own start record');
+  const failure = { seq: begun + 4, generation: owner.generation, sessionId: owner.sessionId, type: 'error', fatal: true, message: 'The remote agent ended', ts: owner.endedAt };
+  const failed = reduceEvent(opening, failure);
+  assert.equal(failed.running, false); assert.equal(failed.turns[scope].status, 'running');
+  const held = runningTailPresentation(tailState(failed, { ...ledgerOf(owner.events.slice(0, begun + 3)), lastSeq: begun + 3 }), failure.ts, failure.ts);
+  assert.deepEqual([held.state, held.holding, held.ticking, held.seconds], ['diving', true, false, null], 'unseen, in its slot');
+  assert.deepEqual(runningTailPresentation(failed, failure.ts, failure.ts), held, 'exactly as without the record');
+});
+
+test('a turn with appended input is timed from the turn\'s own start; so is a turn the Agent began that outgrew the page', () => {
+  const scope = JSON.stringify([owner.sessionId, owner.turnId]);
+  // The fixture's turn had four messages injected while it ran (tests/fixtures/long-turn-journal.json). None of them begins it.
+  assert.equal(whole().items.filter(item => item.type === 'user' && item.delivery === 'steered').length, 4);
+  const start = owner.events.find(e => e.type === 'turn_start' && e.turnId === owner.turnId);
+  const firstInjection = owner.events.find(e => e.type === 'user_message' && e.delivery === 'steered');
+  assert.ok(firstInjection.ts > start.ts + 100000, 'the first came long after the start');
+  assert.equal(tailState(page(), ledgerOf(owner.events)).turns[scope].startedAt, start.ts, 'the Host\'s record of the start, not of the first message sent into the turn');
+  // A minute after that turn ended the Agent began one of its own, and it too wrote more than one page: 2,500 records, then a command.
+  const agentTurn = 'turn-of-the-agent', after = owner.events.at(-1).seq, at = owner.endedAt + 60000;
+  const own = [{ seq: after + 1, generation: owner.generation, sessionId: owner.sessionId, turnId: owner.turnId, type: 'stop', stopReason: 'end_turn', busy: false, pendingTurns: 0, ts: owner.endedAt + 1000 },
+    { seq: after + 2, generation: owner.generation, sessionId: owner.sessionId, turnId: agentTurn, type: 'turn_start', initiator: 'agent', submitted: false, ts: at }];
+  for (let index = 0; index < 2500; index++) own.push({ seq: after + 3 + index, generation: owner.generation, sessionId: owner.sessionId, turnId: agentTurn, type: 'thought', text: 'Working ', messageId: 'own-thought', append: index > 0, ts: at + index * 4 });
+  own.push({ seq: after + 2503, generation: owner.generation, sessionId: owner.sessionId, turnId: agentTurn, type: 'tool_call', toolCallId: 'own-call', name: 'Bash', kind: 'execute', status: 'pending', title: 'A command', ts: at + 10100 });
+  const events = [...owner.events, ...own], newest = page({ events: tailPage(events) }), ledger = ledgerOf(events), now = own.at(-1).ts;
+  assert.equal(tailPage(events).filter(e => e.type === 'turn_start').length, 0, 'the newest page holds no start');
+  assert.equal(words({ ...replay(events, host), connected: true, everConnected: true }, now), 'tools/execute×1 10s', 'with the whole history');
+  assert.equal(words(newest, now), 'diving no time', 'with the newest page alone');
+  assert.equal(words(tailState(newest, ledger), now), 'tools/execute×1 10s', 'with the Host\'s record: the same, from the start the Host recorded for it');
+  assert.equal(tailState(newest, ledger).turns[JSON.stringify([owner.sessionId, agentTurn])].initiator, undefined, 'who began it is not the record\'s to say; nothing is invented');
 });

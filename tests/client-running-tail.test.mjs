@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {initialState,reduceEvent,replay,applySnapshot} from '../src/client/events.js';
 import {connectionPresentation,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from '../src/client/running-tail-model.js';
+import {tailState} from '../src/client/session-ledger-model.js';
 const scope=JSON.stringify(['root','turn']);
 const state=(patch={})=>({...initialState(),connected:true,running:true,binding:{sessionId:'root',startedAt:10},turns:{[scope]:{status:'running',startSeq:1,startedAt:1000}},...patch});
 const view=(s=state(),now=13000,clock=now)=>runningTailPresentation(s,now,clock);
@@ -184,6 +185,26 @@ test('a history that no longer holds the Turn\'s start shows the sentence with n
   const s=state({turns:{},items:[{type:'assistant',key:'a',sessionId:'root',turnId:'turn',text:'Live answer',seq:500},tool(501,{kind:'execute'})]});
   const v=view(s);
   assert.equal(wordsOf(v),'diving');assert.equal(v.seconds,null);assert.equal(v.scope,null);
+});
+test('a Turn the newest page no longer reaches is timed from the start the Host recorded — once the page is given the Host\'s record of turns — under the clock\'s own rules',()=>{
+  // The page was opened on the newest page of a long Session: it holds the Turn's records and its usage readings, and not its start.
+  const ledger={status:'ready',lastSeq:5000,turns:{[scope]:{status:'running',startSeq:10,startedAt:1000}}};
+  const page=state({hasEarlier:true,turns:{[scope]:{usage:{used:5}}},items:[tool(4999,{kind:'execute'})]});
+  assert.deepEqual([wordsOf(view(page)),view(page).scope,view(page).seconds],['diving',null,null],'the page alone: the app\'s sentence — no time, and not the kind of the call that runs');
+  const merged=tailState(page,ledger),seen=view(merged);
+  assert.deepEqual([wordsOf(seen),seen.scope,seen.startedAt,seen.seconds,seen.ticking],['tools/execute×1',scope,1000,12,true],'given the record: the Turn\'s own clock, from the start the Host stamped on it');
+  assert.equal(view(merged,1999).seconds,1);assert.equal(view(merged,1000).seconds,1,'at least one second, as DSH shows');
+  // The page was opened with the Session already out of reach: the reading is the instant the client recorded for the loss.
+  const lost=tailState({...page,connected:false,everConnected:true,disconnectedAt:9000},ledger);
+  const still=view(lost,13000,9000);
+  assert.deepEqual([still.unobservable,still.seconds,still.ticking],[true,8,false],'the clock stands at its last reading; the two seconds since are not counted');
+  // Observable again: read at once from the same start, nothing carried over from the gap.
+  assert.equal(view({...lost,connected:true,disconnectedAt:null},33000,19000).seconds,32);
+  // The record could not be read: the page keeps what it knows itself — no time, and no kind.
+  assert.equal(tailState(page,{status:'failed'}),page);assert.deepEqual([wordsOf(view(page)),view(page).seconds],['diving',null]);
+  // The words: the owner's case, 5,422 seconds after the start.
+  const zh=key=>({'flow.hour':'小时','flow.minute':'分','flow.second':'秒'})[key];
+  assert.equal(formatTurnElapsed(5422,zh),'1 小时 30 分 22 秒');
 });
 test('newer children and old Turns cannot change the active root clock; without the root\'s identity a child\'s start is not borrowed',()=>{
   const s=state();s.turns['["child","child-turn"]']={status:'running',startSeq:900,startedAt:12000};s.turns['["root","old"]']={status:'completed',startSeq:1000,startedAt:12000};

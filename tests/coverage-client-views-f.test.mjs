@@ -659,6 +659,48 @@ if (!installed || !uiDeps) {
     });
   });
 
+  test('a turn that began before the newest page of a long Session carries no time until the page is given the Host’s record of it; then the line says the running call and the time from the start the Host recorded, and moves on', async context => {
+    const { tailState } = await import('../src/client/session-ledger-model.js');
+    await withClock(context, async clock => {
+      // The turn began 1 h 30 min 22.7 s ago. The page holds the turn's records and its usage readings, and not its
+      // start — as a page opened on the newest 2,000 records of the owner's journal, where the turn had 133,541.
+      const began = Date.now() - 5422747, long = JSON.stringify(['root', 'long']), call = command('k1', 4999);
+      const newest = live({ hasEarlier: true, turns: { [long]: { usage: { used: 5 } } }, items: [{ ...call, turnId: 'long', tool: { ...call.tool, turnId: 'long' } }] });
+      const record = { bindingId: 'b', status: 'ready', lastSeq: 5000, turns: { [long]: { status: 'running', startSeq: 10, startedAt: began } } };
+      const view = await tail(newest);
+      try {
+        assert.equal(said(view), '深度求索中', 'the page alone: the app’s sentence — no time, and not the kind of the call that runs');
+        assert.equal(row(view).querySelector('time'), null); assert.equal(clock.timers.size, 0, 'nothing ticks: no start is known to count from');
+        await view.rerender(RunningTail, { state: tailState(newest, record), t });
+        assert.equal(row(view).getAttribute('data-state'), 'tools');
+        assert.equal(said(view), '正在运行命令，本轮用时 1 小时 30 分 22 秒 ···', 'with the Host’s record: the kind of the running call, and the time since the start the Host recorded');
+        assert.ok(row(view).querySelector('time[datetime="PT5422S"][role="timer"]'), 'counted from that start, never from the moment the record arrived');
+        assert.equal(announced(view).textContent, '正在运行命令', 'the state’s words are announced once, without the time');
+        assert.equal(clock.timers.size, 1, 'and one interval reads the clock for it');
+        clock.advance(1000); await clock.strike();
+        assert.equal(said(view), '正在运行命令，本轮用时 1 小时 30 分 23 秒 ···', 'it moves on each tick');
+        // A record that cannot be read: the line is as it was with the page alone, and its clock stops again.
+        await view.rerender(RunningTail, { state: tailState(newest, { ...record, status: 'failed' }), t });
+        assert.equal(said(view), '深度求索中'); assert.equal(row(view).querySelector('time'), null); assert.equal(clock.timers.size, 0);
+        await view.rerender(RunningTail, { state: tailState(newest, record), t });
+        assert.equal(said(view), '正在运行命令，本轮用时 1 小时 30 分 23 秒 ···', 'a record that can be read puts the time back, from the same start');
+        // The Session goes out of reach: the line stands at its last reading, and reads the present instant at once when it is back.
+        clock.advance(2000);
+        await view.rerender(RunningTail, { state: tailState({ ...newest, connected: false, everConnected: true, disconnectedAt: Date.now() - 2000 }, record), t });
+        assert.ok(row(view).hasAttribute('data-still'), 'the row is still');
+        assert.equal(said(view), '正在运行命令，本轮用时 1 小时 30 分 23 秒 ···', 'the clock stops at its last reading: the two seconds since are not counted');
+        assert.equal(clock.timers.size, 0, 'and nothing ticks for it');
+        clock.advance(5000);
+        await view.rerender(RunningTail, { state: tailState({ ...newest, connected: false, everConnected: true, disconnectedAt: Date.now() - 7000 }, record), t });
+        assert.equal(said(view), '正在运行命令，本轮用时 1 小时 30 分 23 秒 ···', 'it stays stopped');
+        await view.rerender(RunningTail, { state: tailState(newest, record), t });
+        assert.equal(said(view), '正在运行命令，本轮用时 1 小时 30 分 30 秒 ···', 'observed again: read at once, from the original start');
+        assert.equal(clock.timers.size, 1);
+      } finally { await view.unmount(); }
+      assert.equal(clock.timers.size, 0, 'taken away, the line leaves no interval behind');
+    });
+  });
+
   test('a Turn typed into a page that was already open is timed from its very first rendering, and so is every later Turn: the line is mounted with nothing running, the clock moves on, and only then does a Turn begin', async context => {
     await withClock(context, async clock => {
       // The Host stamps each event with its own clock, and here the two agree: an event's `ts` is what the page reads for now.

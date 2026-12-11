@@ -4,7 +4,8 @@ import { h, ui, api, useT, FileGlyph, formatError ,NativeIcon} from './shared.js
 import {sessionClientKey} from './session-pool.js';
 import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
-import { dockState, foldTurnBoundaries, turnSignature } from './session-ledger-model.js';
+import { dockState, tailState } from './session-ledger-model.js';
+import { useTurnLedger } from './session-ledger.js';
 import { ComposerControls, AttachmentButton } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
@@ -59,24 +60,11 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [toolImage,setToolImage]=React.useState(null);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
-  // Whole-Session turns for the dock (session-ledger-model.js). Asked for only
-  // while the loaded window is shorter than the Session, and again whenever a
-  // turn starts or settles. An answer for a binding no longer on screen is
-  // dropped; a failed one leaves the figures out rather than partly right.
-  const [ledger,setLedger]=React.useState(null);
-  const bindingId=state.binding?.id, boundarySeq=turnSignature(state.turns);
-  React.useEffect(()=>{
-    if(!bindingId||!state.hasEarlier)return;
-    let current=true;
-    api('acpTurnBoundaries',{id:bindingId,dshSessionId:sid}).then(result=>{
-      if(!current)return;
-      setLedger(result?.ok&&Array.isArray(result.boundaries)
-        ?{bindingId,status:'ready',lastSeq:result.lastSeq,...foldTurnBoundaries(result.boundaries,state.config)}
-        :{bindingId,status:'failed'});
-    },()=>{if(current)setLedger({bindingId,status:'failed'});});
-    return()=>{current=false;};
-  },[bindingId,sid,state.hasEarlier,boundarySeq]);
-  const dock=dockState(state,ledger?.bindingId===bindingId?ledger:null);
+  // Whole-Session turns for the dock and for the running line (session-ledger.js,
+  // session-ledger-model.js).
+  const ledger=useTurnLedger(state,sid);
+  const dock=dockState(state,ledger);
+  const tail=tailState(state,ledger);
   // A silent grace window must not stay silent forever: when it lapses with the
   // stream still down, the bar has to appear. State does not change on its own
   // at that moment, so the page is drawn once more at the deadline.
@@ -315,7 +303,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
               scroll.history.error?h(ui.Button,{variant:'ghost',size:'sm',onClick:scroll.retryHistory},t('acp.historyRetry')):null),
             hasVisibleContent?h(Transcript,{guardItems:true,items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
-            h(RunningTail,{state,t}))),
+            h(RunningTail,{state:tail,t}))),
         scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
         }},h(NativeIcon,{name:'chevron-down',size:16})):null),

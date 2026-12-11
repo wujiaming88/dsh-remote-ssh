@@ -292,6 +292,31 @@ if (!installed || !uiDeps) {
     assert.deepEqual(asked('sideChatRelease').at(-1), { dshSessionId: 'dsh1', id: 'side-7' }, 'and the Host is told it is no longer on screen');
   });
 
+  test('the running line of a side chat too is timed from the Host’s record when the newest page of the side chat no longer holds the start of its running turn; a side chat whose page is the whole conversation is not asked', async () => {
+    const runningCall = { ...base, type: 'tool', key: 'k1', seq: 4999, tool: { kind: 'execute', name: 'Bash', title: 'npm test', sessionId: 'side', turnId: 'turn', toolCallId: 'c-k1', status: 'in_progress', locations: [] } };
+    const said = page => page.panel()?.querySelector('.rssh-running-tail .rssh-running-text-base')?.textContent ?? 'no line';
+    // The side chat was opened on the newest page of a long conversation: it holds the running turn's records and not its start.
+    let finish = () => {}; answer('acpTurnBoundaries', () => new Promise(resolve => { finish = resolve; }));
+    SessionClient.onConnect = client => { client.ready = true; client.report(snapshot({ running: true, hasEarlier: true, turns: { [scope]: { usage: { used: 5 } } }, items: [runningCall] })); };
+    const page = await openSide({}, { sideChatLookup: { ok: true, sideChat: { id: 'side-1' } } });
+    try {
+      await sleep5();
+      assert.equal(said(page), '深度求索中', 'the page alone: the app’s sentence — no time, and not the kind of the call that runs');
+      assert.deepEqual(asked('acpTurnBoundaries'), [{ id: 'side-1', dshSessionId: 'dsh1' }], 'the Host is asked for the record of the side chat’s own turns: by its binding and the main conversation’s Session');
+      finish({ ok: true, boundaries: [{ type: 'turn_start', sessionId: 'side', turnId: 'turn', seq: 10, ts: Date.now() - 62000 }], lastSeq: 5000 }); await sleep5();
+      assert.equal(said(page), '正在运行命令，本轮用时 1 分 2 秒 ···', 'with the record: the kind of the running call, and the time since the start the Host recorded');
+      assert.ok(page.panel().querySelector('.rssh-running-tail time[datetime="PT62S"][role="timer"]'), 'counted from that start');
+    } finally { await page.unmount(); SessionClient.onConnect = null; }
+    // A side chat whose page is the whole conversation needs no record: its own turns are the whole.
+    SessionClient.onConnect = client => { client.ready = true; client.report(snapshot({ running: true, turns: { [scope]: { status: 'running', startSeq: 10, startedAt: Date.now() - 62000 } }, items: [runningCall] })); };
+    const before = asked('acpTurnBoundaries').length, whole = await openSide({}, { sideChatLookup: { ok: true, sideChat: { id: 'side-2' } } });
+    try {
+      await sleep5();
+      assert.equal(said(whole), '正在运行命令，本轮用时 1 分 2 秒 ···', 'timed from the turn the page itself knows');
+      assert.equal(asked('acpTurnBoundaries').length, before, 'and the Host is not asked for a record');
+    } finally { await whole.unmount(); SessionClient.onConnect = null; }
+  });
+
   test('what the side chat could not do is said where it happened, with a way to try again — and a side chat that ended elsewhere starts over', async () => {
     const failed = await openSide({}, { sideChatLookup: { ok: false, error: { code: 'boom', message: 'the Host could not look' } } });
     try {
