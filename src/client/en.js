@@ -127,7 +127,7 @@ export default {
   "acp.steer": "Steer",
   "acp.steerQueued": "The adapter cannot inject messages; queued for the next turn.",
   "acp.send": "Send",
-  "acp.composerPlaceholder": "Send a message, / for commands, @ for files",
+  "acp.composerPlaceholder": "Send a message, / for commands, @ files or sessions",
   "acp.addAttachment": "Add attachments",
   "acp.you": "You",
   "acp.agentRole": "Agent",

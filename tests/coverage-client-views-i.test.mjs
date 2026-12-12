@@ -1046,7 +1046,7 @@ if (!installed || !uiDeps) {
       assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'the composer says that sending waits for the connection');
       assert.equal(buttonNamed(card(), '允许一次').disabled, true, 'and the request still waits');
       await beat(page); await settle();
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件', 'once the subscription has spoken, the composer is as ever');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'once the subscription has spoken, the composer is as ever');
       assert.equal(buttonNamed(card(), '允许一次').disabled, false, 'and the request can be answered');
       await clickOn(buttonNamed(card(), '允许一次')); await settle();
       assert.deepEqual(page.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', optionId: 'allow' }], 'and then it is');

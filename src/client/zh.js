@@ -127,7 +127,7 @@ export default {
   "acp.steer": "追加",
   "acp.steerQueued": "adapter 不支持注入，消息已排到下一个 turn。",
   "acp.send": "发送",
-  "acp.composerPlaceholder": "发消息，/ 调用指令，@ 引用文件",
+  "acp.composerPlaceholder": "发消息，/ 调用指令，@ 文件或对话",
   "acp.addAttachment": "添加附件",
   "acp.you": "你",
   "acp.agentRole": "Agent",

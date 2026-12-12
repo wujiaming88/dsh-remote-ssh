@@ -266,7 +266,7 @@ if (!installed || !uiDeps) {
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'and the bar is gone once the subscription is up');
       assert.equal(page.pane().getAttribute('aria-label'), '远端 Agent');
       assert.ok(page.status() === null, 'and so is the starting notice');
-      assert.equal(page.editor().getAttribute('aria-label'), '发消息，/ 调用指令，@ 引用文件');
+      assert.equal(page.editor().getAttribute('aria-label'), '发消息，/ 调用指令，@ 文件或对话');
       assert.ok(one(page.container, '[data-composer-placeholder]') === null, 'with text written, no placeholder is shown over it');
       assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'the message can be sent now');
     } finally { await page.unmount(); }
@@ -291,7 +291,7 @@ if (!installed || !uiDeps) {
       assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and nothing can be sent before the subscription is up');
       resuming.resolve({ ok: true, session: agent({ cursor: { generation: 'g1', seq: 3 } }) }); await untilConnected(page);
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'once the subscription is up, no notice remains');
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话');
       assert.equal(page.the.sent('acpStart').length, 0, 'and nothing was started at any point');
     } finally { await page.unmount(); }
     // An owner whose execution was detached is being taken over again: that is what the bar says meanwhile.
@@ -326,7 +326,7 @@ if (!installed || !uiDeps) {
       assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and still nothing can be sent');
       await untilConnected(page);
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'the first frame of the subscription ends it');
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话');
       await typeInto(page.editor(), 'hello');
       assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'and the composer is unlocked');
     } finally { await page.unmount(); }
@@ -339,7 +339,7 @@ if (!installed || !uiDeps) {
       assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在连接/, 'a cold attach is named at once');
       assert.ok(one(again.view(), '.rssh-connection-icon-spin'), 'with its spinner');
       // The composer says that nothing can be sent, in its own words for a link that is down.
-      assert.notEqual(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件');
+      assert.notEqual(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话');
       assert.equal(buttonLabelled(again.view(), '发送').disabled, true);
     } finally { await again.unmount(); }
   });
