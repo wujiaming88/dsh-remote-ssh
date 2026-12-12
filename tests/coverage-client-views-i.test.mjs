@@ -336,7 +336,8 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'see @'); await settle(260);
       assert.deepEqual(page.the.sent('sessionFiles'), [{ sessionId: 'dsh-1', action: 'list', path: '.' }], 'the workspace\'s files are asked of the Host, for this Session');
       assert.equal(panel().getAttribute('role'), 'dialog', 'a panel for files opens');
-      assert.equal(panel().getAttribute('aria-label'), '引用远端工作区文件');
+      // (The panel lists the app's own conversations as well, under 「对话»; coverage-client-views-t.test.mjs.)
+      assert.equal(panel().getAttribute('aria-label'), '引用远端工作区文件或对话');
       assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['readme.md', 'src', 'notes.txt'], 'each entry the Host listed, by name');
       assert.equal(fileRows()[0].title, 'Read me first', 'with the description the Host gave, where the pointer can read it');
       assert.equal(fileRows()[1].title, 'src', 'or the path when it gave none');
@@ -1045,7 +1046,7 @@ if (!installed || !uiDeps) {
       assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'the composer says that sending waits for the connection');
       assert.equal(buttonNamed(card(), '允许一次').disabled, true, 'and the request still waits');
       await beat(page); await settle();
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 引用文件', 'once the subscription has spoken, the composer is as ever');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'once the subscription has spoken, the composer is as ever');
       assert.equal(buttonNamed(card(), '允许一次').disabled, false, 'and the request can be answered');
       await clickOn(buttonNamed(card(), '允许一次')); await settle();
       assert.deepEqual(page.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', optionId: 'allow' }], 'and then it is');

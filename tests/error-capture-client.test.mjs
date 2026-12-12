@@ -46,7 +46,8 @@ test('a file lookup behind an @-mention whose answer cannot be read as a list le
   // An answer that says yes and gives no list: reading it is what fails.
   editor(tree).onChange({target:{value:'see @read'}});tree=draw();assert.ok(panel(tree),'the mention panel is open while the lookup is out');
   await pause();tree=draw();
-  assert.deepEqual(calls.map(call=>[call.method,call.args.action,call.args.path]),[['sessionFiles','list','.']]);
+  // The panel asks the Host for the conversations that may be referred to as well, with what was typed after `@`.
+  assert.deepEqual(calls.map(call=>[call.method,call.args.action,call.args.path,call.args.query]),[['sessionFiles','list','.',undefined],['sessionReferenceCandidates',undefined,undefined,'read']]);
   assert.match(text(panel(tree)),/^acp\.noFiles$/,'nothing is listed that could not be read, and the panel says so as a failed lookup does');
   assert.equal(nodes(tree,node=>typeof node.props?.className==='string'&&node.props.className.startsWith('ra-acp-cmd-row')).length,0);
   // An answer that says no: the same, as it was before.

@@ -50,7 +50,8 @@ function UserQuote({text,index}) {
     h('span',{className:'rssh-native-user-quoteMark','aria-hidden':true},'“'),
     h('span',{className:'rssh-native-user-quoteText'},text));
 }
-export function NativeUserMessage({label,text,attachments,delivery,source,actions,latest=false,pending=false}) {
+// `references`: one line under the message for each conversation it referred to (session-reference.js).
+export function NativeUserMessage({label,text,attachments,references,delivery,source,actions,latest=false,pending=false}) {
   const quoted=quotedParts(text).filter(part=>part.quoted);
   // A message that quotes nothing is shown as it was, as every message was before.
   const own=quoted.length?quotedParts(text).filter(part=>!part.quoted).map(part=>part.text.trim()).join('\n\n'):text;
@@ -61,6 +62,7 @@ export function NativeUserMessage({label,text,attachments,delivery,source,action
       attachments,
       quoted.map((part,index)=>UserQuote(part,index)),
       own?h('div',{className:'rssh-native-user-bubble','data-message-bubble':'','data-text-interaction-source':''},own):null,
+      references,
       delivery?h('span',{className:'rssh-message-delivery'},delivery):null),
     actions);
 }

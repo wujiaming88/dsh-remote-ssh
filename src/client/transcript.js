@@ -12,6 +12,7 @@ import {thoughtIsStreaming} from './thought-model.js';
 import {historyAnchorAttributes} from './history-anchor.js';
 import {SentAttachments} from './sent-attachments.js';
 import {NativeUserMessage,NativeAssistantMessage,NativeMessageActions,NativeMessageCopy,NativeMessageUsage,NativeMessageTime} from './native-message-view.js';
+import {SentReferences} from './session-reference.js';
 import {turnMessageMeta,formatTurnTime} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {OutputImage} from './output-image.js';
@@ -185,6 +186,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     switch(item.type){
       case 'user': return h(NativeUserMessage,{key:item.key||id,label:t('flow.you'),
         text:String(item.text||'').trim()?item.text:'',latest:item===latestUser,pending:item.delivery==='queued',
+        references:h(SentReferences,{value:item.references,t}),
         attachments:Array.isArray(item.attachments)&&item.attachments.length?h(SentAttachments,{item,t,
           context:!ancestors.length&&(!item.rootSessionId||item.rootSessionId===item.sessionId)?attachmentContext:null,
           phase:JSON.stringify([item.delivery,turns[transcriptScope(item)]?.startSeq,turns[transcriptScope(item)]?.endSeq,turns[transcriptScope(item)]?.status])}):null,

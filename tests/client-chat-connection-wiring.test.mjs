@@ -21,8 +21,9 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   // …and it is said by the composer, where it happened — not as a loose red
   // paragraph over the transcript, far from the file that was dropped.
   assert.doesNotMatch(body,/ra-acp-error|rssh-output-alert/,'no alert paragraph over the transcript');
-  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice,/,
-    'the composer is given the error, and the pending-submission notice ahead of an intake notice');
+  // (A listing of the conversations that failed is said after an intake notice, in the page's words by the Host's reason: coverage-client-views-t.test.mjs.)
+  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice\|\|listingSentence,/,
+    'the composer is given the error, and the pending-submission notice ahead of an intake notice, which is ahead of a failed listing');
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
   assert.match(view,/error \? h\('div', \{className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'\}, error\) : null,\n\s+notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status'\}, notice\) : null,\n\s+h\('div', \{\.\.\.cardProps/,
     'an error stands above the notice, both directly above the card');

@@ -32,6 +32,8 @@ export function queueSendNowFailureKey(value) {
   if (code === 'steering_unknown') return 'acp.queueSendNowUnknown';
   if (code === 'queue_promotion_in_progress') return 'acp.queueSendNowBusy';
   if (code === 'steer_content_unsupported') return 'acp.queueSendNowContentUnsupported';
+  // A message that refers to conversations is never injected into the running turn; it stays queued and is sent after the turn.
+  if (code === 'reference_not_steered') return 'acp.queueSendNowReference';
   if (code === 'steering_unsupported') return 'acp.queueSendNowUnsupported';
   return 'acp.queueSendNowFailed';
 }

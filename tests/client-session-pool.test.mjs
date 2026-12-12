@@ -422,6 +422,45 @@ test('a terminal prompt error retains the draft but releases its request; explic
   h.attached('a').emit(ev(5,{type:'stop',requestId:cancelled.request.requestId,turnId:'cancelled-turn',stopReason:'cancelled',busy:false,submitted:true}));
   assert.equal(a.client.composer.pending,null);assert.equal(a.client.composer.getSnapshot().draft,'cancelled draft');assert.equal(a.client.composer.getSnapshot().error,'');
 });
+test('a message whose turn failed before it began — the journal has it, then the failure, then a stop that says it was not submitted — comes back to the composer as a new draft with the conversations it referred to, once, and goes again under a new identity',async t=>{
+  const h=harness(t),a=await h.acquire('a');
+  a.client.composer.setDraft('what do these say?');a.client.composer.addReference({sessionId:'s1',label:'A'});
+  const sending=a.client.sendDraft();await tick();const prompt=h.streams.find(stream=>stream.method==='acpPrompt'),first=prompt.args.requestId;
+  assert.deepEqual([prompt.args.text,prompt.args.references],['@A\n\nwhat do these say?',[{sessionId:'s1',label:'A'}]]);
+  // The Host journalled the message: the composer let it go.
+  h.attached('a').emit(ev(1,{type:'user_message',requestId:first,turnId:'t1',text:prompt.args.text,references:[{sessionId:'s1',label:'A',retainedMessages:3,omittedMessages:0}]}));
+  assert.deepEqual([a.client.composer.getSnapshot().draft,a.client.composer.getSnapshot().references],['',[]]);
+  // The failure of its turn alone brings nothing back: the turn may still be said to have begun.
+  h.attached('a').emit(ev(2,{type:'error',requestId:first,turnId:'t1',code:'prompt_failed',message:'The connection to the Agent was closed',fatal:false}));
+  assert.equal(a.client.composer.getSnapshot().draft,'');
+  // Then the stop that says the Agent never got it.
+  h.attached('a').emit(ev(3,{type:'stop',requestId:first,turnId:'t1',stopReason:'error',submitted:false,busy:false,pendingTurns:0}));
+  const back=a.client.composer.getSnapshot();
+  assert.deepEqual([back.draft,back.references,back.pendingKind,back.sending,back.error],['what do these say?',[{sessionId:'s1',label:'A'}],null,false,''],'the words and the conversation are back, as a draft that is no message yet');
+  // In the conversation the message stays, as not sent; the failure is said with it.
+  const kept=a.client.state.items.find(item=>item.type==='user'&&item.requestId===first);
+  assert.deepEqual([kept.text,kept.delivery,kept.references],[ '@A\n\nwhat do these say?','cancelled',[{sessionId:'s1',label:'A',retainedMessages:3,omittedMessages:0}]]);
+  assert.equal(a.client.state.items.some(item=>item.type==='error'&&item.requestId===first&&item.text==='The connection to the Agent was closed'),true);
+  // The same journal read again — after a reconnection — brings nothing more back, and what was written since stays.
+  a.client.composer.setDraft('typed since');a.client.composer.removeReference('s1');
+  for(const seq of [1,2,3])a.client.receive(ev(seq,seq===1?{type:'user_message',requestId:first,turnId:'t1',text:'x'}:seq===2?{type:'error',requestId:first,turnId:'t1',code:'prompt_failed',message:'x',fatal:false}:{type:'stop',requestId:first,turnId:'t1',stopReason:'error',submitted:false,busy:false}));
+  assert.deepEqual([a.client.composer.getSnapshot().draft,a.client.composer.getSnapshot().references],['typed since',[]]);
+  // Sent again after the person put it back as it was: another identity, never the one the Host already holds.
+  a.client.composer.setDraft('what do these say?');a.client.composer.addReference({sessionId:'s1',label:'A'});
+  const again=a.client.sendDraft();await tick();const next=h.streams.filter(stream=>stream.method==='acpPrompt').at(-1);
+  assert.notEqual(next.args.requestId,first);assert.deepEqual([next.args.text,next.args.references],['@A\n\nwhat do these say?',[{sessionId:'s1',label:'A'}]]);
+  h.attached('a').emit(ev(4,{type:'request_ack',requestId:next.args.requestId}));prompt.resolve();await sending;next.resolve();await again;
+  // A turn that began does not come back when it fails; nor does a message that was cancelled before it began.
+  for(const [events,expected] of [[['user_message','turn_start','error','stop'],false],[['user_message','error','cancel'],false]]){
+    a.client.composer.setDraft('next one');const pending=a.client.sendDraft();await tick();
+    const stream=h.streams.filter(item=>item.method==='acpPrompt').at(-1),id=stream.args.requestId;let seq=10;
+    for(const type of events)h.attached('a').emit(ev(seq++,type==='user_message'?{type,requestId:id,turnId:'t2',text:'next one'}:type==='turn_start'?{type,requestId:id,turnId:'t2'}
+      :type==='error'?{type,requestId:id,turnId:'t2',code:'prompt_failed',message:'x',fatal:false}:type==='stop'?{type,requestId:id,turnId:'t2',stopReason:'error',submitted:true,busy:false}
+      :{type:'stop',requestId:id,turnId:'t2',stopReason:'cancelled',submitted:false,busy:false}));
+    assert.equal(a.client.composer.getSnapshot().draft,expected?'next one':'',events.join(' → '));
+    h.attached('a').emit(ev(seq,{type:'request_ack',requestId:id}));stream.resolve();await pending;
+  }
+});
 test('a ready binding after a terminal Agent error sends directly without session restoration',async t=>{
   const h=harness(t),a=await h.acquire('a');a.client.composer.setDraft('继续');const first=a.client.composer.begin('prompt');
   a.client.composer.finish(first.request,first.attempt,Object.assign(new Error('ack unknown'),{code:'acknowledgment_unknown'}));

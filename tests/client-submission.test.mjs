@@ -15,9 +15,10 @@ test('only an unchanged complete payload reuses the previous request id',()=>{
 test('an old acknowledgement never clears replacement attachments or their draft',()=>{
  const old=[{id:'old',name:'old.txt',text:'old'}];const submitted=prepareSubmission('same text',old,null,()=> 'r');
  const current=[{id:'new',name:'new.txt',text:'new'}];
- assert.deepEqual(acknowledgeSubmission('same text',current,submitted),{draft:'same text',attachments:current});
- const added=[...old,...current];assert.deepEqual(acknowledgeSubmission('same text',added,submitted),{draft:'same text',attachments:current});
- assert.deepEqual(acknowledgeSubmission('same text',old,submitted),{draft:'',attachments:[]});
+ // (What the draft refers to — the conversations it names — is kept with it; a message that referred to none leaves none.)
+ assert.deepEqual(acknowledgeSubmission('same text',current,submitted),{draft:'same text',attachments:current,references:[]});
+ const added=[...old,...current];assert.deepEqual(acknowledgeSubmission('same text',added,submitted),{draft:'same text',attachments:current,references:[]});
+ assert.deepEqual(acknowledgeSubmission('same text',old,submitted),{draft:'',attachments:[],references:[]});
 });
 test('acknowledgement preserves a newer user draft',()=>{
  const submitted=prepareSubmission('old',[],null,()=> 'r');assert.equal(acknowledgeSubmission('new',[],submitted).draft,'new');
