@@ -877,6 +877,26 @@ if (!installed || !uiDeps) {
     } finally { await running.unmount(); }
 });
 
+  test('the composer card has no accessory strip while it holds neither a quotation nor a referenced conversation, and one as soon as either is there — an empty strip had set its top pad and the gap of the card above the draft, putting the hint and the first line in the middle of the card', async () => {
+    const earlier = [event(1, { type: 'user_message', requestId: 'r0', text: 'Why?' }), event(2, { type: 'text', messageId: 'm0', text: 'The login page is in src/login.js' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
+    const page = await up(t, { props: { askInSideChat: () => false },
+      answered: { acpEvents: { ok: true, events: earlier, cursor: { generation: 'g1', seq: 3 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 3 } }) } } });
+    try {
+      const accessory = () => all(page.view(), '.rssh-native-composer-accessory');
+      assert.equal(accessory().length, 0, 'an empty composer has no accessory strip above its text');
+      assert.equal(one(page.view(), '[data-composer-card]').children[1].className, 'rssh-native-composer-scroll', 'so the draft follows the overlay anchor directly, at the top of the card');
+      const range = document.createRange(); range.selectNodeContents(one(one(page.view(), '[data-flow-kind="assistant"]'), 'p'));
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); placeRange(range, 40, 300, 120, 18);
+      await use(document, new window.MouseEvent('mouseup', { bubbles: true })); await settle();
+      assert.ok(one(page.container, '.rssh-quote-selection'), 'and the toolbar over the selection is there');
+      await clickOn(buttonNamed(one(page.container, '.rssh-quote-selection'), '引用文本'));
+      assert.equal(accessory().length, 1, 'a quotation makes the strip');
+      assert.ok(one(accessory()[0], '.rssh-native-composer-quote'), 'and the strip holds the quotation');
+      await clickOn(one(page.view(), '.rssh-native-composer-quoteRemove'));
+      assert.equal(accessory().length, 0, 'and removing the quotation takes the strip away again');
+    } finally { await page.unmount(); }
+  });
+
   test('a message is sent from the Send button as from Enter, and one that is only a quotation is sent too; a quotation is added from the toolbar over selected text — a press on which keeps the selection — and is not added while a message is on its way', async t => {
     const earlier = [event(1, { type: 'user_message', requestId: 'r0', text: 'Why?' }), event(2, { type: 'text', messageId: 'm0', text: 'The login page is in src/login.js' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
     const page = await up(t, { props: { askInSideChat: () => false },

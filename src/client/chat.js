@@ -417,7 +417,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           return result;},t}),
       h(NativeComposerView, {
         editorRef,
-        accessory: h(React.Fragment,null,
+        // The accessory strip exists only while it holds something: an empty one kept its top pad and the card's gap above the draft, which put the hint and the first line in the middle of the composer.
+        accessory: references.length || quotes.length ? h(React.Fragment,null,
           references.length?h(ComposerReferences,{references,gone,failed:unreadable.filter(id=>references.some(reference=>reference.sessionId===id)),
             onRemove:id=>{composer.removeReference(id);setUnreadable(ids=>ids.filter(value=>value!==id));},t}):null,
           quotes.length ? h('div',{className:'rssh-native-composer-quotes'},quotes.map(quote=>
@@ -426,7 +427,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             h('span',{className:'rssh-native-composer-quoteText'},quote.text),
             h('button',{type:'button',className:'rssh-native-composer-quoteRemove',
               'aria-label':t('acp.removeQuote'),title:t('acp.removeQuote'),
-              onClick:()=>composer.removeQuote(quote.id)},'×')))) : null),
+              onClick:()=>composer.removeQuote(quote.id)},'×')))) : null) : null,
         // The pending-submission notice is the more urgent status; an intake
         // notice waits for it. An error stands above both.
         error,
