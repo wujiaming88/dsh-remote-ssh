@@ -1,6 +1,7 @@
 // A message of a remote conversation that refers to other conversations, as the app's own picker and sent messages show them (DSH 0.2.2-rc.5:
 // dsh-client-ui-reference's sessionCandidate and abbreviateHomePath, dsh-client-ui-chat's RecallBody and its summary,
 // and dsh-client-ui-primitives' relativeTime — all MIT).
+import { formatFileSize } from './files-model.js';
 /** The most conversations one message may refer to, as the app allows (its dsh-session-reference/src/config.ts, MAX_REFERENCES). */
 export const MAX_REFERENCES = 3;
 const TIME_KEY = { now: 'acp.timeNow', minutes: 'acp.timeMinutes', hours: 'acp.timeHours', days: 'acp.timeDays', months: 'acp.timeMonths', years: 'acp.timeYears' };
@@ -14,11 +15,15 @@ export function readReference(value) {
 /**
  * The conversations the Host answered for the `@` panel.
  * @returns one row per conversation answered — its id, the title the app shows, its working directory when it has one, whether that is where the
- *   open conversation is, and its time — or `null` when the Host did not answer a list. Nothing is listed the Host has not said.
- * @param open  the id of the conversation being written in: it is never offered, as the app's own picker never offers it
+ *   open conversation is, and its time — or `null` when the Host did not answer a list for the open conversation and the words asked. Nothing is
+ *   listed the Host has not said.
+ * @param open  the id of the conversation being written in: it is never offered, as the app's own picker never offers it, and an answer is a list
+ *   for it only when it says so (lib/index.js echoes the conversation it was asked for)
+ * @param query  the words the Host was asked to match: an answer is drawn only when it says it answers them, so that one asked for earlier words
+ *   never stands for the words typed since
  */
-export function readCandidates(result, open) {
-  if (!result || result.ok !== true || !Array.isArray(result.candidates)) return null;
+export function readCandidates(result, open, query) {
+  if (!result || result.ok !== true || !Array.isArray(result.candidates) || result.sessionId !== open || result.query !== query) return null;
   return result.candidates.flatMap(candidate => {
     const reference = readReference(candidate);
     if (!reference.length || reference[0].sessionId === open) return [];
@@ -58,10 +63,49 @@ export function replaceMention(value, caret, text = '') {
 /** The Host's home directory as the answer gave it; none was given, so no path is shortened. */
 export const readHome = result => result?.ok === true && typeof result.home === 'string' ? result.home : '';
 
-/** What the page says of the Host's refusal of the conversations a message refers to (lib/session-reference.js), each in its own words; nothing for any other failure, whose words stay the Host's. */
+// The Host's answer to a request it refused, as the page's own request gives it back: `api()` spreads what the Host sent under `error` beside the
+// code, and `stream()` keeps it whole under `error`. An answer `api()` returned, given as it is, is read the same way.
+const answerOf = failure => {
+  const result = failure?.result && typeof failure.result === 'object' ? failure.result : failure;
+  return result?.error && typeof result.error === 'object' ? result.error : result;
+};
+const said = value => typeof value === 'string' && value !== '' ? value : undefined;
+const own = (table, reason) => said(reason) !== undefined && Object.hasOwn(table, reason) ? table[reason] : undefined;
+
+// Each failure of the Host's about the conversations a message refers to, and the words the page says of it. A refusal that needs no reason:
 const REFUSED = { session_reference_self_reference: 'acp.referenceSelf', session_reference_invalid: 'acp.referenceInvalid', session_reference_too_many: 'acp.referenceTooMany',
-  session_reference_budget_exceeded: 'acp.referenceBudget' };
-export const referenceRefusal = (code, t) => typeof code === 'string' && Object.hasOwn(REFUSED, code) ? t(REFUSED[code], { count: MAX_REFERENCES }) : '';
+  reference_not_steered: 'acp.referenceNoSteer' };
+// Why the app could not read a conversation, each in its own words (lib/session-reference.js names the reason); one it gave no reason for, or none
+// known here, is said as the last.
+const UNREADABLE = { not_found: 'acp.referenceNotThere', corrupt: 'acp.referenceDamaged', newer: 'acp.referenceFromNewer', malformed: 'acp.referenceNotAConversation',
+  persistence_failed: 'acp.referenceRecordsUnreadable', timeout: 'acp.referenceReadTimedOut', read_failed: 'acp.referenceReadFailed' };
+// Why the app's conversations could not be listed (lib/session-reference.js, lib/index.js).
+const UNLISTED = { list_failed: 'acp.sessionsListUnreadable', persistence_failed: 'acp.sessionsListUnstored', timeout: 'acp.sessionsListSlow' };
+// The failures that name one conversation of the message.
+const NAMING = ['session_reference_unreadable', 'session_reference_budget_exceeded'];
+
+/**
+ * What the page says of a failure of the Host's about the conversations a message refers to or the `@` panel lists (lib/session-reference.js,
+ * lib/index.js): by its code, and by the reason it gives where it has more than one, naming the conversation the Host names — by the title the Host
+ * gives, else as a referenced conversation, for no title is made up. Nothing for any other failure, whose words stay the Host's.
+ * @param failure  a failure the page's own request threw, an answer `api()` returned that was not accepted, or a code alone
+ * @returns `{ sentence, key, sessionId }` — the last being the conversation the Host named, when it named one — or `''`
+ */
+export function referenceFailure(failure, t) {
+  const answer = answerOf(failure), code = typeof failure === 'string' ? failure : failure?.code ?? answer?.code;
+  if (typeof code !== 'string') return '';
+  const details = answer && typeof answer === 'object' ? answer : {};
+  // The most a conversation's record may take, as the Host said it; a size it did not give, or one that is no size, is not shown.
+  const limit = Number.isSafeInteger(details.limitBytes) && details.limitBytes > 0 ? formatFileSize(details.limitBytes) : '';
+  const key = Object.hasOwn(REFUSED, code) ? REFUSED[code]
+    : code === 'session_reference_unreadable' ? own(UNREADABLE, details.reason) ?? UNREADABLE.read_failed
+    : code === 'session_reference_list_failed' ? own(UNLISTED, details.reason) ?? UNLISTED.list_failed
+    : code === 'session_reference_budget_exceeded' ? (limit ? 'acp.referenceBudgetNamed' : 'acp.referenceBudget') : undefined;
+  if (!key) return '';
+  const named = said(details.label);
+  return { key, sessionId: NAMING.includes(code) ? said(details.sessionId) : undefined,
+    sentence: t(key, { count: MAX_REFERENCES, limit, what: t(named ? 'acp.referenceNamed' : 'acp.referenceUnnamed', { label: named }) }) };
+}
 
 // ADAPT: dsh-client-ui-primitives relativeTime. How long ago a time was, as the app's rows say it: now, in minutes, hours, days, months or years.
 export function relativeTime(time, now) {

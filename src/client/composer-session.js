@@ -1,6 +1,8 @@
 import {prepareSubmission,acknowledgeSubmission,submissionSignature} from './submission.js';
 import {prepareFileAttachments} from './file-intake.js';
 import {MAX_REFERENCES,readReference} from './session-reference-model.js';
+// How many messages taken by the Host are remembered as able to come back.
+const SENT_KEEP=20;
 
 // Draft/ack lifetime is independent of a mounted ChatPane and its HTTP subscription.
 // Only text is persisted; attachment bytes and pending request identities stay in memory.
@@ -16,6 +18,9 @@ export class ComposerSession {
     let references=[];try { const value=JSON.parse(this.storage?.getItem(this.referenceKey)||'[]'); if(Array.isArray(value))references=value.slice(0,MAX_REFERENCES).flatMap(readReference); } catch {}
     this.state={draft,quotes,references,attachments:[],sending:false,readingFiles:false,uploads:{},error:'',pendingKind:null};
     this.pending=null;this.attempt=0;this.intakeEpoch=0;this.listeners=new Set();
+    // What the Host has taken of this composer, by the identity it was sent under — the person's words and the conversations it referred to — kept
+    // while its turn may still fail to begin, so that it can come back (takeBack). In memory only, as identities are; the last few are enough.
+    this.sent=new Map();
   }
   getSnapshot=()=>this.state;
   subscribe=listener=>{this.listeners.add(listener);return()=>this.listeners.delete(listener);};
@@ -82,9 +87,26 @@ export class ComposerSession {
   }
   acknowledge(requestId) {
     if(this.pending?.requestId!==requestId)return;
-    const next=acknowledgeSubmission(this.state.draft,this.state.attachments,this.pending,this.state.quotes,this.state.references);
+    const sent=this.pending;
+    const next=acknowledgeSubmission(this.state.draft,this.state.attachments,sent,this.state.quotes,this.state.references);
     this.pending=null;this.publish({...next,quotes:next.draft===''?[]:this.state.quotes,uploads:this.retainedUploads(next.attachments,null),sending:false,error:''});
+    this.sent.set(requestId,{draft:sent.draft,references:sent.references.map(({sessionId,label})=>({sessionId,label}))});
+    if(this.sent.size>SENT_KEEP)this.sent.delete(this.sent.keys().next().value);
   }
+  // The journal says a message that left this composer never began its turn (SessionClient.reconcileSubmission): what was sent comes back as a new
+  // draft — the person's words, unless others were written there since, and the conversations it referred to, beside any chosen since — under no
+  // identity, so that sending it again is a new message and never the same one asked for twice. Nothing comes back for a message that is not known
+  // to have left this composer, whose turn began, or that already came back.
+  takeBack(requestId) {
+    const sent=this.sent.get(requestId);
+    if(!sent)return false;
+    this.sent.delete(requestId);
+    const references=[...this.state.references,...sent.references.filter(one=>!this.state.references.some(item=>item.sessionId===one.sessionId))].slice(0,MAX_REFERENCES);
+    this.publish({...(this.state.draft.trim()===''?{draft:sent.draft}:{}),references});
+    return true;
+  }
+  // A message's turn began: it cannot come back as not sent.
+  began(requestId) { this.sent.delete(requestId); }
   fail(requestId,message=this.state.error) {
     if(this.pending?.requestId!==requestId)return;
     // A terminal failed/cancelled Turn proves no work is still running. Keep
@@ -96,9 +118,11 @@ export class ComposerSession {
     // These outcomes prove the adapter never consumed this message. Keep the
     // draft, but allow a fresh explicitly selected mode. Unknown outcomes keep
     // the immutable request identity and require an explicit same-mode retry.
-    // A conversation the Host refused was refused before anything reached the Agent (lib/session-reference.js): the message was not consumed.
+    // A conversation the Host refused — one it could not read, one too long, or a message it would not steer with one — was refused before anything
+    // reached the Agent (lib/session-reference.js, lib/acp.js): the message was not consumed.
     const unconsumed=['steering_not_injected','steering_unsupported','steer_content_unsupported','no_active_turn','queue_full','bad_attachment','bad_prompt','attachment_unsupported',
-      'session_reference_self_reference','session_reference_invalid','session_reference_too_many','session_reference_budget_exceeded'].includes(error?.code);
+      'session_reference_self_reference','session_reference_invalid','session_reference_too_many','session_reference_budget_exceeded','session_reference_unreadable',
+      'reference_not_steered'].includes(error?.code);
     // A retry's local validation failure says nothing about the earlier attempt
     // whose receipt was lost. Never release that identity and blindly resend.
     if(unconsumed&&!request.uncertain)this.pending=null;

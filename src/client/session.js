@@ -71,9 +71,17 @@ export class SessionClient {
   }
   reconcileSubmission(event) {
     if ((event.type === 'request_ack' || event.type === 'user_message') && event.requestId) this.acknowledge(event.requestId);
+    // A turn that began is past coming back as not sent, whatever a later event says of it.
+    if(event.type==='turn_start'&&event.requestId&&event.inherited!==true)this.composer.began(event.requestId);
     if(event.type==='stop'&&event.requestId){
       if(['end_turn','completed'].includes(event.stopReason))this.acknowledge(event.requestId);
-      else if(event.stopReason==='error')this.composer.fail(event.requestId,this.state.error);
+      else if(event.stopReason==='error'){
+        this.composer.fail(event.requestId,this.state.error);
+        // The Host's journal says this turn failed before it began (lib/acp.js: `submitted: false`): the Agent never got the message. The journal keeps
+        // it as not submitted and the turn is shown as interrupted; what was sent comes back to the composer as a new draft, with the conversations
+        // it referred to.
+        if(event.submitted===false&&event.inherited!==true)this.composer.takeBack(event.requestId);
+      }
       else if(event.stopReason==='cancelled')this.composer.fail(event.requestId,'');
     }
   }

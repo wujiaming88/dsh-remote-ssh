@@ -27,19 +27,22 @@ export function SessionRows({candidates,offset,active,onPick,onHover,now,home,t}
 }
 
 /**
- * Each conversation the draft refers to, as a block above the composer: its icon, its title, and a way to take it back. Of one the Host no longer
- * lists (`gone`, by id) the block says that it can no longer be read; it can be taken out as any other.
+ * Each conversation the draft refers to, as a block above the composer: its icon, its title, and a way to take it back. One the Host said it could
+ * not read when the message was sent (`failed`, by id — its own word, with the reason said where the message is written), or one it no longer
+ * lists (`gone`, by id), is marked in the app's colour for a warning and says so in a note; it can be taken out as any other.
  */
-export function ComposerReferences({references,gone=[],onRemove,t}) {
-  const unreadable=reference=>gone.includes(reference.sessionId);
-  return h('div',{className:'rssh-native-composer-references'},references.map(reference=>
-    h('div',{key:reference.sessionId,className:'rssh-native-composer-reference'+(unreadable(reference)?' rssh-native-composer-referenceUnreadable':'')},
+export function ComposerReferences({references,gone=[],failed=[],onRemove,t}) {
+  const note=reference=>failed.includes(reference.sessionId)?t('acp.referenceUnreadableNote'):gone.includes(reference.sessionId)?t('acp.referenceGone'):'';
+  return h('div',{className:'rssh-native-composer-references'},references.map(reference=>{
+    const said=note(reference);
+    return h('div',{key:reference.sessionId,className:'rssh-native-composer-reference'+(said?' rssh-native-composer-referenceUnreadable':'')},
       h('span',{className:'rssh-native-composer-referenceIcon','aria-hidden':'true'},h(NativeIcon,{name:'message',size:16})),
       h('span',{className:'rssh-native-composer-referenceLabel'},reference.label),
       h('button',{type:'button',className:'rssh-native-composer-referenceRemove',
         'aria-label':`${t('acp.removeReference')}: ${reference.label}`,title:t('acp.removeReference'),
         onClick:()=>onRemove(reference.sessionId)},'×'),
-      unreadable(reference)?h('span',{className:'rssh-native-composer-referenceNote',role:'status'},t('acp.referenceGone')):null)));
+      said?h('span',{className:'rssh-native-composer-referenceNote',role:'status'},said):null);
+  }));
 }
 
 /**

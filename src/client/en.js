@@ -220,5 +220,22 @@ export default {
   "acp.referenceInvalid": "A referenced conversation is not valid. Remove it and choose it again.",
   "acp.referenceTooMany": "At most {count} conversations can be referenced by one message.",
   "acp.referenceBudget": "The referenced conversations are too long to fit in this message.",
-  "acp.referenceGone": "This conversation is no longer in the app's list; it may not be readable when sent."
+  "acp.referenceGone": "This conversation is no longer in the app's list; it may not be readable when sent.",
+  // What the Host says when it could not read a conversation a message refers to (lib/session-reference.js), each by its reason. `{what}` is the
+  // conversation as the Host named it, or "a referenced conversation" when the Host gave no title.
+  "acp.referenceNamed": "the conversation \"{label}\"",
+  "acp.referenceUnnamed": "a referenced conversation",
+  "acp.referenceNotThere": "Couldn't read {what}: it is no longer in the app. The message was not sent; remove it and send again.",
+  "acp.referenceDamaged": "Couldn't read {what}: its record is damaged. The message was not sent; remove it and send again.",
+  "acp.referenceFromNewer": "Couldn't read {what}: it was written by a newer version of the app, which cannot be read here. The message was not sent; remove it and send again.",
+  "acp.referenceNotAConversation": "Couldn't read {what}: its record is not a conversation record. The message was not sent; remove it and send again.",
+  "acp.referenceRecordsUnreadable": "The app's conversation records cannot be read right now, so {what} could not be read. The message was not sent; send again later, or remove it.",
+  "acp.referenceReadTimedOut": "Reading {what} took too long. The message was not sent; send again later, or remove it.",
+  "acp.referenceReadFailed": "Couldn't read {what}. The message was not sent; remove it and send again, or try again later.",
+  "acp.referenceBudgetNamed": "Couldn't fit {what} in this message, even shortened to {limit}. The message was not sent; remove it and send again.",
+  "acp.referenceUnreadableNote": "This conversation could not be read, so the message was not sent. Remove it, or send again.",
+  // What the Host says when it could not list the app's conversations, by its reason.
+  "acp.sessionsListUnreadable": "Couldn't read the list of conversations. Try again.",
+  "acp.sessionsListUnstored": "The app's conversation records cannot be read right now, so the list of conversations is not available. Try again.",
+  "acp.sessionsListSlow": "Reading the list of conversations took too long. Try again."
 };

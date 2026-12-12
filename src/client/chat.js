@@ -34,7 +34,7 @@ import {usageDetails} from './usage-model.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 import {showComposer} from './draft-bridge.js';
 import {SessionRows,ComposerReferences} from './session-reference.js';
-import {readCandidates,readHome,MAX_REFERENCES,atMention,replaceMention,referenceRefusal} from './session-reference-model.js';
+import {readCandidates,readHome,MAX_REFERENCES,atMention,replaceMention,referenceFailure} from './session-reference-model.js';
 
 function useClient(backend,clients) {
   const [client,setClient]=React.useState(()=>clients.peek(backend));
@@ -130,9 +130,14 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // The conversations the Host answered for the `@` panel (lib/session-reference.js): their rows and the Host's home directory, or nothing
   // while the Host has not answered — and nothing either when it failed, for then it has not said that there are none.
   const [conversations, setConversations] = React.useState(null);
-  // Said once, in the notice line, while the Host has failed to list the conversations: the files are still offered. Nothing is said before the Host
-  // has answered, and an answer that there are none is not a failure.
-  const [listingFailed, setListingFailed] = React.useState(false);
+  // How the Host failed to list them, as it answered or threw: said in the notice line in the page's own words, by its reason — the files are still
+  // offered. Nothing is said before the Host has answered, and an answer that there are none is not a failure.
+  const [listingFailure, setListingFailure] = React.useState(null);
+  // The conversations of the draft the Host reported it could not read, by their id (lib/session-reference.js names one when it refuses a message for
+  // it): each is said so by its block, which can be taken out as any other, until the person takes it out.
+  const [unreadable, setUnreadable] = React.useState([]);
+  // What is said of a listing that failed, in the page's own words: by the Host's reason when it gave one, else as one that could not be read.
+  const listingSentence=listingFailure?(referenceFailure(listingFailure,t).sentence||t('acp.sessionsListFailed')):'';
   const [choice, setChoice] = React.useState(0);
   const pickerPanel = React.useRef(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
@@ -148,7 +153,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     load:(page,beforeApply,canApply)=>client.history(page.beforeSeq,{beforeApply,canApply}),
   });
   React.useEffect(() => {
-    if (fileQuery === null) { setFileOptions([]); setConversations(null); setListingFailed(false); return; }
+    if (fileQuery === null) { setFileOptions([]); setConversations(null); setListingFailure(null); return; }
     const controller = new AbortController();
     const slash = fileQuery.lastIndexOf('/'), directory = slash < 0 ? '.' : fileQuery.slice(0, slash) || '.';
     const fragment = fileQuery.slice(slash + 1).toLowerCase();
@@ -162,17 +167,18 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       lookup().catch(() => { if (!controller.signal.aborted) setFileOptions([]); });
       // The conversations are asked of the Host while the panel is open, by what was typed after `@` — unless the words are quoted, the app's way
       // to name a file alone: then they are not asked for, and none is listed.
-      if (quoted) { setConversations(null); setListingFailed(false); return; }
+      if (quoted) { setConversations(null); setListingFailure(null); return; }
       const listing = async () => {
         const result = await api('sessionReferenceCandidates', { sessionId: sid, query: fileQuery }, controller.signal);
         if (controller.signal.aborted) return;
-        const candidates = readCandidates(result, sid);
-        // The answer is kept with what was typed when it was asked for: rows are not shown for other words than those.
+        // Drawn only when the answer is for this conversation and these words, as it says itself (readCandidates): one for another conversation, or for
+        // words typed earlier, draws nothing — and is not a failure of the Host's either.
+        const candidates = readCandidates(result, sid, fileQuery);
         setConversations(candidates && { candidates, home: readHome(result), query: fileQuery });
-        // An answer that is not a list is the Host's failure to list them, said in the notice line; an empty list is not.
-        setListingFailed(candidates === null);
+        // An answer that is not an accepted one is the Host's failure to list them, said in the notice line; an empty list is not.
+        setListingFailure(result?.ok === true ? null : result);
       };
-      listing().catch(() => { if (!controller.signal.aborted) { setConversations(null); setListingFailed(true); } });
+      listing().catch(failure => { if (!controller.signal.aborted) { setConversations(null); setListingFailure(failure || {}); } });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
     // Asked again when the quote is typed or taken back: the same words are another ask.
@@ -228,9 +234,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     }
     setError(''); setIntakeNotice(''); scroll.latest();
     try { await client.sendDraft(pendingKind?'retry':mode); }
-    // The retained composer records the current attempt's outcome: the draft, with its conversations, is kept. Of the Host's refusals of those
-    // conversations each is said in its own words, where the message is written.
-    catch (failure) { const said = referenceRefusal(failure?.code, t); if (alive.current && said) setError(said); }
+    // The retained composer records the current attempt's outcome: the draft, with its conversations, is kept. Of the Host's failures about those
+    // conversations each is said in its own words, where the message is written — into the composer's own error, so that the Host's words never stand
+    // there; of a conversation the Host could not read, its block says so as well.
+    catch (failure) {
+      const said = referenceFailure(failure, t);
+      if (!said) return;
+      composer.publish({ error: said.sentence });
+      if (alive.current && said.sessionId) setUnreadable(ids => ids.includes(said.sessionId) ? ids : [...ids, said.sessionId]);
+    }
   }
   async function action(method, payload, key = method) {
     if (!client || busy) return;
@@ -302,7 +314,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     const controller = new AbortController();
     // Each answer is awaited: what is said is what the Host answered of every conversation the draft refers to, this time.
     Promise.all(references.map(async reference => {
-      const candidates = readCandidates(await api('sessionReferenceCandidates', { sessionId: sid, query: reference.sessionId }, controller.signal));
+      const candidates = readCandidates(await api('sessionReferenceCandidates', { sessionId: sid, query: reference.sessionId }, controller.signal), sid, reference.sessionId);
       return candidates && !candidates.some(candidate => candidate.sessionId === reference.sessionId) ? reference.sessionId : null;
     })).then(ids => { if (!controller.signal.aborted) setGone(ids.filter(id => id !== null)); });
     return () => controller.abort();
@@ -400,7 +412,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       h(NativeComposerView, {
         editorRef,
         accessory: h(React.Fragment,null,
-          references.length?h(ComposerReferences,{references,gone,onRemove:composer.removeReference,t}):null,
+          references.length?h(ComposerReferences,{references,gone,failed:unreadable.filter(id=>references.some(reference=>reference.sessionId===id)),
+            onRemove:id=>{composer.removeReference(id);setUnreadable(ids=>ids.filter(value=>value!==id));},t}):null,
           quotes.length ? h('div',{className:'rssh-native-composer-quotes'},quotes.map(quote=>
           h('div',{key:quote.id,className:'rssh-native-composer-quote'},
             h('span',{className:'rssh-native-composer-quoteMark','aria-hidden':true},'“'),
@@ -411,7 +424,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         // The pending-submission notice is the more urgent status; an intake
         // notice waits for it. An error stands above both.
         error,
-        notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice||(listingFailed?t('acp.sessionsListFailed'):''),
+        notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice||listingSentence,
         cardProps: {onDragOver: event => { if ([...event.dataTransfer.types].includes('Files')) event.preventDefault(); },
         onDrop: event => {
           if ([...event.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {

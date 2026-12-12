@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
-import { MAX_REFERENCES, abbreviateHomePath, atMention, readCandidates, readHome, readReference, readSentReferences, recallParts, referenceRefusal, relativeTime, replaceMention, sessionDescription } from '../src/client/session-reference-model.js';
+import { MAX_REFERENCES, abbreviateHomePath, atMention, readCandidates, readHome, readReference, readSentReferences, recallParts, referenceFailure, relativeTime, replaceMention, sessionDescription } from '../src/client/session-reference-model.js';
 import { acknowledgeSubmission, prepareSubmission, referenceMentions, submissionSignature } from '../src/client/submission.js';
 import { ComposerSession } from '../src/client/composer-session.js';
 import { composerControls } from '../src/client/composer-controls-model.js';
@@ -27,16 +27,21 @@ test('a conversation is listed only as the Host said it: an id and a title at th
   assert.deepEqual(readReference({ sessionId: 's', label: 'T', extra: 1 }), [reference('s', 'T')]);
   // Nothing is listed when the Host has not answered, answered a failure, or answered anything but a list.
   for (const answer of [undefined, null, {}, { ok: false, error: { code: 'x' } }, { ok: true }, { ok: 'yes', candidates: [] }, { ok: true, candidates: 'none' }]) assert.equal(readCandidates(answer), null);
-  assert.deepEqual(readCandidates({ ok: true, candidates: [] }), [], 'an answer that there are none is an empty list');
+  // The answer says which conversation and which words it answers (lib/index.js); one for another conversation, or other words, is not a list for here.
+  for (const answer of [{ ok: true, sessionId: 'open', query: '', candidates: [] }, { ok: true, sessionId: 'other', query: '', candidates: [reference('s', 'S')] }, { ok: true, sessionId: 'open', query: 'kea', candidates: [reference('s', 'S')] }])
+    assert.equal(readCandidates(answer, 'open', 'kerb'), null, JSON.stringify(answer));
+  assert.deepEqual(readCandidates({ ok: true, sessionId: 'open', query: 'kerb', candidates: [] }, 'open', 'kerb'), [], 'an answer that there are none is an empty list');
   // The conversation being written in is never offered, whatever the Host's list says of it (the app's picker excludes it; the Host refuses it when sent).
-  assert.deepEqual(readCandidates({ ok: true, candidates: [reference('open', 'This very conversation'), reference('other', 'Another')] }, 'open'),
+  assert.deepEqual(readCandidates({ ok: true, sessionId: 'open', query: '', candidates: [reference('open', 'This very conversation'), reference('other', 'Another')] }, 'open', ''),
     [{ sessionId: 'other', label: 'Another', title: 'Another', sameWorkspace: false, updatedAt: null }]);
-  assert.equal(readCandidates({ ok: true, candidates: [reference('s', 'S')] }, undefined).length, 1, 'with no open conversation named, every one the Host listed is listed');
-  const answer = { ok: true, home: '/Users/x', candidates: [
+  // (CHANGED: an answer that names no conversation, or another one than the one being written in, was listed as it was; it is not a list for this one.)
+  for (const open of [undefined, 'other']) assert.equal(readCandidates({ ok: true, sessionId: 's', query: '', candidates: [reference('s', 'S')] }, open, ''), null, 'the answer must name the conversation it was asked for');
+  assert.equal(readCandidates({ ok: true, candidates: [reference('s', 'S')] }, 's', ''), null, 'an answer that does not say which conversation it answers is not a list');
+  const answer = { ok: true, sessionId: 's', query: '', home: '/Users/x', candidates: [
     { sessionId: 'one', label: 'One', displayTitle: 'One shown', cwd: '/Users/x/proj', sameWorkspace: true, createdAt: 1, updatedAt: 2 },
     { sessionId: 'two', label: 'two' }, { sessionId: 'three', label: 'Three', displayTitle: '', cwd: 7, sameWorkspace: 'yes', updatedAt: 'now' }, null, { label: 'no id' }, { sessionId: 4 }, 'x',
   ] };
-  assert.deepEqual(readCandidates(answer), [
+  assert.deepEqual(readCandidates(answer, 's', ''), [
     { sessionId: 'one', label: 'One', title: 'One shown', cwd: '/Users/x/proj', sameWorkspace: true, updatedAt: 2 },
     { sessionId: 'two', label: 'two', title: 'two', sameWorkspace: false, updatedAt: null },
     { sessionId: 'three', label: 'Three', title: 'Three', sameWorkspace: false, updatedAt: null },
@@ -90,7 +95,7 @@ test('how long ago and where a conversation is are said as the app\'s rows say i
     abbreviateHomePath('/Users/xy/proj', '/Users/x'), abbreviateHomePath('/elsewhere', '/Users/x'), abbreviateHomePath('/Users/x/proj', ''), abbreviateHomePath('/Users/x/proj', undefined),
     abbreviateHomePath('/Users/x/proj', '/'), abbreviateHomePath('C:\\Users\\x\\proj', 'C:\\Users\\x'), abbreviateHomePath('\\\\server\\share\\proj', '/Users/x'), abbreviateHomePath('/Users/x/proj', 'D:/Users')],
   ['~/proj', '~', '~', '~/proj', '/Users/xy/proj', '/elsewhere', '/Users/x/proj', '/Users/x/proj', '/Users/x/proj', 'C:\\Users\\x\\proj', '\\\\server\\share\\proj', '/Users/x/proj']);
-  const candidate = readCandidates({ ok: true, candidates: [answer_row()] })[0];
+  const candidate = readCandidates({ ok: true, sessionId: 'writing-in', query: '', candidates: [answer_row()] }, 'writing-in', '')[0];
   function answer_row() { return { sessionId: 's', label: 'L', cwd: '/Users/x/proj', updatedAt: now - 5 * minute }; }
   const describe = (patch, words = zhT) => sessionDescription({ ...candidate, ...patch }, { now, home: '/Users/x' }, words);
   assert.equal(describe({}), '~/proj · 5分钟');
@@ -138,17 +143,77 @@ test('when a message is sent, the conversations it referred to go with it; those
 });
 
 test('of the Host\'s refusals of the conversations a message refers to, each is said in its own words — the most being the app\'s — and any other failure is left to the Host\'s words', () => {
-  const said = (code, words = zhT) => referenceRefusal(code, words);
+  // (CHANGED: `reference_not_steered` was left to the Host\'s words; the Host refuses it for the conversations a message refers to, so the page says it too.)
+  const said = (code, words = zhT) => referenceFailure(code, words).sentence;
   assert.deepEqual(['session_reference_self_reference', 'session_reference_invalid', 'session_reference_too_many', 'session_reference_budget_exceeded'].map(code => said(code)),
     ['不能引用正在写入的这条对话。', '引用的对话无效，请移除后重新选择。', '每条消息最多引用 3 个对话。', '引用的对话太长，放不进这条消息。']);
   assert.deepEqual(['session_reference_self_reference', 'session_reference_invalid', 'session_reference_too_many', 'session_reference_budget_exceeded'].map(code => said(code, enT)),
     ['A message cannot reference the conversation it is written in.', 'A referenced conversation is not valid. Remove it and choose it again.',
       'At most 3 conversations can be referenced by one message.', 'The referenced conversations are too long to fit in this message.']);
-  for (const code of [undefined, null, 7, '', 'queue_full', 'reference_not_steered', 'SESSION_REFERENCE_SELF_REFERENCE', 'constructor', 'toString']) assert.equal(said(code), '', String(code));
+  // A message that refers to conversations cannot be sent into a running turn: the Host's refusal is said in the words the page already says it in.
+  assert.equal(said('reference_not_steered'), zh['acp.referenceNoSteer']);
+  assert.equal(said('reference_not_steered', enT), en['acp.referenceNoSteer']);
+  for (const code of [undefined, null, 7, '', 'queue_full', 'SESSION_REFERENCE_SELF_REFERENCE', 'constructor', 'toString', '__proto__']) assert.equal(referenceFailure(code, zhT), '', String(code));
+});
+
+test('every failure the Host reports of a referenced conversation has its own sentence, by code and reason, naming the conversation the Host named — never the Host\'s English', () => {
+  const ENGLISH = 'The conversation "K" could not be read in time: nothing was sent. Remove it from this message, or try again.';
+  // How one failure reaches the page by each of its own requests: thrown by a prompt\'s stream (the Host\'s answer kept whole), thrown by another request
+  // (what the Host sent under `error` spread beside the code), or returned by `api()` as it was.
+  const code = 'session_reference_unreadable';
+  const shapes = details => [
+    Object.assign(new Error(ENGLISH), { code, result: { ok: false, code, error: { code, message: ENGLISH, ...details } } }),
+    Object.assign(new Error(ENGLISH), { code, result: { ok: false, code, error: ENGLISH, ...details } }),
+    { ok: false, code, error: ENGLISH, ...details },
+  ];
+  const named = { sessionId: 's1', label: 'Kerberos 登录排查', reason: 'not_found', cause: 'SESSION_QUERY_SESSION_NOT_FOUND' };
+  const sentence = (failure, words = zhT) => referenceFailure(failure, words);
+  for (const failure of shapes(named)) {
+    assert.deepEqual(sentence(failure), { key: 'acp.referenceNotThere', sessionId: 's1', sentence: '无法读取对话「Kerberos 登录排查」：它已不在应用中。这条消息未发送，请移除它后重新发送。' });
+    assert.equal(sentence(failure, enT).sentence, 'Couldn\'t read the conversation "Kerberos 登录排查": it is no longer in the app. The message was not sent; remove it and send again.');
+  }
+  // Each reason the Host gives (lib/session-reference.js) is said in its own words.
+  const by = (why, words = zhT) => sentence(shapes({ sessionId: 's1', label: 'K', reason: why })[0], words).sentence;
+  const zhSentences = { not_found: '无法读取对话「K」：它已不在应用中。', corrupt: '无法读取对话「K」：它的记录已损坏。', newer: '无法读取对话「K」：它由更新版本的应用写入，这里的版本读不了。',
+    malformed: '无法读取对话「K」：它的记录不是应用的对话记录。', read_failed: '无法读取对话「K」。',
+    persistence_failed: '应用的对话记录暂时读不了，无法读取对话「K」。这条消息未发送，请稍后重新发送，或移除它。',
+    timeout: '读取对话「K」用时过长。这条消息未发送，请稍后重新发送，或移除它。' };
+  for (const [why, expected] of Object.entries(zhSentences)) {
+    const got = by(why);
+    assert.ok(got.startsWith(expected), `${why}: ${got}`);
+    assert.doesNotMatch(got, /English|could not be read|nothing was sent|K"|\$\{|[a-z]+_[a-z_]+/, `${why}: no English and no code is shown: ${got}`);
+  }
+  assert.equal(by('persistence_failed', enT), 'The app\'s conversation records cannot be read right now, so the conversation "K" could not be read. The message was not sent; send again later, or remove it.');
+  assert.equal(by('timeout', enT), 'Reading the conversation "K" took too long. The message was not sent; send again later, or remove it.');
+  // A reason the Host did not give, or one not known here, is said as a conversation that could not be read — and never as its code.
+  for (const why of [undefined, null, '', 7, 'something_new', 'constructor']) assert.equal(by(why), zh['acp.referenceReadFailed'].replace('{what}', '对话「K」'), String(why));
+  // The Host named no title: the conversation is not given one.
+  const unnamed = shapes({ sessionId: 's1', reason: 'corrupt' })[0];
+  assert.equal(sentence(unnamed).sentence, '无法读取所引用的对话：它的记录已损坏。这条消息未发送，请移除它后重新发送。');
+  assert.equal(sentence(unnamed, enT).sentence, 'Couldn\'t read a referenced conversation: its record is damaged. The message was not sent; remove it and send again.');
+  assert.deepEqual(sentence(shapes({ label: 'K', reason: 'corrupt' })[0]).sessionId, undefined, 'no conversation is named when the Host named none');
+  // Too long to fit even shortened: said with the limit the Host gave, in the app\'s way of writing a size; without one, as before.
+  const budget = (details, words = zhT) => sentence({ ok: false, code: 'session_reference_budget_exceeded', error: ENGLISH, ...details }, words);
+  assert.deepEqual(budget({ sessionId: 's9', label: 'A very long one', limitBytes: 65536 }), { key: 'acp.referenceBudgetNamed', sessionId: 's9',
+    sentence: '对话「A very long one」太长，即使删减到 64 KiB 也放不进这条消息。这条消息未发送，请移除它后重新发送。' });
+  assert.equal(budget({ sessionId: 's9', label: 'Long', limitBytes: 65536 }, enT).sentence, 'Couldn\'t fit the conversation "Long" in this message, even shortened to 64 KiB. The message was not sent; remove it and send again.');
+  for (const limitBytes of [undefined, null, 0, -1, '65536', 1.5]) assert.deepEqual([budget({ limitBytes }).key, budget({ limitBytes }).sessionId], ['acp.referenceBudget', undefined], String(limitBytes));
+  assert.equal(budget({ limitBytes: 1 }).sentence, '所引用的对话太长，即使删减到 1 B 也放不进这条消息。这条消息未发送，请移除它后重新发送。');
+  // A listing that failed is said by its reason too.
+  const listing = (details, words = zhT) => sentence({ ok: false, code: 'session_reference_list_failed', error: 'The conversations of this app could not be listed: x', ...details }, words);
+  assert.deepEqual([listing({ reason: 'list_failed' }), listing({ reason: 'persistence_failed' }), listing({ reason: 'timeout' }), listing({ reason: 'later' }), listing({})].map(value => [value.key, value.sentence]),
+    [['acp.sessionsListUnreadable', '无法读取对话列表，请稍后重试。'], ['acp.sessionsListUnstored', '应用的对话记录暂时无法读取，无法列出对话，请稍后重试。'], ['acp.sessionsListSlow', '读取对话列表用时过长，请稍后重试。'],
+      ['acp.sessionsListUnreadable', '无法读取对话列表，请稍后重试。'], ['acp.sessionsListUnreadable', '无法读取对话列表，请稍后重试。']]);
+  assert.equal(listing({ reason: 'timeout' }, enT).sentence, 'Reading the list of conversations took too long. Try again.');
+  // Any other failure of a send — the queue is full, the answer was lost — is left to the Host\'s words, as before.
+  for (const code of ['queue_full', 'acknowledgment_unknown', 'remote_access_denied', 'session_required', 'http_500', 'network_error'])
+    assert.equal(referenceFailure({ ...shapes({ reason: 'timeout' })[2], code }, zhT), '', code);
 });
 
 test('a message the Host refused for the conversations it refers to was not consumed: its draft and its conversations are kept, nothing is said to be pending, and the next send is a new message', () => {
-  for (const code of ['session_reference_self_reference', 'session_reference_invalid', 'session_reference_too_many', 'session_reference_budget_exceeded']) {
+  for (const code of ['session_reference_self_reference', 'session_reference_invalid', 'session_reference_too_many', 'session_reference_budget_exceeded',
+    // (ADDED: a conversation the Host could not read, and a message it would not steer with one, are refused before the Agent got anything.)
+    'session_reference_unreadable', 'reference_not_steered']) {
     const composer = new ComposerSession('refused', storage());
     composer.setDraft('what do these say?'); composer.addReference(reference('a', 'A'));
     const { request, attempt } = composer.begin('queue');
@@ -166,6 +231,57 @@ test('a message the Host refused for the conversations it refers to was not cons
 });
 
 /* ---- The draft ---- */
+
+test('a message the Host took whose turn then failed before it began comes back as a new draft — its words and its conversations — to be sent again as another message; one whose turn began, or that is not known to have left, does not', () => {
+  // Not known to have left the composer: nothing comes back.
+  const composer = new ComposerSession('back', storage());
+  composer.setDraft('what do these say?'); composer.addReference(reference('a', 'A'));
+  assert.equal(composer.takeBack('never-sent'), false);
+  assert.deepEqual([composer.state.draft, composer.state.references], ['what do these say?', [reference('a', 'A')]]);
+  // Sent and taken by the Host: the draft left the composer.
+  const { request } = composer.begin('prompt');
+  composer.acknowledge(request.requestId);
+  assert.deepEqual([composer.state.draft, composer.state.references], ['', []]);
+  // Its turn failed before it began: back, whole, under no identity, and kept with the draft as any draft is.
+  assert.equal(composer.takeBack(request.requestId), true);
+  assert.deepEqual([composer.state.draft, composer.state.references, composer.state.pendingKind, composer.pending, composer.state.sending],
+    ['what do these say?', [reference('a', 'A')], null, null, false]);
+  assert.deepEqual([composer.storage.values.get('remote-acp.draft.v3.back'), composer.storage.values.get('remote-acp.references.v1.back')],
+    ['what do these say?', JSON.stringify([reference('a', 'A')])]);
+  // Again — the same journal read another time — brings nothing back, and what the person wrote since stays.
+  composer.setDraft('typed since');
+  assert.deepEqual([composer.takeBack(request.requestId), composer.state.draft], [false, 'typed since']);
+  // Sent again, it is another message: another identity, the same words and conversations.
+  composer.setDraft('what do these say?');
+  const again = composer.begin('queue');
+  assert.notEqual(again.request.requestId, request.requestId);
+  assert.deepEqual([again.request.text, again.request.references], ['@A\n\nwhat do these say?', [reference('a', 'A')]]);
+  composer.acknowledge(again.request.requestId);
+  assert.deepEqual([composer.state.draft, composer.state.references], ['', []]);
+  // A turn that began is past coming back, whatever a later event says.
+  const begun = composer.begin('prompt');
+  composer.acknowledge(begun.request.requestId); composer.began(begun.request.requestId);
+  assert.equal(composer.takeBack(begun.request.requestId), false);
+  assert.equal(composer.state.draft, '');
+  // Words written while it was away stay; its conversations come back beside those chosen since — three at most, the ones chosen since first.
+  const since = new ComposerSession('since', storage());
+  since.setDraft('first message'); since.addReference(reference('a', 'A'));
+  const away = since.begin('prompt'); since.acknowledge(away.request.requestId);
+  since.setDraft('typed while it was away'); [reference('b', 'B'), reference('c', 'C'), reference('d', 'D')].forEach(item => since.addReference(item));
+  assert.equal(since.takeBack(away.request.requestId), true);
+  assert.deepEqual([since.state.draft, since.state.references], ['typed while it was away', [reference('b', 'B'), reference('c', 'C'), reference('d', 'D')]]);
+  const room = new ComposerSession('room', storage());
+  room.setDraft('first message'); room.addReference(reference('a', 'A'));
+  const sent = room.begin('prompt'); room.acknowledge(sent.request.requestId);
+  room.setDraft('   '); room.addReference(reference('b', 'B'));
+  assert.equal(room.takeBack(sent.request.requestId), true);
+  assert.deepEqual([room.state.draft, room.state.references], ['first message', [reference('b', 'B'), reference('a', 'A')]], 'only spaces were written: the words return');
+  // The last few messages taken are remembered as able to come back; an older one is not.
+  const many = new ComposerSession('many', storage()), ids = [];
+  for (let n = 0; n < 21; n++) { many.setDraft(`message ${n}`); const one = many.begin('prompt'); many.acknowledge(one.request.requestId); ids.push(one.request.requestId); }
+  assert.deepEqual([many.takeBack(ids[0]), many.takeBack(ids[19]), many.state.draft, many.takeBack(ids[19]), many.takeBack(ids[20]), many.state.draft],
+    [false, true, 'message 19', false, true, 'message 19'], 'twenty are remembered, one that came back is not kept, and words already back stay');
+});
 
 test('a draft refers to at most three conversations, each once, kept with the draft until the message is sent', () => {
   const store = storage();
@@ -248,7 +364,7 @@ test('the conversation row, the reference block and the line under a message tak
   // A colour that is not the app\'s: a hex value or an rgb()/hsl() one outside a token\'s own parentheses.
   const bare = text => /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(text.replace(/var\([^()]*\)/g, ''));
   for (const name of ['ra-acp-cmd-sessionRow', 'ra-acp-cmd-sessionIcon', 'ra-acp-cmd-sessionName', 'ra-acp-cmd-sessionDetail', 'rssh-native-composer-references', 'rssh-native-composer-reference',
-    'rssh-native-composer-referenceIcon', 'rssh-native-composer-referenceRemove', 'rssh-native-user-references', 'rssh-native-user-referenceToggle', 'rssh-native-user-referenceChevron', 'rssh-native-user-recallPart']) {
+    'rssh-native-composer-referenceIcon', 'rssh-native-composer-referenceRemove', 'rssh-native-composer-referenceUnreadable', 'rssh-native-user-references', 'rssh-native-user-referenceToggle', 'rssh-native-user-referenceChevron', 'rssh-native-user-recallPart']) {
     const written = declarations(name);
     assert.ok(written, `${name} is drawn`);
     assert.equal(bare(written), false, `${name} has no colour but the app\'s tokens: ${written}`);

@@ -220,5 +220,22 @@ export default {
   "acp.referenceInvalid": "引用的对话无效，请移除后重新选择。",
   "acp.referenceTooMany": "每条消息最多引用 {count} 个对话。",
   "acp.referenceBudget": "引用的对话太长，放不进这条消息。",
-  "acp.referenceGone": "这个对话已不在应用的对话列表中，发送时可能无法读取。"
+  "acp.referenceGone": "这个对话已不在应用的对话列表中，发送时可能无法读取。",
+  // What the Host says when it could not read a conversation a message refers to (lib/session-reference.js), each by its reason. `{what}` is the
+  // conversation as the Host named it, or 「所引用的对话」 when the Host gave no title.
+  "acp.referenceNamed": "对话「{label}」",
+  "acp.referenceUnnamed": "所引用的对话",
+  "acp.referenceNotThere": "无法读取{what}：它已不在应用中。这条消息未发送，请移除它后重新发送。",
+  "acp.referenceDamaged": "无法读取{what}：它的记录已损坏。这条消息未发送，请移除它后重新发送。",
+  "acp.referenceFromNewer": "无法读取{what}：它由更新版本的应用写入，这里的版本读不了。这条消息未发送，请移除它后重新发送。",
+  "acp.referenceNotAConversation": "无法读取{what}：它的记录不是应用的对话记录。这条消息未发送，请移除它后重新发送。",
+  "acp.referenceRecordsUnreadable": "应用的对话记录暂时读不了，无法读取{what}。这条消息未发送，请稍后重新发送，或移除它。",
+  "acp.referenceReadTimedOut": "读取{what}用时过长。这条消息未发送，请稍后重新发送，或移除它。",
+  "acp.referenceReadFailed": "无法读取{what}。这条消息未发送，请移除它后重新发送，或稍后再试。",
+  "acp.referenceBudgetNamed": "{what}太长，即使删减到 {limit} 也放不进这条消息。这条消息未发送，请移除它后重新发送。",
+  "acp.referenceUnreadableNote": "这个对话无法读取，刚才的消息未发送。可以移除它，或直接重新发送。",
+  // What the Host says when it could not list the app's conversations, by its reason.
+  "acp.sessionsListUnreadable": "无法读取对话列表，请稍后重试。",
+  "acp.sessionsListUnstored": "应用的对话记录暂时无法读取，无法列出对话，请稍后重试。",
+  "acp.sessionsListSlow": "读取对话列表用时过长，请稍后重试。"
 };
