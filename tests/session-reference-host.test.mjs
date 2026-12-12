@@ -233,7 +233,7 @@ if (!installed) {
       // A conversation that is open in the app, as a subagent's is while it runs: its title is read from its live projection.
       const liveHandle = await f.root.agents.create({ sessionId: 'live-titled', meta: { cwd: f.elsewhere } });
       liveHandle.agent.session.append('session/title', { title: 'Still open', messageSeqs: [], source: { kind: 'user' } });
-      // A conversation this plugin keeps for a remote Agent is not among them: reading it is not built.
+      // A conversation this plugin keeps for a remote Agent is among them too (lib/session-reference-remote.js), told as a remote one.
       const remote = await f.open('a remote conversation');
       const answered = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: '' });
       assert.equal(answered.status, 200, JSON.stringify(answered));
@@ -241,11 +241,15 @@ if (!installed) {
       // The answer says which conversation and what was typed it answers, so that one that arrives late is not shown as another's.
       assert.deepEqual([answered.sessionId, answered.query], [opened.base.dshSessionId, '']);
       const row = id => answered.candidates.find(candidate => candidate.sessionId === id);
-      // The open conversation and the remote one are left out.
+      // The open conversation is left out, and no remote conversation is offered under its Session's id: the page knows one by the plugin's own id for it.
       assert.deepEqual([row(opened.base.dshSessionId), row(remote.base.dshSessionId)], [undefined, undefined]);
-      // In the open conversation's working directory first, then those with none, then the rest in the order the app lists them.
+      // In the open conversation's working directory first, then those with none, then the rest in the order the app lists them — the app's own
+      // conversations first, then the plugin's remote ones, newest first. Each says where it is kept.
       assert.deepEqual(answered.candidates.map(candidate => [candidate.sessionId, candidate.sameWorkspace]),
-        [['closed-neighbour', true], ['closed-untitled', false], ['live-titled', false], ['closed-titled', false]]);
+        [['closed-neighbour', true], [remote.id, true], ['closed-untitled', false], ['live-titled', false], ['closed-titled', false]]);
+      // A remote one says where it is kept; the app's own say nothing of it, as before.
+      assert.deepEqual([row('closed-neighbour').origin, row(remote.id).origin], [undefined, { kind: 'remote', agent: 'claude', hostLabel: 'fixture' }]);
+      assert.equal(row(remote.id).cwd, f.mirror);
       const log = await f.root.sessionQuery.readSession('closed-titled');
       const lastPromptAt = Math.max(...log.events.filter(event => event.type === 'user/message').map(event => event.time));
       assert.deepEqual(row('closed-titled'), { sessionId: 'closed-titled', label: 'Kerberos 登录排查', displayTitle: 'Kerberos 登录排查', cwd: f.elsewhere,
@@ -331,9 +335,9 @@ if (!installed) {
       assert.equal(event.text, 'What do these say?');
       assert.deepEqual(event.references, [
         { sessionId: source, label: 'A <b> "quoted" title', capturedFormatVersion: 4, capturedThroughSeq: log.events.at(-1).seq, compacted: false,
-          originalMessages: 3, retainedMessages: 3, omittedMessages: 0, omittedBytes: 0, truncated: false, inputIndex: 0 },
+          originalMessages: 3, retainedMessages: 3, omittedMessages: 0, omittedBytes: 0, truncated: false, inputIndex: 0, origin: { kind: 'local' } },
         { sessionId: compacted, label: 'Compacted', capturedFormatVersion: 4, capturedThroughSeq: (await f.root.sessionQuery.readSession(compacted)).events.at(-1).seq, compacted: true,
-          originalMessages: 2, retainedMessages: 2, omittedMessages: 0, omittedBytes: 0, truncated: false, inputIndex: 1 },
+          originalMessages: 2, retainedMessages: 2, omittedMessages: 0, omittedBytes: 0, truncated: false, inputIndex: 1, origin: { kind: 'local' } },
       ]);
       assert.equal(event.content.some(block => block.type === 'text' && block.text.includes('Referenced sessions')), false, 'the conversations are not recorded as the person\'s words');
       // The native Session holds the turn that ran with the person's message alone: the conversations are the remote Agent\'s to read, not the app\'s record.
@@ -396,9 +400,9 @@ if (!installed) {
       // What the app's own service keeps of the same records is the same.
       for (const [index, id] of ['overflow', 'ordered', 'huge'].entries()) {
         const theirs = appReference.retainReferencedSession(await f.root.sessionQuery.readSurface(id), ['Overflow', 'Ordered', 'Huge'][index], MAX_REFERENCE_BYTES);
-        // (The journal's record carries the app's facts of a reference beside its own id and title.)
-        const { capturedFormatVersion, capturedThroughSeq, inputIndex, label, sessionId, ...facts } = references[index];
-        assert.deepEqual([theirs.data, theirs.stats], [records[index], facts], id);
+        // (The journal's record carries the app's facts of a reference beside its own id and title, and where the conversation is kept.)
+        const { capturedFormatVersion, capturedThroughSeq, inputIndex, label, origin, sessionId, ...facts } = references[index];
+        assert.deepEqual([theirs.data, theirs.stats, origin], [records[index], facts, { kind: 'local' }], id);
       }
       // Nothing of a conversation's text is written anywhere — not to the remote host, which is sent only the trimmed text, and not to a file
       // of this machine: no file of the fixture holds the text of the conversations that were left out.
