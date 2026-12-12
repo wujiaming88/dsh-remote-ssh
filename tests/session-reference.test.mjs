@@ -189,12 +189,16 @@ test('a conversation that cannot be read refuses the whole message, as the app r
   const shapeless = createSessionReferences({ sources: [{ async list() { return []; }, async open() { return { id: 's', version: 4, cwd: null, capturedThroughSeq: 1, events: [{ type: 'user/message' }] }; } }] });
   const failure = await shapeless.prepare({ open: 'open', references: [{ sessionId: 's', label: 'S' }] }).catch(failure => failure);
   assert.deepEqual([failure.code, failure.details.reason], ['session_reference_unreadable', 'read_failed']);
-  // A conversation is opened by the first source that has it; what the last one says of one none has is what is said of it.
+  // A conversation is opened by the first source that has it. Of one that none could read, the first refusal that is not "not found" is what is said
+  // of it: a source that knows the conversation and cannot read it has said why, and one that merely does not have it has not.
   const first = { async list() { return []; }, async open() { throw Object.assign(new Error('kept elsewhere'), { code: 'not_local' }); } };
   const second = { async list() { return []; }, async open(sessionId) { if (sessionId === 'missing') throw Object.assign(new Error('no record'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }); return openedSurface(sessionId); } };
   const both = createSessionReferences({ sources: [first, second] });
   assert.deepEqual((await both.prepare({ open: 'o', references: [{ sessionId: 'kept', label: 'Kept' }] })).references.map(item => [item.sessionId, item.retainedMessages]), [['kept', 1]]);
-  assert.equal((await both.prepare({ open: 'o', references: [{ sessionId: 'missing', label: 'Missing' }] }).catch(failure => failure)).details.reason, 'not_found');
+  assert.equal((await both.prepare({ open: 'o', references: [{ sessionId: 'missing', label: 'Missing' }] }).catch(failure => failure)).details.reason, 'read_failed');
+  // When no source says more than that it has not the conversation, that is what is said.
+  const third = { async list() { return []; }, async open() { throw Object.assign(new Error('no record either'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }); } };
+  assert.equal((await createSessionReferences({ sources: [second, third] }).prepare({ open: 'o', references: [{ sessionId: 'missing', label: 'Missing' }] }).catch(failure => failure)).details.reason, 'not_found');
   // A conversation that cannot fit the limit refuses the message as the app does, saying which one.
   const over = await references.prepare({ open: 'open', references: [{ sessionId: 'fine', label: 'x'.repeat(MAX_REFERENCE_BYTES) }] }).catch(failure => failure);
   assert.deepEqual([over.code, over.message, over.details], ['session_reference_budget_exceeded',
