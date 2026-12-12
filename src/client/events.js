@@ -242,12 +242,16 @@ function reduceReplayEvent(previous, event, context) {
       // How a turn the Agent began ended is said by the Turn's own row (turn-summary-model.js), in words; a row
       // carrying the reason word is for a turn the person began.
       const reasonRow=event.stopReason&&event.stopReason!=='end_turn'&&event.initiator!=='agent';
+      // The reason row's text is what the Agent said of the failure when it said something besides its message (kept with the turn by the error event), and otherwise the reason word as before.
+      const reasonText=previousTurn?.reason||event.stopReason;
       return { ...state, running: rootEvent&&event.inherited!==true ? event.busy === true || event.pendingTurns > 0 : state.running,
         turns: event.turnId ? {...state.turns,[scope]:{...previousTurn,status,stopReason:event.stopReason,endSeq:event.seq,endedAt:Number.isFinite(event.ts)?event.ts:null,usage:previousTurn?.usage||null,tokens:tokens||previousTurn?.tokens||null}} : state.turns,
-        items: reasonRow ? [...updated, { ...event, key, type: 'system', text: event.stopReason }] : updated };
+        items: reasonRow ? [...updated, { ...event, key, type: 'system', text: reasonText }] : updated };
     }
     case 'error': return { ...state, error: event.inherited===true?state.error:event.message || event.code || 'Agent error', running: event.inherited===true?state.running:event.fatal ? false : state.running,
       binding: event.inherited!==true&&event.fatal ? { ...state.binding, status: 'error' } : state.binding,
+      // What the Agent said of a failed turn besides its message (`reason`) is kept with the turn, to be its reason row's text when it ends.
+      turns: event.turnId&&typeof event.reason==='string'&&event.reason ? {...state.turns,[JSON.stringify([event.sessionId||'',event.turnId])]:{...state.turns[JSON.stringify([event.sessionId||'',event.turnId])],reason:event.reason}} : state.turns,
       items: [...items, { ...event, key, type: 'error', text: event.message || event.code || '' }] };
     case 'plan': {
       const identity = planIdentity(event),turn = state.turns[JSON.stringify([event.sessionId || '',event.turnId || ''])];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSideChatBridge, followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from '../src/client/side-chat-model.js';
+import { createSideChatBridge, followsTail, sideChatFailureText, agentFailureReasonOf, createStartChoice, startConfiguration, sideChatStarters } from '../src/client/side-chat-model.js';
 import { sideChatInherits } from '../lib/side-chats.js';
 import { composerConfiguration } from '../src/client/native-composer-model.js';
 import { SIDE_BY_SIDE_COLUMN, surfaceOptions, openSurface, toggleFiles } from '../src/client/sidebar-placement.js';
@@ -40,6 +40,23 @@ test('why a side chat could not be opened is said in words of the interface, and
   assert.equal(sideChatFailureText('binding_mismatch', t), '没有远程对话。');
   assert.equal(sideChatFailureText('remote_transport_error', t, 'ssh: connect to host failed'), 'ssh: connect to host failed');
   assert.equal(sideChatFailureText(undefined, t), 'side.failed.other', 'with nothing to go on, the general words are used');
+  // What the Agent said of a failure besides its message, as the failure reaches the page.
+  assert.equal(agentFailureReasonOf({ code: '-32603', message: 'Internal error', reason: 'session_busy' }), 'session_busy', "the Agent's own report when the Host passes it");
+  assert.equal(agentFailureReasonOf({ code: '-32603', message: 'Internal error · session_busy' }), 'session_busy', "or the part the Host wrote beside the Agent's message");
+  assert.equal(agentFailureReasonOf({ code: '-32603', message: 'Internal error · session_busy | adapter stderr: Traceback…' }), 'session_busy', 'which ends where what the adapter printed begins');
+  assert.equal(agentFailureReasonOf({ code: '-32603', message: 'Internal error' }), '', 'nothing, when the Agent said nothing more');
+  assert.equal(agentFailureReasonOf({ code: 'fork_failed', message: 'Adapter does not advertise session fork' }), '');
+  // As the page's own request function gives a failed answer: the message under `error`, as a string.
+  assert.equal(agentFailureReasonOf({ ok: false, code: '-32603', error: 'Internal error · session_busy' }), 'session_busy');
+  assert.equal(agentFailureReasonOf({ ok: false, code: '-32603', error: 'Internal error', reason: 'session_busy' }), 'session_busy');
+  for (const nothing of [undefined, null, {}, { reason: '   ' }]) assert.equal(agentFailureReasonOf(nothing), '');
+  // The side conversation that cannot be opened while its conversation is answering: said by the Agent's report, in either language, and by nothing else.
+  const say = (key, params) => ({ 'side.failed.busy': 'Hermes 正在回答，这一轮结束后才能打开侧边对话。', 'side.failed.unsupported': '不支持。' }[key] ?? key);
+  assert.equal(sideChatFailureText('-32603', say, 'Internal error · session_busy', { code: '-32603', message: 'Internal error · session_busy' }), 'Hermes 正在回答，这一轮结束后才能打开侧边对话。');
+  assert.equal(sideChatFailureText('-32603', say, 'Internal error · session_busy', { reason: 'session_busy', message: 'Internal error' }), 'Hermes 正在回答，这一轮结束后才能打开侧边对话。');
+  assert.equal(sideChatFailureText('-32603', say, 'Internal error', { code: '-32603', message: 'Internal error' }), 'Internal error', 'another failure keeps what the Host said');
+  assert.equal(sideChatFailureText('-32603', say, 'Internal error · adapter_stopped', { message: 'Internal error · adapter_stopped' }), 'Internal error · adapter_stopped');
+  assert.equal(sideChatFailureText('-32603', say, 'Internal error · session_busy', { ok: false, code: '-32603', error: 'Internal error · session_busy' }), 'Hermes 正在回答，这一轮结束后才能打开侧边对话。');
 });
 
 test('a transcript stays with its newest content only while its reader is at the end', () => {

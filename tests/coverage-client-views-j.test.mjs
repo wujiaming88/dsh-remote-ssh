@@ -172,7 +172,7 @@ if (!installed || !uiDeps) {
       assert.ok(page.dialog() === null, 'and puts nothing on top of it');
       // The Agents there are, as the one catalog names them.
       await clickOn(page.agent());
-      assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE'], 'the Agents the catalog knows, each by name');
+      assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE', 'Hermes'], 'the Agents the catalog knows, each by name');
       await clickOn(page.agent());
       // An Agent is chosen: its own permissions are offered, each as it names them, its default to begin with.
       await pick(page.agent(), 'claude');
@@ -190,6 +190,34 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'plan' } }], 'starting asks the Host to bind that Agent and that permission to this Session, and to nothing else');
       assert.deepEqual(given, [{ ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'plan' } }], 'and the page is given what the Host answered');
       assert.ok(page.said() === null, 'with nothing to complain of');
+    } finally { await page.unmount(); }
+  });
+
+  test('Hermes is offered with the three permissions it advertises, each as it describes it, and one plain notice under the choices; the other Agents have no such notice', async () => {
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    const notices = () => all(page.section(), '.rssh-session-setup-note[role="status"]').map(text);
+    try {
+      assert.deepEqual(notices(), [], 'nothing is said before an Agent is chosen');
+      await pick(page.agent(), 'hermes');
+      assert.equal(shown(page.agent()), 'Hermes');
+      assert.equal(shown(page.permission()), 'Default · 修改前询问', 'its default, as it names it');
+      await clickOn(page.permission());
+      assert.deepEqual(['default', 'acceptEdits', 'bypass'].map(itemLabel), ['Default · 修改前询问', 'Accept Edits · 自动允许工作区内的文件修改', "Don't Ask · 本会话的文件修改不再询问"], 'only the three modes it advertises, each as it describes it');
+      assert.equal(all(one(document, '[data-menu-item-id="default"]').closest('[role="menu"]'), '[data-menu-item-id]').length, 3, 'and no mode of another Agent\'s');
+      await clickOn(page.permission());
+      assert.deepEqual(notices(), ['Hermes 的权限模式只管文件修改；终端命令是否先询问，由 Hermes 自己的配置决定。'], 'one plain notice under the choices, saying what its modes cover');
+      // The confirmation names the permission as Hermes does, and says only what the plugin does.
+      await pick(page.permission(), 'bypass');
+      assert.equal(text(one(page.dialog(), '.rssh-native-modal-title')), "确认启用「Don't Ask · 本会话的文件修改不再询问」？", 'which names the permission as this Agent names it');
+      await clickOn(buttonNamed(page.dialog(), '取消'));
+      // Choosing another Agent takes the notice away: it is Hermes' alone.
+      for (const [agent, permission] of [['traecli', 'TRAE 自身的审批策略 · 修改前询问'], ['claude', 'Accept edits · 默认']]) {
+        await pick(page.agent(), agent);
+        assert.equal(shown(page.permission()), permission);
+        assert.deepEqual(notices(), [], `no such notice for ${agent}`);
+      }
+      await pick(page.agent(), 'pi');
+      assert.deepEqual(notices(), ['Pi 使用自身的工具策略；不提供 ACP 权限模式切换。'], 'Pi keeps its own note, and gets no other');
     } finally { await page.unmount(); }
   });
 

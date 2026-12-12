@@ -28,12 +28,18 @@ export function sessionFormForAgent(type) {
 }
 // An agent whose permissions read differently from the general wording has
 // its own labels; an agent with a single permission names only that one.
-const AGENT_PERMISSION_LABELS = Object.freeze({ codex: 'session.setup.codex.', pi: 'session.setup.pi.', traecli: 'session.setup.traecli.' });
+const AGENT_PERMISSION_LABELS = Object.freeze({ codex: 'session.setup.codex.', pi: 'session.setup.pi.', traecli: 'session.setup.traecli.', hermes: 'session.setup.hermes.' });
 export function permissionMessageKey(type, permission) {
   const prefix = AGENT_PERMISSION_LABELS[type];
   if (prefix) return prefix + (permissionValuesForAgent(type).length === 1 ? 'default' : permission);
   return 'rssh.flow.' + permission;
 }
+
+// An agent whose modes govern file edits only (`modeScope` in the catalog) is
+// said so under its permissions: what a mode is set to decides nothing about
+// whether a terminal command asks first. The sentence is shown for that agent
+// alone; no other agent has it.
+export function permissionScopeKey(type) { return ACP_AGENTS[type]?.modeScope === 'edits' ? 'session.setup.modeScopeEdits' : ''; }
 
 export function sessionBackendPayload(sessionId, form) {
   if (!sessionId || !permissionValuesForAgent(form.type).includes(form.permission)) return { error: 'invalid' };

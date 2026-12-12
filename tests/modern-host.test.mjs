@@ -187,6 +187,17 @@ test('failed preflight is not cached and start failures retain preparation guida
     assert.equal(f.calls.probe, 3); assert.equal(f.calls.create, 2);
   } finally { await f.close(); }
 });
+test('a failure the Host answers carries the Agent\'s reason as a field of its own, and nothing when the Agent gave none', { skip: !installed }, () => {
+  // The answer to opening a side conversation beside a Hermes conversation that is in a turn.
+  assert.deepEqual(hostModule.failure(Object.assign(new Error('Internal error · session_busy'), { code: -32603, reason: 'session_busy' })),
+    { ok: false, error: { code: -32603, message: 'Internal error · session_busy', reason: 'session_busy' } });
+  // An Agent that gave no reason: the answer is as it was.
+  assert.deepEqual(hostModule.failure(Object.assign(new Error('Internal error'), { code: -32603 })), { ok: false, error: { code: -32603, message: 'Internal error' } });
+  assert.deepEqual(hostModule.failure(new Error('Connection profile is unavailable')), { ok: false, error: { code: 'remote_ssh_error', message: 'Connection profile is unavailable' } });
+  assert.deepEqual(hostModule.failure(Object.assign(new Error('Remote preparation is required'), { code: 'remote_prepare_required', reason: 42 })),
+    { ok: false, error: { code: 'remote_prepare_required', message: 'Remote preparation is required', needsPrepare: true, nodeRequirement: '>=22' } });
+});
+
 test('modern Config consists only of current volatile fields', { skip: !installed }, () => {
   const value = configModule.Config({});
   assert.deepEqual(Object.keys(value).sort(), ['kerberosAutoRefresh', 'preventHostSleep', 'profiles', 'schemaVersion', 'workspacesV3']);

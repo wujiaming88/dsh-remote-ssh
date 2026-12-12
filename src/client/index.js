@@ -213,7 +213,7 @@ export function apply(ctx) {
     }) }), 'remote files: the menu of a path');
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
-    inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles,
+    inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles, useRemoteSessionStatuses: sessionStatuses,
       hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, guarded(SideChatSidebar)));
 
   slots.inject('main.conversation', () => {

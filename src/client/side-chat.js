@@ -16,6 +16,7 @@ import { visibleTranscriptItem } from './transcript-model.js';
 import { AcpPermissionCard, AcpElicitationCard } from './cards.js';
 import { NativeComposerView } from './native-composer-view.js';
 import { ComposerControls } from './composer-controls.js';
+import { ACP_AGENTS } from '../../lib/acp-agents.js';
 import { composerConfiguration } from './native-composer-model.js';
 import { composerSeats } from './acp-model-select.js';
 import { usageDetails } from './usage-model.js';
@@ -78,6 +79,8 @@ export const sideChatMessages = {
     'side.failed.ended': '这个侧边聊天已经结束。主对话结束时，它的侧边聊天也随之结束。',
     'side.failed.notRemote': '这个会话没有远程对话，无法使用侧边聊天。',
     'side.failed.other': '侧边聊天无法打开。',
+    // The Agent reports that the conversation to fork is still answering; it does not say so for every Agent, and the sentence is keyed on that report alone.
+    'side.failed.busy': 'Hermes 正在回答，这一轮结束后才能打开侧边对话。',
   },
   en: {
     'side.title': 'Side chat',
@@ -103,6 +106,7 @@ export const sideChatMessages = {
     'side.failed.ended': 'This side chat has ended. A side chat ends with its main conversation.',
     'side.failed.notRemote': 'This Session has no remote conversation, so it has no side chat.',
     'side.failed.other': 'The side chat could not be opened.',
+    'side.failed.busy': 'Hermes is answering; the side conversation can be opened once this turn has ended.',
   },
 };
 
@@ -114,6 +118,9 @@ function sideChatClient(dshSessionId, snapshot, composer) {
 export function SideChatSidebar(props) {
   const t = useT();
   const dshSessionId = String(props.sessionId || '');
+  // A side chat is a fork of this conversation and runs its Agent. Which one that is, is read from the page's own record
+  // of the conversation's status — the Host's answer of a lookup passes on what the Agent reported, not its name.
+  const agent = props.useRemoteSessionStatuses ? props.useRemoteSessionStatuses(snapshot => snapshot.byId[dshSessionId]?.agent) : undefined;
   const preferences = props.useChatPreferences ? props.useChatPreferences(snapshot => snapshot.value) || NO_PREFERENCES : NO_PREFERENCES;
   const [entry, setEntry] = React.useState({ phase: 'loading' });
   const [attempt, retry] = React.useState(0);
@@ -135,10 +142,10 @@ export function SideChatSidebar(props) {
   if (entry.phase === 'failed') return h('div', { className: 'rssh-side-chat-status' }, h(ConversationStatus, { kind: 'error', code: entry.code,
     description: sideChatFailureText(entry.code, t, entry.error), onRetry: () => retry(value => value + 1) }));
   return h(SideChatConversation, { key: dshSessionId, dshSessionId, id: entry.phase === 'open' ? entry.id : null,
-    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot, restart: () => retry(value => value + 1), inherited: entry.inherited });
+    bridge: props.bridge, preferences, openRemoteFile: props.openRemoteFile, renderFactorySlot: props.renderFactorySlot, restart: () => retry(value => value + 1), inherited: entry.inherited, agent });
 }
 
-function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot, restart, inherited }) {
+function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemoteFile, renderFactorySlot, restart, inherited, agent }) {
   // The side chat this panel is showing now, for the Host to release when the panel leaves the screen.
   const sideId = React.useRef(id); sideId.current = id;
   const t = useT(), labels = React.useMemo(() => acpBlockLabels(t), [t]);
@@ -221,7 +228,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
         // The first message is what starts the side chat: before it there is nothing to run.
         const opened = await api('sideChatOpen', { dshSessionId });
         if (!alive.current) { api('sideChatRelease', { dshSessionId, id: opened.session.id }).catch(() => {}); return; }
-        if (!opened?.ok) throw Object.assign(new Error(sideChatFailureText(opened?.code, t, formatError(opened))), { code: opened?.code });
+        if (!opened?.ok) throw Object.assign(new Error(sideChatFailureText(opened?.code, t, formatError(opened), opened)), { code: opened?.code });
         current = sideChatClient(dshSessionId, opened.session, composer);
         sideId.current = opened.session.id; clientRef.current = current; setClient(current);
       }
@@ -262,7 +269,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // Until the side chat's own Agent has reported anything, the seats show what the first message will be sent with:
   // what the side chat starts with — its main conversation's reported modes and models — with a choice made here in place of that.
   const reported = state?.config && (state.config.modes || state.config.models || state.config.reasoning) ? state.config : null;
-  const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null);
+  const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null, ACP_AGENTS[state?.binding?.agent || agent]?.modeScope === 'edits');
   const { controls, modes } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
     // The panel has no heading of its own: its tab names it.

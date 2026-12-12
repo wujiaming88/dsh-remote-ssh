@@ -28,8 +28,29 @@ export function createSideChatBridge() {
   };
 }
 
-/** Why a side chat could not be opened, in words of the interface. Anything else keeps what the Host said. */
-export function sideChatFailureText(code, t, fallback) {
+/**
+ * What the Agent said of a failure besides its message, as the failure reaches the page: its own report under `reason`
+ * where the Host passes one, else — for a failure the Host writes as the Agent's message, a middle dot, and what the
+ * Agent said besides it — that second part. Nothing when the Agent said nothing more. Either way it is the Agent's
+ * report that is read, never the name of the Agent.
+ * @param failure the failure as the Host answered it
+ */
+export function agentFailureReasonOf(failure) {
+  const own = failure?.reason;
+  if (typeof own === 'string' && own.trim()) return own.trim();
+  // The message as the page's own request function gives a failed answer (`error`, a string), or as the Host wrote it.
+  const message = String(typeof failure?.error === 'string' ? failure.error : failure?.message || ''), at = message.indexOf(' · ');
+  return at < 0 ? '' : message.slice(at + 3).split(' | ')[0].trim();
+}
+
+/**
+ * Why a side chat could not be opened, in words of the interface. The one the Agent itself reports — that the
+ * conversation to fork is still answering — is said by what it reported, never by which Agent reported it. Anything else
+ * keeps what the Host said.
+ * @param failure the failure as the Host answered it, when its answer failed
+ */
+export function sideChatFailureText(code, t, fallback, failure) {
+  if (agentFailureReasonOf(failure) === 'session_busy') return t('side.failed.busy');
   const known = {
     side_chat_unstarted: 'side.failed.unstarted',
     side_chat_unsupported: 'side.failed.unsupported',

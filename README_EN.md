@@ -2,13 +2,13 @@
 
 English | [中文](./README.md)
 
-Remote Claude Code / Codex / Pi / TRAE CLI conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.83** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
+Remote Claude Code / Codex / Pi / TRAE CLI / Hermes conversations over SSH, integrated with DSH workspaces. **3.0.0-rc.83** implements one current DSH contract and a complete remote ACP runtime, without backward-compatibility layers.
 
 > Offline tests are not GUI acceptance; dark/light theme, focus and pixel-level appearance still need manual verification in a browser.
 
 ## Current capabilities
 
-- **Remote Claude Code / Codex / Pi / TRAE CLI**: connect over SSH or Kerberos/GSSAPI and execute in the actual remote working directory, without taking over local DSH conversations.
+- **Remote Claude Code / Codex / Pi / TRAE CLI / Hermes**: connect over SSH or Kerberos/GSSAPI and execute in the actual remote working directory, without taking over local DSH conversations.
 - **Native-style conversations**: locally adapt message, tool-row, composer and attachment views from distributed DSH 0.2.2-rc.5 source. Action names sit next to paths, and only the final reply of each authoritatively completed turn has a message-copy icon. Copy controls appear on hover or keyboard focus on hover-capable devices and stay visible on devices without hover support.
 - **Conversation controls**: streaming, permission and form requests, model/mode selection, send/stop, history loading, reconnect, and remote-session rename, pin and fork.
 - **Attachments and files**: text, images and ordinary files; ordinary files upload on Send and provide verified remote-path references. Remote file browsing, editing, upload/download and optional Git worktrees are also supported.
@@ -42,7 +42,7 @@ Pinned remote dependencies: ACP SDK `2.9.1`, Claude adapter `0.109.1`, Codex ada
 
 1. In **Settings → Remote SSH**, create a key/Kerberos profile or select SSH config data and explicitly save it. Test the connection.
 2. In **Add workspace → Remote workspace**, select only a connection, directory and optional owned worktree, without choosing an Agent.
-3. Use the workspace's native **New Session** action. Choose **Claude Code / Codex / Pi / TRAE** and permissions in the main conversation, then click **Start session**. Accept edits is the default permission (Pi and TRAE CLI keep their own policy); Bypass requires explicit confirmation. No remote Agent starts or workspace default binds before selection.
+3. Use the workspace's native **New Session** action. Choose **Claude Code / Codex / Pi / TRAE / Hermes** and permissions in the main conversation, then click **Start session**. Accept edits is the default permission (Pi and TRAE CLI keep their own policy); Bypass requires explicit confirmation. Hermes' three permissions map to its own three modes, which cover file edits only: whether a terminal command asks first is set in Hermes' own configuration. Hermes takes no message into a running turn (queue only), takes no remote file attached by path (its content can be sent as text), reports no cost, and refuses a side conversation while it is answering — it can be opened once the turn has ended. Hermes' first start on a host can take a few minutes. No remote Agent starts or workspace default binds before selection.
 4. When dependencies are missing, inspect and confirm **Prepare remote runtime**. Errors remain explicit; the plugin does not intentionally switch a confirmed remote conversation to a local execution backend.
 
 After selecting an Agent, **New session** in the conversation header creates an independent session in the same workspace and lets you choose another Agent, preserving the current session. Unlike the native workspace entry, it does not reuse an already-selected blank that has not sent its first message.

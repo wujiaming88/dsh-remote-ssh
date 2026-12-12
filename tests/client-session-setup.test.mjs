@@ -138,7 +138,7 @@ test('The confirmation names the mode as its Agent does, and says only what the 
     return { zh: read(text.slice(zh, en)), en: read(text.slice(en)) }; };
   const setup = tables(source), flow = tables(workspace);
   const agents = Object.keys(ACP_AGENTS).filter(type => permissionValuesForAgent(type).includes('bypass'));
-  assert.deepEqual(agents, ['claude', 'codex', 'traecli']);
+  assert.deepEqual(agents, ['claude', 'codex', 'traecli', 'hermes']);
   for (const type of agents) {
     const key = permissionMessageKey(type, 'bypass');
     for (const lang of ['zh', 'en']) {

@@ -305,3 +305,39 @@ test('a note that cannot be written is not kept in memory either, and the attach
   assert.equal(session.transportState, 'connected');
   assert.match(lastCommand(f.spawned.at(-1)), /^exec \/bin\/bash -ic /, 'nothing being remembered, the next launch is the shell\'s');
 });
+
+test('the first attach of a Session waits as long as its Agent declares for a start, and no other Agent\'s does', async t => {
+  const directory = inTemp(t, 'dsh-attach-node-');
+  const firstWaitOf = async agent => {
+    let options;
+    const session = createDurableSession({ id: 'wait-' + agent, profile, cwd: directory, remotePath: '/remote/work', agent, generation: 'g',
+      buildDurableLaunchSpec: async () => ({}),
+      createDurableLink: opts => { options = opts; return { start: async () => ({ type: 'attached', state: { status: 'ready' } }), async close() {} }; } });
+    await session.start();
+    await session.dispose();
+    return options.firstAttachTimeoutMs;
+  };
+  assert.equal(await firstWaitOf('hermes'), 600000);
+  for (const agent of ['claude', 'codex', 'pi', 'traecli']) assert.equal(await firstWaitOf(agent), undefined, agent);
+});
+
+test('a fork that the owner\'s Agent refused is that refusal, with its code and reason; anything else is as it was', async t => {
+  const directory = inTemp(t, 'dsh-attach-node-');
+  // An owner whose Agent answered the fork with an error: its journal holds the event, and its state says it failed to start.
+  const attach = async (state, events) => {
+    let options;
+    const session = createDurableSession({ id: 'side-1', profile, cwd: directory, remotePath: '/remote/work', agent: 'hermes', generation: 'g', forkSessionId: 'local-source',
+      persistMetadata() {}, onEvent() {},
+      createDurableLink: opts => { options = opts; return { start: async () => { for (const event of events) opts.onEvent(event); opts.onState({ type: 'attached', state }); return { type: 'attached', state }; }, async close() {} }; } });
+    return { session, options: () => options };
+  };
+  const failed = { status: 'error', lastError: 'Internal error · session_busy', lastErrorCode: -32603, lastErrorReason: 'session_busy', generation: 'g' };
+  // Measured on three hosts: Hermes refuses to fork a conversation that is in a turn.
+  const refused = await attach(failed, []);
+  await assert.rejects(refused.session.start(), error => error.code === -32603 && error.message === 'Internal error · session_busy' && error.reason === 'session_busy');
+  // An owner that failed with words but no code or reason of its own: its words, and not "no distinct session".
+  await assert.rejects((await attach({ status: 'error', lastError: 'Adapter exited', generation: 'g' }, [])).session.start(), error => error.code === 'session_error' && error.message === 'Adapter exited' && !('reason' in error));
+  // An owner that started well but answered no session of its own: that is what is reported, as before.
+  await assert.rejects((await attach({ status: 'ready', sessionId: 'local-source', generation: 'g' }, [])).session.start(), { code: 'fork_invalid_response' });
+});
+

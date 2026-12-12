@@ -877,6 +877,137 @@ if (!installed || !uiDeps) {
     } finally { await running.unmount(); }
 });
 
+  test('for Hermes the composer\'s mode menu lists exactly the three modes it advertises, each with the description it reports, and ends with one plain notice that is not a choice; for another Agent the same report reads as names alone', async t => {
+    const modes = { currentModeId: 'default', availableModes: [
+      { id: 'default', name: 'Default', description: 'Ask before edits.' },
+      { id: 'accept_edits', name: 'Accept Edits', description: 'Auto-allow workspace and temp-dir edits; still asks for sensitive paths.' },
+      { id: 'dont_ask', name: "Don't Ask", description: 'Auto-allow file edits for this session except sensitive paths.' }] };
+    // Hermes reports its modes a second time, as a config option of category `mode`: no second switch is made of it.
+    const config = { modes, configOptions: [{ id: 'edit_approval_policy', name: 'Edit Approval Policy', category: 'mode', type: 'select', currentValue: 'ask',
+      options: [{ value: 'ask', name: 'Ask' }, { value: 'workspace_session', name: 'Workspace Session' }, { value: 'session', name: 'Session' }] }] };
+    const ids = menu => all(menu, '[data-menu-item-id]').map(item => item.getAttribute('data-menu-item-id'));
+    const page = await up(t, { backend: session({ backend: { type: 'hermes', permission: 'default' } }), snapshot: agent({ agent: 'hermes', agentLabel: 'Hermes', config }) });
+    try {
+      const mode = () => one(page.view(), '.rssh-permission-select');
+      assert.equal(mode().getAttribute('aria-label'), '模式: Default', 'the permission mode is shown as Hermes reports it');
+      assert.equal(all(page.view(), '.rssh-native-composer-modes .rssh-selector').length, 1, 'one switch for the modes and no other');
+      await clickOn(mode());
+      const menu = one(mode().closest('.rssh-native-menu-anchor'), '[role="menu"]');
+      assert.deepEqual(ids(menu), ['default', 'accept_edits', 'dont_ask'], 'exactly the three modes it advertises, by the ids it takes');
+      assert.deepEqual(all(menu, '.rssh-native-menu-detail').map(text), ['Ask before edits.', 'Auto-allow workspace and temp-dir edits; still asks for sensitive paths.', 'Auto-allow file edits for this session except sensitive paths.'], 'each with the description Hermes reports');
+      assert.equal(all(menu, '.rssh-native-menu-separator').length, 1, 'a rule under the choices');
+      assert.deepEqual(all(menu, '[role="note"]').map(text), ['Hermes 的权限模式只管文件修改；终端命令是否先询问，由 Hermes 自己的配置决定。'], 'and one plain notice as the last row');
+      assert.equal(one(menu, '[role="note"]').closest('button'), null, 'which is not a choice');
+      assert.equal(menu.lastElementChild.querySelector('[role="note"]') !== null || menu.lastElementChild.matches('[role="note"]') || all(menu, '[role="menuitemradio"]').at(-1).compareDocumentPosition(one(menu, '[role="note"]')) & Node.DOCUMENT_POSITION_FOLLOWING, true, 'the notice comes after every choice');
+      assert.equal(all(menu, '[data-menu-item-id="ask"]').length + all(menu, '[data-menu-item-id="session"]').length, 0, 'and the mode option reported a second time is no entry');
+      // Choosing a mode asks the Host as it does for any Agent.
+      await clickOn(one(page.container, '[data-menu-item-id="accept_edits"]')); await settle();
+      assert.deepEqual(page.the.sent('acpSetMode'), [{ id: 'acp-1', dshSessionId: 'dsh-1', modeId: 'accept_edits' }], 'by the id Hermes takes');
+    } finally { await page.unmount(); }
+    // The same report from an Agent whose modes are not declared to cover file edits alone: the names, and nothing else.
+    const other = await up(t, { snapshot: agent({ config: { modes } }) });
+    try {
+      await clickOn(one(other.view(), '.rssh-permission-select'));
+      const menu = one(other.container, '[role="menu"]');
+      assert.deepEqual(ids(menu), ['default', 'accept_edits', 'dont_ask'], 'the same three modes');
+      assert.equal(all(menu, '.rssh-native-menu-detail').length + all(menu, '.rssh-native-menu-separator').length + all(menu, '[role="note"]').length, 0, 'with no description, no rule and no notice');
+    } finally { await other.unmount(); }
+  });
+
+  test('a file of the workspace attached by its path, which the Agent did not report it can take, is refused by the Host before anything is sent: the page says so in its own words in either language, takes the file off the draft, and what is left can be sent', async t => {
+    const words = locale.t;
+    const { default: enBase } = await import('../src/client/en.js');
+    const english = { ...enBase, ...workspaceMessages.en, ...setupMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en };
+    try {
+      for (const [language, sentence] of [['zh', '当前 Agent 不支持此附件类型。'], ['en', 'This agent does not support this attachment type.']]) {
+        // The page's words in that language, as the app holds them.
+        if (language === 'en') locale.t = (key, params = {}) => (english[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+        // As Hermes reports itself: it takes images, and no embedded context.
+        const page = await up(t, { backend: session({ backend: { type: 'hermes', permission: 'default' } }), snapshot: agent({ agent: 'hermes', agentLabel: 'Hermes', capabilities: { promptCapabilities: { image: true } } }),
+          answered: { sessionFiles: () => ({ ok: true, entries: [{ name: 'notes.txt', type: 'file' }] }) } });
+        try {
+          const names = () => all(page.view(), '.rssh-native-draft-rail [aria-label]').map(node => node.getAttribute('aria-label')).join(' | ');
+          // A file of the workspace is attached by its path, as the `@` panel offers it.
+          await typeInto(page.editor(), 'see @notes'); await settle(260);
+          await keyOn(page.editor(), 'Enter'); await settle();
+          assert.match(names(), /notes\.txt/, `${language}: the file is on the draft`);
+          // Sending it: the Host refuses the file, before anything reaches the Agent.
+          await keyOn(page.editor(), 'Enter'); await settle(20);
+          assert.deepEqual(page.the.sent('acpPrompt').at(-1).attachments, [{ path: 'notes.txt', name: 'notes.txt' }], `${language}: the file went to the Host by its path`);
+          const prompt = page.the.streams.prompts.at(-1);
+          prompt.send({ type: 'error', code: 'attachment_unsupported', message: 'Adapter does not support attachment type: resource' }); prompt.end(); await settle(40);
+          assert.equal(text(page.notice()), sentence, `${language}: the refusal is said in the page's own words, not in the Host's`);
+          assert.doesNotMatch(names(), /notes\.txt/, `${language}: and the file the Agent cannot take is not left half-attached`);
+          assert.equal(page.editor().value, 'see ', `${language}: the words that were written are kept`);
+          // What is left goes as it is: the message is sent again, with no file on it.
+          await keyOn(page.editor(), 'Enter'); await settle(20);
+          assert.deepEqual(page.the.sent('acpPrompt').at(-1).attachments, [], `${language}: with nothing attached`);
+          assert.equal(text(page.notice()), '', `${language}: and nothing left to complain of`);
+        } finally { await page.unmount(); }
+      }
+    } finally { locale.t = words; }
+  });
+
+  test('while a Session of Hermes is being created the page keeps to its starting state and adds one plain sentence that a first start may take minutes; no other Agent is given that sentence, and it leaves when the Host has answered', async t => {
+    const sentence = 'Hermes 在一台主机上第一次启动可能需要几分钟。';
+    const starting = async (type, permission) => {
+      const held = deferred();
+      // A Session without a binding: the Host is asked to start it, and has not answered yet.
+      const page = await open(t, { backend: session({ backend: { type, permission }, binding: null }), answered: { acpStart: () => held.promise } });
+      await settle();
+      return { page, held };
+    };
+    const hers = await starting('hermes', 'default');
+    try {
+      assert.deepEqual(hers.page.the.sent('acpStart'), [{ dshSessionId: 'dsh-1' }], 'the Host is asked to start the Session');
+      const card = () => hers.page.status();
+      assert.equal(card()?.dataset.kind, 'loading', 'the page is in its starting state');
+      assert.ok(text(card()).includes('正在启动远端 Agent'), 'which it names as before');
+      assert.equal(all(card(), '.rssh-status-note').map(text).join(' | '), sentence, 'and one plain sentence under what it says');
+      assert.equal(all(card(), '[role="alert"]').length, 0, 'with nothing said to be wrong');
+      // The Host answers: the sentence leaves with the starting state.
+      hers.held.resolve({ ok: true, session: agent({ agent: 'hermes', agentLabel: 'Hermes', capabilities: { promptCapabilities: { image: true } } }) });
+      await untilConnected(hers.page);
+      assert.equal(hers.page.status(), null, 'the conversation is shown');
+      assert.doesNotMatch(text(hers.page.view()), /第一次启动可能需要几分钟/, 'and the sentence is gone');
+    } finally { await hers.page.unmount(); }
+    const other = await starting('claude', 'acceptEdits');
+    try {
+      assert.equal(other.page.status()?.dataset.kind, 'loading');
+      assert.equal(all(other.page.status(), '.rssh-status-note').length, 0, 'another Agent is given no such sentence');
+    } finally { other.held.resolve({ ok: true, session: agent() }); await settle(); await other.page.unmount(); }
+  });
+
+  test('a failed turn shows what the Agent said of the failure besides its message: the row of the message keeps the message, and the reason row beside it carries what the Agent said; a failure the Agent did not explain reads as before', async t => {
+    const failedTurn = async reason => {
+      const page = await up(t, {});
+      // The turn fails as Hermes' does on the owner's machines: the prompt is answered with an error whose message is "Internal error" and whose own account of it travels beside it.
+      await typeInto(page.editor(), 'hi'); await keyOn(page.editor(), 'Enter'); await settle(20);
+      const prompt = page.the.streams.prompts.at(-1), requestId = page.the.sent('acpPrompt').at(-1).requestId;
+      prompt.send(event(1, { type: 'user_message', requestId, text: 'hi' })); prompt.send(event(2, { type: 'turn_start' }));
+      prompt.send(event(3, { type: 'error', turnId: 't1', requestId, code: 'prompt_failed', message: 'Internal error', ...(reason ? { reason } : {}), fatal: false }));
+      prompt.send(event(4, { type: 'stop', stopReason: 'error', busy: false })); prompt.end(); await settle(40);
+      return page;
+    };
+    const rows = page => ({ message: one(page.view(), '.ra-acp-messages .ra-acp-error'), reasons: all(page.view(), '.ra-acp-messages .ra-acp-system') });
+    const explained = await failedTurn('admitted_turn_failed');
+    try {
+      const { message, reasons } = rows(explained);
+      assert.equal(text(message), 'Internal error', 'the row of the message carries the Agent\'s message, as it gave it');
+      assert.equal(reasons.length, 1, 'one reason row');
+      assert.equal(text(reasons[0]), 'admitted_turn_failed', 'and it says what the Agent said of the failure, in place of the bare reason word');
+      assert.ok(message.compareDocumentPosition(reasons[0]) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'drawn beside the message, after it');
+      assert.doesNotMatch(text(explained.view()), /(^|\s)error(\s|$)/, 'the bare reason word is no longer all that is said');
+    } finally { await explained.unmount(); }
+    // A failure the Agent did not explain: the rows read exactly as before.
+    const bare = await failedTurn(undefined);
+    try {
+      const { message, reasons } = rows(bare);
+      assert.equal(text(message), 'Internal error');
+      assert.deepEqual(reasons.map(text), ['error'], 'the reason row is the reason word, as before');
+    } finally { await bare.unmount(); }
+  });
+
   test('the composer card has no accessory strip while it holds neither a quotation nor a referenced conversation, and one as soon as either is there — an empty strip had set its top pad and the gap of the card above the draft, putting the hint and the first line in the middle of the card', async () => {
     const earlier = [event(1, { type: 'user_message', requestId: 'r0', text: 'Why?' }), event(2, { type: 'text', messageId: 'm0', text: 'The login page is in src/login.js' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
     const page = await up(t, { props: { askInSideChat: () => false },

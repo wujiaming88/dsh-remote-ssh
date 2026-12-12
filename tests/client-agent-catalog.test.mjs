@@ -2,7 +2,8 @@
 // reports without inventing what it left out.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultPermissionForAgent, permissionMessageKey, permissionValuesForAgent, sessionBackendPayload, sessionFormForAgent } from '../src/client/session-setup-model.js';
+import { defaultPermissionForAgent, permissionMessageKey, permissionScopeKey, permissionValuesForAgent, sessionBackendPayload, sessionFormForAgent } from '../src/client/session-setup-model.js';
+import { ACP_AGENTS } from '../lib/acp-agents.js';
 import { AGENT_ICON_NAMES, agentMask } from '../src/client/agent-icon.js';
 import { initialState, reduceEvent } from '../src/client/events.js';
 import { toolHeaderPresentation, toolInputPath } from '../src/client/tool-header-model.js';
@@ -25,6 +26,18 @@ test('the setup form offers each agent its own permissions, wording and starting
   assert.equal(permissionMessageKey('codex', 'plan'), 'session.setup.codex.plan');
   assert.equal(permissionMessageKey('pi', 'default'), 'session.setup.pi.default');
   assert.equal(permissionMessageKey('claude', 'plan'), 'rssh.flow.plan');
+  // Hermes offers the three modes it advertises, each under the plugin's name for it, and starts on the one that asks before an edit.
+  assert.deepEqual(permissionValuesForAgent('hermes'), ['default', 'acceptEdits', 'bypass']);
+  assert.equal(defaultPermissionForAgent('hermes'), 'default');
+  assert.deepEqual(sessionFormForAgent('hermes'), { type: 'hermes', permission: 'default', confirmBypass: false });
+  assert.deepEqual(['default', 'acceptEdits', 'bypass'].map(value => permissionMessageKey('hermes', value)), ['session.setup.hermes.default', 'session.setup.hermes.acceptEdits', 'session.setup.hermes.bypass']);
+  assert.deepEqual(sessionBackendPayload('d1', { type: 'hermes', permission: 'default' }).value, { sessionId: 'd1', backend: { type: 'hermes', permission: 'default' } });
+  assert.equal(sessionBackendPayload('d1', { type: 'hermes', permission: 'plan' }).error, 'invalid', 'a mode Hermes does not advertise is not one it can be given');
+});
+
+test('only an agent whose modes govern file edits alone is said to govern file edits alone', () => {
+  assert.equal(permissionScopeKey('hermes'), 'session.setup.modeScopeEdits');
+  for (const agent of [...Object.keys(ACP_AGENTS).filter(agent => agent !== 'hermes'), 'unknown', '']) assert.equal(permissionScopeKey(agent), '', agent);
 });
 
 test('a selection is sent only with a permission the agent can honour', () => {
@@ -41,6 +54,8 @@ test('every agent of the catalog shows its own monochrome mark, and nothing else
   assert.match(agentMask('pi'), /viewBox%3D%220%200%20800%20800%22/);
   // The TRAE mark is drawn in one colour like the others, whatever colour the site gives it.
   assert.match(decodeURIComponent(agentMask('traecli')), /viewBox="0 0 28 21"><path fill="#000"/);
+  assert.equal(AGENT_ICON_NAMES.hermes, 'Hermes');
+  assert.match(decodeURIComponent(agentMask('hermes')), /^url\("data:image\/svg\+xml,<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 24 24"><path fill="#000" d="M12 \.5/);
 });
 
 test('an approval that names no target shows the one its tool call already reported', () => {

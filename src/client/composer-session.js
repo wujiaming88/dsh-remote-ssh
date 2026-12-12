@@ -52,6 +52,18 @@ export class ComposerSession {
     this.publish({attachments,uploads:this.retainedUploads(attachments)});
   };
   setUpload(uploadId,value) {this.publish({uploads:{...this.state.uploads,[uploadId]:value}});}
+  // Takes off the draft the attachments the Agent did not report it can take — an image without the image capability, a
+  // file by its path or an uploaded one without embedded context — by the same report the Host refuses them by
+  // (lib/acp.js, `attachment_unsupported`). What was pasted as text always goes. Says whether anything was taken off.
+  dropUnsupported(capabilities) {
+    const report=capabilities?.promptCapabilities||{};
+    const takes=file=>file.type==='image'?report.image=== true
+      :file.path!==undefined||file.remotePath!==undefined||['remote_file','file_upload'].includes(file.type)?report.embeddedContext===true:true;
+    const kept=this.state.attachments.filter(takes);
+    if(kept.length===this.state.attachments.length)return false;
+    this.setAttachments(kept);
+    return true;
+  }
   // Resolves to the text-like files that were attached as files because they
   // did not fit what can be pasted into a message — empty when none — so the
   // view can say so. Nothing is reported or kept when the batch fails.

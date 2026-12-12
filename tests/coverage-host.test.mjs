@@ -110,12 +110,15 @@ test('mergeConfigOptions keeps the available mode list while adopting new option
 });
 
 test('resolvePermissionMode maps Host permissions onto advertised agent mode ids', () => {
-  assert.deepEqual(PERMISSION_MODES.bypass, ['bypassPermissions', 'bypass_permissions', 'agent-full-access']);
+  assert.deepEqual(PERMISSION_MODES.bypass, ['bypassPermissions', 'bypass_permissions', 'agent-full-access', 'dont_ask']);
+  assert.deepEqual(PERMISSION_MODES.acceptEdits, ['acceptEdits', 'workspace-write', 'accept_edits']);
   const modes = availableModes => ({ availableModes: availableModes.map(id => ({ id })) });
   assert.equal(resolvePermissionMode('bypass', modes(['bypassPermissions'])), 'bypassPermissions');
   assert.equal(resolvePermissionMode('bypass', modes(['agent-full-access'])), 'agent-full-access');
   assert.equal(resolvePermissionMode('plan', modes(['read-only'])), 'read-only');
   assert.equal(resolvePermissionMode('acceptEdits', modes(['workspace-write'])), 'workspace-write');
+  assert.equal(resolvePermissionMode('acceptEdits', modes(['accept_edits'])), 'accept_edits');
+  assert.equal(resolvePermissionMode('bypass', modes(['dont_ask'])), 'dont_ask');
   assert.equal(resolvePermissionMode('custom', modes(['custom'])), 'custom');
   assert.equal(resolvePermissionMode('bypass', modes(['plan'])), null);
   assert.equal(resolvePermissionMode('bypass', null), null);

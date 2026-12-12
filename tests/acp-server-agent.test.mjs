@@ -95,7 +95,7 @@ test('preparing and probing this agent need no adapter, no npm and no network', 
 });
 
 test('agents started through an adapter package are launched exactly as before', () => {
-  assert.deepEqual(ACP_AGENT_IDS, ['claude', 'codex', 'pi', 'traecli']);
+  assert.deepEqual(ACP_AGENT_IDS, ['claude', 'codex', 'pi', 'traecli', 'hermes']);
   for (const agent of ['claude', 'codex', 'pi']) {
     const launch = buildRemoteAcpLaunchSpec({ profile, agent });
     assert.equal('server' in launch.payload, false);
@@ -103,6 +103,25 @@ test('agents started through an adapter package are launched exactly as before',
     assert.equal(launch.payload.adapterPackage, ACP_AGENTS[agent].adapterPackage);
     const plan = remoteAcpPreparationPlan({ profile, agent });
     assert.ok(plan.packages.length >= 2); assert.match(plan.description, /Install fixed ACP adapters/);
+  }
+});
+
+test('Hermes is started by its own executable, as TRAE is, and nothing is installed for it', () => {
+  const launch = buildRemoteAcpLaunchSpec({ profile, agent: 'hermes' });
+  assert.deepEqual(launch.payload.server, { command: 'hermes', args: ['acp'], searchPaths: ['.local/bin'] });
+  assert.deepEqual(launch.payload.packages, {}); assert.equal(launch.payload.adapterPackage, undefined);
+  const plan = remoteAcpPreparationPlan({ profile, agent: 'hermes' });
+  assert.deepEqual(plan.packages, []); assert.match(plan.description, /Hermes speaks ACP itself, so nothing is downloaded or installed/);
+  const owner = buildDurableLaunchSpec({ profile, agent: 'hermes', identity: { id: 'durable-identity-0001', token: 'a'.repeat(64), binding: {} }, create: true, workerSource: 'agent source' });
+  assert.deepEqual(owner.bootstrap.bootstrapSpec.server, { command: 'hermes', args: ['acp'], searchPaths: ['.local/bin'] });
+  assert.deepEqual(owner.bootstrap.bootstrapSpec.packages, {});
+  // Its start is declared to take long: the launcher is told, and waits up to 10 minutes for the owner instead of 65 s.
+  assert.deepEqual([owner.bootstrap.readyWaitMs, owner.bootstrap.agentStartTimeoutMs], [600000, 600000]);
+  const shorter = buildDurableLaunchSpec({ profile, agent: 'hermes', identity: { id: 'durable-identity-0001', token: 'a'.repeat(64), binding: {} }, create: true, workerSource: 'agent source', readyWaitMs: 1500 });
+  assert.deepEqual([shorter.bootstrap.readyWaitMs, shorter.bootstrap.agentStartTimeoutMs], [1500, 600000], 'a caller may wait for less');
+  for (const agent of ['claude', 'codex', 'pi', 'traecli']) {
+    const other = buildDurableLaunchSpec({ profile, agent, identity: { id: 'durable-identity-0001', token: 'a'.repeat(64), binding: {} }, create: true, workerSource: 'agent source' });
+    assert.equal('readyWaitMs' in other.bootstrap, false, agent); assert.equal('agentStartTimeoutMs' in other.bootstrap, false, agent);
   }
 });
 

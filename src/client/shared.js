@@ -24,11 +24,12 @@ export function useT() {
 
 
 
-export function Select({ label, value, options, onChange, disabled, icon, className = '', align = 'end' }) {
+// `note`, when there is one, is a plain sentence drawn as the last row of the open menu, under the choices; it is not a choice.
+export function Select({ label, value, options, onChange, disabled, icon, className = '', align = 'end', note }) {
   const [open, setOpen] = React.useState(false);
   const selected = options.find(option => option.id === value);
   return h(ui.Menu, {
-    open, items: options, selectedId: value, align,
+    open, items: note ? [...options, {id: '__note-rule', type: 'separator'}, {id: '__note', type: 'note', label: note}] : options, selectedId: value, align,
     onClose: () => setOpen(false),
     onSelect: id => { setOpen(false); onChange(id); },
     anchor: h(ui.Button, { variant: 'ghost', size: 'sm', disabled,

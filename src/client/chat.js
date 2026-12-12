@@ -16,7 +16,7 @@ import {visibleTranscriptItem} from './transcript-model.js';
 import {personTurnRunning} from './events.js';
 import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
 import {ConnectionStatusBar,useConnectionGrace} from './connection-status.js';
-import {ConversationStatus,PrepareRuntimeDialog} from './status.js';
+import {ConversationStatus,PrepareRuntimeDialog,slowStartNote} from './status.js';
 import {AttachmentList, ToolImagePreview} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
 import {toolImageSource} from './output-image-model.js';
@@ -238,6 +238,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     // conversations each is said in its own words, where the message is written — into the composer's own error, so that the Host's words never stand
     // there; of a conversation the Host could not read, its block says so as well.
     catch (failure) {
+      // An attachment the Agent cannot take — a file of the workspace attached by its path, for an Agent that did not report
+      // embedded context — is refused by the Host before anything is sent (lib/acp.js, `attachment_unsupported`). It is said in
+      // the page's own words, as the same refusal is when such a file is chosen, and the files that cannot go are taken off the
+      // draft, so that nothing half-attached is left on it.
+      if (failure?.code === 'attachment_unsupported') {
+        composer.dropUnsupported(state.capabilities);
+        composer.publish({ error: t('acp.attachmentUnsupported') });
+        return;
+      }
       const said = referenceFailure(failure, t);
       if (!said) return;
       composer.publish({ error: said.sentence });
@@ -338,7 +347,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     catch { /* Session-owned intake retains the localized error and original draft. */ }
   }
   // The adapter's resolved model rides the seat's tooltip, never its label.
-  const configuration = composerConfiguration(state.config, t, !!busy || sending, usageDetails(state).model);
+  const configuration = composerConfiguration(state.config, t, !!busy || sending, usageDetails(state).model, ACP_AGENTS[backend.backend?.type]?.modeScope === 'edits');
   // Built the one way every composer of the plugin builds them.
   const {controls: configs, modes: permission} = composerSeats(configuration, action);
   const waiting = state.permissions.length || state.elicitations.length;
@@ -375,6 +384,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       needsPrepare: state.failure?.needsPrepare,
       nodeMissing: state.failure?.code === 'remote_node_missing',
       meta: startMeta,
+      note: slowStartNote(backend.backend?.type, t),
       onRetry: () => client?.connect(),
       onRecreate: () => client?.connect('recreate'),
       onPrepare: () => prepare(false),

@@ -2,7 +2,7 @@ import { ACP_AGENT_IDS, ACP_AGENTS } from '../../lib/acp-agents.js';
 import React from 'react';
 import { api, useT, ui, formatError, NativeIcon, Select } from './shared.js';
 import { css as formCss } from './workspaces.js';
-import { sessionBackendPayload, createSessionSelection, permissionValuesForAgent, permissionMessageKey, sessionFormForAgent } from './session-setup-model.js';
+import { sessionBackendPayload, createSessionSelection, permissionValuesForAgent, permissionMessageKey, permissionScopeKey, sessionFormForAgent } from './session-setup-model.js';
 
 const h = React.createElement;
 export const messages = {
@@ -28,6 +28,11 @@ export const messages = {
     'session.setup.codex.plan': '仅可查看',
     'session.setup.codex.acceptEdits': '工作区内修改',
     'session.setup.codex.bypass': '完全权限',
+    // Hermes' three modes, each as it describes it: they differ in what asks before a file is edited, and in nothing else.
+    'session.setup.hermes.default': 'Default · 修改前询问',
+    'session.setup.hermes.acceptEdits': 'Accept Edits · 自动允许工作区内的文件修改',
+    'session.setup.hermes.bypass': "Don't Ask · 本会话的文件修改不再询问",
+    'session.setup.modeScopeEdits': 'Hermes 的权限模式只管文件修改；终端命令是否先询问，由 Hermes 自己的配置决定。',
     // The mode is named as the Agent names it, which is what the selector and the checkbox say.
     'session.setup.riskTitle': '确认启用「{mode}」？',
     'session.setup.confirmRisk': '确认启用',
@@ -55,6 +60,10 @@ export const messages = {
     'session.setup.codex.plan': 'Read Only',
     'session.setup.codex.acceptEdits': 'Workspace Write',
     'session.setup.codex.bypass': 'Full access',
+    'session.setup.hermes.default': 'Default · asks before edits',
+    'session.setup.hermes.acceptEdits': 'Accept Edits · auto-allow workspace and temp-dir edits',
+    'session.setup.hermes.bypass': "Don't Ask · auto-allow file edits for this session",
+    'session.setup.modeScopeEdits': "Hermes' permission modes cover file edits only; whether a terminal command asks first is set in Hermes' own configuration.",
     'session.setup.riskTitle': 'Enable "{mode}"?',
     'session.setup.confirmRisk': 'Enable',
     'session.setup.riskAcknowledge': 'I understand the risks and want to enable {mode}',
@@ -139,6 +148,7 @@ export function SessionSetup({ backend, onSelected }) {
           h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start', icon: h(NativeIcon, { name: 'agent-preset-outline', size: 16 }), onChange: value => change('type', value) }),
           permissionControl),
         form.type === 'pi' ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.piPermission')) : null,
+        permissionScopeKey(form.type) ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t(permissionScopeKey(form.type))) : null,
         h('div', { className: 'rssh-session-setup-note rssh-session-setup-fixed' }, t('session.setup.fixed')),
         backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
         error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null,

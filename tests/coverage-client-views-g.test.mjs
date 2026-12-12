@@ -219,6 +219,40 @@ if (!installed || !uiDeps) {
   }
   const connect = client => { client.ready = true; client.report(snapshot()); };
 
+  test('before a side chat has started, its composer shows what it starts with as the main conversation\'s Agent reported it: for Hermes each mode with the description Hermes reports and the notice that its modes cover file edits only; for another Agent, or with no record of the Agent, the names alone', async () => {
+    const modes = { currentModeId: 'default', availableModes: [
+      { id: 'default', name: 'Default', description: 'Ask before edits.' },
+      { id: 'accept_edits', name: 'Accept Edits', description: 'Auto-allow workspace and temp-dir edits; still asks for sensitive paths.' },
+      { id: 'dont_ask', name: "Don't Ask", description: 'Auto-allow file edits for this session except sensitive paths.' }] };
+    const find = (scope, selector) => [...scope.querySelectorAll(selector)];
+    // The notice is the setup screen's sentence; its table is added to the words this file reads.
+    const { messages: setupWords } = await import('../src/client/session-setup.js');
+    Object.assign(table, setupWords.zh);
+    // A side chat that has not started, beside a conversation whose Agent the page's record names — or does not.
+    const open = async agent => {
+      const page = await openSide(agent ? { useRemoteSessionStatuses: select => select({ byId: { dsh1: { sessionId: 'dsh1', agent } } }) } : {},
+        { sideChatLookup: { ok: true, sideChat: null, inherited: { modes } } });
+      await sleep5();
+      await clickOn(page.panel().querySelector('.rssh-permission-select'));
+      return { page, menu: find(page.container, '[role="menu"]')[0] };
+    };
+    const hers = await open('hermes');
+    try {
+      assert.deepEqual(find(hers.menu, '[data-menu-item-id]').map(item => item.getAttribute('data-menu-item-id')), ['default', 'accept_edits', 'dont_ask'], 'the three modes the main conversation\'s Agent reported');
+      assert.deepEqual(find(hers.menu, '.rssh-native-menu-detail').map(text), ['Ask before edits.', 'Auto-allow workspace and temp-dir edits; still asks for sensitive paths.', 'Auto-allow file edits for this session except sensitive paths.'], 'each with the description Hermes reports');
+      assert.deepEqual(find(hers.menu, '[role="note"]').map(text), ['Hermes 的权限模式只管文件修改；终端命令是否先询问，由 Hermes 自己的配置决定。'], 'and the notice as the last row');
+      assert.equal(find(hers.menu, 'button[role="note"], [data-menu-item-id="__note"]').length, 0, 'which is not a choice');
+    } finally { await hers.page.unmount(); }
+    // Another Agent, and a page with no record of the conversation's Agent: the names alone — nothing is guessed.
+    for (const agent of ['claude', null]) {
+      const other = await open(agent);
+      try {
+        assert.deepEqual(find(other.menu, '[data-menu-item-id]').map(item => item.getAttribute('data-menu-item-id')), ['default', 'accept_edits', 'dont_ask']);
+        assert.equal(find(other.menu, '.rssh-native-menu-detail, .rssh-native-menu-separator, [role="note"]').length, 0, `${agent ?? 'no record'}: no description, no rule and no notice`);
+      } finally { await other.page.unmount(); }
+    }
+  });
+
   test('nothing is shown beside no conversation; while the side chat is being looked for that is said; and when there is none yet, the panel invites a question and the first question starts the side chat', async () => {
     const empty = await mount(SideChatSidebar, { sessionId: '' });
     try { assert.equal(empty.container.firstElementChild, null, 'no conversation on screen, no panel'); } finally { await empty.unmount(); }
@@ -256,6 +290,39 @@ if (!installed || !uiDeps) {
       assert.equal(page.panel().querySelector('.rssh-side-chat-start'), null, 'and then the conversation replaces it');
       assert.match(page.region().textContent, /主对话目前做到哪一步了？/, 'with the question that was asked');
     } finally { await page.unmount(); SessionClient.onConnect = null; }
+  });
+
+  test('a side chat cannot be opened beside a conversation that is still answering, when the Agent itself reports that: the page says so plainly in either language, keeps the question, and opens the side chat with that question once the turn has ended', async () => {
+    const words = locale.t;
+    const { default: enBase } = await import('../src/client/en.js');
+    const english = { ...enBase, ...settingsMessages.en, ...workspaceMessages.en, ...sideChatMessages.en, ...flowMessages.en };
+    // The Agent's own report of it, as the Host passes the failure on: the Agent's message, and what it said of the failure beside it.
+    const busy = { ok: false, error: { code: '-32603', message: 'Internal error · session_busy' } };
+    try {
+      for (const [language, sentence] of [['zh', 'Hermes 正在回答，这一轮结束后才能打开侧边对话。'], ['en', 'Hermes is answering; the side conversation can be opened once this turn has ended.']]) {
+        // The page's words in that language, as the app holds them.
+        if (language === 'en') locale.t = (key, params = {}) => (english[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+        let askedFor = 0;
+        // Asked once while the conversation is still answering, and then — the turn having ended — answered.
+        const page = await openSide({}, { sideChatLookup: { ok: true, sideChat: null, inherited: null },
+          sideChatOpen: () => (++askedFor === 1 ? busy : { ok: true, session: { id: 'side-1', agent: 'hermes', status: 'ready' } }) });
+        try {
+          SessionClient.onConnect = client => connect(client);
+          // A question is written into the side chat's own text field, as a keyboard writes it.
+          await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(page.editor(), 'Why this step?'); page.editor().dispatchEvent(new window.Event('input', { bubbles: true })); });
+          await keyOn(page.editor(), 'Enter'); await sleep5();
+          assert.equal(askedFor, 1, `${language}: the Host was asked to open the side chat, once`);
+          assert.equal(page.alert(), sentence, `${language}: the page says plainly why it could not be opened, where a failure of it is shown`);
+          assert.equal(page.editor().value, 'Why this step?', `${language}: and the question is kept`);
+          assert.equal(page.editor().readOnly, false, `${language}: to be sent after`);
+          // The turn has ended: the same question opens the side chat, and is sent as its first message.
+          await keyOn(page.editor(), 'Enter'); await sleep5();
+          assert.equal(askedFor, 2, `${language}: asked again`);
+          assert.ok(clients().at(-1).calls.some(call => call[0] === 'sendDraft' && call[1] === 'queue'), `${language}: and the question is sent as the side chat's first message`);
+          assert.equal(page.alert(), '', `${language}: with nothing failed on the way`);
+        } finally { await page.unmount(); SessionClient.onConnect = null; }
+      }
+    } finally { locale.t = words; }
   });
 
   test('a side chat that already exists is taken up again: its conversation, a permission request and a question are drawn, and answered from where they are drawn', async () => {
