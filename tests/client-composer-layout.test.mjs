@@ -115,7 +115,9 @@ test('dock reserves a native row; no invented hero floor for a merely empty tran
 });
 test('placeholder advertises only remote-supported commands and references',()=>{
   for(const locale of [zh,en]){assert.ok(locale['acp.addAttachment']);assert.match(locale['acp.composerPlaceholder'],/\//);assert.match(locale['acp.composerPlaceholder'],/@/);}
-  assert.doesNotMatch(zh['acp.composerPlaceholder'],/创建任务|对话/);
+  // A conversation can be referenced since conversation references exist, so the hint names it; a remote conversation cannot create a task, so it never names one.
+  assert.match(zh['acp.composerPlaceholder'],/对话/);assert.doesNotMatch(zh['acp.composerPlaceholder'],/创建任务/);
+  assert.match(en['acp.composerPlaceholder'],/sessions/);assert.doesNotMatch(en['acp.composerPlaceholder'],/task/i);
   assert.match(css,/\.rssh-permission-select \.rssh-selector-label \{ max-width: 96px/);
 });
 
