@@ -96,7 +96,9 @@ export class ComposerSession {
     // These outcomes prove the adapter never consumed this message. Keep the
     // draft, but allow a fresh explicitly selected mode. Unknown outcomes keep
     // the immutable request identity and require an explicit same-mode retry.
-    const unconsumed=['steering_not_injected','steering_unsupported','steer_content_unsupported','no_active_turn','queue_full','bad_attachment','bad_prompt','attachment_unsupported'].includes(error?.code);
+    // A conversation the Host refused was refused before anything reached the Agent (lib/session-reference.js): the message was not consumed.
+    const unconsumed=['steering_not_injected','steering_unsupported','steer_content_unsupported','no_active_turn','queue_full','bad_attachment','bad_prompt','attachment_unsupported',
+      'session_reference_self_reference','session_reference_invalid','session_reference_too_many','session_reference_budget_exceeded'].includes(error?.code);
     // A retry's local validation failure says nothing about the earlier attempt
     // whose receipt was lost. Never release that identity and blindly resend.
     if(unconsumed&&!request.uncertain)this.pending=null;

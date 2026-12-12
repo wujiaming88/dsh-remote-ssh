@@ -34,7 +34,7 @@ import {usageDetails} from './usage-model.js';
 import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 import {showComposer} from './draft-bridge.js';
 import {SessionRows,ComposerReferences} from './session-reference.js';
-import {readCandidates,readHome,MAX_REFERENCES} from './session-reference-model.js';
+import {readCandidates,readHome,MAX_REFERENCES,atMention,replaceMention,referenceRefusal} from './session-reference-model.js';
 
 function useClient(backend,clients) {
   const [client,setClient]=React.useState(()=>clients.peek(backend));
@@ -121,11 +121,18 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [preparePlan, setPreparePlan] = React.useState(null);
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [commandDismissed,setCommandDismissed]=React.useState(false);
-  const [fileQuery, setFileQuery] = React.useState(null);
+  // What is being typed after `@` — its words, and whether they are quoted — as taken up to the caret (atMention); nothing while no `@` is being typed.
+  const [mention, setMention] = React.useState(null);
+  const fileQuery = mention ? mention.query : null, quoted = mention?.quoted === true;
+  // Where the caret is, as the editor last told of it; after the page itself rewrote the text it is at the text's end, as a browser puts it.
+  const caretRef = React.useRef(undefined);
   const [fileOptions, setFileOptions] = React.useState([]);
   // The conversations the Host answered for the `@` panel (lib/session-reference.js): their rows and the Host's home directory, or nothing
   // while the Host has not answered — and nothing either when it failed, for then it has not said that there are none.
   const [conversations, setConversations] = React.useState(null);
+  // Said once, in the notice line, while the Host has failed to list the conversations: the files are still offered. Nothing is said before the Host
+  // has answered, and an answer that there are none is not a failure.
+  const [listingFailed, setListingFailed] = React.useState(false);
   const [choice, setChoice] = React.useState(0);
   const pickerPanel = React.useRef(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
@@ -141,7 +148,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     load:(page,beforeApply,canApply)=>client.history(page.beforeSeq,{beforeApply,canApply}),
   });
   React.useEffect(() => {
-    if (fileQuery === null) { setFileOptions([]); setConversations(null); return; }
+    if (fileQuery === null) { setFileOptions([]); setConversations(null); setListingFailed(false); return; }
     const controller = new AbortController();
     const slash = fileQuery.lastIndexOf('/'), directory = slash < 0 ? '.' : fileQuery.slice(0, slash) || '.';
     const fragment = fileQuery.slice(slash + 1).toLowerCase();
@@ -153,42 +160,63 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       };
       // A lookup that fails outright leaves the panel empty, as a failed one does: nothing is listed that the Host has not said.
       lookup().catch(() => { if (!controller.signal.aborted) setFileOptions([]); });
-      // The conversations are asked of the Host while the panel is open, by what was typed after `@`.
+      // The conversations are asked of the Host while the panel is open, by what was typed after `@` — unless the words are quoted, the app's way
+      // to name a file alone: then they are not asked for, and none is listed.
+      if (quoted) { setConversations(null); setListingFailed(false); return; }
       const listing = async () => {
         const result = await api('sessionReferenceCandidates', { sessionId: sid, query: fileQuery }, controller.signal);
         if (controller.signal.aborted) return;
-        const candidates = readCandidates(result);
+        const candidates = readCandidates(result, sid);
         // The answer is kept with what was typed when it was asked for: rows are not shown for other words than those.
         setConversations(candidates && { candidates, home: readHome(result), query: fileQuery });
+        // An answer that is not a list is the Host's failure to list them, said in the notice line; an empty list is not.
+        setListingFailed(candidates === null);
       };
-      listing().catch(() => { if (!controller.signal.aborted) setConversations(null); });
+      listing().catch(() => { if (!controller.signal.aborted) { setConversations(null); setListingFailed(true); } });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [sid, fileQuery]);
+    // Asked again when the quote is typed or taken back: the same words are another ask.
+  }, [sid, fileQuery, quoted]);
 
   const commandQuery = draft.startsWith('/') ? draft.slice(1).trim() : '';
   const commandGroups = acpCommandGroups(state.commands, commandQuery, backend.backend?.type);
   const commands = commandGroups.flatMap(group => group.items);
   const commandMenuOpen = commandOpen || (!!draft.startsWith('/') && !/\s/.test(draft) && !commandDismissed);
-  function input(value) {
+  // The text as the person changed it, and where the caret is in it: the `@` panel is opened, or kept open, for an `@` whose words end at the caret.
+  function input(value, caret) {
     setDraft(value); setChoice(0); setCommandDismissed(false);
     setCommandOpen(value.startsWith('/') && !/\s/.test(value));
-    setFileQuery(/(?:^|\s)@([^\s]*)$/.exec(value)?.[1] ?? null);
+    setMention(atMention(value, caret));
+    caretRef.current = caret;
+    dismissedRef.current = null;
   }
+  // The caret moves without a word being typed — an arrow key, a click: the panel stays open only for the `@` whose words end where it is now.
+  // An `@` closed with Escape stays closed while the caret stays right after its words — through the key\'s own release, a click where it is — as in
+  // the app\'s own menu; a word typed, or the caret moved, decides anew.
+  const dismissedRef = React.useRef(null);
+  const caretMoved = event => {
+    const caret = event.target.selectionStart, found = atMention(event.target.value, caret), dismissed = dismissedRef.current;
+    caretRef.current = caret;
+    setMention(found && dismissed && dismissed.query === found.query && dismissed.quoted === found.quoted && dismissed.caret === caret ? null : found);
+  };
+  // After a pick from a panel — by the pointer, a touch or a screen reader — the text has the focus again, as the app's own composer keeps it.
+  const backToEditor = () => editorRef.current?.focus({ preventScroll: true });
   function chooseFile(file) {
     if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
-    if (file.type === 'directory') { input(draftRef.current.replace(/@[^\s]*$/, `@${file.path}/`)); return; }
+    if (file.type === 'directory') { input(replaceMention(draftRef.current, caretRef.current, `@${file.path}/`)); backToEditor(); return; }
     if (attachments.length >= 16) { setError(t('acp.attachmentCountExceeded')); return; }
     setAttachments(previous => [...previous, { id: crypto.randomUUID(), path: file.path, name: file.name }]);
-    input(draftRef.current.replace(/@[^\s]*$/, ''));
+    input(replaceMention(draftRef.current, caretRef.current));
+    backToEditor();
   }
-  function chooseCommand(command) { input(`/${acpCommandName(command)} `); setCommandOpen(false); setCommandDismissed(false); }
+  function chooseCommand(command) { input(`/${acpCommandName(command)} `); setCommandOpen(false); setCommandDismissed(false); backToEditor(); }
   // A conversation chosen becomes a block above the composer, kept with the draft; what was typed to find it is taken out of the draft.
   function chooseSession(candidate) {
     if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
     if(composer.addReference(candidate))setError('');
     else if(!references.some(reference=>reference.sessionId===candidate.sessionId))setError(t('acp.referenceLimit',{count:MAX_REFERENCES}));
-    input(draftRef.current.replace(/@[^\s]*$/,''));
+    input(replaceMention(draftRef.current, caretRef.current));
+    backToEditor();
   }
   async function send(gesture='enter') {
     if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length && !references.length)) return;
@@ -200,7 +228,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     }
     setError(''); setIntakeNotice(''); scroll.latest();
     try { await client.sendDraft(pendingKind?'retry':mode); }
-    catch { /* The retained composer records the current attempt's outcome. */ }
+    // The retained composer records the current attempt's outcome: the draft, with its conversations, is kept. Of the Host's refusals of those
+    // conversations each is said in its own words, where the message is written.
+    catch (failure) { const said = referenceRefusal(failure?.code, t); if (alive.current && said) setError(said); }
   }
   async function action(method, payload, key = method) {
     if (!client || busy) return;
@@ -261,6 +291,22 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // selected text is.
   const composerShown = !remoteStatus.closed && !(state.loading || !state.binding || state.failure);
   React.useLayoutEffect(() => composerShown ? showComposer(sid, composer) : undefined, [sid, composer, composerShown]);
+  // A conversation the draft refers to may no longer be there when the draft is opened again. The Host is asked for it by its id, as the `@` panel
+  // asks: an answer that is a list without it says so by the block, where it can still be taken out. Until the Host answers — or when it fails —
+  // nothing is said: the page does not guess.
+  const [gone, setGone] = React.useState([]);
+  // Asked again only when the conversations the draft refers to are other ones, not each time the page is drawn.
+  const referredIds = references.map(reference => reference.sessionId).join('\n');
+  React.useEffect(() => {
+    if (!composerShown || !references.length) { setGone([]); return; }
+    const controller = new AbortController();
+    // Each answer is awaited: what is said is what the Host answered of every conversation the draft refers to, this time.
+    Promise.all(references.map(async reference => {
+      const candidates = readCandidates(await api('sessionReferenceCandidates', { sessionId: sid, query: reference.sessionId }, controller.signal));
+      return candidates && !candidates.some(candidate => candidate.sessionId === reference.sessionId) ? reference.sessionId : null;
+    })).then(ids => { if (!controller.signal.aborted) setGone(ids.filter(id => id !== null)); });
+    return () => controller.abort();
+  }, [sid, composerShown, referredIds]);
   // A text-like file too large to paste was attached as a file instead; said
   // once, here — for as long as it is still on the message — and forgotten
   // when the message is sent, when an attachment is removed, or with the next files.
@@ -282,7 +328,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';
   const remotePath = backend.workspace?.remotePath || backend.canonicalRemotePath || '';
   const startMeta = [agentLabel, remotePath].filter(Boolean).join(' · ');
-  const conversationsAnswered = conversations && conversations.query === fileQuery ? conversations : null;
+  // Not for a quoted one either: its words may be those of an earlier, unquoted ask, and that answer is not an answer to it.
+  const conversationsAnswered = !quoted && conversations && conversations.query === fileQuery ? conversations : null;
   const sessionCandidates = conversationsAnswered?.candidates || [];
   // The highlighted row, by its flat index: the files and then the conversations of the `@` panel, or the commands of the `/` menu.
   const activeChoice = Math.min(choice, Math.max((fileQuery !== null ? fileOptions.length + sessionCandidates.length : commands.length) - 1, 0));
@@ -353,7 +400,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       h(NativeComposerView, {
         editorRef,
         accessory: h(React.Fragment,null,
-          references.length?h(ComposerReferences,{references,onRemove:composer.removeReference,t}):null,
+          references.length?h(ComposerReferences,{references,gone,onRemove:composer.removeReference,t}):null,
           quotes.length ? h('div',{className:'rssh-native-composer-quotes'},quotes.map(quote=>
           h('div',{key:quote.id,className:'rssh-native-composer-quote'},
             h('span',{className:'rssh-native-composer-quoteMark','aria-hidden':true},'“'),
@@ -364,7 +411,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         // The pending-submission notice is the more urgent status; an intake
         // notice waits for it. An error stands above both.
         error,
-        notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice,
+        notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice||(listingFailed?t('acp.sessionsListFailed'):''),
         cardProps: {onDragOver: event => { if ([...event.dataTransfer.types].includes('Files')) event.preventDefault(); },
         onDrop: event => {
           if ([...event.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {
@@ -405,13 +452,13 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           if(!composer.getSnapshot().sending){setIntakeNotice('');setAttachments(old=>removeAttachmentById(old,id));}
         }}),
         editor: {value: draft, readOnly: sending, 'aria-label': t('acp.composerPlaceholder'),
-          onChange: event => input(event.target.value), onPaste: event => { if (event.clipboardData.files.length) { event.preventDefault(); receiveFiles([...event.clipboardData.files]); } },
+          onChange: event => input(event.target.value, event.target.selectionStart), onKeyUp: caretMoved, onClick: caretMoved, onPaste: event => { if (event.clipboardData.files.length) { event.preventDefault(); receiveFiles([...event.clipboardData.files]); } },
           onKeyDown: event => {
             if (event.isComposing || event.nativeEvent.isComposing || event.keyCode===229 || event.nativeEvent.keyCode===229) return;
             const gesture=composerEnterGesture(event);
             if(event.key==='Enter'&&gesture===null)return;
             if ((commandMenuOpen || fileQuery !== null) && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
-              if (event.key === 'Escape') { event.preventDefault(); setCommandOpen(false); setCommandDismissed(true); setFileQuery(null); return; }
+              if (event.key === 'Escape') { event.preventDefault(); setCommandOpen(false); setCommandDismissed(true); dismissedRef.current = mention ? { ...mention, caret: caretRef.current } : null; setMention(null); return; }
               const count = fileQuery !== null ? fileOptions.length + sessionCandidates.length : commands.length;
               if (count && !event.shiftKey) {
                 event.preventDefault();

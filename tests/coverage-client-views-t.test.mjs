@@ -262,7 +262,10 @@ if (!installed || !uiDeps) {
   const sessionRows = () => all(document, '.ra-acp-cmd-sessionRow');
   const sectionTitles = () => all(panel(), '.rssh-cmd-section-title').map(text);
   const referenceBlocks = () => all(document, '.rssh-native-composer-reference');
-  const sentLines = () => all(document, '.rssh-native-user-referenceLine').map(text);
+  // What stands under a sent message for the conversations it referred to: the line that opens, and — opened — one line for each, in its parts.
+  const recallRows = () => all(document, '.rssh-native-user-referenceToggle');
+  const recallLines = () => all(document, '.rssh-native-user-recall').map(node => all(node, '.rssh-native-user-recallLabel, .rssh-native-user-recallPart').map(text));
+  const openRecall = async row => { if (row.getAttribute('aria-expanded') !== 'true') await clickOn(row); };
   const minutes = 60000;
   const candidate = (sessionId, title, extra = {}) => ({ sessionId, label: title, displayTitle: title, cwd: '/Users/x/proj', sameWorkspace: false, createdAt: 1, updatedAt: Date.now() - 5 * minutes, ...extra });
   const KERBEROS = 'Kerberos 登录排查';
@@ -394,9 +397,20 @@ if (!installed || !uiDeps) {
       await act(async () => { prompt.send(nextEvent({ type: 'request_ack', requestId })); prompt.send(nextEvent({ type: 'user_message', requestId, text: wire.text, references }));
         prompt.send(nextEvent({ type: 'turn_start' })); prompt.send(nextEvent({ type: 'text', messageId: 'm1', text: 'They say…' })); prompt.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); prompt.end(); });
       await settle();
-      assert.deepEqual(sentLines(), ['引用会话 · ' + KERBEROS + ' · 保留 5 条 · 省略 3 条 · 已截断', '引用会话 · No directory · 保留 2 条 · 省略 0 条'],
-        'one line under the sent message for each conversation, with the counts the Host gave');
-      assert.equal(all(document, '.rssh-native-user-referenceIcon svg').length, 2, 'each with the app\'s mark');
+      // Under the message one line, as the app\'s own: 「跨会话召回」 and the conversations by title. Nothing is open until it is opened.
+      assert.deepEqual([recallRows().map(text), recallLines().length, recallRows()[0].getAttribute('aria-expanded')],
+        [['跨会话召回 · ' + KERBEROS + ', No directory'], 0, 'false'], 'one line under the sent message names what was recalled and the conversations');
+      assert.ok(one(recallRows()[0], '.rssh-native-user-referenceIcon svg'), 'with the app\'s mark of a conversation');
+      // Opened: one line for each conversation, with the counts the Host gave — each count a whole of its own, so that a narrow window
+      // wraps between the parts and never inside a number.
+      await openRecall(recallRows()[0]);
+      assert.deepEqual([recallRows()[0].getAttribute('aria-expanded'), one(recallRows()[0].parentElement, 'ul')?.id, recallLines()],
+        ['true', recallRows()[0].getAttribute('aria-controls'), [[KERBEROS, '保留 5 条', '省略 3 条', '已截断'], ['No directory', '保留 2 条', '省略 0 条']]],
+        'opened, each conversation with how many of its messages were kept and how many left out, and that it was cut');
+      // Closed again.
+      await clickOn(recallRows()[0]);
+      assert.deepEqual([recallRows()[0].getAttribute('aria-expanded'), one(document, '.rssh-native-user-recalls')], ['false', null]);
+      await openRecall(recallRows()[0]);
       assert.match(text(one(document, '.rssh-native-user-bubble')), /@Kerberos 登录排查 @No directory/, 'the message itself begins with the titles');
       // The message sent, its conversations went with it.
       assert.deepEqual([referenceBlocks().length, page.editor().value], [0, '']);
@@ -413,7 +427,10 @@ if (!installed || !uiDeps) {
         references: [{ sessionId: 's2', label: 'Same place', unreadable: true, reason: 'SESSION_QUERY_CORRUPT_SESSION' }] })); stream.send(nextEvent({ type: 'turn_start' }));
         stream.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); stream.end(); });
       await settle();
-      assert.equal(sentLines().at(-1), '引用会话 · Same place · 无法读取，未发送');
+      // A conversation that could not be read is named in the line, and said so of under it — not counted.
+      assert.equal(text(recallRows().at(-1)), '跨会话召回 · Same place');
+      await openRecall(recallRows().at(-1));
+      assert.deepEqual(recallLines().at(-1), ['Same place', '无法读取，未发送']);
       // A record that says nothing honest of a conversation says nothing under the message.
       await typeInto(page.editor(), '@same'); await settle(260);
       await keyOn(page.editor(), 'Enter');
@@ -422,7 +439,7 @@ if (!installed || !uiDeps) {
       await act(async () => { channel.send(nextEvent({ type: 'request_ack', requestId: last.requestId })); channel.send(nextEvent({ type: 'user_message', requestId: last.requestId, text: last.text, references: [{ label: 'Same place' }] }));
         channel.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); channel.end(); });
       await settle();
-      assert.equal(sentLines().length, 3, 'a record without counts is not drawn as one with numbers made up');
+      assert.equal(recallRows().length, 2, 'a record without counts is not drawn as one with numbers made up');
     } finally { await page.unmount(); }
   });
 
@@ -455,5 +472,268 @@ if (!installed || !uiDeps) {
       assert.equal(text(said()), '这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。', 'and the refusal is given in its own terms');
       assert.equal(text(one(row(), '.rssh-native-queue-preview')).replace(/\s+/g, ' '), '@' + KERBEROS + ' while you work', 'with the message still listed');
     } finally { await waiting.unmount(); }
+  });
+
+  // The caret set where a test wants it in the editor, as a person's arrow key or click puts it — which the editor then reports.
+  const setCaret = (editor, at) => editor.setSelectionRange(at, at);
+  const caretAt = (editor, how = 'key') => use(editor, how === 'click' ? new window.MouseEvent('click', { bubbles: true, cancelable: true })
+    : new window.KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+
+  test('the `@` panel is the caret\'s: it opens at the start of the text or of a later line, or after a space, for what was typed up to the caret — typed, typed twice or pasted — and not for an `@` inside a word', async t => {
+    const page = await up(t, { answered: withCandidates });
+    try {
+      const asked = () => page.the.sent('sessionReferenceCandidates').at(-1)?.query, names = () => sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName')));
+      // Typed at the start of the text.
+      await typeInto(page.editor(), '@kerb'); await settle(260);
+      assert.deepEqual([panel() !== null, asked(), names()], [true, 'kerb', [KERBEROS]]);
+      // Typed at the start of a later line.
+      await typeInto(page.editor(), 'first line\n@kerb'); await settle(260);
+      assert.deepEqual([asked(), names()], ['kerb', [KERBEROS]], 'the `@` is at the start of a line that is not the first');
+      // Inside a word — an address in the text: no panel opens, and the Host is not asked.
+      const before = page.the.sent('sessionReferenceCandidates').length;
+      await typeInto(page.editor(), 'write to a@b.com'); await settle(260);
+      assert.deepEqual([panel(), page.the.sent('sessionReferenceCandidates').length], [null, before]);
+      // Pasted: the text arrives at once, with the caret after it, and its `@` opens the panel as a typed one does.
+      await typeInto(page.editor(), 'see @kerb'); await settle(260);
+      assert.deepEqual([asked(), names()], ['kerb', [KERBEROS]]);
+      // What was typed is taken up to the caret, not to the end of the text. With other words after it the panel is closed
+      // at the end of the text; the caret set right after the words by an arrow key opens it for them; a click elsewhere closes it.
+      await typeInto(page.editor(), 'see @kerb and more');
+      assert.equal(panel(), null, 'the caret is at the end of the text, after other words');
+      setCaret(page.editor(), 9); await caretAt(page.editor()); await settle(260);
+      assert.deepEqual([panel() !== null, asked(), names()], [true, 'kerb', [KERBEROS]], 'the panel is for the `@` whose words end at the caret');
+      setCaret(page.editor(), 4); await caretAt(page.editor(), 'click');
+      assert.equal(panel(), null, 'a click elsewhere in the text closes it');
+      // Typed twice: the panel is for the second `@`; choosing takes that one out and leaves the first as it was typed.
+      await typeInto(page.editor(), '@no @kerb'); await settle(260);
+      assert.deepEqual([asked(), names()], ['kerb', [KERBEROS]]);
+      await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([page.editor().value, referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))], ['@no ', [KERBEROS]], 'the second is taken out; the first stays');
+      setCaret(page.editor(), 3); await caretAt(page.editor()); await settle(260);
+      assert.deepEqual([asked(), names()], ['no', ['No directory']], 'with the caret set after the first, the panel is for it');
+      await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([page.editor().value, referenceBlocks().length], [' ', 2]);
+      // Closed with Escape, the panel stays closed while the caret stays right after the words — through the key\'s own release and a click where
+      // it is, as in the app\'s own menu — until a word is typed or the caret moves.
+      await typeInto(page.editor(), '@ke'); await settle(260);
+      assert.ok(panel() !== null);
+      await keyOn(page.editor(), 'Escape');
+      await use(page.editor(), new window.KeyboardEvent('keyup', { key: 'Escape', bubbles: true, cancelable: true }));
+      assert.equal(panel(), null, 'the release of the key that closed it does not open it again');
+      await caretAt(page.editor(), 'click');
+      assert.equal(panel(), null, 'nor does a click where the caret is');
+      await typeInto(page.editor(), '@kex'); await settle(260);
+      assert.deepEqual([panel() !== null, asked()], [true, 'kex'], 'a word typed opens it again');
+      await keyOn(page.editor(), 'Escape');
+      await caretAt(page.editor(), 'click');
+      assert.equal(panel(), null);
+      setCaret(page.editor(), 0); await caretAt(page.editor(), 'click');
+      assert.equal(panel(), null, 'the caret moved off the words: still nothing to open for');
+      // A file and a folder are taken from where the caret is as well: what follows the caret stays.
+      page.the.answer('sessionFiles', () => ({ ok: true, entries: [{ name: 'readme.md', type: 'file', description: 'Read me first' }, { name: 'src', type: 'directory' }] }));
+      await typeInto(page.editor(), 'see @src and more');
+      setCaret(page.editor(), 8); await caretAt(page.editor()); await settle(260);
+      assert.deepEqual(fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), ['src']);
+      await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([page.editor().value, panel()], ['see @src/ and more', null], 'the folder\'s path is written where the `@` was; a browser puts the caret at the end of a rewritten text, past other words, so the panel closes');
+      await typeInto(page.editor(), 'see @read and more');
+      setCaret(page.editor(), 9); await caretAt(page.editor()); await settle(260);
+      await keyOn(page.editor(), 'Tab');
+      assert.deepEqual([page.editor().value, all(page.container, '.rssh-native-file-card').length], ['see  and more', 1], 'Tab picks as Enter does: the file is attached, and the rest of the text is as it was');
+    } finally { await page.unmount(); }
+  });
+
+  test('a quoted `@"…` is for files alone, as in the app: the conversations are not asked for and none is listed — neither rows nor the words that there are none', async t => {
+    const page = await up(t, { answered: withCandidates });
+    try {
+      await typeInto(page.editor(), '@kerb'); await settle(260);
+      assert.deepEqual([sessionRows().length, page.the.sent('sessionReferenceCandidates').length], [1, 1]);
+      // The quote typed after the `@`: the words are the same, but they are no longer an ask for conversations, and the answer
+      // given for the unquoted words is not shown for them.
+      await typeInto(page.editor(), '@"kerb'); await settle(260);
+      assert.deepEqual([sessionRows().length, page.the.sent('sessionReferenceCandidates').length, sectionTitles(), text(panel()).includes('对话')], [0, 1, [], false]);
+      // The files are looked for by the words without the quote.
+      await typeInto(page.editor(), '@"read'); await settle(260);
+      assert.deepEqual([page.the.sent('sessionFiles').at(-1).path, fileRows().map(node => text(one(node, '.ra-acp-cmd-label')))], ['.', ['readme.md']]);
+      assert.deepEqual(all(panel(), '[role="status"]').map(text), [], 'nothing is said of conversations');
+      // The quote taken back, the conversations are asked for again.
+      await typeInto(page.editor(), '@read'); await settle(260);
+      assert.deepEqual([page.the.sent('sessionReferenceCandidates').at(-1).query, all(panel(), '[role="status"]').map(text)], ['read', ['无匹配对话']]);
+    } finally { await page.unmount(); }
+  });
+
+  test('a pick by a touch or a screen reader — a click with no press before it — gives the text its focus back; and a listing of conversations that failed is said once, in the notice line, while the files are still offered', async t => {
+    const page = await up(t, { answered: withCandidates });
+    try {
+      const noticeLine = () => one(page.container, '.rssh-native-composer-notice[role="status"]');
+      await typeInto(page.editor(), '@kerb'); await settle(260);
+      sessionRows()[0].focus();
+      assert.equal(document.activeElement, sessionRows()[0], 'the row has the focus, as a screen reader\'s activation leaves it');
+      await clickOn(sessionRows()[0]);
+      assert.deepEqual([document.activeElement, referenceBlocks().length], [page.editor(), 1], 'the focus is back in the text, and the conversation is referred to');
+      page.the.answer('sessionFiles', () => ({ ok: true, entries: [{ name: 'src', type: 'directory' }, { name: 'readme.md', type: 'file' }] }));
+      await typeInto(page.editor(), '@read'); await settle(260);
+      fileRows()[0].focus(); await clickOn(fileRows()[0]);
+      assert.deepEqual([document.activeElement, all(page.container, '.rssh-native-file-card').length], [page.editor(), 1], 'a file picked: the same');
+      await typeInto(page.editor(), '@src'); await settle(260);
+      fileRows()[0].focus(); await clickOn(fileRows()[0]);
+      assert.deepEqual([document.activeElement, page.editor().value], [page.editor(), '@src/'], 'a folder entered: the same, inside it');
+      // The Host fails to list the conversations: no row, one sentence in the notice line, no error said, and the files are as they were.
+      const failed = '无法读取对话列表。';
+      page.the.answer('sessionReferenceCandidates', () => ({ ok: false, error: { code: 'session_query_failed', message: 'The records cannot be read' } }));
+      await typeInto(page.editor(), '@'); await settle(260);
+      assert.deepEqual([sessionRows().length, fileRows().map(node => text(one(node, '.ra-acp-cmd-label'))), text(noticeLine()), page.alerts()],
+        [0, ['src', 'readme.md'], failed, []], 'said where the message is written, once');
+      page.the.answer('sessionReferenceCandidates', () => { throw new TypeError('Failed to fetch'); });
+      await typeInto(page.editor(), '@r'); await settle(260);
+      assert.deepEqual([sessionRows().length, text(noticeLine())], [0, failed], 'a link that failed says the same');
+      // Answered again, the sentence is gone and the conversations are listed.
+      page.the.answer('sessionReferenceCandidates', conversations);
+      await typeInto(page.editor(), '@kerb'); await settle(260);
+      assert.deepEqual([sessionRows().length, noticeLine()], [1, null]);
+      // Failed once more, and then the panel closed: nothing stays said.
+      page.the.answer('sessionReferenceCandidates', () => ({ ok: false, error: { code: 'session_query_failed', message: 'nope' } }));
+      await typeInto(page.editor(), '@kerberos'); await settle(260);
+      assert.equal(text(noticeLine()), failed);
+      await keyOn(page.editor(), 'Escape');
+      assert.deepEqual([panel(), noticeLine()], [null, null]);
+    } finally { await page.unmount(); }
+  });
+
+  test('while an input method is composing the panel takes no key, as the app\'s own does not: nothing is picked, the highlight does not move and the panel is not closed', async t => {
+    const page = await up(t, { answered: withCandidates });
+    try {
+      await typeInto(page.editor(), '@ke'); await settle(260);
+      const highlighted = () => all(panel(), '[aria-current="true"]').map(node => node.getAttribute('data-index'));
+      assert.deepEqual(highlighted(), ['0']);
+      for (const [key, more] of [['Enter', { isComposing: true }], ['ArrowDown', { keyCode: 229 }], ['Tab', { isComposing: true }], ['Escape', { keyCode: 229 }]]) {
+        await keyOn(page.editor(), key, more);
+        assert.deepEqual([referenceBlocks().length, page.editor().value, highlighted(), panel() !== null], [0, '@ke', ['0'], true], key + ' while composing is left to the input method');
+      }
+      // The composition over, the same key is the panel's.
+      await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([referenceBlocks().length, page.editor().value, panel()], [1, '', null]);
+    } finally { await page.unmount(); }
+  });
+
+  test('an answer that comes after the person typed on is not shown; a request still in flight when the panel closes draws nothing when it lands; and a panel open in one conversation is not open in the next', async t => {
+    const waits = [];
+    const listing = () => { const wait = deferred(); waits.push(wait); return wait.promise; };
+    const names = () => sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName')));
+    const page = await up(t, { answered: { sessionFiles: files, sessionReferenceCandidates: listing } });
+    try {
+      await typeInto(page.editor(), '@kerb'); await settle(260);
+      await typeInto(page.editor(), '@kerberos'); await settle(260);
+      assert.equal(waits.length, 2, 'asked once for each set of words');
+      waits[1].resolve({ ok: true, home: '/Users/x', candidates: [candidate('s1', KERBEROS)] }); await settle();
+      assert.deepEqual(names(), [KERBEROS], 'the answer for the words typed last');
+      waits[0].resolve({ ok: true, home: '/Users/x', candidates: [candidate('old', 'A stale answer')] }); await settle();
+      assert.deepEqual(names(), [KERBEROS], 'the answer to earlier words, arrived late, draws nothing');
+      // The panel is closed while a request is in flight.
+      await typeInto(page.editor(), '@late'); await settle(260);
+      assert.equal(waits.length, 3);
+      await keyOn(page.editor(), 'Escape');
+      assert.equal(panel(), null);
+      waits[2].resolve({ ok: true, home: '/Users/x', candidates: [candidate('late', 'Too late')] }); await settle();
+      assert.deepEqual([panel(), sessionRows().length, page.alerts()], [null, 0, []], 'its answer draws nothing and faults nothing');
+      // Another conversation is opened while the panel is open here, a request in flight: there the panel is not open, and the draft is its own.
+      await typeInto(page.editor(), '@swi'); await settle(260);
+      assert.ok(panel() !== null && waits.length === 4);
+      const other = session({ sessionId: 'dsh-2' });
+      await page.rerender(ChatPane, { backend: other, clients: page.pool, preferences: { transcriptView: 'standard' }, busyEnter: 'queue', renderFactorySlot: () => null,
+        openRemoteFile() {}, inputActions: { insertQuote() {} }, askInSideChat: () => true });
+      await untilConnected({ ...page, backend: other });
+      assert.deepEqual([panel(), page.editor().value, referenceBlocks().length], [null, '', 0]);
+      waits[3].resolve({ ok: true, home: '/Users/x', candidates: [candidate('swi', 'For the other conversation')] }); await settle();
+      assert.deepEqual([panel(), sessionRows().length, page.alerts()], [null, 0, []], 'the answer for the other conversation\'s panel draws nothing here');
+      await typeInto(page.editor(), '@kerb'); await settle(260);
+      assert.deepEqual([waits.length, page.the.sent('sessionReferenceCandidates').at(-1)], [5, { sessionId: 'dsh-2', query: 'kerb' }], 'here the Host is asked for this conversation');
+      waits[4].resolve(conversations({ query: 'kerb' })); await settle();
+      assert.deepEqual(names(), [KERBEROS]);
+    } finally { await page.unmount(); }
+  });
+
+  test('a draft opened again after the conversation it names is gone says so by its block — only once the Host has answered — and the block can still be taken out', async t => {
+    const note = () => all(document, '.rssh-native-composer-referenceNote').map(text);
+    const first = await up(t, { answered: withCandidates });
+    try {
+      await typeInto(first.editor(), '@kerb'); await settle(260); await keyOn(first.editor(), 'Enter');
+      assert.deepEqual([referenceBlocks().length, note()], [1, []]);
+    } finally { await first.unmount(); }
+    // Opened again while the Host has not answered: the block is as it was, and nothing is said.
+    const waiting = deferred();
+    const second = await up(t, { answered: { sessionFiles: files, sessionReferenceCandidates: () => waiting.promise } });
+    try {
+      assert.deepEqual([referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel'))), note()], [[KERBEROS], []], 'nothing is said until the Host answers');
+      assert.deepEqual(second.the.sent('sessionReferenceCandidates'), [{ sessionId: 'dsh-1', query: 's1' }], 'the Host is asked for the conversation it refers to, by its id');
+      waiting.resolve({ ok: true, home: '/Users/x', candidates: [candidate('s2', 'Same place')] }); await settle();
+      assert.deepEqual(note(), ['这个对话已不在应用的对话列表中，发送时可能无法读取。'], 'the Host\'s list no longer has it: said by the block');
+      assert.equal(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + KERBEROS).disabled, false, 'and it can be taken out');
+    } finally { await second.unmount(); }
+    // When the Host fails, that is not a report that the conversation is gone.
+    const third = await up(t, { answered: { sessionFiles: files, sessionReferenceCandidates: () => ({ ok: false, error: { code: 'session_query_failed', message: 'nope' } }) } });
+    try {
+      assert.deepEqual([referenceBlocks().length, note(), page_alerts(third)], [1, [], []]);
+      await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + KERBEROS));
+      assert.deepEqual([referenceBlocks().length, note()], [0, []]);
+    } finally { await third.unmount(); }
+    function page_alerts(page) { return all(page.container, '[role="alert"]').map(text).filter(Boolean); }
+  });
+
+  test('a message the Host refuses for the conversation it refers to is kept — its text and the conversation — and the person is told why in a sentence of the page, not that a message is pending; without the conversation it goes as a new message', async t => {
+    const page = await up(t, { answered: withCandidates });
+    try {
+      const noticeLine = () => one(page.container, '.rssh-native-composer-notice[role="status"]');
+      await typeInto(page.editor(), '@same'); await settle(260); await keyOn(page.editor(), 'Enter');
+      await typeInto(page.editor(), 'what happened before?');
+      const said = { session_reference_self_reference: '不能引用正在写入的这条对话。', session_reference_invalid: '引用的对话无效，请移除后重新选择。',
+        session_reference_too_many: '每条消息最多引用 3 个对话。', session_reference_budget_exceeded: '引用的对话太长，放不进这条消息。' };
+      for (const [code, sentence] of Object.entries(said)) {
+        page.the.answer('acpPrompt', { response: { status: 400 }, answer: refusal(code, 'the Host\'s own words: ' + code) });
+        await clickOn(sendButton(page)); await settle();
+        assert.deepEqual([text(page.notice()), noticeLine(), page.editor().value, referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
+          [sentence, null, 'what happened before?', ['Same place']], code);
+      }
+      // Taken out, what is left is sent as a new message, and nothing is said any more.
+      const refused = page.the.sent('acpPrompt').map(args => args.requestId);
+      await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: Same place'));
+      page.the.answer('acpPrompt', () => { const stream = channel(); page.the.streams.prompts.push(stream); return stream; });
+      await clickOn(sendButton(page)); await settle();
+      const last = page.the.sent('acpPrompt').at(-1);
+      assert.deepEqual([last.text, last.references, refused.includes(last.requestId)], ['what happened before?', undefined, false], 'a new message, without the conversation');
+      assert.deepEqual([text(page.notice()), noticeLine()], ['', null]);
+    } finally { await page.unmount(); }
+    // A queued message that refers to a conversation is not sent into the running turn. When the turn has ended, the Host sends it as a message of
+    // its own: it leaves the queue, stands in the conversation as a sent message, and the line under it is the same as under any other.
+    const queue = [{ requestId: 'q1', text: '@' + KERBEROS + '\n\nwhile you work', attachments: [], references: [{ sessionId: 's1', label: KERBEROS }] }];
+    const waiting = await up(t, { snapshot: agent({ busy: true, capabilities: { steering: { supported: true } }, queuedMessages: queue }) });
+    try {
+      assert.equal(one(waiting.view(), '.rssh-native-queue-preview').textContent.replace(/\s+/g, ' '), '@' + KERBEROS + ' while you work', 'it waits in the queue');
+      await waiting.the.live(event(1, { type: 'queue_snapshot', queuedMessages: [] }), event(2, { turnId: 't2', type: 'user_message', requestId: 'q1', text: queue[0].text,
+        references: [{ sessionId: 's1', label: KERBEROS, retainedMessages: 5, omittedMessages: 3, truncated: true }] }), event(3, { turnId: 't2', type: 'turn_start' }));
+      assert.deepEqual([one(waiting.view(), '.rssh-native-queue-row'), all(waiting.view(), '.rssh-native-user-bubble').map(text).at(-1), recallRows().map(text)],
+        [null, '@' + KERBEROS + '\n\nwhile you work', ['跨会话召回 · ' + KERBEROS]], 'sent as its own message, with the line under it');
+      await openRecall(recallRows()[0]);
+      assert.deepEqual(recallLines(), [[KERBEROS, '保留 5 条', '省略 3 条', '已截断']]);
+    } finally { await waiting.unmount(); }
+  });
+
+  test('a title that is very long, or made of emoji and combining characters, is shown as the Host gave it; a conversation without a title is not offered; and the conversation being written in is not offered', async t => {
+    const long = '很长的标题'.repeat(60), marks = '👩\u200d💻e\u0301🇨🇳' + 'a\u0308'.repeat(40);
+    const page = await up(t, { answered: { sessionFiles: files, sessionReferenceCandidates: () => ({ ok: true, home: '/Users/x', candidates: [
+      candidate('long', long), candidate('marks', marks, { cwd: '/Users/x/' + 'd'.repeat(120) }), candidate('dsh-1', 'The conversation being written in'), candidate('empty', ''), null, 'x'] }) } });
+    try {
+      await typeInto(page.editor(), '@ma'); await settle(260);
+      assert.deepEqual([sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName'))), sessionRows().map(node => node.title)],
+        [[long, marks], [long, marks]], 'each by the title the Host gave, whole; nothing else is offered');
+      assert.ok(text(panel()).indexOf('The conversation being written in') < 0, 'the conversation being written in is not offered');
+      assert.equal(text(one(sessionRows()[1], '.ra-acp-cmd-sessionDetail')), '~/' + 'd'.repeat(120) + ' · 5分钟', 'and where it is, as the Host gave it');
+      await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel'))), buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + marks).title], [[marks], '移除引用的对话'], 'the block names it as it is');
+      // An answer that lists nothing says so; the words that there are none are the app's own.
+      page.the.answer('sessionReferenceCandidates', () => ({ ok: true, home: '/Users/x', candidates: [candidate('empty', '')] }));
+      await typeInto(page.editor(), '@nothing'); await settle(260);
+      assert.deepEqual([sessionRows().length, all(panel(), '[role="status"]').map(text)], [0, ['无匹配文件', '无匹配对话']]);
+    } finally { await page.unmount(); }
   });
 }

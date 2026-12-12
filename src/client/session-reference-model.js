@@ -15,20 +15,53 @@ export function readReference(value) {
  * The conversations the Host answered for the `@` panel.
  * @returns one row per conversation answered — its id, the title the app shows, its working directory when it has one, whether that is where the
  *   open conversation is, and its time — or `null` when the Host did not answer a list. Nothing is listed the Host has not said.
+ * @param open  the id of the conversation being written in: it is never offered, as the app's own picker never offers it
  */
-export function readCandidates(result) {
+export function readCandidates(result, open) {
   if (!result || result.ok !== true || !Array.isArray(result.candidates)) return null;
   return result.candidates.flatMap(candidate => {
     const reference = readReference(candidate);
-    if (!reference.length) return [];
+    if (!reference.length || reference[0].sessionId === open) return [];
     return [{ ...reference[0], title: typeof candidate.displayTitle === 'string' && candidate.displayTitle ? candidate.displayTitle : reference[0].label,
       ...(typeof candidate.cwd === 'string' && candidate.cwd ? { cwd: candidate.cwd } : {}), sameWorkspace: candidate.sameWorkspace === true,
       updatedAt: Number.isFinite(candidate.updatedAt) ? candidate.updatedAt : null }];
   });
 }
 
+// Up to where the person's caret is in a text — its end when no caret was given, or one that is not a place in the text.
+const upToCaret = (value, caret) => value.slice(0, Number.isInteger(caret) && caret >= 0 ? Math.min(caret, value.length) : value.length);
+// ADAPT: dsh-client-ui-input-trigger activeAtToken. The mention that ends where the text ends: an `@` at the start of a line or after a space and
+// what was typed after it. A `"` right after the `@` makes it a quoted one, whose words may have spaces and which the app gives to the files alone.
+function mentionIn(before) {
+  const quoted = /(?:^|\s)(@"([^"]*))$/u.exec(before);
+  const found = quoted || /(?:^|\s)(@([^\s]*))$/u.exec(before);
+  return found ? { start: before.length - found[1].length, query: quoted ? quoted[2] : found[2], quoted: !!quoted } : null;
+}
+
+/** What is being typed after `@`, up to the caret — nothing when no `@` stands at the start of a line or after a space there. */
+export function atMention(value, caret) {
+  if (typeof value !== 'string') return null;
+  const found = mentionIn(upToCaret(value, caret));
+  return found ? { query: found.query, quoted: found.quoted } : null;
+}
+
+/**
+ * The text with the `@` and what was typed after it — up to the caret — replaced: taken out when a file or a conversation was chosen, or
+ * written on with `text` when a folder is entered. What stands after the caret is left as it is; without a mention there, the text is as it was.
+ */
+export function replaceMention(value, caret, text = '') {
+  if (typeof value !== 'string') return value;
+  const before = upToCaret(value, caret), found = mentionIn(before);
+  return found ? before.slice(0, found.start) + text + value.slice(before.length) : value;
+}
+
 /** The Host's home directory as the answer gave it; none was given, so no path is shortened. */
 export const readHome = result => result?.ok === true && typeof result.home === 'string' ? result.home : '';
+
+/** What the page says of the Host's refusal of the conversations a message refers to (lib/session-reference.js), each in its own words; nothing for any other failure, whose words stay the Host's. */
+const REFUSED = { session_reference_self_reference: 'acp.referenceSelf', session_reference_invalid: 'acp.referenceInvalid', session_reference_too_many: 'acp.referenceTooMany',
+  session_reference_budget_exceeded: 'acp.referenceBudget' };
+export const referenceRefusal = (code, t) => typeof code === 'string' && Object.hasOwn(REFUSED, code) ? t(REFUSED[code], { count: MAX_REFERENCES }) : '';
 
 // ADAPT: dsh-client-ui-primitives relativeTime. How long ago a time was, as the app's rows say it: now, in minutes, hours, days, months or years.
 export function relativeTime(time, now) {
@@ -73,10 +106,12 @@ export function readSentReferences(value) {
   });
 }
 
-/** One line under a sent message for a conversation it referred to: which, how many of its messages were kept and how many left out, and that it was cut. */
-export function referenceLine(reference, t) {
-  const head = t('acp.referenceSummary', { labels: reference.label });
-  if (reference.unreadable) return `${head} · ${t('acp.referenceUnreadable')}`;
-  return [head, t('acp.recallCounts', { retained: reference.retained, omitted: reference.omitted }),
-    ...(reference.truncated ? [t('acp.recallTruncated')] : [])].join(' · ');
+/**
+ * What is said of one conversation under a sent message once that line is opened, as the app says it: how many of its messages were kept and how many
+ * left out, and that it was cut — or, for one the Host could not read, that it was not sent. One item per part that must not be broken inside.
+ */
+export function recallParts(reference, t) {
+  if (reference.unreadable) return [t('acp.referenceUnreadable')];
+  return [t('acp.recallCounts', { retained: reference.retained, omitted: reference.omitted }), ...(reference.truncated ? [t('acp.recallTruncated')] : [])]
+    .flatMap(text => text.split(' · '));
 }

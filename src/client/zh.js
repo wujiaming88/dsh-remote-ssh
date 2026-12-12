@@ -194,7 +194,7 @@ export default {
   "acp.nestedCalls": "嵌套调用 {count} 个",
   "acp.nativeEventFallback": "原生事件",
   "acp.commandsPanel": "命令与技能",
-  // A message that refers to other conversations. 「文件与文件夹」, 「对话」, 「（无工作目录）」, the times, 「引用会话 · {labels}」,
+  // A message that refers to other conversations. 「文件与文件夹」, 「对话」, 「（无工作目录）」, the times, 「跨会话召回」,
   // 「保留 {retained} 条 · 省略 {omitted} 条」 and 「已截断」 are the app's own words (DSH 0.2.2-rc.5, dsh-client-ui-reference and
   // dsh-client-ui-chat).
   "acp.sectionFiles": "文件与文件夹",
@@ -211,8 +211,14 @@ export default {
   "acp.referenceLimit": "每条消息最多引用 {count} 个对话。",
   "acp.referenceNoSteer": "引用了对话的消息不能追加到正在运行的一轮，本次未发送。请改为排队发送：本轮结束后它会作为新的消息发送。草稿已保留。",
   "acp.queueSendNowReference": "这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。",
-  "acp.referenceSummary": "引用会话 · {labels}",
+  "acp.sessionRecall": "跨会话召回",
   "acp.recallCounts": "保留 {retained} 条 · 省略 {omitted} 条",
   "acp.recallTruncated": "已截断",
-  "acp.referenceUnreadable": "无法读取，未发送"
+  "acp.referenceUnreadable": "无法读取，未发送",
+  "acp.sessionsListFailed": "无法读取对话列表。",
+  "acp.referenceSelf": "不能引用正在写入的这条对话。",
+  "acp.referenceInvalid": "引用的对话无效，请移除后重新选择。",
+  "acp.referenceTooMany": "每条消息最多引用 {count} 个对话。",
+  "acp.referenceBudget": "引用的对话太长，放不进这条消息。",
+  "acp.referenceGone": "这个对话已不在应用的对话列表中，发送时可能无法读取。"
 };

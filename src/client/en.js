@@ -194,7 +194,7 @@ export default {
   "acp.nestedCalls": "{count} nested call(s)",
   "acp.nativeEventFallback": "Native event",
   "acp.commandsPanel": "Commands and skills",
-  // A message that refers to other conversations. "Files & folders", "Sessions", "(no cwd)", the times, "Referenced session · {labels}",
+  // A message that refers to other conversations. "Files & folders", "Sessions", "(no cwd)", the times, "Session recall",
   // "{retained} kept · {omitted} omitted" and "truncated" are the app's own words (DSH 0.2.2-rc.5, dsh-client-ui-reference and
   // dsh-client-ui-chat).
   "acp.sectionFiles": "Files & folders",
@@ -211,8 +211,14 @@ export default {
   "acp.referenceLimit": "At most {count} conversations can be referenced by one message.",
   "acp.referenceNoSteer": "A message that references conversations cannot be added to the running turn, so it was not sent. Queue it instead: it is sent as a new message after this turn. Your draft is kept.",
   "acp.queueSendNowReference": "This message references conversations, so it cannot be sent into the running turn. It remains queued and is sent as a new message after this turn.",
-  "acp.referenceSummary": "Referenced session · {labels}",
+  "acp.sessionRecall": "Session recall",
   "acp.recallCounts": "{retained} kept · {omitted} omitted",
   "acp.recallTruncated": "truncated",
-  "acp.referenceUnreadable": "Could not be read; not sent"
+  "acp.referenceUnreadable": "Could not be read; not sent",
+  "acp.sessionsListFailed": "Couldn't read the list of conversations.",
+  "acp.referenceSelf": "A message cannot reference the conversation it is written in.",
+  "acp.referenceInvalid": "A referenced conversation is not valid. Remove it and choose it again.",
+  "acp.referenceTooMany": "At most {count} conversations can be referenced by one message.",
+  "acp.referenceBudget": "The referenced conversations are too long to fit in this message.",
+  "acp.referenceGone": "This conversation is no longer in the app's list; it may not be readable when sent."
 };

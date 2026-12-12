@@ -11,11 +11,21 @@
 .rssh-native-user-quote { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 6px; max-width: 100%; margin: 0; padding: 6px 10px; border-left: 2px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .12)); border-radius: 8px; background: var(--dsw-alias-fill-l2, rgba(0, 0, 0, .05)); color: var(--dsw-alias-label-secondary, inherit); font: var(--dsw-font-xs-13, 13px/1.5 sans-serif); }
 .rssh-native-user-quoteMark { color: var(--dsw-alias-label-tertiary, inherit); font-size: 16px; line-height: 1.5; user-select: none; }
 .rssh-native-user-quoteText { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-/* What a sent message referred to: one line under it for each conversation (ui-chat's RecallBody). */
+/* What a sent message referred to, as the app draws what it recalled for one (DSH 0.2.2-rc.5, ui-chat's ContextInjectionRow and RecallBody): a line
+   that opens — the conversation's mark, 「跨会话召回」, a dot, the titles cut with an ellipsis, a chevron — and, opened, one line for each conversation,
+   whose parts are each a whole, so that a narrow window wraps between them and never inside a number. The app's colour tokens only. */
 .rssh-native-user-references { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 100%; margin: 0; color: var(--dsw-alias-label-secondary, inherit); font: var(--dsh-font-xs-13, 13px/1.5 sans-serif); }
-.rssh-native-user-reference { display: flex; align-items: center; column-gap: 6px; max-width: 100%; min-width: 0; }
+.rssh-native-user-referenceToggle { display: flex; align-items: center; column-gap: 6px; max-width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rssh-native-user-referenceToggle:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .rssh-native-user-referenceIcon { display: inline-flex; flex: none; }
-.rssh-native-user-referenceLine { min-width: 0; overflow-wrap: anywhere; }
+.rssh-native-user-referenceTitle { flex: none; white-space: nowrap; }
+.rssh-native-user-referenceLabels { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rssh-native-user-referenceChevron { flex: none; color: var(--dsw-alias-label-secondary, inherit); }
+.rssh-native-user-referenceOpen > .rssh-native-user-referenceToggle .rssh-native-user-referenceChevron { transform: rotate(180deg); }
+.rssh-native-user-recalls { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.rssh-native-user-recall { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 6px; max-width: 100%; min-width: 0; }
+.rssh-native-user-recallLabel { min-width: 0; overflow-wrap: anywhere; }
+.rssh-native-user-recallPart { flex: none; white-space: nowrap; }
 .rssh-native-user-bubble { max-width: 100%; padding: 10px 16px; border-radius: var(--dsw-radius-xl); background: var(--dsw-specific-bubble); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size, 14px); line-height: calc(22px + var(--dsh-content-font-delta, 0px)); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
 .rssh-native-assistant { display: flex; flex-direction: column; font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); }
 .rssh-native-assistant-body { --dsh-assistant-block-gap: 16px; display: flex; flex-direction: column; gap: var(--dsh-assistant-block-gap); min-width: 0; }

@@ -4,7 +4,7 @@
 // each (dsh-client-ui-chat, RecallBody). MIT.
 import React from 'react';
 import {h,NativeIcon} from './shared.js';
-import {sessionDescription,referenceLine,readSentReferences} from './session-reference-model.js';
+import {sessionDescription,recallParts,readSentReferences} from './session-reference-model.js';
 
 /**
  * The 「对话」 rows of the `@` panel, after its files.
@@ -26,22 +26,41 @@ export function SessionRows({candidates,offset,active,onPick,onHover,now,home,t}
       h('span',{className:'ra-acp-cmd-sessionDetail'},sessionDescription(candidate,{now,home},t)))));
 }
 
-/** Each conversation the draft refers to, as a block above the composer: its icon, its title, and a way to take it back. */
-export function ComposerReferences({references,onRemove,t}) {
+/**
+ * Each conversation the draft refers to, as a block above the composer: its icon, its title, and a way to take it back. Of one the Host no longer
+ * lists (`gone`, by id) the block says that it can no longer be read; it can be taken out as any other.
+ */
+export function ComposerReferences({references,gone=[],onRemove,t}) {
+  const unreadable=reference=>gone.includes(reference.sessionId);
   return h('div',{className:'rssh-native-composer-references'},references.map(reference=>
-    h('div',{key:reference.sessionId,className:'rssh-native-composer-reference'},
+    h('div',{key:reference.sessionId,className:'rssh-native-composer-reference'+(unreadable(reference)?' rssh-native-composer-referenceUnreadable':'')},
       h('span',{className:'rssh-native-composer-referenceIcon','aria-hidden':'true'},h(NativeIcon,{name:'message',size:16})),
       h('span',{className:'rssh-native-composer-referenceLabel'},reference.label),
       h('button',{type:'button',className:'rssh-native-composer-referenceRemove',
         'aria-label':`${t('acp.removeReference')}: ${reference.label}`,title:t('acp.removeReference'),
-        onClick:()=>onRemove(reference.sessionId)},'×'))));
+        onClick:()=>onRemove(reference.sessionId)},'×'),
+      unreadable(reference)?h('span',{className:'rssh-native-composer-referenceNote',role:'status'},t('acp.referenceGone')):null)));
 }
 
-/** One line under a sent message for each conversation it referred to. */
+/**
+ * Under a sent message, as the app draws what it recalled for one (dsh-client-ui-chat's ContextInjectionRow and RecallBody): one line that opens —
+ * the conversation's mark, 「跨会话召回」 and the conversations' titles — and, opened, one line for each conversation. A line's parts are each a
+ * whole — a title, a count — so that a narrow window wraps between them and never inside a number.
+ */
 export function SentReferences({value,t}) {
   const references=readSentReferences(value);
-  return references.length?h('div',{className:'rssh-native-user-references'},references.map((reference,index)=>
-    h('div',{key:index,className:'rssh-native-user-reference'},
+  const [open,setOpen]=React.useState(false),listId=React.useId();
+  if(!references.length)return null;
+  return h('div',{className:'rssh-native-user-references'+(open?' rssh-native-user-referenceOpen':'')},
+    h('button',{type:'button',className:'rssh-native-user-referenceToggle','aria-expanded':open,'aria-controls':open?listId:undefined,
+      onClick:()=>setOpen(value=>!value)},
       h('span',{className:'rssh-native-user-referenceIcon','aria-hidden':'true'},h(NativeIcon,{name:'message',size:14})),
-      h('span',{className:'rssh-native-user-referenceLine'},referenceLine(reference,t))))):null;
+      h('span',{className:'rssh-native-user-referenceTitle'},t('acp.sessionRecall')),
+      h('span',{className:'rssh-native-user-referenceSep','aria-hidden':'true'},' · '),
+      h('span',{className:'rssh-native-user-referenceLabels'},references.map(reference=>reference.label).join(', ')),
+      h(NativeIcon,{name:'chevron-down',size:14,className:'rssh-native-user-referenceChevron'})),
+    open?h('ul',{id:listId,className:'rssh-native-user-recalls'},references.map((reference,index)=>
+      h('li',{key:index,className:'rssh-native-user-recall'},
+        h('span',{className:'rssh-native-user-recallLabel'},reference.label),
+        recallParts(reference,t).map((part,at)=>h('span',{key:at,className:'rssh-native-user-recallPart'},part))))):null);
 }
