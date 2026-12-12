@@ -99,3 +99,14 @@ test('agent mark remains a trailing slot and never registers a leading cell',()=
   const dispose=installSessionAgentMark({slots:{inject(name,fn){calls.push(name);return fn();},register(options,component){registrations.push({options,component});return()=>{};}}},{});
   assert.deepEqual(calls,['sidebar.session.row.trailing']);assert.equal(registrations[0].options.id,'remote-ssh.agent');assert.equal(registrations[0].options.order,-100);const entry=registrations[0].component({});const drawn=typeof entry.type?.prototype?.render==='function'?new entry.type(entry.props).render():entry;assert.equal(drawn.type,RemoteSessionAgentMark,'the entry registered is the agent mark, drawn through the guard');assert.equal(typeof dispose,'function');
 });
+
+test('an agent whose mark is the official picture has it drawn by the stylesheet, in its own colours and with no mask over it; one whose mark is a mask has that and nothing else',t=>{
+  const hers=fixture(t,{agent:'hermes'}),picture=hers.getTitle().firstChild;
+  assert.equal(hers.getTitle().dataset.rsshAgent,'hermes');
+  assert.equal(picture.className,'rssh-agent-title-icon');assert.equal(picture.style.display,'','the mark is shown');
+  assert.equal(picture.dataset.rsshMark,'image','and the stylesheet is told to draw the picture');
+  assert.equal(picture.style.maskImage,'');assert.equal(picture.style.webkitMaskImage,'','with no mask over it');
+  const his=fixture(t,{agent:'claude'}),mask=his.getTitle().firstChild;
+  assert.equal(mask.dataset.rsshMark,undefined,'a one-colour mark carries no picture');
+  assert.match(mask.style.maskImage,/^url\("data:image\/svg\+xml,/);assert.equal(mask.style.display,'');
+});

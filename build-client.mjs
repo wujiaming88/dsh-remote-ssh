@@ -2,18 +2,24 @@ import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-// The running line's whale tail is the app's own animation, copied as
-// src/client/assets/running-whale@2x.png (THIRD_PARTY_NOTICES.md). Only lib/*.js is published, so the stylesheet keeps
-// the app's own reference and the build puts the picture's bytes in its place: one file, read here, never a second copy.
-const whaleReference = "url('./assets/running-whale@2x.png')";
-const whale = await readFile(new URL('./src/client/assets/running-whale@2x.png', import.meta.url));
-const inlineWhale = {
-  name: 'inline-running-whale',
+// Pictures the stylesheet names by their file under src/client/assets/. The running line's whale tail is the app's own
+// animation, copied as running-whale@2x.png (THIRD_PARTY_NOTICES.md); Hermes' mark is the official logo of Hermes'
+// own site, light and dark, copied as hermes-logo.png and hermes-logo-dark.png (src/client/agent-icon.js says where
+// from). Only lib/*.js is published, so the stylesheet keeps each picture's file reference and the build puts the
+// picture's bytes in its place: each file is read here, never a second copy.
+const pictures = ['running-whale@2x.png', 'hermes-logo.png', 'hermes-logo-dark.png'];
+const inlinePictures = {
+  name: 'inline-pictures',
   setup(builder) {
     builder.onLoad({ filter: /[/\\]src[/\\]client[/\\]styles\.css$/ }, async ({ path }) => {
-      const css = await readFile(path, 'utf8');
-      if (!css.includes(whaleReference)) throw new Error(`src/client/styles.css no longer references the running whale as ${whaleReference}`);
-      return { contents: css.replace(whaleReference, `url("data:image/png;base64,${whale.toString('base64')}")`), loader: 'text' };
+      let css = await readFile(path, 'utf8');
+      for (const picture of pictures) {
+        const reference = `url('./assets/${picture}')`;
+        if (!css.includes(reference)) throw new Error(`src/client/styles.css no longer references ${picture} as ${reference}`);
+        const bytes = await readFile(new URL(`./src/client/assets/${picture}`, import.meta.url));
+        css = css.replace(reference, `url("data:image/png;base64,${bytes.toString('base64')}")`);
+      }
+      return { contents: css, loader: 'text' };
     });
   },
 };
@@ -30,7 +36,7 @@ const result = await build({
   treeShaking: true,
   legalComments: 'none',
   metafile: true,
-  plugins: [inlineWhale],
+  plugins: [inlinePictures],
 });
 const code = result.outputFiles[0].text;
 const publicRuntimeImports = new Set(['react']);

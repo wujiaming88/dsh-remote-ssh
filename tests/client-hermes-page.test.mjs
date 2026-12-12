@@ -210,6 +210,64 @@ test('the sentence for a side conversation that cannot be opened while its conve
   assert.equal(messages.en['side.failed.busy'], 'Hermes is answering; the side conversation can be opened once this turn has ended.');
 });
 
+test('Hermes\' mark is the official picture of the site\'s logo, small and in its own colours: the stylesheet names it for each theme, writes no colour of its own, and the published bundle carries it', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { inflateSync } = await import('node:zlib');
+  const asset = name => new URL(`../src/client/assets/${name}`, import.meta.url);
+  // Reads an 8-bit RGBA PNG that is not interlaced, pixel by pixel, as the picture's own bytes state them.
+  const pixels = file => {
+    const bytes = readFileSync(file); let at = 8, width, height; const data = [];
+    while (at < bytes.length) {
+      const length = bytes.readUInt32BE(at), type = bytes.toString('latin1', at + 4, at + 8), body = bytes.subarray(at + 8, at + 8 + length);
+      if (type === 'IHDR') { width = body.readUInt32BE(0); height = body.readUInt32BE(4); assert.deepEqual([...body.subarray(8, 13)], [8, 6, 0, 0, 0], '8 bits per channel, RGBA, not interlaced'); }
+      if (type === 'IDAT') data.push(body);
+      at += 12 + length; if (type === 'IEND') break;
+    }
+    const raw = inflateSync(Buffer.concat(data)), stride = width * 4, rows = []; let above = Buffer.alloc(stride);
+    for (let y = 0; y < height; y++) {
+      const kind = raw[y * (stride + 1)], line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+      for (let x = 0; x < stride; x++) {
+        const left = x >= 4 ? line[x - 4] : 0, up = above[x], corner = x >= 4 ? above[x - 4] : 0;
+        if (kind === 1) line[x] = (line[x] + left) & 255; else if (kind === 2) line[x] = (line[x] + up) & 255;
+        else if (kind === 3) line[x] = (line[x] + ((left + up) >> 1)) & 255;
+        else if (kind === 4) { const p = left + up - corner, a = Math.abs(p - left), b = Math.abs(p - up), c = Math.abs(p - corner); line[x] = (line[x] + (a <= b && a <= c ? left : b <= c ? up : corner)) & 255; }
+        else assert.equal(kind, 0, 'a filter the reader knows');
+      }
+      rows.push(line); above = line;
+    }
+    return { width, height, bytes, rows };
+  };
+  // The page draws a mark in a 14 px box; 56 px is the same picture at four times that.
+  for (const [name, colour, theme] of [['hermes-logo.png', [0, 0, 0], 'light'], ['hermes-logo-dark.png', [255, 255, 255], 'dark']]) {
+    const picture = pixels(asset(name));
+    assert.deepEqual([picture.width, picture.height], [56, 56], `${name}: the size the page's mark needs, and no more`);
+    assert.ok(picture.bytes.length < 4096, `${name}: a few kilobytes — ${picture.bytes.length} bytes`);
+    const seen = new Set(); let drawn = 0;
+    for (const line of picture.rows) for (let x = 0; x < line.length; x += 4) if (line[x + 3] > 0) { drawn++; seen.add(`${line[x]},${line[x + 1]},${line[x + 2]}`); }
+    assert.deepEqual([...seen], [colour.join(',')], `${name}: every pixel drawn is of one colour, the site's figure in the ${theme} theme`);
+    assert.ok(drawn > picture.width * picture.height / 4 && drawn < picture.width * picture.height * 3 / 4, `${name}: a figure with a transparent ground about it`);
+  }
+  // What the stylesheet says: the light picture in the rule of the mark, the dark picture in the rule for the dark theme alone.
+  const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
+  const selector = '.rssh-agent-title-icon[data-rssh-mark="image"]';
+  const rule = new RegExp(`(?:^|\\})(${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\})`, 'm').exec(css);
+  assert.ok(rule, 'the stylesheet has a rule for a mark that is a picture');
+  const [, lightText] = rule;
+  assert.match(lightText, /background-image: url\('\.\/assets\/hermes-logo\.png'\)/); assert.doesNotMatch(lightText, /logo-dark/);
+  assert.match(lightText, /background: none;/, 'no colour of the page is painted under the picture');
+  assert.match(lightText, /opacity: 1;/, 'and the picture is shown as it is, not made faint');
+  const dark = new RegExp(`@media \\(prefers-color-scheme: dark\\) \\{ ${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{ background-image: url\\('\\.\\/assets\\/hermes-logo-dark\\.png'\\); \\} \\}`).exec(css);
+  assert.ok(dark, 'and the dark picture only under the condition under which the app\'s own colours turn dark');
+  assert.equal(css.split('hermes-logo-dark.png').length - 1, 1, 'the dark picture is named once, there');
+  assert.doesNotMatch(lightText + dark[0], /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|\b(white|black)\b/i, 'no colour is written outside the pictures');
+  // And the published bundle: both pictures inside it, by the build that inlines them, and no file path left behind.
+  const bundle = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
+  for (const name of ['hermes-logo.png', 'hermes-logo-dark.png']) {
+    assert.ok(bundle.includes(`data:image/png;base64,${readFileSync(asset(name)).toString('base64')}`), `${name} is carried inside the published bundle`);
+    assert.equal(bundle.includes(`assets/${name}`), false, 'and no path is left that the published package could not serve');
+  }
+});
+
 test('while a Hermes session is being created the page keeps waiting: nothing gives up or fails before the Host answers', async t => {
   const { SessionClient } = await import('../src/client/session.js');
   // The page's own clock, moved by hand: the start takes 13 to 22 s on the owner's machines, minutes the first time on one.

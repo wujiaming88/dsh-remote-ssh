@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultPermissionForAgent, permissionMessageKey, permissionScopeKey, permissionValuesForAgent, sessionBackendPayload, sessionFormForAgent } from '../src/client/session-setup-model.js';
 import { ACP_AGENTS } from '../lib/acp-agents.js';
-import { AGENT_ICON_NAMES, agentMask } from '../src/client/agent-icon.js';
+import { AGENT_ICON_NAMES, agentMask, agentMark } from '../src/client/agent-icon.js';
 import { initialState, reduceEvent } from '../src/client/events.js';
 import { toolHeaderPresentation, toolInputPath } from '../src/client/tool-header-model.js';
 import { mapPermissionRequest, mapSessionUpdate } from '../lib/acp-events.js';
@@ -47,7 +47,7 @@ test('a selection is sent only with a permission the agent can honour', () => {
   assert.deepEqual(sessionBackendPayload('d1', { type: 'traecli', permission: 'acceptEdits' }), { error: 'invalid' });
 });
 
-test('every agent of the catalog shows its own monochrome mark, and nothing else does', () => {
+test('every agent of the catalog has its own mark, and nothing else does', () => {
   assert.equal(AGENT_ICON_NAMES.traecli, 'TRAE');
   assert.equal(agentMask('nope'), '');
   for (const agent of ['claude', 'codex', 'pi', 'traecli']) assert.match(agentMask(agent), /^url\("data:image\/svg\+xml,%3Csvg/);
@@ -55,7 +55,9 @@ test('every agent of the catalog shows its own monochrome mark, and nothing else
   // The TRAE mark is drawn in one colour like the others, whatever colour the site gives it.
   assert.match(decodeURIComponent(agentMask('traecli')), /viewBox="0 0 28 21"><path fill="#000"/);
   assert.equal(AGENT_ICON_NAMES.hermes, 'Hermes');
-  assert.match(decodeURIComponent(agentMask('hermes')), /^url\("data:image\/svg\+xml,<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 24 24"><path fill="#000" d="M12 \.5/);
+  // Hermes' mark is the official picture of its logo, drawn by the stylesheet in its own colours — never a mask.
+  assert.equal(agentMark('hermes'), 'image');
+  assert.equal(agentMask('hermes'), '');
 });
 
 test('an approval that names no target shows the one its tool call already reported', () => {

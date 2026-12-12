@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { realpathSync } from 'node:fs';
+import { realpathSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -820,6 +820,34 @@ if (!installed || !uiDeps) {
       assert.equal(iconOf(five.children[1]), null, 'closed, the marks the plugin painted are taken away'); assert.equal(five.children[1].dataset.rsshAgent, undefined);
       assert.equal(rows.four.children[1].dataset.rsshAgent, undefined);
     } finally { for (const cleanup of cleanups.splice(0)) cleanup(); holder.remove(); }
+  });
+  test('a row of a Hermes conversation shows the mark as the official picture, which the stylesheet draws in its own colours — its dark picture in the dark theme — and never as a mask', async () => {
+    // What the stylesheet says, as a browser reads it.
+    const style = document.createElement('style'); style.textContent = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8'); document.head.append(style);
+    const selector = '.rssh-agent-title-icon[data-rssh-mark="image"]', rules = [...style.sheet.cssRules];
+    const light = rules.find(rule => rule.selectorText === selector);
+    const dark = rules.flatMap(rule => rule.media ? [...rule.cssRules] : []).find(rule => rule.selectorText === selector);
+    const statuses = store({ byId: { s1: { agent: 'hermes' } } });
+    const useStatuses = selector => { const read = () => selector(statuses.getSnapshot()); return React.useSyncExternalStore(statuses.subscribe, read, read); };
+    let page;
+    try {
+      assert.match(light.style.cssText, /background-image: url\('\.\/assets\/hermes-logo\.png'\)/, 'in a light page the figure is the site\'s black one');
+      assert.match(rules.find(rule => rule.media && rule.cssRules.includes(dark)).media.mediaText, /prefers-color-scheme: dark/, 'and only in a dark page is it the white one');
+      assert.match(dark.style.cssText, /background-image: url\('\.\/assets\/hermes-logo-dark\.png'\)/);
+      page = await mount(() => React.createElement('div', { role: 'treeitem' }, React.createElement('span'), React.createElement('span', { className: 'native_title_a' }, 'A Hermes conversation'),
+        React.createElement(RemoteSessionAgentMark, { sessionId: 's1', useRemoteSessionStatuses: useStatuses })));
+      const row = page.container.querySelector('[role="treeitem"]'), title = row.children[1], picture = title.firstChild;
+      assert.equal(title.dataset.rsshAgent, 'hermes'); assert.equal(picture.className, 'rssh-agent-title-icon');
+      assert.equal(picture.style.display, '', 'the mark is shown');
+      assert.equal(picture.getAttribute('data-rssh-mark'), 'image', 'and it is the picture the stylesheet draws');
+      assert.equal(picture.style.maskImage + picture.style.webkitMaskImage, '', 'with no mask over it: a drawn figure is not one colour');
+      await act(async () => { statuses.set({ byId: { s1: { agent: 'claude' } } }); });
+      const mask = title.firstChild;
+      assert.equal(title.dataset.rsshAgent, 'claude'); assert.notEqual(mask, picture);
+      assert.equal(mask.hasAttribute('data-rssh-mark'), false, 'a one-colour mark carries no picture'); assert.match(mask.style.maskImage, /^url\("data:image\/svg\+xml,/, 'and is a mask, as before');
+      await act(async () => { statuses.set({ byId: { s1: { agent: 'hermes' } } }); });
+      assert.equal(title.firstChild.getAttribute('data-rssh-mark'), 'image'); assert.equal(title.firstChild.style.maskImage, '');
+    } finally { if (page) await page.unmount(); style.remove(); }
   });
   test('where the page has no observer, or no body, the plugin paints nothing', () => {
     const previous = globalThis.MutationObserver; const row = sessionRow('x'); document.body.append(row);

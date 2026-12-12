@@ -1,15 +1,18 @@
 import {guarded} from './guard.js';
 import React from 'react';
 import {h,NAMESPACE} from './shared.js';
-import {agentMask,AGENT_ICON_NAMES} from './agent-icon.js';
+import {agentMask,agentMark,AGENT_ICON_NAMES} from './agent-icon.js';
 
 function rowTitle(row) { return row?.querySelector('[class*="_title_"]') || row?.children?.[1] || null; }
 function paintAgentIcon(title,agent,preferred=null) {
   let icon=preferred|| (title.firstChild?.className==='rssh-agent-title-icon'?title.firstChild:null);
   if(!icon){icon=document.createElement('span');icon.className='rssh-agent-title-icon';icon.setAttribute('aria-hidden','true');}
   if(title.firstChild!==icon)title.insertBefore(icon,title.firstChild);
-  // An agent without a mark shows none, never a blank block in its place.
-  const mask=agentMask(agent);icon.style.display=mask?'':'none';
+  // An agent without a mark shows none, never a blank block in its place. One whose mark is a picture has it drawn by
+  // the stylesheet in its own colours, with no mask over it; one whose mark is a mask has that mask and nothing else.
+  const mark=agentMark(agent),mask=mark==='mask'?agentMask(agent):'';
+  icon.style.display=mark?'':'none';
+  if(mark==='image')icon.dataset.rsshMark='image';else delete icon.dataset.rsshMark;
   icon.style.maskImage=mask;icon.style.webkitMaskImage=mask;title.dataset.rsshAgent=agent;
   return icon;
 }
