@@ -156,28 +156,59 @@ test('the text that follows the person\'s message is the app\'s: the conversatio
   assert.deepEqual(plain.references.map(item => [item.label, item.truncated]), [['one', false], ['two', false]], 'a conversation is named by its id when no title was given');
 });
 
-test('a conversation that cannot be read is said of and left out of the text; one that cannot fit is a refusal', async () => {
-  const { sources: list, calls } = sources({ opened: { fine: surface([said('user', text('readable'), 0)], { id: 'fine' }) },
-    refusing: { lost: Object.assign(new Error('stored session "lost" is corrupt'), { code: 'SESSION_QUERY_CORRUPT_SESSION' }), elsewhere: new Error('No such file'), broken: 'not even an error' } });
+test('a conversation that cannot be read refuses the whole message, as the app refuses it: none of it is sent, and the refusal says which one and why', async () => {
+  const { sources: list, calls } = sources({ opened: { fine: surface([said('user', text('readable'), 0)], { id: 'fine' }),
+    // A snapshot that names a cut its own events go past.
+    cut: surface([Object.assign(said('user', text('past the cut'), 1), { seq: 1 })], { id: 'cut', capturedThroughSeq: 0 }) },
+    refusing: { lost: Object.assign(new Error('stored session "lost" is corrupt'), { code: 'SESSION_QUERY_CORRUPT_SESSION' }),
+      elsewhere: Object.assign(new Error('session "elsewhere" not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }),
+      stored: Object.assign(new Error('failed to read stored session'), { code: 'SESSION_QUERY_PERSISTENCE_FAILED' }),
+      newer: Object.assign(new Error('failed to read stored session'), { cause: Object.assign(new Error('v9'), { name: 'SessionFormatUnsupportedError' }) }),
+      broken: 'not even an error' } });
   const references = createSessionReferences({ sources: list });
-  const prepared = await references.prepare({ open: 'open', references: [{ sessionId: 'fine', label: 'Fine' }, { sessionId: 'lost', label: 'Lost' }, { sessionId: 'elsewhere', label: 'Elsewhere' }] });
-  assert.deepEqual(prepared.references.map(item => [item.sessionId, item.unreadable ?? false, item.reason, item.retainedMessages]), [['fine', false, undefined, 1], ['lost', true, 'SESSION_QUERY_CORRUPT_SESSION', undefined],
-    ['elsewhere', true, 'read_failed', undefined]]);
-  assert.deepEqual(JSON.parse(prepared.text.split('<referenced-sessions>\n')[1].split('\n</referenced-sessions>')[0]).map(item => item.sessionId), ['fine'], 'nothing of an unreadable conversation is in the text');
+  const refused = async (sessionId, label) => {
+    const failure = await references.prepare({ open: 'open', references: [{ sessionId: 'fine', label: 'Fine' }, { sessionId, label }] }).catch(failure => failure);
+    assert.equal(failure?.code, 'session_reference_unreadable', 'the message is refused, not sent without one of its conversations');
+    return failure;
+  };
+  // Each cause in this plugin's own words: a stable code, which conversation, why, and what the app said of it.
+  const [lost, ...others] = await Promise.all(['lost', 'elsewhere', 'stored', 'newer', 'broken', 'cut'].map(sessionId => refused(sessionId, sessionId[0].toUpperCase() + sessionId.slice(1))));
+  assert.deepEqual([lost, ...others].map(failure => [failure.message, failure.details.reason, failure.details.sessionId, failure.details.cause]), [
+    ['The conversation "Lost" has a damaged record: nothing was sent. Remove it from this message, or try again.', 'corrupt', 'lost', 'stored session "lost" is corrupt'],
+    ['The conversation "Elsewhere" no longer exists: nothing was sent. Remove it from this message, or try again.', 'not_found', 'elsewhere', 'session "elsewhere" not found'],
+    ['The conversation "Stored" cannot be read from the app\'s records: nothing was sent. Remove it from this message, or try again.', 'persistence_failed', 'stored', 'failed to read stored session'],
+    ['The conversation "Newer" was written by a newer version of the app, which cannot read it here: nothing was sent. Remove it from this message, or try again.', 'newer', 'newer', 'failed to read stored session'],
+    ['The conversation "Broken" could not be read: nothing was sent. Remove it from this message, or try again.', 'read_failed', 'broken', 'not even an error'],
+    // A snapshot that holds more than the point it is cut at is not read.
+    ['The conversation "Cut" is not a conversation\'s record: nothing was sent. Remove it from this message, or try again.', 'malformed', 'cut', 'the snapshot is not cut at one point'],
+  ]);
+  assert.deepEqual([lost.details.label, lost.code.length > 0, Object.keys(lost.details).sort()], ['Lost', true, ['cause', 'label', 'reason', 'sessionId']]);
   // (Each source is asked for a conversation none of them has.)
-  assert.deepEqual(calls.opened, ['fine', 'lost', 'elsewhere', 'lost', 'elsewhere']);
-  // A failure that is not even an error is said of as a failure to read.
-  assert.equal((await references.prepare({ open: 'open', references: [{ sessionId: 'broken', label: 'Broken' }] })).references[0].reason, 'read_failed');
-  const none = await references.prepare({ open: 'open', references: [{ sessionId: 'elsewhere', label: 'Elsewhere' }] });
-  assert.deepEqual(none, { references: [{ sessionId: 'elsewhere', label: 'Elsewhere', unreadable: true, reason: 'read_failed' }], text: '' });
-  // A conversation is opened by the first source that has it; the refusal of the last one is what is said of it.
+  assert.ok(calls.opened.includes('fine'));
+  // A record that is not shaped as a conversation's — an event without its data — is refused as well, not sent and not crashed on.
+  const shapeless = createSessionReferences({ sources: [{ async list() { return []; }, async open() { return { id: 's', version: 4, cwd: null, capturedThroughSeq: 1, events: [{ type: 'user/message' }] }; } }] });
+  const failure = await shapeless.prepare({ open: 'open', references: [{ sessionId: 's', label: 'S' }] }).catch(failure => failure);
+  assert.deepEqual([failure.code, failure.details.reason], ['session_reference_unreadable', 'read_failed']);
+  // A conversation is opened by the first source that has it; what the last one says of one none has is what is said of it.
   const first = { async list() { return []; }, async open() { throw Object.assign(new Error('kept elsewhere'), { code: 'not_local' }); } };
-  const second = { async list() { return []; }, async open(sessionId) { if (sessionId === 'missing') throw Object.assign(new Error('no record'), { code: 'not_found' }); return openedSurface(sessionId); } };
+  const second = { async list() { return []; }, async open(sessionId) { if (sessionId === 'missing') throw Object.assign(new Error('no record'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }); return openedSurface(sessionId); } };
   const both = createSessionReferences({ sources: [first, second] });
   assert.deepEqual((await both.prepare({ open: 'o', references: [{ sessionId: 'kept', label: 'Kept' }] })).references.map(item => [item.sessionId, item.retainedMessages]), [['kept', 1]]);
-  assert.equal((await both.prepare({ open: 'o', references: [{ sessionId: 'missing', label: 'Missing' }] })).references[0].reason, 'not_found');
-  // Nothing of a conversation that cannot fit the limit is sent: the message is refused instead.
-  await assert.rejects(references.prepare({ open: 'open', references: [{ sessionId: 'fine', label: 'x'.repeat(MAX_REFERENCE_BYTES) }] }), { code: 'session_reference_budget_exceeded' });
+  assert.equal((await both.prepare({ open: 'o', references: [{ sessionId: 'missing', label: 'Missing' }] }).catch(failure => failure)).details.reason, 'not_found');
+  // A conversation that cannot fit the limit refuses the message as the app does, saying which one.
+  const over = await references.prepare({ open: 'open', references: [{ sessionId: 'fine', label: 'x'.repeat(MAX_REFERENCE_BYTES) }] }).catch(failure => failure);
+  assert.deepEqual([over.code, over.message, over.details], ['session_reference_budget_exceeded',
+    'The conversation "' + 'x'.repeat(MAX_REFERENCE_BYTES) + '" cannot be shortened enough to be sent as a reference: nothing was sent. Remove it from this message.',
+    { sessionId: 'fine', label: 'x'.repeat(MAX_REFERENCE_BYTES), limitBytes: MAX_REFERENCE_BYTES }]);
+  // A read that takes too long is given up within the bound, and the message is refused rather than sent without it.
+  const slow = createSessionReferences({ sources: [{ async list() { return []; }, async open() { return new Promise(() => {}); } }], readTimeoutMs: 30 });
+  const started = performance.now();
+  const timedOut = await slow.prepare({ open: 'open', references: [{ sessionId: 'slow', label: 'Slow' }] }).catch(failure => failure);
+  assert.deepEqual([timedOut.code, timedOut.details.reason, timedOut.message], ['session_reference_unreadable', 'timeout', 'The conversation "Slow" could not be read in time: nothing was sent. Remove it from this message, or try again.']);
+  assert.ok(performance.now() - started < 5000, 'the person is told within the bound');
+  const slowList = createSessionReferences({ sources: [{ async list() { return new Promise(() => {}); } }], listTimeoutMs: 30 });
+  const listing = await slowList.list().catch(failure => failure);
+  assert.deepEqual([listing.code, listing.details.reason, listing.message], ['session_reference_list_failed', 'timeout', 'The conversations of this app took too long to list; nothing is shown. Try again.']);
 });
 
 function openedSurface(sessionId) {
@@ -199,6 +230,19 @@ test('a reference must name a conversation, cannot be the open one, and three is
   assert.equal(calls.opened.includes('four'), false, 'the conversation over the limit is never read');
   assert.equal(calls.opened.includes('open'), false, 'the open conversation is never read as a reference');
   assert.equal(MAX_REFERENCES, 3);
+});
+
+test('which conversations a message refers to is known without reading any of them: for one asked for again under an identity already admitted', async () => {
+  const { sources: list, calls } = sources({ opened: { one: openedSurface('one'), two: openedSurface('two') } });
+  const references = createSessionReferences({ sources: list });
+  // Checked as always — in their order, each once, a blank title leaving its conversation named by its id — and read not at all.
+  assert.deepEqual(await references.identify({ open: 'open', references: [{ sessionId: 'one', label: '' }, { sessionId: 'two' }, { sessionId: 'one', label: 'One' }] }),
+    [{ sessionId: 'one', label: 'one' }, { sessionId: 'two', label: 'two' }]);
+  assert.deepEqual(calls.opened, []);
+  for (const [asked, code] of [[[{ sessionId: 'open' }], 'session_reference_self_reference'], [[null], 'session_reference_invalid'], [['a', 'b', 'c', 'd'].map(sessionId => ({ sessionId })), 'session_reference_too_many']]) {
+    assert.throws(() => references.identify({ open: 'open', references: asked }), { code });
+  }
+  assert.deepEqual(calls.opened, [], 'nothing is read to know which conversations a message refers to');
 });
 
 /* ---- The app's own conversations ---- */
@@ -235,6 +279,12 @@ test('the app\'s own conversations are listed with the title the app shows — o
   assert.equal(cold.find(item => item.sessionId === 'live').label, 'live', 'what the cache has no checkpoint of is named by its id');
   const bare = (await localConversations({ query }).list()).find(item => item.sessionId === 'cold');
   assert.deepEqual(bare, { sessionId: 'cold', label: 'cold', displayTitle: 'cold', cwd: '/Users/x/proj', createdAt: 300, updatedAt: 300 });
+  // When the app cannot list its conversations, that is a failure with a code and a sentence — never a list that says there are none.
+  for (const [failure, reason] of [[Object.assign(new Error('session persistence listing failed: EIO'), { code: 'SESSION_QUERY_PERSISTENCE_FAILED' }), 'persistence_failed'], ['not even an error', 'list_failed']]) {
+    const failing = await localConversations({ query: { async listSessions() { throw failure; } } }).list().catch(failure => failure);
+    assert.deepEqual([failing.code, failing.details.reason, failing.message], ['session_reference_list_failed', reason,
+      `The conversations of this app could not be listed: ${failure instanceof Error ? failure.message : failure}. Nothing is shown; try again.`]);
+  }
   // Opened, a conversation is in the shape of the app's own session surface.
   assert.deepEqual(await local.open('cold'), { id: 'cold', version: 4, cwd: null, capturedThroughSeq: 7, events: [] });
   assert.deepEqual(await local.open('live'), { id: 'live', version: 4, cwd: '/somewhere', capturedThroughSeq: 7, events: [] });
