@@ -298,6 +298,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     openRemoteFile(relative, line);
     return 'opened';
   }
+  // The conversation is drawn again only when what it shows has changed (transcript.js, sameTranscript) — never because the page around it was
+  // drawn again, as it is for every key typed in the composer. So the way to open a file must be the same function each time the page is drawn,
+  // while it still opens a file as the page does now: it is reached through a ref that always holds the page's latest one.
+  const openFileLatest = React.useRef(openFile);
+  openFileLatest.current = openFile;
+  const openFileStable = React.useCallback((...args) => openFileLatest.current(...args), []);
   // While the composer is on screen, other parts of the plugin may put text into this conversation's draft (src/client/draft-bridge.js);
   // where it is not, nothing is. The side chat of a conversation is offered where its composer is shown, as the toolbar for
   // selected text is.
@@ -385,7 +391,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 scroll.history.error?t(scroll.history.error.code==='history_no_progress'?'acp.historyNoProgress':'acp.historyFailed'):
                 scroll.history.loading?t('acp.historyLoading'):state.hasEarlier?t('acp.historyScrollHint'):hasVisibleContent?t('acp.historyStart'):''),
               scroll.history.error?h(ui.Button,{variant:'ghost',size:'sm',onClick:scroll.retryHistory},t('acp.historyRetry')):null),
-            hasVisibleContent?h(Transcript,{guardItems:true,items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
             h(RunningTail,{state:tail,t}))),
         scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{

@@ -552,6 +552,10 @@
 .rssh-native-composer-reference{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:6px;max-width:100%;padding:6px 8px;border-radius:8px;background:var(--dsw-alias-fill-l2);color:var(--dsw-alias-label-primary,inherit);font:var(--dsw-font-xs-13,13px/1.5 sans-serif)}
 .rssh-native-composer-referenceIcon{display:inline-flex;color:var(--dsw-alias-label-secondary,inherit)}
 .rssh-native-composer-referenceLabel{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* A conversation the Host said is remote says where it runs — its Agent and its host — before the way to take it back, quieter than its title (the
+   app's own menu keeps such a part of a row in --dsw-alias-label-tertiary); a long host is cut with an ellipsis on its own. */
+.rssh-native-composer-referenceRemote{grid-template-columns:auto minmax(0,1fr) auto auto}
+.rssh-native-composer-referenceOrigin{min-width:0;max-width:16em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--dsw-alias-label-tertiary,inherit)}
 /* A conversation the Host could not read, or no longer lists: the app's colour for a warning, from its tokens alone, on the block and its note. */
 .rssh-native-composer-referenceUnreadable{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 12%,transparent);color:var(--dsw-alias-state-warn-primary)}
 .rssh-native-composer-referenceUnreadable .rssh-native-composer-referenceNote{color:var(--dsw-alias-state-warn-label)}

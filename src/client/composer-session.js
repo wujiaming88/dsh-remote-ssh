@@ -80,7 +80,9 @@ export class ComposerSession {
       const error=Object.assign(new Error('The previous message is awaiting confirmation. Retry its original mode before changing modes.'),{code:'submission_mode_locked'});
       this.publish({error:error.message});throw error;
     }
-    this.pending={...request,kind};
+    // `kept` is the conversations as the draft holds them — with where the Host said each one runs — so that they come back whole if the message
+    // does (takeBack); `request.references` is what is sent: an id and a title each, as before.
+    this.pending={...request,kind,kept:this.state.references.flatMap(readReference)};
     const attempt=++this.attempt;
     this.publish({sending:true,error:''});
     return {request:this.pending,attempt};
@@ -90,7 +92,7 @@ export class ComposerSession {
     const sent=this.pending;
     const next=acknowledgeSubmission(this.state.draft,this.state.attachments,sent,this.state.quotes,this.state.references);
     this.pending=null;this.publish({...next,quotes:next.draft===''?[]:this.state.quotes,uploads:this.retainedUploads(next.attachments,null),sending:false,error:''});
-    this.sent.set(requestId,{draft:sent.draft,references:sent.references.map(({sessionId,label})=>({sessionId,label}))});
+    this.sent.set(requestId,{draft:sent.draft,references:sent.kept});
     if(this.sent.size>SENT_KEEP)this.sent.delete(this.sent.keys().next().value);
   }
   // The journal says a message that left this composer never began its turn (SessionClient.reconcileSubmission): what was sent comes back as a new

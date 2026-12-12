@@ -213,6 +213,8 @@ export default {
   "acp.queueSendNowReference": "This message references conversations, so it cannot be sent into the running turn. It remains queued and is sent as a new message after this turn.",
   "acp.sessionRecall": "Session recall",
   "acp.recallCounts": "{retained} kept · {omitted} omitted",
+  // A remote conversation is read back from its end, so when older messages were left unread the number left out is only known as the least it can be.
+  "acp.recallCountsOmittedAtLeast": "{retained} kept · at least {omitted} omitted",
   "acp.recallTruncated": "truncated",
   "acp.referenceUnreadable": "Could not be read; not sent",
   "acp.sessionsListFailed": "Couldn't read the list of conversations.",

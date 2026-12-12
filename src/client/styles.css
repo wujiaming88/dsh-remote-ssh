@@ -478,6 +478,20 @@
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
 }
+/* Where the Host said a remote conversation runs — its Agent and its host — stands first in the
+   description, quieter than the rest: the colour the app's own menu gives such a part of a row
+   (dsh-client-ui-input-trigger MenuView.module.css: .itemDescription and .itemAlias are
+   --dsw-alias-label-tertiary). A long host is cut with an ellipsis on its own, so that where the
+   conversation is, and when, are still said. */
+.ra-acp-cmd-sessionOrigin {
+  display: inline-block;
+  max-width: 14em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--dsw-alias-label-tertiary);
+}
 .ra-acp-cmd-heading {
   display: flex;
   flex: none;

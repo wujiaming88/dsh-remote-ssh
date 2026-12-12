@@ -213,6 +213,8 @@ export default {
   "acp.queueSendNowReference": "这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。",
   "acp.sessionRecall": "跨会话召回",
   "acp.recallCounts": "保留 {retained} 条 · 省略 {omitted} 条",
+  // A remote conversation is read back from its end, so when older messages were left unread the number left out is only known as the least it can be.
+  "acp.recallCountsOmittedAtLeast": "保留 {retained} 条 · 省略至少 {omitted} 条",
   "acp.recallTruncated": "已截断",
   "acp.referenceUnreadable": "无法读取，未发送",
   "acp.sessionsListFailed": "无法读取对话列表。",

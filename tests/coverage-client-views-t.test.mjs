@@ -178,6 +178,7 @@ if (!installed || !uiDeps) {
 
   // ---- A conversation ----
   const { ChatPane } = await import('../src/client/chat.js');
+  const { ACP_AGENTS } = await import('../lib/acp-agents.js');
   const { SessionClientPool } = await import('../src/client/session-pool.js');
   // The Session as the app's router hands it to the pane: a remote Session of a workspace, with or without a binding the Host already has.
   const session = (patch = {}) => ({ sessionId: 'dsh-1', remote: true, workspace: { id: 'w1', remotePath: '/work/app', shellWorkspaceId: 'ws-1' },
@@ -278,6 +279,25 @@ if (!installed || !uiDeps) {
   // The Host's answer to the conversation `dsh-1` for some words: the words echoed, and what it listed for them.
   const listed = (query, candidates) => ({ ok: true, sessionId: 'dsh-1', query, home: '/Users/x', candidates });
   const withCandidates = { sessionFiles: files, sessionReferenceCandidates: conversations };
+  // A conversation of the plugin's own, on a remote host, as the Host lists one (lib/session-reference.js): where it runs is only what its record
+  // reported — the Agent by its id and the host by the name the record gives. Its directory is where its Session is on this machine, as for one of
+  // the app's own; the directory it worked in on its host is not in what the Host lists.
+  const REMOTE = { kind: 'remote', agent: 'claude', hostLabel: 'devbox' };
+  const remote = (sessionId, title, extra = {}) => candidate(sessionId, title, { cwd: '/Users/x/at-home', origin: REMOTE, ...extra });
+  const FAR = '远端：登录排查';
+  // The Host's answer from a listing that mixes the app's own conversations with the plugin's remote ones, in the order the Host listed them, and
+  // that searches — as the Host does — everything a row shows: the id, the directory, the titles, the Agent and the host.
+  const mixed = args => {
+    const needle = String(args?.query ?? '').toLowerCase();
+    const shown = row => [row.sessionId, row.cwd, row.label, row.displayTitle, ACP_AGENTS[row.origin?.agent]?.label ?? row.origin?.agent, row.origin?.hostLabel];
+    return listed(args.query, [candidate('s1', KERBEROS, { cwd: '/Users/x/other' }), remote('r1', FAR, { sameWorkspace: true }),
+      remote('r2', 'Build failure', { cwd: '/Users/x/elsewhere', origin: { kind: 'remote', agent: 'codex' }, updatedAt: Date.now() - 3 * 60 * minutes })]
+      .filter(row => !needle || shown(row).some(value => typeof value === 'string' && value.toLowerCase().includes(needle))));
+  };
+  const withMixed = { sessionFiles: files, sessionReferenceCandidates: mixed };
+  // The journal's record of a message's references, as the Host writes one (lib/session-reference.js): what was kept of each conversation, and
+  // — for one of the plugin's own — where it runs. A remote conversation is read back from its end, so what was left out may be only a least.
+  const journalled = (sessionId, label, extra = {}) => ({ sessionId, label, retainedMessages: 5, omittedMessages: 3, omittedBytes: 33000, truncated: true, ...extra });
 
   test('typing "@" asks the Host for the app\'s own conversations and lists them under 「对话」, after the files — by the title the app shows, with where and how long ago; nothing is listed until the Host answers, and nothing at all when it fails', async t => {
     const waiting = deferred();
@@ -898,4 +918,274 @@ if (!installed || !uiDeps) {
       assert.equal(all(document, '.rssh-native-user-bubble').filter(node => /what happened before\?/.test(text(node))).length, 1, 'the message stands once in the conversation, as sent');
     } finally { await page.unmount(); }
   });
+
+  /* ---- The plugin's own remote conversations, referenced the same way (release 2) ---- */
+
+  const rowWhere = node => text(one(node, '.ra-acp-cmd-sessionOrigin'));
+  const blockWhere = node => one(node, '.rssh-native-composer-referenceOrigin');
+  const blocks = () => referenceBlocks().map(node => [text(one(node, '.rssh-native-composer-referenceLabel')), text(blockWhere(node))]);
+  const recallWhere = () => all(document, '.rssh-native-user-recallOrigin').map(text);
+
+  test('a remote conversation of the plugin\'s own is listed under 「对话」 as the app\'s picker shows a conversation, told apart only by what the Host reported of where it runs — and what it reported is said the same way by the block above the composer and under the sent message', async t => {
+    const page = await up(t, { answered: withMixed });
+    try {
+      await typeInto(page.editor(), 'see @'); await settle(260);
+      assert.deepEqual(sectionTitles(), ['文件与文件夹', '对话'], 'one group for both kinds, as the Host listed them');
+      const [own, first, second] = sessionRows();
+      assert.deepEqual(sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName'))), [KERBEROS, FAR, 'Build failure'], 'the app\'s own and the plugin\'s own together, in the order the Host listed them');
+      assert.ok(sessionRows().every(node => one(node, '.ra-acp-cmd-sessionIcon svg')), 'each with the app\'s mark of a conversation: a remote one is given no other');
+      assert.deepEqual([text(one(own, '.ra-acp-cmd-sessionDetail')), rowWhere(own)], ['~/other · 5分钟', ''], 'one of the app\'s own: as before, with nothing added');
+      // Where the Host said it runs stands first in what is said at the right of its row — the Agent by the plugin\'s own name for it, then the host —
+      // and after it where and when, as for every conversation; it is where this conversation is, so that is not said.
+      assert.deepEqual([rowWhere(first), text(one(first, '.ra-acp-cmd-sessionDetail'))], ['Claude Code · devbox', 'Claude Code · devbox · 5分钟']);
+      // Only the Agent was reported for the other: only that is said. Its directory is where its Session is on this machine, written from the home
+      // directory as for any conversation; the directory it worked in on its host is not shown, for the Host does not list it.
+      assert.deepEqual([rowWhere(second), text(one(second, '.ra-acp-cmd-sessionDetail'))], ['Codex', 'Codex · ~/elsewhere · 3小时']);
+      assert.deepEqual([text(first), first.title], [FAR + 'Claude Code · devbox · 5分钟', FAR], 'the row says where it runs in its own name, for a screen reader; its tooltip is its title');
+      assert.equal(one(own, '.ra-acp-cmd-sessionOrigin'), null, 'nothing is added for one of the app\'s own');
+      // Written on, the search covers what is shown: the host and the Agent find the remote conversations as a title does.
+      await typeInto(page.editor(), 'see @devbox'); await settle(260);
+      assert.deepEqual([page.the.sent('sessionReferenceCandidates').at(-1).query, sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName')))], ['devbox', [FAR]]);
+      await typeInto(page.editor(), 'see @codex'); await settle(260);
+      assert.deepEqual([page.the.sent('sessionReferenceCandidates').at(-1).query, sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName')))], ['codex', ['Build failure']]);
+      // Where the Host reported neither the Agent nor the host, nothing tells the row apart: it is drawn as any conversation and nothing is added.
+      page.the.answer('sessionReferenceCandidates', () => listed('bare', [remote('bare', 'A bare one', { cwd: '/Users/x/proj', origin: { kind: 'remote' } })]));
+      await typeInto(page.editor(), '@bare'); await settle(260);
+      assert.deepEqual([sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName'))), rowWhere(sessionRows()[0]), text(one(sessionRows()[0], '.ra-acp-cmd-sessionDetail'))],
+        [['A bare one'], '', '~/proj · 5分钟']);
+      // Chosen with the keyboard — the arrow keys reach the remote rows after the files and the app\'s own conversation.
+      page.the.answer('sessionReferenceCandidates', mixed);
+      await typeInto(page.editor(), 'see @'); await settle(260);
+      await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'ArrowDown');
+      assert.equal(sessionRows()[1].getAttribute('aria-current'), 'true', 'the highlight moves past the file and the app\'s own conversation to a remote one');
+      await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([page.editor().value, panel()], ['see ', null], 'the mention leaves the draft and the panel closes');
+      assert.deepEqual(blocks(), [[FAR, 'Claude Code · devbox']], 'the block above the composer says where it runs, as its row does');
+      assert.ok(referenceBlocks()[0].classList.contains('rssh-native-composer-referenceRemote'));
+      assert.equal(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + FAR + ' · Claude Code · devbox').title, '移除引用的对话', 'and so does the way to take it back, by name');
+      assert.equal(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + FAR), undefined, 'not by its title alone');
+      // A second one, with the pointer.
+      await typeInto(page.editor(), '@build'); await settle(260); await clickOn(sessionRows()[0]);
+      assert.deepEqual(blocks(), [[FAR, 'Claude Code · devbox'], ['Build failure', 'Codex']]);
+      // Sent: what goes to the Host is as before — an id and a title each; nothing of where it runs is added to the message.
+      await typeInto(page.editor(), 'what did the other host do?');
+      await clickOn(sendButton(page)); await settle();
+      const wire = page.the.sent('acpPrompt').at(-1);
+      assert.deepEqual({ text: wire.text, references: wire.references }, { text: '@' + FAR + ' @Build failure\n\nwhat did the other host do?',
+        references: [{ sessionId: 'r1', label: FAR }, { sessionId: 'r2', label: 'Build failure' }] });
+      // The journal\'s record of the message, as the Host writes it: where each remote one runs, and what was kept of it — a number that is only the
+      // least it can be is said so.
+      let seq = 0; const nextEvent = patch => event(++seq, patch);
+      const prompt = page.the.streams.prompts.at(-1);
+      await act(async () => { prompt.send(nextEvent({ type: 'request_ack', requestId: wire.requestId }));
+        prompt.send(nextEvent({ type: 'user_message', requestId: wire.requestId, text: wire.text, references: [journalled('r1', FAR, { origin: REMOTE }),
+          journalled('r2', 'Build failure', { retainedMessages: 4, omittedMessages: { atLeast: 12 }, truncated: true, origin: { kind: 'remote', agent: 'codex' } })] }));
+        prompt.send(nextEvent({ type: 'turn_start' })); prompt.send(nextEvent({ type: 'text', messageId: 'm1', text: 'On that host…' }));
+        prompt.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); prompt.end(); });
+      await settle();
+      assert.equal(text(recallRows()[0]), '跨会话召回 · ' + FAR + ' Claude Code · devbox, Build failure Codex', 'the line under the sent message names each conversation and where the Host said a remote one runs');
+      assert.deepEqual(all(recallRows()[0], '.rssh-native-user-referenceOrigin').map(text), ['Claude Code · devbox', 'Codex'], 'in a quiet part after each title');
+      await openRecall(recallRows()[0]);
+      assert.deepEqual(recallLines(), [[FAR, '保留 5 条', '省略 3 条', '已截断'], ['Build failure', '保留 4 条', '省略至少 12 条', '已截断']], 'opened: where it runs is said again, before what was kept and left out');
+      assert.deepEqual(recallWhere(), ['Claude Code · devbox', 'Codex']);
+      // A record of a remote conversation the Host gave no Agent or host for says nothing of where it runs.
+      await page.the.live(nextEvent({ type: 'user_message', requestId: 'later', turnId: 't2', text: '@A seventh', references: [journalled('r7', 'A seventh', { origin: { kind: 'remote' } })] }),
+        nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false, turnId: 't2' }));
+assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
+      await openRecall(recallRows().at(-1));
+      assert.deepEqual([recallLines().at(-1), recallWhere()], [['A seventh', '保留 5 条', '省略 3 条', '已截断'], ['Claude Code · devbox', 'Codex']]);
+    } finally { await page.unmount(); }
+  });
+  test('of the new rows: a remote conversation without a title is offered by its id and one with no title at all is not offered, as one of the app\'s own; a title of emoji and combining characters, and a very long host, are shown whole as the Host gave them; a kind of conversation this page does not know is drawn as a plain one; and the conversation being written in is not offered, remote as any other', async t => {
+    const marks = '👩\u200d💻e\u0301🇨🇳' + 'a\u0308'.repeat(40), host = 'host-'.repeat(40), where = 'TRAE · ' + host;
+    const page = await up(t, { answered: { sessionFiles: files, sessionReferenceCandidates: () => listed('x', [
+      remote('r9', '', { displayTitle: '', label: 'r9' }), remote('r10', ''), remote('marks', marks, { origin: { kind: 'remote', agent: 'traecli', hostLabel: host } }),
+      remote('dsh-1', 'The conversation being written in'), remote('quiet', 'Where this one is, no time', { sameWorkspace: true, updatedAt: null }),
+      candidate('later', 'A kind not known here', { cwd: '/Users/x/other', origin: { kind: 'team', agent: 'claude', hostLabel: 'devbox' } }),
+      candidate('own', "One of the app's own", { cwd: '/Users/x/other', origin: { kind: 'local' } }), null, 'x']) } });
+    try {
+      await typeInto(page.editor(), '@x'); await settle(260);
+      const rows = sessionRows(), names = () => sessionRows().map(node => text(one(node, '.ra-acp-cmd-sessionName')));
+      assert.deepEqual(names(), ['r9', marks, 'Where this one is, no time', 'A kind not known here', "One of the app's own"],
+        'by its id where the Host gave no title; not offered with no title at all; not the conversation being written in; a kind not known here, and one of the app\'s own, as any conversation');
+      assert.deepEqual(rows.map(node => node.title), names(), 'each tooltip is its title, as the Host gave it');
+      assert.deepEqual(rows.map(rowWhere), ['Claude Code · devbox', where, 'Claude Code · devbox', '', ''], 'where it runs only as the Host reported it — an unknown kind is given nothing, though it names an Agent and a host');
+      assert.deepEqual(rows.map(node => text(one(node, '.ra-acp-cmd-sessionDetail'))),
+        ['Claude Code · devbox · ~/at-home · 5分钟', where + ' · ~/at-home · 5分钟', 'Claude Code · devbox', '~/other · 5分钟', '~/other · 5分钟'],
+        'a very long host is said whole; the row cuts it, it does not change it; where it is and when are not said, so nothing but where it runs is');
+      assert.ok(text(panel()).indexOf('The conversation being written in') < 0);
+      // Chosen: the block, and the way to take it back, carry the title and the host exactly as given.
+      await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual(blocks(), [[marks, where]]);
+      assert.equal(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + marks + ' · ' + where).title, '移除引用的对话');
+      assert.equal(text(page.notice()), '', 'nothing is said against it');
+      // Sent and journalled with the same: said whole under the message too.
+      await clickOn(sendButton(page)); await settle();
+      const wire = page.the.sent('acpPrompt').at(-1);
+      assert.deepEqual({ text: wire.text, references: wire.references }, { text: '@' + marks, references: [{ sessionId: 'marks', label: marks }] });
+      let seq = 0; const nextEvent = patch => event(++seq, patch);
+      const prompt = page.the.streams.prompts.at(-1);
+      await act(async () => { prompt.send(nextEvent({ type: 'request_ack', requestId: wire.requestId }));
+        prompt.send(nextEvent({ type: 'user_message', requestId: wire.requestId, text: wire.text, references: [journalled('marks', marks, { origin: { kind: 'remote', agent: 'traecli', hostLabel: host } })] }));
+        prompt.send(nextEvent({ type: 'turn_start' })); prompt.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); prompt.end(); });
+      await settle();
+      assert.equal(text(recallRows()[0]), '跨会话召回 · ' + marks + ' ' + where);
+      await openRecall(recallRows()[0]);
+      assert.deepEqual([recallLines(), recallWhere()], [[[marks, '保留 5 条', '省略 3 条', '已截断']], [where]]);
+    } finally { await page.unmount(); }
+  });
+
+  test('a draft refers to at most three conversations be they the app\'s own or the plugin\'s remote ones — a fourth of either kind is not added, and the reason is said — and where each remote one runs is kept with the draft', async t => {
+    const page = await up(t, { answered: withMixed });
+    try {
+      await typeInto(page.editor(), '@kerb'); await settle(260); await keyOn(page.editor(), 'Enter');
+      await typeInto(page.editor(), '@devbox'); await settle(260); await keyOn(page.editor(), 'Enter');
+      await typeInto(page.editor(), '@build'); await settle(260); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual(blocks(), [[KERBEROS, ''], [FAR, 'Claude Code · devbox'], ['Build failure', 'Codex']], 'one of the app\'s own and two remote ones');
+      // A fourth — one of the app\'s own, or a remote one — is not added; the reason is said where the message is written, and the words typed are taken out.
+      page.the.answer('sessionReferenceCandidates', () => listed('place', [candidate('s2', 'Same place')]));
+      await typeInto(page.editor(), '@place'); await settle(260); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([referenceBlocks().length, text(page.notice()), page.editor().value], [3, '每条消息最多引用 3 个对话。', '']);
+      page.the.answer('sessionReferenceCandidates', () => listed('far', [remote('r7', 'A seventh')]));
+      await typeInto(page.editor(), '@far'); await settle(260); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([referenceBlocks().length, text(page.notice())], [3, '每条消息最多引用 3 个对话。']);
+      // The same remote conversation is not referred to twice, and nothing is said of it.
+      page.the.answer('sessionReferenceCandidates', mixed);
+      await typeInto(page.editor(), '@build'); await settle(260); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([referenceBlocks().length, text(page.notice())], [3, '每条消息最多引用 3 个对话。'], 'nothing is added, and nothing new is said: the sentence already there stands');
+      // One taken out, a remote one can be chosen again; the draft\'s own words stay.
+      await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + KERBEROS));
+      page.the.answer('sessionReferenceCandidates', () => listed('far', [remote('r7', 'A seventh')]));
+      await typeInto(page.editor(), 'and @far'); await settle(260); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([blocks(), page.editor().value, text(page.notice())], [[[FAR, 'Claude Code · devbox'], ['Build failure', 'Codex'], ['A seventh', 'Claude Code · devbox']], 'and ', '']);
+    } finally { await page.unmount(); }
+    // Opened again, the draft still says where each remote one runs — kept with the draft, as its conversations are.
+    const again = await up(t, { answered: withMixed });
+    try {
+      assert.deepEqual([again.editor().value, blocks()], ['and ', [[FAR, 'Claude Code · devbox'], ['Build failure', 'Codex'], ['A seventh', 'Claude Code · devbox']]]);
+      assert.deepEqual(again.the.sent('sessionReferenceCandidates').map(args => args.query), ['r1', 'r2', 'r7'], 'the Host is asked for each by its id, as before, and nothing else is asked while nothing is typed');
+    } finally { await again.unmount(); }
+  });
+  test('a remote conversation the Host could not read as the message was sent is said by its reason in the page\'s words — never the Host\'s — and its block is marked with a note; the draft is kept whole, with where it runs, to be sent again or without it', async t => {
+    const page = await up(t, { answered: withMixed });
+    try {
+      await typeInto(page.editor(), '@devbox'); await settle(260); await keyOn(page.editor(), 'Enter');
+      await typeInto(page.editor(), 'what happened there?');
+      const K = '对话「' + FAR + '」';
+      // Each reason the Host gives for a remote record is said in the words the page already has for it.
+      const said = { not_found: '无法读取' + K + '：它已不在应用中。这条消息未发送，请移除它后重新发送。', corrupt: '无法读取' + K + '：它的记录已损坏。这条消息未发送，请移除它后重新发送。',
+        newer: '无法读取' + K + '：它由更新版本的应用写入，这里的版本读不了。这条消息未发送，请移除它后重新发送。', timeout: '读取' + K + '用时过长。这条消息未发送，请稍后重新发送，或移除它。',
+        read_failed: '无法读取' + K + '。这条消息未发送，请移除它后重新发送，或稍后再试。' };
+      for (const [reason, sentence] of Object.entries(said)) {
+        page.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 'r1', label: FAR, reason, cause: 'REMOTE_JOURNAL_CORRUPT' }));
+        await clickOn(sendButton(page)); await settle();
+        // Said once, where the message is written, in the page's words; the draft is whole; nothing says a message is pending.
+        assert.deepEqual([text(page.notice()), statusLine(page), page.editor().value, labels(), blocks()], [sentence, null, 'what happened there?', [FAR], [[FAR, 'Claude Code · devbox']]], reason);
+        // The block of the remote conversation is marked, with the app's colour for a warning, and says so for a screen reader; it can be taken out.
+        assert.deepEqual([marked().length, notes().map(text), notes()[0].getAttribute('role'), text(one(marked()[0], '.rssh-native-composer-referenceLabel')), text(blockWhere(marked()[0]))],
+          [1, ['这个对话无法读取，刚才的消息未发送。可以移除它，或直接重新发送。'], 'status', FAR, 'Claude Code · devbox'], reason);
+        assert.equal(buttonLabelled(marked()[0], '移除引用的对话: ' + FAR + ' · Claude Code · devbox').disabled, false);
+        assert.doesNotMatch(page.container.textContent, HOST_ENGLISH, 'no English of the Host and no code is shown');
+      }
+      // Too long to fit even shortened: said with the limit the Host gave, and its block is marked as well.
+      page.the.answer('acpPrompt', refused('session_reference_budget_exceeded', { sessionId: 'r1', label: FAR, limitBytes: 65536 }));
+      await clickOn(sendButton(page)); await settle();
+      assert.deepEqual([text(page.notice()), marked().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
+        ['对话「' + FAR + '」太长，即使删减到 64 KiB 也放不进这条消息。这条消息未发送，请移除它后重新发送。', [FAR]]);
+      // Sent again as it is, the Host reading it this time: a new message — never one of the identities tried before — with the conversation, as an id and a title.
+      promptStream(page);
+      const tried = page.the.sent('acpPrompt').map(args => args.requestId);
+      await clickOn(sendButton(page)); await settle();
+      const read = page.the.sent('acpPrompt').at(-1), stream = page.the.streams.prompts.at(-1);
+      assert.deepEqual([read.text, read.references, tried.includes(read.requestId)], ['@' + FAR + '\n\nwhat happened there?', [{ sessionId: 'r1', label: FAR }], false]);
+      let seq = 0; const nextEvent = patch => event(++seq, patch);
+      await act(async () => { stream.send(nextEvent({ type: 'request_ack', requestId: read.requestId })); stream.send(nextEvent({ type: 'user_message', requestId: read.requestId, text: read.text }));
+        stream.send(nextEvent({ type: 'turn_start' })); stream.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); stream.end(); });
+      await settle();
+      assert.deepEqual([page.editor().value, referenceBlocks().length, marked().length, text(page.notice())], ['', 0, 0, ''], 'the message sent: its conversation, its mark and what was said of it went with it');
+    } finally { await page.unmount(); }
+    // Taken out after a refusal instead: the mark goes with its block, and what is left is sent without the conversation.
+    const other = await up(t, { answered: withMixed });
+    try {
+      await typeInto(other.editor(), '@devbox'); await settle(260); await keyOn(other.editor(), 'Enter');
+      await typeInto(other.editor(), 'and without it?');
+      other.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 'r1', label: FAR, reason: 'not_found' }));
+      await clickOn(sendButton(other)); await settle();
+      assert.deepEqual([labels(), marked().length, notes().map(text)], [[FAR], 1, ['这个对话无法读取，刚才的消息未发送。可以移除它，或直接重新发送。']]);
+      await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + FAR + ' · Claude Code · devbox'));
+      assert.deepEqual([referenceBlocks().length, marked().length, notes().length], [0, 0, 0]);
+      promptStream(other);
+      await clickOn(sendButton(other)); await settle();
+      const last = other.the.sent('acpPrompt').at(-1);
+      assert.deepEqual([last.text, last.references, text(other.notice())], ['and without it?', undefined, '']);
+    } finally { await other.unmount(); }
+  });
+
+  test('a message that refers to a remote conversation is not steered into a running turn either: it is not sent, the person is told, the draft keeps it with where it runs — and queued, it goes with its id and title; sent by the Host when the turn ends, the line under it says where it runs', async t => {
+    const steering = { steering: { supported: true } }, running = () => agent({ busy: true, capabilities: steering });
+    const page = await up(t, { snapshot: running(), props: { busyEnter: 'steer' }, answered: withMixed });
+    try {
+      await typeInto(page.editor(), '@devbox'); await settle(260); await keyOn(page.editor(), 'Enter');
+      await typeInto(page.editor(), 'while you work');
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.deepEqual([page.the.sent('acpSteer').length, page.the.sent('acpQueue').length, page.the.sent('acpPrompt').length], [0, 0, 0], 'nothing is sent');
+      assert.equal(text(page.notice()), baseMessages['acp.referenceNoSteer'], 'the person is told why, where the message was written');
+      assert.deepEqual([page.editor().value, blocks()], ['while you work', [[FAR, 'Claude Code · devbox']]], 'and the draft keeps the message and its conversation');
+      // Chosen to queue instead, it is queued with its id and title, as any conversation.
+      page.the.answer('acpQueue', args => ({ ok: true, accepted: true, outcome: 'queued', delivery: 'queued', requestId: args.requestId, session: running() }));
+      await keyOn(page.editor(), 'Enter', { metaKey: true }); await settle();
+      const queued = page.the.sent('acpQueue')[0];
+      assert.deepEqual([queued.text, queued.references], ['@' + FAR + '\n\nwhile you work', [{ sessionId: 'r1', label: FAR }]]);
+    } finally { await page.unmount(); }
+    // Such a message waits in the queue. Asked to be sent into the turn now, the Host refuses it as it refuses any other.
+    const queue = [{ requestId: 'q1', text: '@' + FAR + '\n\nwhile you work', attachments: [], references: [{ sessionId: 'r1', label: FAR }] }];
+    const waiting = await up(t, { snapshot: agent({ busy: true, capabilities: steering, queuedMessages: queue }) });
+    try {
+      const row = () => one(waiting.view(), '.rssh-native-queue-row'), said = () => one(waiting.view(), '.rssh-native-queue-error');
+      waiting.the.answer('acpPromoteQueued', () => ({ response: { status: 400 }, answer: refusal('reference_not_steered', 'a message that references sessions cannot be steered') }));
+      await clickOn(buttonLabelled(row(), '立即发送')); await settle();
+      assert.deepEqual([text(said()), row() !== null], [baseMessages['acp.queueSendNowReference'], true], 'refused in the page\'s words; the message still waits in the queue');
+      // The turn over, the Host sends it as a message of its own: the line under it says where the conversation runs, as the journal records it.
+      await waiting.the.live(event(1, { type: 'queue_snapshot', queuedMessages: [] }), event(2, { turnId: 't2', type: 'user_message', requestId: 'q1', text: queue[0].text,
+        references: [journalled('r1', FAR, { origin: REMOTE })] }), event(3, { turnId: 't2', type: 'turn_start' }));
+      assert.deepEqual([row(), recallRows().map(text), recallWhere()], [null, ['跨会话召回 · ' + FAR + ' Claude Code · devbox'], []], 'no line is opened by itself');
+      await openRecall(recallRows()[0]);
+      assert.deepEqual(recallWhere(), ['Claude Code · devbox']);
+    } finally { await waiting.unmount(); }
+  });
+
+  test('the listing is asked of the Host once for each set of words — not again when the page is drawn again for another reason — and no part of the conversation is drawn again as the person types', async t => {
+    const page = await up(t, { answered: withMixed });
+    try {
+      // A thought of the Agent's stands open in the conversation: its body is drawn by the app's own view, which is asked each time that part is drawn.
+      await page.the.live(event(1, { type: 'thought', text: 'Thinking about the build' }), event(2, { type: 'text', messageId: 'm1', text: 'Built.' }),
+        event(3, { type: 'stop', stopReason: 'end_turn', busy: false }));
+      await clickOn(one(page.container, '.rssh-process-disclosure .rssh-flow-toggle'));
+      await clickOn(one(page.container, '.rssh-thought-toggle'));
+      const thought = one(page.container, '.rssh-thought-body'), drawn = page.slots.length;
+      assert.ok(drawn > 0 && !thought.hidden, 'the app\'s own view drew the thought\'s body, which stands open');
+      // A remote conversation is referred to.
+      await typeInto(page.editor(), '@devbox'); await settle(260); await clickOn(sessionRows()[0]);
+      assert.deepEqual(blocks(), [[FAR, 'Claude Code · devbox']]);
+      const asks = () => page.the.sent('sessionReferenceCandidates').map(args => args.query);
+      assert.deepEqual(asks(), ['devbox', 'r1'], 'asked once for the words typed, and once for the conversation the draft refers to, by its id');
+      // Typed on with the panel open: the caret moved within the same words, and events of the conversation arriving, draw the page again — and ask nothing.
+      await typeInto(page.editor(), 'what about @de'); await settle(260);
+      const asked = asks().length;
+      setCaret(page.editor(), 14); await caretAt(page.editor()); await beat(page); await beat(page); await settle(260);
+      assert.equal(asks().length, asked, 'the same words are not asked again');
+      assert.deepEqual(asks().slice(asked), [], 'and nothing else is asked');
+      // Each further key is another set of words: each is asked for once.
+      for (const typed of ['what about @dev', 'what about @devb', 'what about @devbo', 'what about @devbox']) { await typeInto(page.editor(), typed); await settle(260); }
+      assert.deepEqual(asks().slice(asked), ['dev', 'devb', 'devbo', 'devbox'], 'once for each set of words');
+      // All the while not one part of the conversation was drawn again: the app's own view of the thought was not asked for again, and what it drew stands open.
+      assert.deepEqual([page.slots.length, one(page.container, '.rssh-thought-body') === thought, thought.hidden], [drawn, true, false]);
+      // Nor when a reference is taken out or added: only the composer changes.
+      await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + FAR + ' · Claude Code · devbox'));
+      await keyOn(page.editor(), 'Escape');
+      await typeInto(page.editor(), '@build'); await settle(260); await keyOn(page.editor(), 'Enter');
+      assert.deepEqual([page.slots.length, one(page.container, '.rssh-thought-body') === thought, blocks()], [drawn, true, [['Build failure', 'Codex']]]);
+    } finally { await page.unmount(); }
+  });
 }
+

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
-import { MAX_REFERENCES, abbreviateHomePath, atMention, readCandidates, readHome, readReference, readSentReferences, recallParts, referenceFailure, relativeTime, replaceMention, sessionDescription } from '../src/client/session-reference-model.js';
+import { MAX_REFERENCES, abbreviateHomePath, atMention, originText, readCandidates, readHome, readOrigin, readReference, readSentReferences, recallParts, referenceFailure, relativeTime, replaceMention, sessionDescription, sessionParts } from '../src/client/session-reference-model.js';
 import { acknowledgeSubmission, prepareSubmission, referenceMentions, submissionSignature } from '../src/client/submission.js';
 import { ComposerSession } from '../src/client/composer-session.js';
 import { composerControls } from '../src/client/composer-controls-model.js';
@@ -47,6 +47,46 @@ test('a conversation is listed only as the Host said it: an id and a title at th
     { sessionId: 'three', label: 'Three', title: 'Three', sameWorkspace: false, updatedAt: null },
   ], 'the title is the one the app shows, else the title it was chosen by; no directory, no "same place" and no time are made up');
   assert.deepEqual([readHome(answer), readHome({ ok: true }), readHome({ ok: false, home: '/h' }), readHome(null)], ['/Users/x', '', '', '']);
+});
+
+test('of a remote conversation only what the Host reported of where it runs is kept — its Agent and its host — and the same from a listed candidate, a draft\'s reference and the record under a sent message; where the Host said nothing, said a local one, or a kind not known here, nothing is invented', () => {
+  const remote = (origin, more = {}) => ({ sessionId: 'r1', label: 'L', displayTitle: 'T', cwd: '/work/app', origin, ...more });
+  const listed = (...candidates) => readCandidates({ ok: true, sessionId: 'open', query: '', candidates }, 'open', '');
+  // As the Host reports a remote one: the Agent by its id, as its record holds it, and the host by the name the record gives.
+  assert.deepEqual(listed(remote({ kind: 'remote', agent: 'claude', hostLabel: 'devbox' })), [{ sessionId: 'r1', label: 'L', title: 'T', cwd: '/work/app', sameWorkspace: false, updatedAt: null, origin: { kind: 'remote', agent: 'claude', hostLabel: 'devbox' } }]);
+  // Only the Agent, or only the host: only that one is kept — the other is not filled in.
+  assert.deepEqual([listed(remote({ kind: 'remote', agent: 'pi' }))[0].origin, listed(remote({ kind: 'remote', hostLabel: 'devbox' }))[0].origin],
+    [{ kind: 'remote', agent: 'pi' }, { kind: 'remote', hostLabel: 'devbox' }]);
+  // The conversation of a remote host, as a row: what the app shows of any conversation, and nothing else.
+  const plain = { sessionId: 'r1', label: 'L', title: 'T', cwd: '/work/app', sameWorkspace: false, updatedAt: null };
+  // A part the Host did not give — absent, blank, or not words — is not kept; the conversation is still the remote one the Host said it is.
+  assert.deepEqual(listed(remote({ kind: 'remote', agent: '', hostLabel: '  ' })), [{ ...plain, origin: { kind: 'remote' } }]);
+  assert.deepEqual(listed(remote({ kind: 'remote', agent: 7, hostLabel: {} })), [{ ...plain, origin: { kind: 'remote' } }]);
+  // Nothing said of where it runs, a conversation of the app's own, or a kind this page does not know: drawn as every conversation is, with nothing added.
+  for (const origin of [undefined, null, 'remote', 7, [], {}, { kind: 'local' }, { kind: 'local', agent: 'claude', hostLabel: 'devbox' }, { kind: 'team' }, { kind: 'Remote', agent: 'claude' }, { agent: 'claude', hostLabel: 'devbox' }])
+    assert.deepEqual(listed(remote(origin)), [plain], 'origin: ' + JSON.stringify(origin));
+  assert.ok(!Object.hasOwn(plain, 'origin'), 'and no empty part is left on the row for it');
+  // The conversation being written in — a remote one too — is never offered, whatever the Host's list says of it.
+  assert.deepEqual(listed(remote({ kind: 'remote', agent: 'claude' }, { sessionId: 'open' }), remote({ kind: 'remote', hostLabel: 'devbox' })).map(row => row.sessionId), ['r1']);
+  // Read from whatever holds it — a listed candidate, a reference of a draft, a record under a sent message — and from nothing else.
+  assert.deepEqual([readOrigin({ origin: { kind: 'remote', agent: 'codex', hostLabel: 'box' } }), readOrigin({ origin: { kind: 'remote', hostLabel: 'box', extra: 1 } }), readOrigin({ origin: { kind: 'remote' } }),
+    readOrigin({ origin: { kind: 'local' } }), readOrigin({}), readOrigin(null), readOrigin(undefined), readOrigin({ origin: 'remote' })],
+  [{ kind: 'remote', agent: 'codex', hostLabel: 'box' }, { kind: 'remote', hostLabel: 'box' }, { kind: 'remote' }, undefined, undefined, undefined, undefined, undefined]);
+  // What is said of it: the Agent by the plugin's own name for the one its record holds — an id this page does not know, as the Host wrote it —
+  // and the host as its record gives it; only the one reported when only one was; nothing when neither was.
+  assert.deepEqual([originText({ kind: 'remote', agent: 'claude', hostLabel: 'devbox' }), originText({ kind: 'remote', agent: 'traecli' }), originText({ kind: 'remote', hostLabel: 'box' }),
+    originText({ kind: 'remote' }), originText({ kind: 'remote', agent: 'later-agent' }), originText({ kind: 'local', agent: 'claude', hostLabel: 'devbox' }), originText(undefined), originText(null), originText('remote')],
+  ['Claude Code · devbox', 'TRAE', 'box', null, 'later-agent', null, null, null, null]);
+  // A reference kept with a draft keeps it too, and no more than was said; one kept before this was reported has no such part.
+  assert.deepEqual(readReference({ sessionId: 'r1', label: 'L', origin: { kind: 'remote', agent: 'traecli', hostLabel: 'box' }, cwd: '/x' }), [{ sessionId: 'r1', label: 'L', origin: { kind: 'remote', agent: 'traecli', hostLabel: 'box' } }]);
+  assert.deepEqual(readReference({ sessionId: 'r1', label: 'L', origin: { kind: 'remote', agent: '' } }), [{ sessionId: 'r1', label: 'L', origin: { kind: 'remote' } }]);
+  for (const origin of [undefined, { kind: 'local' }, { kind: 'later', agent: 'codex' }]) assert.deepEqual(readReference({ sessionId: 'r1', label: 'L', origin }), [reference('r1', 'L')], JSON.stringify(origin));
+  // So does each record under a sent message.
+  const sent = [{ sessionId: 'r1', label: 'L', retainedMessages: 5, omittedMessages: 0, truncated: false, origin: { kind: 'remote', agent: 'codex', hostLabel: 'devbox' } },
+    { sessionId: 'a', label: 'A', retainedMessages: 1, omittedMessages: 2, truncated: true, origin: { kind: 'local' } }, { sessionId: 'b', label: 'B', retainedMessages: 1, omittedMessages: 0 }];
+  assert.deepEqual(readSentReferences(sent), [{ label: 'L', retained: 5, omitted: 0, truncated: false, origin: { kind: 'remote', agent: 'codex', hostLabel: 'devbox' } },
+    { label: 'A', retained: 1, omitted: 2, truncated: true }, { label: 'B', retained: 1, omitted: 0, truncated: false }]);
+  assert.deepEqual(readSentReferences([{ sessionId: 'r1', label: 'Gone', unreadable: true, reason: 'corrupt', origin: { kind: 'remote', hostLabel: 'devbox' } }]), [{ label: 'Gone', unreadable: true, origin: { kind: 'remote', hostLabel: 'devbox' } }]);
 });
 
 /* ---- Opening on `@` ---- */
@@ -105,6 +145,19 @@ test('how long ago and where a conversation is are said as the app\'s rows say i
   assert.equal(describe({ updatedAt: null }), '~/proj', 'a time the Host did not give is not shown');
   assert.equal(describe({ updatedAt: null, sameWorkspace: true }), '');
   assert.equal(sessionDescription({ ...candidate, cwd: '/Users/x/proj' }, { now, home: '' }, zhT), '/Users/x/proj · 5分钟', 'without the Host\'s home directory a path is written whole');
+  // A conversation of a remote host: where the Host said it runs comes first, joined as the app joins the parts of a line, and after it where and
+  // when as for every conversation — its directory is where its Session is on this machine, written from the home directory as any other.
+  const far = (origin, patch = {}, words = zhT) => sessionDescription({ ...candidate, cwd: '/Users/x/far', sameWorkspace: false, origin, ...patch }, { now, home: '/Users/x' }, words);
+  assert.equal(far({ kind: 'remote', agent: 'claude', hostLabel: 'devbox' }), 'Claude Code · devbox · ~/far · 5分钟');
+  assert.equal(far({ kind: 'remote', agent: 'claude', hostLabel: 'devbox' }, {}, enT), 'Claude Code · devbox · ~/far · 5min');
+  assert.equal(far({ kind: 'remote', agent: 'codex' }, { cwd: '/elsewhere/on/this/machine' }), 'Codex · /elsewhere/on/this/machine · 5分钟', 'a directory that is not under the home directory is written whole, as for any conversation');
+  assert.equal(far({ kind: 'remote', hostLabel: 'devbox' }, { sameWorkspace: true }), 'devbox · 5分钟', 'where the open conversation is, is not said of a remote one either');
+  assert.equal(far({ kind: 'remote', agent: 'codex' }, { cwd: undefined }), 'Codex · （无工作目录） · 5分钟');
+  assert.equal(far({ kind: 'remote' }, { updatedAt: null }), '~/far', 'neither Agent nor host reported: nothing is added, and the row says what it would without it');
+  assert.equal(far({ kind: 'local' }, { cwd: '/Users/x/proj' }), '~/proj · 5分钟', 'a conversation the Host did not say is remote: as before');
+  assert.deepEqual(sessionParts({ ...candidate, cwd: '/Users/x/far', origin: { kind: 'remote', agent: 'pi', hostLabel: 'box' } }, { now, home: '/Users/x' }, zhT),
+    { origin: 'Pi · box', location: '~/far', age: '5分钟' }, 'each part of the line on its own');
+  assert.deepEqual(sessionParts({ ...candidate, cwd: '/Users/x/far' }, { now, home: '/Users/x' }, zhT), { origin: null, location: '~/far', age: '5分钟' });
 });
 
 /* ---- What is sent ---- */
@@ -276,6 +329,17 @@ test('a message the Host took whose turn then failed before it began comes back 
   room.setDraft('   '); room.addReference(reference('b', 'B'));
   assert.equal(room.takeBack(sent.request.requestId), true);
   assert.deepEqual([room.state.draft, room.state.references], ['first message', [reference('b', 'B'), reference('a', 'A')]], 'only spaces were written: the words return');
+  // A remote conversation comes back as remote — with where the Host said it runs — beside those chosen since, each as it was.
+  const far = new ComposerSession('far', storage()), afar = { sessionId: 'r1', label: 'Far', origin: { kind: 'remote', agent: 'claude', hostLabel: 'devbox' } };
+  far.setDraft('what did the other host do?'); far.addReference(afar); far.addReference(reference('a', 'A'));
+  const sentFar = far.begin('prompt');
+  assert.deepEqual(sentFar.request.references, [reference('r1', 'Far'), reference('a', 'A')], 'what is sent is an id and a title each, as before');
+  assert.deepEqual([sentFar.request.text, sentFar.request.kept], ['@Far @A\n\nwhat did the other host do?', [afar, reference('a', 'A')]]);
+  far.acknowledge(sentFar.request.requestId);
+  far.removeReference('r1'); far.addReference(reference('b', 'B'));
+  assert.equal(far.takeBack(sentFar.request.requestId), true);
+  assert.deepEqual([far.state.draft, far.state.references, far.storage.values.get('remote-acp.references.v1.far')],
+    ['what did the other host do?', [reference('b', 'B'), afar, reference('a', 'A')], JSON.stringify([reference('b', 'B'), afar, reference('a', 'A')])]);
   // The last few messages taken are remembered as able to come back; an older one is not.
   const many = new ComposerSession('many', storage()), ids = [];
   for (let n = 0; n < 21; n++) { many.setDraft(`message ${n}`); const one = many.begin('prompt'); many.acknowledge(one.request.requestId); ids.push(one.request.requestId); }
@@ -363,8 +427,9 @@ test('the conversation row, the reference block and the line under a message tak
   const declarations = name => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(match => match[1].split(',').some(selector => selector.trim().split(/\s|:|>/)[0] === `.${name}`)).map(match => match[2]).join(';');
   // A colour that is not the app\'s: a hex value or an rgb()/hsl() one outside a token\'s own parentheses.
   const bare = text => /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(text.replace(/var\([^()]*\)/g, ''));
-  for (const name of ['ra-acp-cmd-sessionRow', 'ra-acp-cmd-sessionIcon', 'ra-acp-cmd-sessionName', 'ra-acp-cmd-sessionDetail', 'rssh-native-composer-references', 'rssh-native-composer-reference',
-    'rssh-native-composer-referenceIcon', 'rssh-native-composer-referenceRemove', 'rssh-native-composer-referenceUnreadable', 'rssh-native-user-references', 'rssh-native-user-referenceToggle', 'rssh-native-user-referenceChevron', 'rssh-native-user-recallPart']) {
+  for (const name of ['ra-acp-cmd-sessionRow', 'ra-acp-cmd-sessionIcon', 'ra-acp-cmd-sessionName', 'ra-acp-cmd-sessionDetail', 'ra-acp-cmd-sessionOrigin', 'rssh-native-composer-references', 'rssh-native-composer-reference',
+    'rssh-native-composer-referenceRemote', 'rssh-native-composer-referenceIcon', 'rssh-native-composer-referenceLabel', 'rssh-native-composer-referenceOrigin', 'rssh-native-composer-referenceRemove', 'rssh-native-composer-referenceUnreadable',
+    'rssh-native-user-references', 'rssh-native-user-referenceToggle', 'rssh-native-user-referenceLabels', 'rssh-native-user-referenceOrigin', 'rssh-native-user-referenceChevron', 'rssh-native-user-recallPart', 'rssh-native-user-recallOrigin']) {
     const written = declarations(name);
     assert.ok(written, `${name} is drawn`);
     assert.equal(bare(written), false, `${name} has no colour but the app\'s tokens: ${written}`);
@@ -379,6 +444,22 @@ test('the conversation row, the reference block and the line under a message tak
   // A line under a message wraps between its parts; no part — a count — is broken inside.
   assert.equal(props('rssh-native-user-recall', 'flex-wrap').at(-1), 'flex-wrap:wrap');
   assert.equal(props('rssh-native-user-recallPart', 'white-space').at(-1), 'white-space:nowrap');
+  // Where the Host said a remote conversation runs is a quiet part everywhere it stands: the colour the app's own menu keeps such a part of a row in.
+  for (const name of ['ra-acp-cmd-sessionOrigin', 'rssh-native-composer-referenceOrigin', 'rssh-native-user-referenceOrigin', 'rssh-native-user-recallOrigin'])
+    assert.deepEqual(props(name, 'color').map(value => value.replace(/\s+/g, '')), ['color:var(--dsw-alias-label-tertiary' + (name.startsWith('ra-') ? '' : ',inherit') + ')'], `${name} is quieter than what it stands beside`);
+  // In a row and in a block it is cut with an ellipsis on its own, within a width of its own, so that a long host gives way before the title and
+  // before where the conversation is and when — none of which is changed.
+  for (const name of ['ra-acp-cmd-sessionOrigin', 'rssh-native-composer-referenceOrigin']) {
+    assert.deepEqual(['overflow', 'text-overflow', 'white-space'].map(property => props(name, property).at(-1)), ['overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap'], `${name} is cut on its own`);
+    assert.match(props(name, 'max-width').at(-1), /^max-width:\d+em$/, `${name} has a width of its own to give way within`);
+  }
+  assert.deepEqual(['overflow', 'text-overflow', 'white-space'].map(property => props('ra-acp-cmd-sessionName', property).at(-1)), ['overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap'], 'the title is cut as before');
+  // A block of a remote conversation has a place for that part, before the way to take it back; the note under a block still spans from the title.
+  assert.equal(props('rssh-native-composer-referenceRemote', 'grid-template-columns').at(-1), 'grid-template-columns:auto minmax(0,1fr) auto auto');
+  assert.equal(props('rssh-native-composer-reference', 'grid-template-columns').at(-1), 'grid-template-columns:auto minmax(0,1fr) auto', 'a block of one of the app\'s own is laid out as before');
+  assert.equal(props('rssh-native-composer-referenceNote', 'grid-column').at(-1), 'grid-column:2 / -1');
+  // Opened under a message, it is a part of its own: it gives way only when it alone is longer than the line, and never pushes a count off it.
+  assert.deepEqual(['flex', 'min-width', 'overflow-wrap'].map(property => props('rssh-native-user-recallOrigin', property).at(-1)?.replace(/\s+/g, '')), ['flex:01auto', 'min-width:0', 'overflow-wrap:anywhere']);
 });
 
 /* ---- Under a sent message ---- */
@@ -398,4 +479,16 @@ test('under a sent message each conversation it referred to is named with how ma
   }
   assert.deepEqual(readSentReferences([{ label: 'A', retainedMessages: 0, omittedMessages: 0 }, { label: 'B', unreadable: false, retainedMessages: 1.5, omittedMessages: 0 }]),
     [{ label: 'A', retained: 0, omitted: 0, truncated: false }]);
+  // A remote conversation is read back from its end: when its older messages were left unread, how many were left out is known only as the least it
+  // can be, and is said so — never as if it were the number. How many were kept is always an exact count.
+  assert.deepEqual([zh['acp.recallCountsOmittedAtLeast'], en['acp.recallCountsOmittedAtLeast']], ['保留 {retained} 条 · 省略至少 {omitted} 条', '{retained} kept · at least {omitted} omitted']);
+  const least = readSentReferences([{ label: 'Far', retainedMessages: 4, omittedMessages: { atLeast: 12 }, omittedBytes: { atLeast: 9000 }, originalMessages: { atLeast: 16 }, truncated: true, origin: { kind: 'remote', agent: 'claude' } }]);
+  assert.deepEqual(least, [{ label: 'Far', retained: 4, omitted: { atLeast: 12 }, truncated: true, origin: { kind: 'remote', agent: 'claude' } }]);
+  assert.deepEqual([recallParts(least[0], zhT), recallParts(least[0], enT)], [['保留 4 条', '省略至少 12 条', '已截断'], ['4 kept', 'at least 12 omitted', 'truncated']]);
+  assert.deepEqual(recallParts(readSentReferences([{ label: 'Far', retainedMessages: 0, omittedMessages: { atLeast: 0 } }])[0], zhT), ['保留 0 条', '省略至少 0 条'], 'what the Host said, even when it says little');
+  // A number that is no count, or a least that is none, is no honest count: the record says nothing — as one whose kept count is not exact.
+  for (const counts of [{ retainedMessages: 4, omittedMessages: { atLeast: -1 } }, { retainedMessages: 4, omittedMessages: { atLeast: 1.5 } }, { retainedMessages: 4, omittedMessages: { atLeast: '3' } },
+    { retainedMessages: 4, omittedMessages: { atLeast: null } }, { retainedMessages: 4, omittedMessages: {} }, { retainedMessages: 4, omittedMessages: 'atLeast' }, { retainedMessages: 4, omittedMessages: { least: 3 } },
+    { retainedMessages: { atLeast: 4 }, omittedMessages: 0 }, { retainedMessages: { atLeast: 4 }, omittedMessages: { atLeast: 3 } }, { retainedMessages: -1, omittedMessages: { atLeast: 3 } }])
+    assert.deepEqual(readSentReferences([{ label: 'Far', ...counts }]), [], JSON.stringify(counts));
 });
