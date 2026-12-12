@@ -824,7 +824,7 @@ if (!installed || !uiDeps) {
   test('a row of a Hermes conversation shows the mark as the official picture, which the stylesheet draws in its own colours — its dark picture in the dark theme — and never as a mask', async () => {
     // What the stylesheet says, as a browser reads it.
     const style = document.createElement('style'); style.textContent = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8'); document.head.append(style);
-    const selector = '.rssh-agent-title-icon[data-rssh-mark="image"]', rules = [...style.sheet.cssRules];
+    const selector = '[data-rssh-mark="image"]', rules = [...style.sheet.cssRules];
     const light = rules.find(rule => rule.selectorText === selector);
     const dark = rules.flatMap(rule => rule.media ? [...rule.cssRules] : []).find(rule => rule.selectorText === selector);
     const statuses = store({ byId: { s1: { agent: 'hermes' } } });

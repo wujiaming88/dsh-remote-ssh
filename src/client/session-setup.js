@@ -1,6 +1,7 @@
 import { ACP_AGENT_IDS, ACP_AGENTS } from '../../lib/acp-agents.js';
 import React from 'react';
 import { api, useT, ui, formatError, NativeIcon, Select } from './shared.js';
+import { AgentMark } from './agent-mark.js';
 import { css as formCss } from './workspaces.js';
 import { sessionBackendPayload, createSessionSelection, permissionValuesForAgent, permissionMessageKey, permissionScopeKey, sessionFormForAgent } from './session-setup-model.js';
 
@@ -129,7 +130,8 @@ export function SessionSetup({ backend, onSelected }) {
     if (payload.error) { setError(t(payload.error === 'bypassConfirm' ? 'session.setup.riskAcknowledge' : 'session.setup.invalid', payload.error === 'bypassConfirm' ? { mode: t(permissionMessageKey(form.type, 'bypass')) } : {})); return; }
     clearError(); void controller.current?.submit(payload.value);
   }
-  const agents = ACP_AGENT_IDS.map(id => ({ id, label: ACP_AGENTS[id].label }));
+  // Each Agent's row carries the Agent's own mark, as the session list shows it, and so does the trigger for the Agent chosen.
+  const agents = ACP_AGENT_IDS.map(id => ({ id, label: ACP_AGENTS[id].label, icon: h(AgentMark, { agent: id }) }));
   const permissions = permissionValuesForAgent(form.type).map(value => ({ id: value, label: t(permissionMessageKey(form.type, value)) }));
   const invalidPermission = !!form.type && !permissions.some(option => option.id === form.permission);
   const permissionControl = invalidPermission
@@ -145,7 +147,9 @@ export function SessionSetup({ backend, onSelected }) {
         h('div', { className: 'rssh-session-setup-chips' },
           h('span', { className: 'rssh-session-setup-workspace', title: backend.workspace.remotePath, 'aria-label': `${t('session.setup.workspace')}: ${backend.workspace.remotePath}` },
             h(NativeIcon, { name: 'folder', size: 16 }), h('span', null, backend.workspace.remotePath)),
-          h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start', icon: h(NativeIcon, { name: 'agent-preset-outline', size: 16 }), onChange: value => change('type', value) }),
+          h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start',
+            // The trigger carries the chosen Agent's own mark; before one is chosen, the app's own mark of an Agent, as before.
+            icon: form.type ? h(AgentMark, { agent: form.type }) : h(NativeIcon, { name: 'agent-preset-outline', size: 16 }), onChange: value => change('type', value) }),
           permissionControl),
         form.type === 'pi' ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.piPermission')) : null,
         permissionScopeKey(form.type) ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t(permissionScopeKey(form.type))) : null,
