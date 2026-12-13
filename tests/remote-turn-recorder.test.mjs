@@ -27,7 +27,7 @@ if (!process.versions.electron) {
   const { SessionStore } = await import(installed.resolve('@deepseek-ai/dsh-session-store'));
   const { SessionProjectionRegistry } = await import(installed.resolve('@deepseek-ai/dsh-session-projection'));
   const { ApiSessionList } = await import(pathToFileURL(join(dirname(installed.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
-  const { RemoteTurnRecorder } = await import('../lib/remote-turn-recorder.js');
+  const { RemoteTurnRecorder, remoteTurnProjectionDefinition, remoteMessageId } = await import('../lib/remote-turn-recorder.js');
   const { REMOTE_SESSION_PROJECTION_KEY } = await import('../lib/protocol.js');
   const { AcpSession } = await import('../lib/acp.js');
   const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -262,6 +262,62 @@ if (!process.versions.electron) {
     assert.equal(native.session.seq, before); assert.equal(remote.calls.length, 0);
   });
 
+  // The records of a turn the application's own session-auto-resume service ran in a conversation, in the order its
+  // record carries them: the turn opens, a step and a system message precede its first message, which names that service.
+  const applicationTurn = (turn, first, end = ['turn/end', { turn, reason: { kind: 'aborted', reason: { kind: 'disposed' } } }]) => [
+    ['turn/start', { turn }],
+    ['agent/inbox/spliced', { target: 'inbox', start: 1, inserted: 1 }],
+    ['step/start', { turn, step: 1 }],
+    ['system/message', { turn, step: 1, message: { content: [{ type: 'text', text: 'system' }] } }, { surfaceOp: 'append' }],
+    ['user/message', { id: 'native-' + turn, role: 'user', source: { kind: first }, content: [{ type: 'text', text: 'continued' }] }, { surfaceOp: 'append' }],
+    ['user/message', { id: 'native-' + turn + '-time', role: 'user', source: { kind: 'time-context' }, content: [{ type: 'text', text: 'time' }] }, { surfaceOp: 'append' }],
+    ['step/end', { turn, step: 1 }],
+    end,
+  ];
+  const fold = events => events.reduce((state, [type, data]) => remoteTurnProjectionDefinition.apply(state, { type, data, seq: 0 }),
+    remoteTurnProjectionDefinition.init({ id: 'session-fold', isSeeded: false }));
+  const remoteTurns = count => Array.from({ length: count }, (_, n) => [
+    ['turn/start', { turn: n + 1 }],
+    ['user/message', { id: remoteMessageId('session-fold', 'acp-fold', 'turn-' + n), role: 'user', source: { kind: 'user' }, content: [] }],
+    ['turn/end', { turn: n + 1, reason: { kind: 'completed' } }],
+  ]).flat();
+
+  test('a turn the application started by itself in a bound conversation is neither remote history nor a native one', () => {
+    const ended = fold([...remoteTurns(2), ...applicationTurn(3, 'session-auto-resume')]);
+    assert.deepEqual({ foreign: ended.foreign, lastTurn: ended.lastTurn, open: ended.open, messages: Object.keys(ended.messages).length }, { foreign: false, lastTurn: 3, open: null, messages: 2 });
+    const running = fold([...remoteTurns(2), ...applicationTurn(3, 'session-auto-resume', null)].filter(event => event));
+    assert.deepEqual({ foreign: running.foreign, open: running.open }, { foreign: false, open: { turn: 3, messageId: null, application: true } });
+  });
+
+  test('a native turn a person started is still a foreign history, wherever its steps stand', () => {
+    assert.equal(fold([...remoteTurns(2), ...applicationTurn(3, 'user')]).foreign, true, 'its first message is a person’');
+    assert.equal(fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['step/start', { turn: 3, step: 1 }], ['step/end', { turn: 3, step: 1 }], ['turn/end', { turn: 3, reason: { kind: 'completed' } }]]).foreign, true, 'steps, then no message');
+    assert.equal(fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['step/start', { turn: 3, step: 1 }]]).foreign, false, 'steps alone wait for the first message');
+    assert.equal(fold([['step/start', { turn: 1, step: 1 }]]).foreign, true, 'a step outside any turn');
+    assert.equal(fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['user/message', { id: remoteMessageId('session-fold', 'acp-fold', 'turn-2'), role: 'user', source: { kind: 'user' }, content: [] }], ['step/start', { turn: 3, step: 1 }]]).foreign, true, 'a step beside a remote message');
+  });
+
+  test('a bound conversation in which the application ran a turn attaches again to its remote Agent; while that turn runs it does not', async t => {
+    const f = await fixture(t), native = await f.native('application-turn'), remote = await f.acp('acp-application-turn', native.session.id), recorder = await f.recorder();
+    const detach = recorder.attach(remote.session, native.session);
+    const first = remote.session.prompt('remote work'); await recorder.flush(); remote.pending[0].resolve({ stopReason: 'end_turn' }); await first; await recorder.flush();
+    await detach();
+    native.session.append(applicationTurn(2, 'session-auto-resume', null).filter(event => event));
+    const next = await f.recorder();
+    assert.throws(() => next.attach(remote.session, native.session), { code: 'incomplete_native_turn' });
+    native.session.append([['turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'disposed' } } }]]);
+    const again = await f.recorder(), detached = again.attach(remote.session, native.session); await again.flush();
+    assert.equal(again.stateOf(native.session).foreign, false); assert.equal(Object.keys(again.stateOf(native.session).messages).length, 1);
+    await detached();
+  });
+
+  test('a Session in which only the application ran a turn is still not blank for a new remote conversation', async t => {
+    const f = await fixture(t), native = await f.native('application-only'), remote = await f.acp('acp-application-only', native.session.id), recorder = await f.recorder();
+    native.session.append(applicationTurn(1, 'session-auto-resume'));
+    assert.deepEqual({ foreign: recorder.stateOf(native.session).foreign, lastTurn: recorder.stateOf(native.session).lastTurn }, { foreign: false, lastTurn: 1 });
+    assert.throws(() => recorder.attach(remote.session, native.session), { code: 'native_session_not_blank' });
+  });
+
   test('actual SessionStore eviction blocks stale writes without cancelling the external task', async t => {
     const f = await fixture(t), native = await f.native('evicted'), remote = await f.acp('acp-evicted', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session);
@@ -396,10 +452,14 @@ if (!process.versions.electron) {
     const reopened = await f.recorder(); reopened.attach(remote.session, native.session); await reopened.flush();
     const events = native.session.snapshotEvents();
     assert.deepEqual(events.filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2]);
-    assert.deepEqual(events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind), ['interrupted', 'completed']);
+    const ends = events.filter(event => event.type === 'turn/end').map(event => event.data.reason);
+    assert.deepEqual(ends.map(reason => reason.kind), ['aborted', 'completed']);
+    assert.match(ends[0].reason.reason, /without an observed end$/);
     assert.equal(reopened.stateOf(native.session).open, null);
   });
 
+  // The application's own rule (dsh-session-auto-resume): such a latest turn is continued with the native Agent at the next start.
+  const applicationResumes = reason => reason.kind === 'interrupted' || (reason.kind === 'aborted' && reason.reason?.kind === 'disposed');
   test('a resumed idle adapter closes only its known orphan and continues at the next counter', async t => {
     const f = await fixture(t), native = await f.native('orphan'), remote = await f.acp('acp-orphan', native.session.id), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
@@ -408,7 +468,10 @@ if (!process.versions.electron) {
     assert.equal(native.session.seq, 2);
     const resumed = await f.acp('acp-orphan', native.session.id), nextRecorder = await f.recorder();
     nextRecorder.attach(resumed.session, native.session); await nextRecorder.flush();
-    assert.equal(native.session.snapshotEvents().at(-1).data.reason.kind, 'interrupted');
+    const closed = native.session.snapshotEvents().at(-1);
+    assert.equal(closed.type, 'turn/end');
+    assert.deepEqual({ kind: closed.data.reason.kind, cause: closed.data.reason.reason.kind }, { kind: 'aborted', cause: 'hook' });
+    assert.equal(applicationResumes(closed.data.reason), false, 'the application must not continue a remote turn with its native Agent');
     const next = resumed.session.prompt('actual resumed prompt'); await nextRecorder.flush();
     resumed.pending[0].resolve({ stopReason: 'end_turn' }); await next; await nextRecorder.flush();
     assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2]);
