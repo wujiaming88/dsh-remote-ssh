@@ -501,6 +501,9 @@ if (!installed) {
       root.provide('configEditor', { edit() { throw Error('Unauthorized mutation'); } });
       root.provide('tools', { register: tool => { tools.push(tool); return () => {}; } });
       root.provide('connection', { admit: () => ({ peer: { principal } }) });
+      // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+      // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
+      root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
       root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
       await root.plugin(hostModule, {});
       const route = routes.find(r => r.path === HTTP_BASE + '/api'); assert.ok(route);

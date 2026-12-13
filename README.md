@@ -183,7 +183,7 @@ DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos"
 `tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板和「添加工作区」对话框渲染进真实的 DOM：像使用者一样从「添加」打开表单、填写并「保存」，再「启动」「停止」，以及从「⋯」菜单里删除；在对话框里进入文件夹、沿路径跳转、输入路径后按回车列出目录，再创建工作区；也渲染一条带引用的用户消息，核对引用画成气泡上方的卡片；还把侧边聊天面板当作使用者来用：输入问题并发送、看到回答、把选中文字带进输入框再提问、面板离开屏幕后确认远端进程被释放、对话记录保留，重新打开时恢复之前的对话；关闭标签页后记录被清除，再打开是一个新的侧边聊天；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
 
 ```bash
-npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@18 react-dom@18 jsdom
+npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@19 react-dom@19 jsdom
 DSH_UI_DEPS=/tmp/ui-deps node --test tests/forwards-panel.test.mjs
 ```
 

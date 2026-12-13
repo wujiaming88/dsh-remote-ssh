@@ -166,6 +166,9 @@ if (!installed || !uiDeps) {
     root.provide('configEditor', { edit: async (_entry, change) => { Object.assign(raw, change(raw)); const refs = configModule.Config(raw); for (const key of Object.keys(refs)) config[key] = refs[key]; } });
     root.provide('terminalController', { config: { shellCandidates: ['zsh'] } });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'panel-test' } } }) });
+    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+    // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
+    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
     root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
     const routes = []; root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
     // The plugin also offers a tool of its own to Sessions, and shows a page of settings; neither is what is looked at here.

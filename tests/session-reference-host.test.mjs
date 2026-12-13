@@ -616,11 +616,12 @@ if (!installed) {
       let listed = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' });
       const row = id => listed.candidates.find(candidate => candidate.sessionId === id);
       // The app writes a closed conversation's title into its cache as it closes it, a moment later: until then it is named by its id, as the app's own picker names it.
-      await until(async () => (await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' })).candidates.find(candidate => candidate.sessionId === 'k-preset')?.label === 'Another preset',
-        'the app\'s cache to hold the titles of the conversations just closed');
+      // On DSH 0.3.0 that holds for a subagent's conversation too: the title its record holds is folded like any other's (only an automatic title is never made for one).
+      const labels = async () => { const rows = (await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' })).candidates; return [rows.find(candidate => candidate.sessionId === 'k-preset')?.label, rows.find(candidate => candidate.sessionId === 'k-child')?.label]; };
+      await until(async () => JSON.stringify(await labels()) === JSON.stringify(['Another preset', 'A child']), 'the app\'s cache to hold the titles of the conversations just closed');
       listed = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' });
       assert.deepEqual([row('k-blank').label, row('k-blank').displayTitle, row('k-preset').sessionId, row('k-preset').label, row('k-child')?.sessionId, row('k-child')?.label, row('k-empty').sessionId],
-        ['k-blank', 'k-blank', 'k-preset', 'Another preset', 'k-child', 'k-child', 'k-empty'], 'a title of only blanks leaves its conversation named by its id; a subagent\'s conversation, to which the app projects no title of its own, by its id too: nothing is invented');
+        ['k-blank', 'k-blank', 'k-preset', 'Another preset', 'k-child', 'A child', 'k-empty'], 'a title of only blanks leaves its conversation named by its id; a conversation is named by the title its record holds once the app\'s cache has written it: nothing is invented');
       assert.equal(listed.candidates.some(candidate => candidate.sessionId === opened.base.dshSessionId), false);
       // Sent with a reference whose title is blank, the conversation is named by its id as well.
       const sent = await f.post('acpQueue', { ...opened.base, text: 'all kinds', requestId: 'r1', references: [

@@ -38,6 +38,6 @@ export function NativeToolRow({title,summary,icon,running,failed,status,open,id,
           h('span',{className:'rssh-native-tool-icon-idle'},icon),
           h(NativeIcon,{name:'chevron-down',size:14,className:'rssh-native-tool-chevron-hover'}))),
       h('span',{className:'rssh-native-tool-shimmer','data-shimmer':running||undefined},content(),
-        running?h('span',{className:'rssh-native-tool-decoration','aria-hidden':true,inert:''},
+        running?h('span',{className:'rssh-native-tool-decoration','aria-hidden':true,inert:true},
           h('span',{className:'rssh-native-tool-sweep'},content(true))):null)));
 }

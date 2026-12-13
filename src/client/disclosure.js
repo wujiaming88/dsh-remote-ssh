@@ -10,7 +10,7 @@ export function FlowIcon({kind='tool'}) { return h(NativeIcon,{name:kind==='stat
 export function RunningText({shimmer,pieces}) {
   return h('span',{className:'rssh-running-text','data-shimmer':shimmer||undefined},
     h('span',{className:'rssh-running-text-base'},pieces),
-    shimmer?h('span',{className:'rssh-running-text-decoration','aria-hidden':true,inert:''},
+    shimmer?h('span',{className:'rssh-running-text-decoration','aria-hidden':true,inert:true},
       h('span',{className:'rssh-running-sweep'},h('span',{className:'rssh-running-highlight'},h('span',{className:'rssh-running-text-base'},pieces)))):null);
 }
 

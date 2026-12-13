@@ -597,6 +597,9 @@ test('actual RemoteAccess policy denies authenticated non-owner file/prompt/appr
     root.provide('configEditor', { edit: async () => { throw Error('Unauthorized write reached config editor'); } });
     root.provide('tools', { register: () => () => {} });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'read-only-fixture' } } }) });
+    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+    // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
+    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
     root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
     await root.plugin(hostModule, {});
     const route = routes.find(route => route.path === HTTP_BASE + '/api'); assert.ok(route);

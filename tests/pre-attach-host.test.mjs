@@ -113,6 +113,9 @@ if (!installed) {
     root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
     root.provide('configEditor', { edit: async () => {} });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'pre-attach-test' } } }) });
+    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+    // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
+    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
     root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
     root.provide('webServer', { register: () => () => {} });
     root.provide('tools', { register: () => () => {} });
