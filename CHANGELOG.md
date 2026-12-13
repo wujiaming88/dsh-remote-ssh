@@ -1,3 +1,19 @@
+## 3.0.0-rc.138 — A session's Agent mark stays whole while its title scrolls: the mark now sits in the row before the title
+
+**Symptom.** The owner's report, with a screenshot of the list under a workspace: 「当会话的标题进行滚动时，会遮住前面的图标」. In the row of a remote conversation whose title is longer than its box (for example 「拉取远端这个分支：…」), the title slides on hover and its moving text runs over the Agent's mark at the start of the row, which the app's fade also dims.
+
+**Cause.** The app's own session-list row gives its title a marquee: on hover the text slides left inside the title box, which hides its overflow and fades its first and last 12 px. The plugin painted the mark as the first child of that same box, so the moving text passed across it. Both the clipping box and the moving element belong to the app.
+
+**What changed.** `session-agent.js` now inserts the mark in the row directly before the title, where the app places its own leading content. The mark's rule in `styles.css` drops its own right margin and vertical offset and takes the app's own gap (`--dsh-sidebar-label-gap`) on its left; the title's own gap follows the mark, so the mark takes the same room as before. Nothing of the app's is styled and no colour is added; both themes use the app's tokens. A row without a mark, and a title that does not scroll, are unchanged.
+
+**Trade-off.** The mark is no longer inside the title box, so it does not scroll with a title — which is the point: the title moves, the mark stays.
+
+**Verification.** A new test in `tests/coverage-client-views-d.test.mjs` models the app's row with a title wider than its box and holds that the mark is outside the title box and that the box hides its overflow; the harness lays no text out, so it proves the structure. Offscreen renders made with headless Chrome from the app's own row and marquee rules show, before and after and in both themes, the mark whole and the text fading at the title's edge. The whole suite with a real host named: 2005 tests passing, 0 skipped. The 10 lines this release changes under `src/client/` are all covered.
+
+**Assertions changed.** Five tests in `client-session-agent.test.mjs` and three in `coverage-client-views-d.test.mjs` had pinned the mark as the title's first child; they now find it as the element before the title.
+
+**Not confirmed.** Nothing was seen in the app's window; the renders hold the scrolling state still and do not show real hover timing, the hover or selected backgrounds of a row, or the sidebar's own font.
+
 # Changelog
 
 ## 3.0.0-rc.137 — Made for DSH 0.3.0-rc.1: the version it requires is declared, a closed conversation is read through the app's session query, and a copied conversation's Agent is created in the application's root
