@@ -1,3 +1,5 @@
+# Changelog
+
 ## 3.0.0-rc.138 — A session's Agent mark stays whole while its title scrolls: the mark now sits in the row before the title
 
 **Symptom.** The owner's report, with a screenshot of the list under a workspace: 「当会话的标题进行滚动时，会遮住前面的图标」. In the row of a remote conversation whose title is longer than its box (for example 「拉取远端这个分支：…」), the title slides on hover and its moving text runs over the Agent's mark at the start of the row, which the app's fade also dims.
@@ -13,8 +15,6 @@
 **Assertions changed.** Five tests in `client-session-agent.test.mjs` and three in `coverage-client-views-d.test.mjs` had pinned the mark as the title's first child; they now find it as the element before the title.
 
 **Not confirmed.** Nothing was seen in the app's window; the renders hold the scrolling state still and do not show real hover timing, the hover or selected backgrounds of a row, or the sidebar's own font.
-
-# Changelog
 
 ## 3.0.0-rc.137 — Made for DSH 0.3.0-rc.1: the version it requires is declared, a closed conversation is read through the app's session query, and a copied conversation's Agent is created in the application's root
 
