@@ -1107,6 +1107,29 @@ test('an attach finds the owner by its record, or says why it cannot', async t =
   await stalled.feed(stalled.bootstrapInput({ readyWaitMs: 60 }));
   assert.equal(await stalled.settle(), 2);
   assert.equal(stalled.fatal().error.code, 'remote_broker_unavailable');
+  // An Agent that declares how long its start takes: the launcher is told that start, and waits for it — past the
+  // usual 65 s — while the owner is still starting, then attaches to that owner.
+  const declared = remoteShell(t);
+  declared.installPackages();
+  declared.observed.workerWritesReady = false;
+  declared.observed.socket = 'listening';
+  const later = setTimeout(() => declared.writePrivate(join(declared.directory, 'ready.json'), { ok: true, epoch: IDENTITY.epoch }), 300);
+  t.after(() => clearTimeout(later));
+  await declared.feed(declared.bootstrapInput({ readyWaitMs: 70000, agentStartTimeoutMs: 70000 }));
+  (await declared.attached()).emit('close');
+  assert.equal(await declared.settle(), 0, 'the owner was attached to once it was ready');
+  assert.deepEqual(declared.fatal(), undefined);
+  // The declared start is the most that is waited for. Past it the owner is reported as still starting, as after 65 s.
+  const bounded = remoteShell(t);
+  bounded.installPackages();
+  bounded.observed.workerWritesReady = false;
+  bounded.observed.socket = 'listening';
+  const askedAt = Date.now();
+  await bounded.feed(bounded.bootstrapInput({ readyWaitMs: 5000, agentStartTimeoutMs: 300 }));
+  assert.equal(await bounded.settle(), 2);
+  assert.equal(bounded.fatal().error.code, 'remote_owner_starting');
+  assert.ok(Date.now() - askedAt < 2500, 'not the 5 s that was asked for');
+  assert.equal(bounded.observed.sockets.length, 1, 'the owner socket is probed, not attached');
   // The private socket of the owner.
   const renamed = remoteShell(t);
   const dir = renamed.owner({ socketPath: join(dirname(renamed.owner().toString()), 'owner.sock') });

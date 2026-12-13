@@ -85,3 +85,12 @@ test('bounded outbox refuses additional operations without dropping existing ide
   await assert.rejects(link.call('prompt',{text:'overflow'},{opId:'overflow'}),{code:'remote_outbox_full'});
   await link.close();
 });
+
+test('a first attach given a wait of its own gives up after that wait',{timeout:5000},async t=>{
+  // An Agent whose start is declared to take minutes: the launcher keeps waiting, and so must this first attach.
+  const silent=harness(t,{firstAttachTimeoutMs:60,onFrame(){return false;}});
+  const began=Date.now();
+  await assert.rejects(silent.link.start(),error=>error.code==='remote_attach_timeout');
+  assert.ok(Date.now()-began<2500,'it waited for that wait, not for the usual 75 s');
+});
+

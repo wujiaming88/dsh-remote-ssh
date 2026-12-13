@@ -54,6 +54,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+## Hermes Agent logo
+
+Two pictures are copied as they are. The logo of the Hermes Agent — the figure
+shown in front of a Hermes conversation's title — is taken from Hermes' own
+site, [hermes-logo.png](src/client/assets/hermes-logo.png) and
+[hermes-logo-dark.png](src/client/assets/hermes-logo-dark.png), each a 56 × 56
+PNG fetched from `https://hermesagent.com/docs/img/logo.png` and
+`logo-dark.png`. The site is built from the repository
+[NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent),
+which is published under the MIT License; it makes no separate statement about
+its logo or trademarks, which remain those of Nous Research. The logo is used
+here only to name the Agent it belongs to.
+
 ## Radix Icons
 
 The slash menu's command-section glyph (`bolt-fill`, registered as the

@@ -113,6 +113,15 @@
   background: var(--dsw-alias-border-l2);
 }
 .rssh-native-menu-separator + .rssh-native-menu-separator { display: none; }
+/* ADAPTATION: the plain sentence under a menu's choices; the caption typography of the detail line above. */
+.rssh-native-menu-note {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /* ADAPTATION: UA popover position/reset; the retained menuPosition controller
  * owns left/top, including end alignment, flipping and viewport clamping.

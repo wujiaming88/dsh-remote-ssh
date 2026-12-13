@@ -162,6 +162,8 @@ export function createNativeOverlays(React, {Button, Icon}) {
       h('div', {className: 'rssh-native-menu-viewport', role: 'presentation'}, items ? items.map(function (item, index) {
         if (!item) return null;
         if (item.type === 'separator' || item.separator) return h('div', {key: item.id || index, className: 'rssh-native-menu-separator', role: 'separator'});
+        // ADAPTATION: a plain sentence as the last row of a menu, under the choices — not a choice, never focused.
+        if (item.type === 'note') return h('div', {key: item.id, className: 'rssh-native-menu-note', role: 'note'}, item.label);
         const selectable = props.selectedId !== undefined;
         const selected = selectable && props.selectedId === item.id;
         return h('div', {key: item.id == null ? index : item.id, className: 'rssh-native-menu-item-wrap'},

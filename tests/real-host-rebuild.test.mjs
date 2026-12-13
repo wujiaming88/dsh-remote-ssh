@@ -19,8 +19,9 @@ import { spawnSync } from 'node:child_process';
 // removes it afterwards: for a host whose runtime is behind what is pinned.
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 const agent = process.env.DSH_REAL_AGENT || 'traecli';
-// A permission each Agent can honour: its own policy where it has one, and plan otherwise.
-const permission = agent === 'traecli' || agent === 'pi' ? 'default' : 'plan';
+// A permission each Agent can honour: its own policy where it has one, `default` where that is a mode of its
+// own (Hermes asks before an edit), and plan otherwise.
+const permission = agent === 'traecli' || agent === 'pi' || agent === 'hermes' ? 'default' : 'plan';
 const ownRuntime = process.env.DSH_REAL_RUNTIME_DIR === '1' ? `/tmp/dsh-real-host-runtime-${process.pid}-${Date.now()}` : '';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (installed) registerHooks({ resolve(specifier, context, next) {
@@ -110,6 +111,24 @@ if (!installed && target) {
     await step('the Agent answering PING', () => talking.prompt('Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }));
     assert.match(talking.events.slice(from).filter(event => event.type === 'text').map(event => event.text).join(''), /PING/);
     t.diagnostic('after the restart the Agent answered through the same owner');
+    if (agent === 'hermes') {
+      // Beside a conversation that is answering, Hermes refuses the fork. Through the path the app uses — the owner that
+      // holds the Agent — the refusal reaches the page as Hermes gave it: its code, its message and its reason, and not
+      // "Fork must return a distinct remote session", which is what was answered before.
+      const busy = talking.prompt('Count from 1 to 200, one number on each line, and write nothing else.', { requestId: 'real-host-busy-1' }).catch(error => error);
+      for (const limit = Date.now() + 60000; talking.status !== 'prompting' && Date.now() < limit;) await new Promise(resolve => setTimeout(resolve, 200));
+      assert.equal(talking.status, 'prompting', 'the conversation is answering');
+      // The message may end with what the Agent wrote on its error output; its words and its reason come first.
+      await step('the refused fork', () => assert.rejects(host.api.sideChatOpen({ dshSessionId: native.id }),
+        error => error.code === -32603 && /^Internal error · session_busy/.test(error.message) && error.reason === 'session_busy'));
+      assert.equal(host.runtime.get(id).status, 'prompting', 'the answering conversation was not interrupted');
+      assert.equal(host.runtime.list().filter(record => record.side).length, 0, 'no side conversation was kept');
+      const ended = await busy;
+      assert.equal(ended?.stopReason, 'end_turn', 'the long answer came to its end');
+      // The conversation is idle again before the steps that follow end its owner.
+      for (const limit = Date.now() + 60000; (talking.status !== 'ready' || talking.busy || talking.pendingTurns) && Date.now() < limit;) await new Promise(resolve => setTimeout(resolve, 200));
+      assert.equal(talking.status, 'ready', 'the conversation is idle again');
+    }
 
     // The owner ends the way a restart or a kill ends it: with no record of how.
     const ended = await step('ending the owner', () => onHost(`for p in $(pgrep -f durable-workers/); do if ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}"; then kill -9 $p; echo "ended $p"; fi; done; true`));
@@ -140,6 +159,7 @@ if (!installed && target) {
     const before = session.events.length;
     await step('the Agent answering PONG', () => session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' }));
     const text = session.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join('');
+    if (!/PONG/.test(text)) t.diagnostic('the rebuilt Session: ' + JSON.stringify((({ status, busy, pendingTurns, activeTurn, remoteTaskStatus }) => ({ status, busy, pendingTurns, activeTurn, remoteTaskStatus }))(session.state())) + ' queued: ' + session.state().queuedMessages?.length);
     if (!/PONG/.test(text)) t.diagnostic('the rebuilt turn ended without that text: ' + JSON.stringify({ status: session.status, lastError: session.lastError,
       events: session.events.slice(before).map(event => event.type + (event.subtype ? ':' + event.subtype : '') + (event.stopReason ? ':' + event.stopReason : '')) }));
     assert.match(text, /PONG/);

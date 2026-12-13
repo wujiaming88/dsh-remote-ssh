@@ -199,3 +199,7 @@ branch they have (`record`, `ensureRunning`, `preparePrompt`).
   readable.
 - Moving a tab into the column beside the other surface when both already share
   one; the app does that by hand.
+
+## Hermes
+
+Hermes refuses to fork a conversation that is answering (`session_busy`). With Hermes a side conversation can be opened once the main conversation has finished its turn; the page says so and keeps the question.

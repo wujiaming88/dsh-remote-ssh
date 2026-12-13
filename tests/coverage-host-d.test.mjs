@@ -309,7 +309,8 @@ if (!installed) {
       assert.deepEqual(offered.agents.map(agent => [agent.id, agent.label ?? null, agent.installed, agent.needsPrepare === true, agent.code ?? null]), [
         ['claude', 'Claude Code', true, false, null], ['codex', 'Codex', true, false, null],
         // An Agent that is not installed carries why, not a name: the page names it from the catalog they share.
-        ['pi', null, false, true, 'remote_prepare_required'], ['traecli', null, false, false, 'remote_agent_missing']]);
+        ['pi', null, false, true, 'remote_prepare_required'], ['traecli', null, false, false, 'remote_agent_missing'],
+        ['hermes', 'Hermes', true, false, null]]);
       assert.deepEqual(offered.agents[0].runtime, { cwd: '/remote/repo', ok: true });
       assert.match(offered.agents[2].error, /has not been prepared for Pi/);
       assert.match(offered.agents[3].error, /was not found on the remote PATH/);

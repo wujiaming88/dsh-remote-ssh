@@ -15,8 +15,9 @@ import { SIDE_CHAT_RULES } from '../lib/side-chats.js';
 // is busy, and ends both. It writes nothing on the host.
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 const agent = process.env.DSH_REAL_AGENT || 'pi';
-// A permission each Agent can honour: its own policy where it has one, and plan otherwise.
-const permission = agent === 'traecli' || agent === 'pi' ? 'default' : 'plan';
+// A permission each Agent can honour: its own policy where it has one, `default` where that is a mode of its
+// own (Hermes asks before an edit), and plan otherwise.
+const permission = agent === 'traecli' || agent === 'pi' || agent === 'hermes' ? 'default' : 'plan';
 const options = target ? {} : { skip: 'needs DSH_REAL_HOST, and optionally DSH_REAL_AGENT' };
 const settled = async (read, what, limitMs = 90000) => {
   const end = Date.now() + limitMs;

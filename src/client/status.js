@@ -1,4 +1,5 @@
 import React from 'react';
+import { ACP_AGENTS } from '../../lib/acp-agents.js';
 import {h,ui,useT,NativeIcon} from './shared.js';
 
 export const messages = {
@@ -14,6 +15,8 @@ export const messages = {
     'status.close':'取消','status.confirm':'确认安装依赖',
     'status.packages':'将安装的依赖','status.runtimeDir':'安装目录','status.nodeRequirement':'Node.js 要求',
     'status.safety':'不使用 sudo、不修改 shell 配置，Agent 凭据保留在远端。',
+    // Said while a Session of an Agent whose catalog entry gives a long start (`startTimeoutMs`) is being created.
+    'status.slowStart':'Hermes 在一台主机上第一次启动可能需要几分钟。',
   },
   en: {
     'status.starting':'Starting remote agent','status.startingHint':'Opening the SSH connection and starting the session…',
@@ -27,6 +30,7 @@ export const messages = {
     'status.close':'Cancel','status.confirm':'Install dependencies',
     'status.packages':'Packages to install','status.runtimeDir':'Install directory','status.nodeRequirement':'Node.js requirement',
     'status.safety':'No sudo, no shell changes; agent credentials stay on the remote host.',
+    'status.slowStart':"Hermes' first start on a host can take a few minutes.",
   },
 };
 
@@ -41,7 +45,11 @@ function statusTitle(code,t) {
   }
 }
 
-export function ConversationStatus({kind,title,description,code,nodeMissing,needsPrepare,meta,onRetry,onPrepare,onRecreate,busy}) {
+// One plain sentence for an Agent whose start the catalog says may be long (`startTimeoutMs`); nothing for any other Agent.
+export function slowStartNote(agent,t) { return ACP_AGENTS[agent]?.startTimeoutMs > 0 ? t('status.slowStart') : ''; }
+
+// `note` is one plain sentence shown under the description of a session that is still being created, and of no failure.
+export function ConversationStatus({kind,title,description,code,nodeMissing,needsPrepare,meta,note,onRetry,onPrepare,onRecreate,busy}) {
   const t=useT();
   const error=kind==='error';
   // The original remote owner can be gone without a record of how it ended
@@ -60,6 +68,7 @@ export function ConversationStatus({kind,title,description,code,nodeMissing,need
     rebuild?h('p',{className:'rssh-status-note'},t('status.recreateHint')):null,
     error&&needsPrepare?h('p',{className:'rssh-status-note'},t(nodeMissing?'status.nodeHint':'status.prepareHint')):null,
     !error?h('p',{className:'rssh-status-description'},meta||t('status.startingHint')):null,
+    !error&&note?h('p',{className:'rssh-status-note'},note):null,
     error?h('div',{className:'rssh-status-actions'},
       needsPrepare&&onPrepare?h(ui.Button,{variant:'primary',disabled:!!busy,onClick:onPrepare},t('status.prepare')):null,
       onRetry?h(ui.Button,{variant:needsPrepare||rebuild?'ghost':'primary',disabled:!!busy,onClick:onRetry},busy?t('status.retrying'):t('status.retry')):null,

@@ -172,7 +172,7 @@ if (!installed || !uiDeps) {
       assert.ok(page.dialog() === null, 'and puts nothing on top of it');
       // The Agents there are, as the one catalog names them.
       await clickOn(page.agent());
-      assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE'], 'the Agents the catalog knows, each by name');
+      assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE', 'Hermes'], 'the Agents the catalog knows, each by name');
       await clickOn(page.agent());
       // An Agent is chosen: its own permissions are offered, each as it names them, its default to begin with.
       await pick(page.agent(), 'claude');
@@ -190,6 +190,92 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'plan' } }], 'starting asks the Host to bind that Agent and that permission to this Session, and to nothing else');
       assert.deepEqual(given, [{ ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'plan' } }], 'and the page is given what the Host answered');
       assert.ok(page.said() === null, 'with nothing to complain of');
+    } finally { await page.unmount(); }
+  });
+
+  test('Hermes is offered with the three permissions it advertises, each as it describes it, and one plain notice under the choices; the other Agents have no such notice', async () => {
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    const notices = () => all(page.section(), '.rssh-session-setup-note[role="status"]').map(text);
+    try {
+      assert.deepEqual(notices(), [], 'nothing is said before an Agent is chosen');
+      await pick(page.agent(), 'hermes');
+      assert.equal(shown(page.agent()), 'Hermes');
+      assert.equal(shown(page.permission()), 'Default · 修改前询问', 'its default, as it names it');
+      await clickOn(page.permission());
+      assert.deepEqual(['default', 'acceptEdits', 'bypass'].map(itemLabel), ['Default · 修改前询问', 'Accept Edits · 自动允许工作区内的文件修改', "Don't Ask · 本会话的文件修改不再询问"], 'only the three modes it advertises, each as it describes it');
+      assert.equal(all(one(document, '[data-menu-item-id="default"]').closest('[role="menu"]'), '[data-menu-item-id]').length, 3, 'and no mode of another Agent\'s');
+      await clickOn(page.permission());
+      assert.deepEqual(notices(), ['Hermes 的权限模式只管文件修改；终端命令是否先询问，由 Hermes 自己的配置决定。'], 'one plain notice under the choices, saying what its modes cover');
+      // The confirmation names the permission as Hermes does, and says only what the plugin does.
+      await pick(page.permission(), 'bypass');
+      assert.equal(text(one(page.dialog(), '.rssh-native-modal-title')), "确认启用「Don't Ask · 本会话的文件修改不再询问」？", 'which names the permission as this Agent names it');
+      await clickOn(buttonNamed(page.dialog(), '取消'));
+      // Choosing another Agent takes the notice away: it is Hermes' alone.
+      for (const [agent, permission] of [['traecli', 'TRAE 自身的审批策略 · 修改前询问'], ['claude', 'Accept edits · 默认']]) {
+        await pick(page.agent(), agent);
+        assert.equal(shown(page.permission()), permission);
+        assert.deepEqual(notices(), [], `no such notice for ${agent}`);
+      }
+      await pick(page.agent(), 'pi');
+      assert.deepEqual(notices(), ['Pi 使用自身的工具策略；不提供 ACP 权限模式切换。'], 'Pi keeps its own note, and gets no other');
+    } finally { await page.unmount(); }
+  });
+
+  test('the Agent choice shows each Agent\'s own mark — in its trigger, in place of the app\'s generic one, and at the start of every row of its open menu: one-colour masks for the four, Hermes\' picture — while the names, the tick, the keys and the names read aloud are as they were', async () => {
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    // The trigger sets its icon straight in the button, before its name and its chevron.
+    const markOfTrigger = () => one(page.agent(), ':scope > .rssh-agent-mark');
+    const svgsOfTrigger = () => all(page.agent(), ':scope > svg');
+    const row = id => one(document, `[data-menu-item-id="${id}"]`);
+    const markOf = id => one(row(id), '.rssh-native-menu-item-icon > .rssh-agent-mark');
+    const menu = () => one(page.section(), '[role="menu"]');
+    const following = (first, second) => !!(first.compareDocumentPosition(second) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+    try {
+      // Nothing is chosen to begin with: the trigger keeps the app's own mark of an Agent, and shows no Agent's.
+      assert.equal(svgsOfTrigger().length, 2, 'the app\'s generic mark of an Agent, and the chevron');
+      assert.ok(markOfTrigger() === null);
+      // Hermes is chosen: its trigger carries Hermes' mark, the official picture, and no other icon.
+      await pick(page.agent(), 'hermes');
+      assert.equal(shown(page.agent()), 'Hermes');
+      assert.equal(markOfTrigger().getAttribute('data-rssh-mark'), 'image', 'Hermes\' own mark, a picture');
+      assert.equal(markOfTrigger().style.maskImage, '', 'not a mask: a drawn figure is not one colour');
+      assert.equal(svgsOfTrigger().length, 1, 'and of the two drawings only the chevron is left');
+      assert.ok(following(markOfTrigger(), one(page.agent(), '.rssh-selector-label')), 'with the mark before the name, where the icon was');
+      assert.equal(page.agent().getAttribute('aria-label'), 'Agent 后端: Hermes', 'the trigger is named as before');
+      assert.equal(markOfTrigger().getAttribute('aria-hidden'), 'true', 'and the mark itself says nothing to what reads the page');
+      // The open menu: a row for each Agent, each starting with that Agent's own mark, before its name.
+      await clickOn(page.agent());
+      const rows = all(menu(), '[data-menu-item-id]');
+      assert.deepEqual(rows.map(row => row.getAttribute('data-menu-item-id')), [...ACP_AGENT_IDS], 'a row for each Agent the catalog knows, in its order');
+      assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE', 'Hermes'], 'the Agents, each by name, as before');
+      for (const [id, kind] of [['claude', 'mask'], ['codex', 'mask'], ['pi', 'mask'], ['traecli', 'mask'], ['hermes', 'image']]) {
+        const mark = markOf(id);
+        assert.equal(mark?.getAttribute('data-rssh-mark'), kind, `${id}: its own mark at the start of its row`);
+        assert.ok(following(mark, one(row(id), '.rssh-native-menu-item-label')), `${id}: before its name`);
+        assert.equal(mark.parentNode.className, 'rssh-native-menu-item-icon', `${id}: in the box the app gives an icon in a menu row`);
+        assert.equal(mark.textContent, '', `${id}: the row's words are the Agent's name alone`);
+        if (kind === 'mask') assert.match(mark.style.maskImage, /^url\("data:image\/svg\+xml,/, `${id}: a one-colour mask of its own`);
+      }
+      assert.notEqual(markOf('claude').style.maskImage, markOf('codex').style.maskImage, 'each of the four has the mask of its own mark');
+      assert.equal(markOf('hermes').style.maskImage, '');
+      // The tick is on the chosen row alone, and the keys move from row to row as before.
+      assert.equal(all(menu(), '.rssh-native-menu-check').length, 1); assert.equal(row('hermes').getAttribute('aria-checked'), 'true');
+      assert.ok(document.activeElement === row('hermes'), 'the menu opens on the chosen row');
+      await keyOn(document.activeElement, 'ArrowDown');
+      assert.ok(document.activeElement === row('claude'), 'and the down arrow moves to the next row');
+      await keyOn(document.activeElement, 'End');
+      assert.ok(document.activeElement === row('hermes'), 'and the end key to the last');
+      await clickOn(page.agent());
+      assert.ok(menu()?.hidden === true, 'the menu is closed again');
+      // One of the four is chosen: its trigger carries its mask.
+      await pick(page.agent(), 'claude');
+      assert.equal(markOfTrigger().getAttribute('data-rssh-mark'), 'mask');
+      assert.match(markOfTrigger().style.maskImage, /^url\("data:image\/svg\+xml,/);
+      assert.equal(page.agent().getAttribute('aria-label'), 'Agent 后端: Claude Code');
+      await clickOn(page.agent());
+      assert.equal(row('claude').getAttribute('aria-checked'), 'true', 'the tick has moved with the choice'); assert.equal(all(menu(), '.rssh-native-menu-check').length, 1);
+      assert.equal(markOf('hermes').getAttribute('data-rssh-mark'), 'image', 'and Hermes\' row keeps its picture');
+      await clickOn(page.agent());
     } finally { await page.unmount(); }
   });
 

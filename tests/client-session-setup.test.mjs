@@ -102,7 +102,8 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
   parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   assert.match(source, /type: ''/); assert.match(source, /key !== 'confirmBypass' \? \{ confirmBypass: false \}/);
   assert.match(source, /h\(Select,/); assert.match(source, /h\(ui\.Modal,/); assert.match(source, /h\(ui\.Checkbox,/);
-  assert.match(source, /name: 'agent-preset-outline'/); assert.match(source, /name: 'permission'/);
+  // The trigger of the Agent choice carries the chosen Agent's own mark, where a generic icon once stood; each row of its menu carries its Agent's.
+  assert.match(source, /icon: form\.type \? h\(AgentMark, \{ agent: form\.type \}\) : h\(NativeIcon, \{ name: 'agent-preset-outline', size: 16 \}\)/); assert.match(source, /icon: h\(AgentMark, \{ agent: id \}\)/); assert.match(source, /name: 'permission'/);
   assert.doesNotMatch(source, /ui\.SelectField/);
   assert.match(source, /type: 'submit'/); assert.match(source, /role: 'alert'/);
   assert.match(source, /invalidPermission\s*=\s*!!form\.type/); assert.match(source, /invalidPermission\s*\|\| form\.permission === 'bypass'/);
@@ -117,7 +118,8 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
 test('Pi uses only its disclosed autonomous policy instead of fake Claude permissions', () => {
   const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
   // The agent list, Pi included, is read from the one catalog.
-  assert.match(source, /ACP_AGENT_IDS\.map\(id => \(\{ id, label: ACP_AGENTS\[id\]\.label \}\)\)/);
+  // The names are still the catalog's own; what was added is each Agent's mark beside its name.
+  assert.match(source, /ACP_AGENT_IDS\.map\(id => \(\{ id, label: ACP_AGENTS\[id\]\.label, icon: h\(AgentMark, \{ agent: id \}\) \}\)\)/);
   assert.equal(ACP_AGENTS.pi.label, 'Pi');
   assert.match(source, /session\.setup\.piPermission/);
   assert.match(source, /form\.type === 'pi'/);
@@ -138,7 +140,7 @@ test('The confirmation names the mode as its Agent does, and says only what the 
     return { zh: read(text.slice(zh, en)), en: read(text.slice(en)) }; };
   const setup = tables(source), flow = tables(workspace);
   const agents = Object.keys(ACP_AGENTS).filter(type => permissionValuesForAgent(type).includes('bypass'));
-  assert.deepEqual(agents, ['claude', 'codex', 'traecli']);
+  assert.deepEqual(agents, ['claude', 'codex', 'traecli', 'hermes']);
   for (const type of agents) {
     const key = permissionMessageKey(type, 'bypass');
     for (const lang of ['zh', 'en']) {
