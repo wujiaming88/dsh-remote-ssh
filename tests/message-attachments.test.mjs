@@ -21,11 +21,12 @@ function fixture({ name = true, prefix = args, busy = false, liveTurn = args.tur
   const native = { id: 'native', inheritedEventCount };
   let state = remoteTurnProjectionDefinition.init({ id: 'native', isSeeded: inheritedEventCount > 0 });
   for (const event of events) state = remoteTurnProjectionDefinition.apply(state, event);
-  const calls = { reads: 0, waits: 0, inspect: 0, records: 0 };
+  const calls = { reads: 0, waits: 0, inspect: 0, disposed: 0, records: 0 };
   const options = {
     record: async input => { calls.records++; if (input.id !== args.id || input.dshSessionId !== args.dshSessionId) throw Object.assign(Error('denied binding'), { code: 'binding_mismatch' }); return { state: { dshSessionId: 'native', pendingTurns: busy ? 1 : 0 }, session: { busy, activeTurn: busy ? { id: liveTurn } : null, turnQueue: queued.map(id => ({ id })) } }; },
     recorder: { stateOf: () => state, waitForSession: async () => { calls.waits++; } },
-    query: { inspectSession: async (sid, read) => { calls.inspect++; assert.equal(sid, 'native'); return read(native); }, readEvent: async request => { assert.deepEqual(request, { sessionId: 'native', seq: 1, before: 0, after: 0 }); return { session: { id: 'native' }, target: structuredClone(events[1]) }; } },
+    // The app's session query as DSH 0.3.0 has it: an observation leases the Session's data and is disposed by its reader.
+    query: { observeSession: async sid => { calls.inspect++; assert.equal(sid, 'native'); return { data: native, [Symbol.dispose]: () => { calls.disposed++; } }; }, readEvent: async request => { assert.deepEqual(request, { sessionId: 'native', seq: 1, before: 0, after: 0 }); return { session: { id: 'native' }, target: structuredClone(events[1]) }; } },
     approvedFork: () => proof,
     attachments: { readImage: async supplied => { calls.reads++; assert.deepEqual(supplied, image); return { ref: image, data: bytes }; } },
   };
@@ -48,6 +49,7 @@ test('refs map by native attachment order without binary, digest or Host paths i
   assert.equal(image.thumbnailUrl, image.url);
   assert.doesNotMatch(JSON.stringify(result), /base64|sha256|attachmentId|iVBORw0KGgo|file-objects/);
   assert.equal(f.calls.reads, 0); assert.equal(f.calls.waits, 1);
+  assert.equal(f.calls.disposed, 1, 'the observation is released once the message was located in it');
   assert.deepEqual((await f.service.read({ ...args, index: 1 })).data, bytes);
 });
 

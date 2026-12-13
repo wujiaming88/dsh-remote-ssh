@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
+import { createNativeSession } from './helpers/native-session.mjs';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (!installed) {
   test('Host Session actions use installed DSH public contracts offline', () => {
@@ -20,9 +21,10 @@ if (!installed) {
   registerHooks({ resolve(specifier, context, next) {
     return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
   } });
-  const [{ Context }, { SessionStore, buildForkSeed }, { SessionProjectionRegistry }, { SessionQueryEngine }, { SessionTitleService }, { AgentRegistry }, { AgentLoop }, storage, storageJson, storageDomain, persistence, { WorkspaceRegistry }, { RemoteTurnRecorder }, { AcpSession }, { BackendBindings }, { createSessionActions }] = await Promise.all([
-    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-query'), import('@deepseek-ai/dsh-session-title'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-storage'), import('@deepseek-ai/dsh-storage-json'), import('@deepseek-ai/dsh-storage-domain'), import('@deepseek-ai/dsh-session-persistence-jsonl'), import('@deepseek-ai/dsh-workspace'), import('../lib/remote-turn-recorder.js'), import('../lib/acp.js'), import('../lib/bindings.js'), import('../lib/session-actions.js')
+  const [{ Context }, { SessionStore }, { SessionProjectionRegistry }, { SessionQueryEngine }, { SessionTitleService }, { AgentRegistry }, { AgentLoop }, storage, storageJson, storageDomain, persistence, { WorkspaceRegistry }, { RemoteTurnRecorder }, { AcpSession }, { BackendBindings }, { createSessionActions }] = await Promise.all([
+    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-query'), import('@deepseek-ai/dsh-session-title'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-storage'), import('@deepseek-ai/dsh-storage-json'), import('@deepseek-ai/dsh-storage-domain'), import('@deepseek-ai/dsh-session-persistence-jsonl'), import('@deepseek-ai/dsh-workspace'), import('../lib/remote-turn-recorder.js'), import('../lib/acp.js'), import('../lib/bindings.js'), import('../lib/session-actions.js')
   ]);
+  const { buildForkSeed } = await import('@deepseek-ai/dsh-session');
   const { inject: hostInject } = await import('../lib/index.js');
   const deferred = () => Promise.withResolvers();
   function streamResponse({ backpressure = false } = {}) {
@@ -34,14 +36,14 @@ if (!installed) {
   async function fixture({ initialPermission = 'plan', scopedContext = false } = {}) {
     const directory = await mkdtemp(join(tmpdir(), 'remote-host-actions-')); const cwd = join(directory, 'workspace'); await mkdir(cwd);
     const root = new Context();
-    await root.plugin(SessionStore); await root.plugin(SessionProjectionRegistry);
+    await root.plugin(SessionStore); await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(SessionProjectionRegistry);
     await root.plugin(persistence, { root: join(directory, 'native-logs'), compression: 'none' });
     await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(directory, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
     await root.plugin(WorkspaceRegistry); await root.plugin(AgentRegistry);
     let modelCalls = 0;
     root.provide('llm', { stream() { modelCalls++; throw Error('Native model must never run'); } });
     root.provide('tools', { list: () => [] }); root.provide('systemPrompt', { variable: () => () => {} });
-    await root.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 });
+    await root.plugin(AgentLoop, { maxParallelToolCalls: 1 });
     await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
     const workspace = await root.workspaceRegistry.create(cwd, 'remote');
     const profile = { id: 'profile', host: 'fixture.invalid', user: 'fixture', port: 22 };
@@ -324,12 +326,12 @@ if (!installed) {
     const f = await fixture();
     try {
       const events = f.native.snapshotEvents();
-      const native = f.root.sessions.create('native-history-fork', { meta: { cwd: f.native.header.cwd, isSeeded: true }, seed: buildForkSeed(events, events.length - 1), inheritedEventCount: events.length });
+      const native = await createNativeSession(f.root, 'native-history-fork', { meta: { cwd: f.native.header.cwd, isSeeded: true }, seed: buildForkSeed(events, events.length - 1), inheritedEventCount: events.length });
       assert.equal(native.id, 'native-history-fork');
       assert.equal(native.snapshotEvents().length, events.length + 1);
       assert.equal(f.actions.approvedFork(native.id), null);
       assert.equal(await f.bindings.get('native-history-fork'), null);
-      const local = f.root.sessions.create('ordinary-local', { meta: { cwd: f.directory, isSeeded: true }, seed: buildForkSeed([events[0]], 0), inheritedEventCount: 1 }); assert.equal(local.id, 'ordinary-local');
+      const local = await createNativeSession(f.root, 'ordinary-local', { meta: { cwd: f.directory, isSeeded: true }, seed: buildForkSeed([events[0]], 0), inheritedEventCount: 1 }); assert.equal(local.id, 'ordinary-local');
     } finally { await f.close(); }
   });
   test('fork-of-fork carries ancestor proof and does not inherit parent pin', async () => {
@@ -352,7 +354,7 @@ if (!installed) {
       await writeFile(join(f.directory, 'bindings.json'), '{invalid');
       await f.restartActions();
       const seed = buildForkSeed([f.native.snapshotEvents()[0]], 0);
-      const local = f.root.sessions.create('local-restoration', { meta: { cwd: f.directory, isSeeded: true }, seed, inheritedEventCount: 1 });
+      const local = await createNativeSession(f.root, 'local-restoration', { meta: { cwd: f.directory, isSeeded: true }, seed, inheritedEventCount: 1 });
       assert.equal(local.id, 'local-restoration');
       assert.equal((await f.actions.api.sessionActions({ sessionId: f.native.id })).canFork, false);
       assert.equal(await readFile(join(f.directory, 'session-actions.json'), 'utf8'), '{invalid');
@@ -490,7 +492,7 @@ if (!installed) {
     const root = new Context(), routes = [], tools = []; let principal = { kind: 'read-only-fixture' };
     const directory = await mkdtemp(join(tmpdir(), 'remote-actions-auth-'));
     try {
-      await root.plugin(SessionStore); await root.plugin(SessionProjectionRegistry); await root.plugin(RemoteAccessService);
+      await root.plugin(SessionStore); await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(SessionProjectionRegistry); await root.plugin(RemoteAccessService);
       root.provide('profileContext', { dir: directory }); root.provide('attachments', { admitPromptContent: async parts => parts });
       root.provide('sessionController', {}); root.provide('workspaceRegistry', { archivedSessionIds: [] });
       // Auth-only fixture: satisfy activation but fail if denied requests reach a service.
@@ -499,6 +501,9 @@ if (!installed) {
       root.provide('configEditor', { edit() { throw Error('Unauthorized mutation'); } });
       root.provide('tools', { register: tool => { tools.push(tool); return () => {}; } });
       root.provide('connection', { admit: () => ({ peer: { principal } }) });
+      // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+      // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
+      root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
       root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
       await root.plugin(hostModule, {});
       const route = routes.find(r => r.path === HTTP_BASE + '/api'); assert.ok(route);

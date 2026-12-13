@@ -262,25 +262,29 @@ test('the app\'s own conversations are listed with the title the app shows — o
   };
   const query = { async listSessions() { return [{ header: header('live') }, { header: header('blank', { cwd: undefined }) }, { header: header('child') }, { header: header('unnamed') }, { header: header('cold', { createdAt: 300 }) }]; },
     async readSurface(sessionId) { return { session: { id: sessionId, version: 4, cwd: sessionId === 'cold' ? undefined : '/somewhere' }, capturedThroughSeq: 7, events: [] }; } };
-  const cacheValues = { cold: { title: 'Read from the cache', subagent: null, sessionListMetadata: { lastPromptAt: 250 } } };
+  const cacheValues = { cold: { title: 'Read from the stored state', subagent: null, sessionListMetadata: { lastPromptAt: 250 } } };
   const keysUsed = [];
-  const projections = { snapshot(session, keys) { keysUsed.push(keys); return { values: liveValues[session.id] }; } };
-  const cache = () => ({ cachedSnapshot(record, keys) { keysUsed.push(keys); return { values: cacheValues[record.id] }; } });
+  // The app's projection registry as DSH 0.3.0 has it: an open conversation is read through getProjections, a closed one through
+  // getProjectionsFromCache, which answers undefined when the session data serves no stored state for it.
+  const projections = {
+    getProjections(session, keys) { keysUsed.push(keys); return { values: liveValues[session.id] }; },
+    getProjectionsFromCache(record, keys) { keysUsed.push(keys); return cacheValues[record.id] ? { values: cacheValues[record.id] } : undefined; },
+  };
   const sessions = { get: id => ({ live, blank, child, unnamed })[id] };
-  const local = localConversations({ query, sessions, projections, cache });
+  const local = localConversations({ query, sessions, projections });
   const listed = await local.list();
   assert.deepEqual(listed, [
     { sessionId: 'live', label: 'Still open', displayTitle: 'Still open', cwd: '/Users/x/proj', createdAt: 100, updatedAt: 100 },
     { sessionId: 'blank', label: 'blank', displayTitle: 'blank', createdAt: 100, updatedAt: 150 },
     { sessionId: 'child', label: 'child', displayTitle: 'Reviewer', cwd: '/Users/x/proj', createdAt: 100, updatedAt: 100 },
     { sessionId: 'unnamed', label: 'child', displayTitle: 'child', cwd: '/Users/x/proj', createdAt: 100, updatedAt: 100 },
-    { sessionId: 'cold', label: 'Read from the cache', displayTitle: 'Read from the cache', cwd: '/Users/x/proj', createdAt: 300, updatedAt: 300 },
+    { sessionId: 'cold', label: 'Read from the stored state', displayTitle: 'Read from the stored state', cwd: '/Users/x/proj', createdAt: 300, updatedAt: 300 },
   ]);
   assert.deepEqual([...new Set(keysUsed.map(keys => keys.join()))], ['title,subagent,sessionListMetadata'], 'only what the app\'s own picker reads is projected');
-  // With no Session service, or with none, a closed conversation is read from the cache; with neither, by its id and its time of creation.
-  const cold = await localConversations({ query, cache: () => ({ cachedSnapshot: record => ({ values: cacheValues[record.id] }) }) }).list();
-  assert.equal(cold.find(item => item.sessionId === 'cold').label, 'Read from the cache');
-  assert.equal(cold.find(item => item.sessionId === 'live').label, 'live', 'what the cache has no checkpoint of is named by its id');
+  // With no Session service, or with none, a closed conversation is read from its stored state; with neither, by its id and its time of creation.
+  const cold = await localConversations({ query, projections }).list();
+  assert.equal(cold.find(item => item.sessionId === 'cold').label, 'Read from the stored state');
+  assert.equal(cold.find(item => item.sessionId === 'live').label, 'live', 'what the session data serves no stored state for is named by its id');
   const bare = (await localConversations({ query }).list()).find(item => item.sessionId === 'cold');
   assert.deepEqual(bare, { sessionId: 'cold', label: 'cold', displayTitle: 'cold', cwd: '/Users/x/proj', createdAt: 300, updatedAt: 300 });
   // When the app cannot list its conversations, that is a failure with a code and a sentence — never a list that says there are none.

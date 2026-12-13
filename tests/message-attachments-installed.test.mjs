@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
+import { createNativeSession } from './helpers/native-session.mjs';
 
 // Isolated service instances, not the user's profile or live sessions. Binary
 // storage is accessed only through the installed public AttachmentStore API.
@@ -20,7 +21,7 @@ if (!process.versions.electron) {
 } else {
   const installed = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
   const { Context } = await import(installed.resolve('@deepseek-ai/cordis'));
-  const { SessionStore, SESSION_FORMAT_VERSION } = await import(installed.resolve('@deepseek-ai/dsh-session'));
+  const { SessionStore } = await import(installed.resolve('@deepseek-ai/dsh-session-store'));
   const { SessionProjectionRegistry } = await import(installed.resolve('@deepseek-ai/dsh-session-projection'));
   const { SessionQueryEngine } = await import(installed.resolve('@deepseek-ai/dsh-session-query'));
   const { LocalAttachmentStore } = await import(installed.resolve('@deepseek-ai/dsh-attachment-local'));
@@ -37,12 +38,12 @@ if (!process.versions.electron) {
       const ctx = new Context(); let recorder;
       try {
         await ctx.plugin(SessionStore);
+        await ctx.plugin((await import(installed.resolve('@deepseek-ai/dsh-session-data-persisted'))).PersistedSessionDataService);
         await ctx.plugin(SessionProjectionRegistry);
         await ctx.plugin(SessionQueryEngine);
         await ctx.plugin(LocalAttachmentStore, { dshHome: home });
         recorder = await RemoteTurnRecorder.create({ sessions: ctx.sessions, sessionProjections: ctx.sessionProjections });
-        const session = ctx.sessions.prepare('native', seed ? { seed, eventState: 'detached', inheritedEventCount: 0, meta: { version: SESSION_FORMAT_VERSION, id: 'native', createdAt: 0, cwd: home, isSeeded: false } } : { meta: { cwd: home } });
-        ctx.sessions.enter(session); ctx.sessions.announce(session);
+      const session = await createNativeSession(ctx, 'native', seed ? { meta: { createdAt: 0, cwd: home, isSeeded: false }, seed, inheritedEventCount: 0 } : { meta: { cwd: home } });
         if (!restored) {
           const content = await nativeContentConverter(ctx.attachments)([{ type: 'image', name: 'original.png', mimeType: 'image/png', data: image.toString('base64') }]);
           const rc10 = structuredClone(content); delete rc10[0].attachment.name;

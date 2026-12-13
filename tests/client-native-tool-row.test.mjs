@@ -71,7 +71,8 @@ test('copied native row uses role-button div and isolated real file button',()=>
   assert.match(row,/event\.stopPropagation\(\);onOpenOutput\(target,line\)/);
   assert.match(row,/name:'chevron-up',size:14/);
   assert.match(row,/name:'chevron-down',size:14/);
-  assert.match(row,/'aria-hidden':true,inert:''/);
+  // The decorative copy is inert in React 19's boolean form, the React DSH 0.3.0 ships (React 19 drops the empty-string form React 18 took).
+  assert.match(row,/'aria-hidden':true,inert:true/);
   assert.doesNotMatch(row,/title\.(?:split|match)|dangerouslySetInnerHTML/);
 });
 test('native geometry stays intrinsic title + 2px separator + flexible summary',()=>{

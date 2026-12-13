@@ -17,15 +17,15 @@ if(!installed){
 }else{
   registerHooks({resolve(specifier,context,next){return next(specifier,specifier.startsWith('@deepseek-ai/')||specifier==='zod'?{...context,parentURL:pathToFileURL(process.env.DSH_INSTALL_DIR+'/package.json').href}:context);}});
   const [{Context},{SessionStore},{SessionProjectionRegistry},{SessionQueryEngine},{AgentRegistry},{AgentLoop},storage,storageJson,storageDomain,persistence,{WorkspaceRegistry},{AcpStore},{ACP_AGENTS},{AcpSession},{runtimeOptions},{SessionActionStore},{BackendBindings},{createSessionCopyActions,contextAttachmentName}]=await Promise.all([
-    import('@deepseek-ai/cordis'),import('@deepseek-ai/dsh-session'),import('@deepseek-ai/dsh-session-projection'),import('@deepseek-ai/dsh-session-query'),import('@deepseek-ai/dsh-agent'),import('@deepseek-ai/dsh-agent-loop'),import('@deepseek-ai/dsh-storage'),import('@deepseek-ai/dsh-storage-json'),import('@deepseek-ai/dsh-storage-domain'),import('@deepseek-ai/dsh-session-persistence-jsonl'),import('@deepseek-ai/dsh-workspace'),import('../lib/acp-store.js'),import('../lib/acp-core.js'),import('../lib/acp.js'),import('../lib/workspace-backend.js'),import('../lib/session-action-store.js'),import('../lib/bindings.js'),import('../lib/session-copy.js')
+    import('@deepseek-ai/cordis'),import('@deepseek-ai/dsh-session-store'),import('@deepseek-ai/dsh-session-projection'),import('@deepseek-ai/dsh-session-query'),import('@deepseek-ai/dsh-agent'),import('@deepseek-ai/dsh-agent-loop'),import('@deepseek-ai/dsh-storage'),import('@deepseek-ai/dsh-storage-json'),import('@deepseek-ai/dsh-storage-domain'),import('@deepseek-ai/dsh-session-persistence-jsonl'),import('@deepseek-ai/dsh-workspace'),import('../lib/acp-store.js'),import('../lib/acp-core.js'),import('../lib/acp.js'),import('../lib/workspace-backend.js'),import('../lib/session-action-store.js'),import('../lib/bindings.js'),import('../lib/session-copy.js')
   ]);
   async function fixture(t,{agent='claude',preload=false}={}){
     const directory=await mkdtemp(join(tmpdir(),'rssh-copy-host-')),cwd=join(directory,'workspace');await mkdir(cwd);
-    const root=new Context();await root.plugin(SessionStore);await root.plugin(SessionProjectionRegistry);
+    const root=new Context();await root.plugin(SessionStore);await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(SessionProjectionRegistry);
     await root.plugin(persistence,{root:join(directory,'native-logs'),compression:'none'});
     await root.plugin(storage.Storage);await root.plugin(storageJson,{root:join(directory,'native-storage')});await root.plugin(storageDomain,{backend:'json'});
     await root.plugin(WorkspaceRegistry);await root.plugin(AgentRegistry);root.provide('llm',{stream(){throw Error('native model must not run');}});root.provide('tools',{list:()=>[]});root.provide('systemPrompt',{variable:()=>()=>{}});
-    await root.plugin(AgentLoop,{agents:[],maxParallelToolCalls:1});await root.plugin(SessionQueryEngine);
+    await root.plugin(AgentLoop,{maxParallelToolCalls:1});await root.plugin(SessionQueryEngine);
     const nativeWorkspace=await root.workspaceRegistry.create(cwd,'remote');
     const workspace={id:'w',profileId:'p',title:'remote',remotePath:'/remote',mirrorPath:cwd,shellWorkspaceId:nativeWorkspace.id};
     const profile={id:'p',name:'fixture',host:'fixture.invalid',user:'fixture',port:22,authMethod:'key',remoteRoot:'~'};

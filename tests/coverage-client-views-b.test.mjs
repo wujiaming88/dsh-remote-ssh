@@ -45,7 +45,8 @@ if (!installed || !uiDeps) {
 
   const React = await import('react');
   const { createRoot } = await import('react-dom/client');
-  const { act } = await import('react-dom/test-utils');
+  // `act` comes from React itself (DSH 0.3.0 runs React 19, under which react-dom/test-utils is deprecated; React 18.3 exports it too).
+  const { act } = await import('react');
   const cards = await import('../src/client/cards.js');
   const { h, locale } = await import('../src/client/shared.js');
   const { acpBlockLabels, acpItemId } = await import('../src/client/presentation.js');

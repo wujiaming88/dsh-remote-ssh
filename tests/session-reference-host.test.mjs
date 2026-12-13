@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
+import { createNativeSession, restoreNativeSession } from './helpers/native-session.mjs';
 import { HTTP_BASE } from '../lib/protocol.js';
 import { MAX_REFERENCE_BYTES, MAX_REFERENCES, retainConversation } from '../lib/session-reference.js';
 
@@ -33,7 +34,7 @@ if (!installed) {
     return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
   } });
   const [cordis, sessionModule, projectionModule, cacheModule, storage, storageJson, storageDomain, persistence, workspaceModule, agentModule, agentLoopModule, queryModule, titleModule, attachmentModule, configModule, hostModule, acpModule] = await Promise.all([
-    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-projection-cache'),
+    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-projection-cache'),
     import('@deepseek-ai/dsh-storage'), import('@deepseek-ai/dsh-storage-json'), import('@deepseek-ai/dsh-storage-domain'), import('@deepseek-ai/dsh-session-persistence-jsonl'),
     import('@deepseek-ai/dsh-workspace'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-session-query'), import('@deepseek-ai/dsh-session-title'),
     import('@deepseek-ai/dsh-attachment-local'), import('../lib/config.js'), import('../lib/index.js'), import('../lib/acp.js'),
@@ -92,7 +93,7 @@ if (!installed) {
     const mirror = again ? await realpath(join(directory, 'workspaces', (await readdir(join(directory, 'workspaces')))[0])) : await realpath(await mkdtemp(join(directory, 'workspaces', 'mirror-')));
     const elsewhere = again ? await realpath(join(directory, (await readdir(directory)).find(name => name.startsWith('elsewhere-')))) : await realpath(await mkdtemp(join(directory, 'elsewhere-')));
     const root = new cordis.Context();
-    await root.plugin(sessionModule.SessionStore); await root.plugin(projectionModule.SessionProjectionRegistry);
+    await root.plugin(sessionModule.SessionStore); await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     await root.plugin(persistence, { root: join(directory, 'native-logs'), compression: 'none' });
     await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(directory, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
     // The cache the app's list reads a closed conversation's title and time from.
@@ -101,10 +102,10 @@ if (!installed) {
     root.provide('llm', { stream() { throw Error('Native model must never run'); } });
     root.provide('tools', { list: () => [], register: () => () => {} });
     root.provide('systemPrompt', { variable: () => () => {} });
-    await root.plugin(AgentRegistry); await root.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 });
+    await root.plugin(AgentRegistry); await root.plugin(AgentLoop, { maxParallelToolCalls: 1 });
     await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
     await root.plugin(LocalAttachmentStore, { dshHome: directory });
-    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, agents: { get: () => undefined },
+    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
       attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
     await list.initialize();
     await root.plugin((await import('@deepseek-ai/dsh-fs-local')).LocalFileSystem, { cwd: directory });
@@ -164,7 +165,7 @@ if (!installed) {
     return { directory, mirror, elsewhere, root, runtime, agent: agentSide, post, call, lines, lose, record,
       /** A remote conversation opened for a native Session, through the API, as the page opens one. */
       async open(title, type = 'claude') {
-        const native = root.sessions.create(title, { meta: { cwd: mirror } });
+        const native = await createNativeSession(root, title, { meta: { cwd: mirror } });
         // The permission modes each Agent offers (lib/acp-agents.js): pi has only the default one.
         const selected = await post('selectSessionBackend', { sessionId: native.id, backend: { type, permission: type === 'pi' || type === 'traecli' ? 'default' : 'plan' } });
         assert.equal(selected.status, 200, JSON.stringify(selected));
@@ -276,10 +277,10 @@ if (!installed) {
         assert.equal('sessionId' in failed, false, 'a failed listing answers with the failure alone: nothing is drawn of it');
       }
       // When the Session of the open conversation cannot be read either, the listing fails the same way instead of guessing its directory.
-      service.inspectSession = async () => { throw new Error('The record cannot be read'); };
+      service.observeSession = async () => { throw new Error('The record cannot be read'); };
       const cold = await f.post('sessionReferenceCandidates', { sessionId: 'closed-titled', query: '' });
       assert.deepEqual([cold.status, cold.error.code, cold.error.message], [400, 'session_reference_list_failed', 'The conversations of this app could not be listed: The record cannot be read. Nothing is shown; try again.']);
-      delete service.inspectSession;
+      delete service.observeSession;
       service.listSessions = listing;
       // Asked again, it answers for the conversation and the words typed, as every answer does.
       const again = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'KERB' });
@@ -615,11 +616,12 @@ if (!installed) {
       let listed = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' });
       const row = id => listed.candidates.find(candidate => candidate.sessionId === id);
       // The app writes a closed conversation's title into its cache as it closes it, a moment later: until then it is named by its id, as the app's own picker names it.
-      await until(async () => (await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' })).candidates.find(candidate => candidate.sessionId === 'k-preset')?.label === 'Another preset',
-        'the app\'s cache to hold the titles of the conversations just closed');
+      // On DSH 0.3.0 that holds for a subagent's conversation too: the title its record holds is folded like any other's (only an automatic title is never made for one).
+      const labels = async () => { const rows = (await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' })).candidates; return [rows.find(candidate => candidate.sessionId === 'k-preset')?.label, rows.find(candidate => candidate.sessionId === 'k-child')?.label]; };
+      await until(async () => JSON.stringify(await labels()) === JSON.stringify(['Another preset', 'A child']), 'the app\'s cache to hold the titles of the conversations just closed');
       listed = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: 'k-' });
       assert.deepEqual([row('k-blank').label, row('k-blank').displayTitle, row('k-preset').sessionId, row('k-preset').label, row('k-child')?.sessionId, row('k-child')?.label, row('k-empty').sessionId],
-        ['k-blank', 'k-blank', 'k-preset', 'Another preset', 'k-child', 'k-child', 'k-empty'], 'a title of only blanks leaves its conversation named by its id; a subagent\'s conversation, to which the app projects no title of its own, by its id too: nothing is invented');
+        ['k-blank', 'k-blank', 'k-preset', 'Another preset', 'k-child', 'A child', 'k-empty'], 'a title of only blanks leaves its conversation named by its id; a conversation is named by the title its record holds once the app\'s cache has written it: nothing is invented');
       assert.equal(listed.candidates.some(candidate => candidate.sessionId === opened.base.dshSessionId), false);
       // Sent with a reference whose title is blank, the conversation is named by its id as well.
       const sent = await f.post('acpQueue', { ...opened.base, text: 'all kinds', requestId: 'r1', references: [
@@ -813,7 +815,7 @@ if (!installed) {
     // and nothing of it was sent.
     f = await fixture(t, directory);
     try {
-      f.root.sessions.create('restarted', { meta: { cwd: f.mirror } });
+      await restoreNativeSession(f.root, 'restarted');
       const started = await f.post('acpStart', { dshSessionId: opened.base.dshSessionId });
       assert.equal(started.session?.status, 'ready', JSON.stringify(started).slice(0, 300));
       assert.deepEqual(f.runtime.get(opened.base.id).queuedMessages(), []);
@@ -834,4 +836,24 @@ if (!installed) {
       assert.deepEqual(journalled.filter(event => event.type === 'turn_start').map(event => [event.requestId, event.submitted]), [['r1', true], ['r4', true]], 'the waiting message began no turn; the one sent again began one');
     } finally { await f.close(); }
   });
+test('the working directory of a conversation whose native Session is not loaded is read from its record', { skip: !installed }, async t => {
+  // The app and the Host are started again on the same records, and the conversation is asked for what it may refer to before its native
+  // Session is loaded again: the directory its candidates are ranked by is the one in the stored Session's header, read by observing the
+  // closed Session for its header alone (dsh-session-query observeSession, projectionMode 'none'). Nothing is prepared or attached for it.
+  let f = await fixture(t), opened;
+  try {
+    await conversation(f, { id: 'beside-the-mirror', messages: [['user', 'written beside the conversation']] });
+    await conversation(f, { id: 'far-away', cwd: f.elsewhere, messages: [['user', 'written in another directory']] });
+    opened = await f.open('not-loaded-again');
+  } finally { await f.close(); }
+  f = await fixture(t, f.directory);
+  try {
+    assert.equal(f.root.sessions.get(opened.base.dshSessionId), undefined, 'the native Session of the conversation is not loaded');
+    const listed = await f.post('sessionReferenceCandidates', { sessionId: opened.base.dshSessionId, query: '' });
+    assert.equal(listed.ok, true, JSON.stringify(listed).slice(0, 300));
+    assert.deepEqual(listed.candidates.map(candidate => [candidate.sessionId, candidate.cwd, candidate.sameWorkspace]).sort(),
+      [['beside-the-mirror', f.mirror, true], ['far-away', f.elsewhere, false]], 'candidates are ranked by the directory of the record of the conversation written in');
+    assert.equal(f.root.sessions.get(opened.base.dshSessionId), undefined, 'reading the directory loaded no native Session');
+  } finally { await f.close(); }
+});
 }

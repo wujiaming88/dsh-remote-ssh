@@ -31,7 +31,7 @@ Version **3.0.0-rc.83** passes **1228 automated tests**, the **97-module client 
 
 ## Requirements
 
-- DSH `0.2.2-rc.5`, local Node.js 22+.
+- DSH `0.3.0-rc.1` (`engines.dsh` is `^0.3.0-rc.1`, which is what DSH checks compatibility against), local Node.js 22+.
 - SSH key/ssh-agent or Kerberos/GSSAPI. Obtain a valid Kerberos ticket first when needed.
 - Remote Node.js 22+, npm and bash; Python 3 for files/worktrees and Git for worktrees.
 - Valid remote CLI authentication, proxy/model gateway and quota. Detecting an executable does not verify model access.

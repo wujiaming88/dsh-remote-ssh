@@ -13,6 +13,7 @@ import { tmpdir, cpus, totalmem } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
+import { createNativeSession } from './helpers/native-session.mjs';
 import { HTTP_BASE } from '../lib/protocol.js';
 import { MAX_REFERENCE_BYTES, retainConversation } from '../lib/session-reference.js';
 
@@ -29,7 +30,7 @@ if (!installed) {
     return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
   } });
   const [cordis, sessionModule, projectionModule, cacheModule, storage, storageJson, storageDomain, persistence, workspaceModule, agentModule, agentLoopModule, queryModule, titleModule, attachmentModule, configModule, hostModule, acpModule] = await Promise.all([
-    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-projection-cache'),
+    import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-projection-cache'),
     import('@deepseek-ai/dsh-storage'), import('@deepseek-ai/dsh-storage-json'), import('@deepseek-ai/dsh-storage-domain'), import('@deepseek-ai/dsh-session-persistence-jsonl'),
     import('@deepseek-ai/dsh-workspace'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-session-query'), import('@deepseek-ai/dsh-session-title'),
     import('@deepseek-ai/dsh-attachment-local'), import('../lib/config.js'), import('../lib/index.js'), import('../lib/acp.js'),
@@ -74,7 +75,7 @@ if (!installed) {
     await mkdir(join(directory, 'workspaces'));
     const mirror = await realpath(await mkdtemp(join(directory, 'workspaces', 'mirror-')));
     const root = new cordis.Context();
-    await root.plugin(sessionModule.SessionStore); await root.plugin(projectionModule.SessionProjectionRegistry);
+    await root.plugin(sessionModule.SessionStore); await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     // Kept as the app keeps a person's conversations by default: each write a zstd frame.
     await root.plugin(persistence, { root: join(directory, 'native-logs') });
     await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(directory, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
@@ -83,10 +84,10 @@ if (!installed) {
     root.provide('llm', { stream() { throw Error('Native model must never run'); } });
     root.provide('tools', { list: () => [], register: () => () => {} });
     root.provide('systemPrompt', { variable: () => () => {} });
-    await root.plugin(AgentRegistry); await root.plugin(AgentLoop, { agents: [], maxParallelToolCalls: 1 });
+    await root.plugin(AgentRegistry); await root.plugin(AgentLoop, { maxParallelToolCalls: 1 });
     await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
     await root.plugin(LocalAttachmentStore, { dshHome: directory });
-    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, agents: { get: () => undefined },
+    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
       attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
     await list.initialize();
     await root.plugin((await import('@deepseek-ai/dsh-fs-local')).LocalFileSystem, { cwd: directory });
@@ -129,7 +130,7 @@ if (!installed) {
     return { directory, mirror, root, runtime, agent: agentSide, post,
       /** A remote conversation opened for a native Session, through the API, as the page opens one. */
       async open(title) {
-        const native = root.sessions.create(title, { meta: { cwd: mirror } });
+        const native = await createNativeSession(root, title, { meta: { cwd: mirror } });
         const selected = await post('selectSessionBackend', { sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
         assert.equal(selected.status, 200, JSON.stringify(selected));
         const started = await post('acpStart', { dshSessionId: native.id });
