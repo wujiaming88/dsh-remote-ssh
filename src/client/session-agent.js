@@ -3,7 +3,22 @@ import React from 'react';
 import {h,NAMESPACE} from './shared.js';
 import {agentMask,agentMark,AGENT_ICON_NAMES} from './agent-icon.js';
 
-function rowTitle(row) { return row?.querySelector('[class*="_title_"]') || row?.children?.[1] || null; }
+// The plugin's own mark of a row. It stands in the row directly before the app's title — and a row's title is looked up by
+// the letters `_title_` in a class, which the mark's own name carries, or, where the app's names do not have them, as the
+// row's second part, which is where the mark stands. Taken for the title (3.0.0-rc.138 put it there), the mark was moved
+// before itself on every change in its row, and each move was a change in the row: the row's observer was called again
+// without end, and the page's main thread was taken from the start of the application.
+const OWN_MARK = 'rssh-agent-title-icon';
+// The app's title of a Session's row — the element whose class the app names with `_title_`, or, where the app's names do not
+// carry those letters (the installed release names it `…_title`), the row's second part — and never the plugin's own mark.
+function rowTitle(row) {
+  if (!row) return null;
+  const titled = row.querySelector(`[class*="_title_"]:not(.${OWN_MARK})`);
+  if (titled) return titled;
+  // Without the app's naming to go by: the title is the row's second part, after its leading cell and past the plugin's mark.
+  const parts = [...(row.children || [])].filter(part => !String(part.className || '').split(/\s+/).includes(OWN_MARK));
+  return parts[1] || null;
+}
 // The mark is painted in the row, directly before its title — never inside the title. The app's title is a marquee: on
 // hover its text slides left inside a box that hides what leaves it and fades what comes to its edges. A mark inside that
 // box is slid over by the moving text, and faded at its edge with it. Beside the title, in the row, the mark is outside
