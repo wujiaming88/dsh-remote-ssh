@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { format } from 'node:util';
+import { createNativeSession } from './helpers/native-session.mjs';
 
 // The conversations used most recently, attached in advance by the Host of a remote Session (lib/pre-attach.js and
 // its wiring in lib/index.js), as the app loads the plugin: through the plugin's own `apply`, in a scope of a real
@@ -22,7 +23,7 @@ if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
 } });
 const modules = installed ? await Promise.all([
-  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'),
+  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-fs-local'),
   import('../lib/config.js'), import('../lib/index.js'), import('../lib/acp.js'), import('../lib/bindings.js')
 ]) : [];
 const [cordis, sessionModule, fsModule, configModule, hostModule, acpModule, bindingModule] = modules;
@@ -84,8 +85,10 @@ if (!installed) {
   }
 
   async function nativeProjections(root) {
-    await root.plugin(projectionModule.SessionProjectionRegistry);
-    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections,
+    await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
+    const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
       agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
     await list.initialize(); return list;
   }
@@ -113,7 +116,9 @@ if (!installed) {
     root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
     root.provide('webServer', { register: () => () => {} });
     root.provide('tools', { register: () => () => {} });
-    for (const service of ['sessionTitle', 'sessionQuery', 'agents']) root.provide(service, { get: () => undefined, inspectSession: async () => { throw new Error('not used'); } });
+    for (const service of ['sessionTitle', 'agents']) root.provide(service, { get: () => undefined });
+    // The app's session query is the real one here; a conversation attached in advance must never make the Host observe a Session through it.
+    root.sessionQuery.observeSession = async () => { throw new Error('not used'); };
     root.provide('workspaceRegistry', { get archivedSessionIds() { return archived; }, get: () => null,
       create: async (path, title) => ({ id: 'new-native', path: await realpath(path), title, setTitle: async () => {} }), delete: async () => true });
     const runtime = runtimeFixture({ hold });
@@ -121,7 +126,7 @@ if (!installed) {
     return { directory, mirrors, raw, config, root, log, archived, runtime, replacements,
       // A conversation of the store: bound to a native Session of one of the workspaces, with an owner that was started.
       async conversation(name, { space = 'w1', updatedAt = 1, patch = {}, archived: isArchived = false } = {}) {
-        const native = root.sessions.create('native-' + name, { meta: { cwd: mirrors[space] } });
+        const native = await createNativeSession(root, 'native-' + name, { meta: { cwd: mirrors[space] } });
         const id = 'c-' + name;
         const record = { id, profileId: raw.workspacesV3.find(w => w.id === space).profileId, workspaceId: space, recordVersion: 3, agent: 'claude', cwd: mirrors[space], remotePath: '/remote/repo',
           configuredRemotePath: '/remote/repo', sessionId: 'remote-' + id, dshSessionId: native.id, permission: 'plan', config: {}, commands: [], requests: [], capabilities: {},

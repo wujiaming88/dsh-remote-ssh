@@ -79,7 +79,8 @@ if (!installed || !uiDeps) {
 
   const React = await import('react');
   const { createRoot } = await import('react-dom/client');
-  const { act } = await import('react-dom/test-utils');
+  // `act` comes from React itself (DSH 0.3.0 runs React 19, under which react-dom/test-utils is deprecated; React 18.3 exports it too).
+  const { act } = await import('react');
   const { ui, locale } = await import('../src/client/shared.js');
   const { messages: workspaceMessages } = await import('../src/client/workspaces.js');
   const { messages: setupMessages } = await import('../src/client/session-setup.js');

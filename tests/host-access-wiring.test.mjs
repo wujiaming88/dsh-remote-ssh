@@ -18,15 +18,17 @@ if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
 } });
 const [cordis, sessionModule, fsModule, configModule, hostModule] = installed ? await Promise.all([
-  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('../lib/config.js'), import('../lib/index.js')
+  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-fs-local'), import('../lib/config.js'), import('../lib/index.js')
 ]) : [];
 const projectionModule = installed ? await import('@deepseek-ai/dsh-session-projection') : null;
 const installedRequire = installed ? createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json')) : null;
 const nativeListModule = installed ? await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href) : null;
 // What the Host's turn recorder needs of a real Session store.
 async function nativeProjections(root) {
-  await root.plugin(projectionModule.SessionProjectionRegistry);
-  const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, agents: { get: () => undefined },
+  await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
+  // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+  await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
+  const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
     attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
   await list.initialize(); return list;
 }

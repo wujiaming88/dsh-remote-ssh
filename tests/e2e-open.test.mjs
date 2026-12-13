@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { createNativeSession } from './helpers/native-session.mjs';
 import { HTTP_BASE } from '../lib/protocol.js';
 
 // End to end, with nothing faked but the network: a real Host, the real ACP
@@ -22,7 +23,7 @@ if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
 } });
 const modules = installed ? await Promise.all([
-  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'),
+  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-fs-local'),
   import('../lib/config.js'), import('../lib/index.js'), import('../lib/acp.js')
 ]) : [];
 const [cordis, sessionModule, fsModule, configModule, hostModule, acpModule] = modules;
@@ -52,8 +53,10 @@ async function until(predicate, label, timeout = 15000) {
   return performance.now() - started;
 }
 async function nativeProjections(root) {
-  await root.plugin(projectionModule.SessionProjectionRegistry);
-  const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections,
+  await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
+  // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+  await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
+  const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
     agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger });
   await list.initialize(); return list;
 }
@@ -162,7 +165,7 @@ if (!installed) {
       await writeFile(behavior, JSON.stringify({ chunkCount: 3, chunkDelayMs: 10 }));
       const world = await startWorld(directory); closers.push(() => world.root.fiber.dispose());
       const first = await startHost(world, directory, children, behavior); closers.push(() => first.close());
-      const native = world.root.sessions.create('e2e-reopened', { meta: { cwd: world.mirror } });
+      const native = await createNativeSession(world.root, 'e2e-reopened', { meta: { cwd: world.mirror } });
       await first.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
       const servedA = await serve(first.host, log); closers.push(() => servedA.close());
       // The first open: no binding yet, so the owner is started.
@@ -219,7 +222,7 @@ if (!installed) {
     await writeFile(setup.behavior, JSON.stringify(behavior));
     const owner = await startHost(world, setup.directory, setup.children, setup.behavior); setup.closers.push(() => owner.close());
     const served = await serve(owner.host, setup.log, hold); setup.closers.push(() => served.close());
-    const native = world.root.sessions.create('e2e-' + randomUUID(), { meta: { cwd: world.mirror } });
+    const native = await createNativeSession(world.root, 'e2e-' + randomUUID(), { meta: { cwd: world.mirror } });
     await owner.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const first = openClient(await owner.host.sessionStatus(native.id), served.port);
     setup.closers.push(() => first.client.dispose(), first.restore);
@@ -371,7 +374,7 @@ if (!installed) {
     const [id, record] = Object.entries(sessions).sort((a, b) => size(b[0]) - size(a[0]))[0];
     assert.ok(size(id) > 50 * 1024 * 1024, 'a journal of some size');
     const world = await startWorld(setup.directory); setup.closers.push(() => world.root.fiber.dispose());
-    const native = world.root.sessions.create('e2e-real-ledger', { meta: { cwd: world.mirror } });
+    const native = await createNativeSession(world.root, 'e2e-real-ledger', { meta: { cwd: world.mirror } });
     writeFileSync(join(setup.directory, 'acp-store.json'), JSON.stringify({ ...store, sessions: [{ ...record, dshSessionId: native.id, profileId: 'p1', workspaceId: 'w1', cwd: world.mirror, remotePath: '/remote/repo', configuredRemotePath: '/remote/repo' }], forkOperations: [] }));
     mkdirSync(join(setup.directory, 'acp-store.json.events'));
     copyFileSync(join(source, 'sessions.json.events', hex(id)), join(setup.directory, 'acp-store.json.events', hex(id)));

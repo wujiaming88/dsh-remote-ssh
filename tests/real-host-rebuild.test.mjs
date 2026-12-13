@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { createNativeSession } from './helpers/native-session.mjs';
 
 // A Session on a real host, with nothing faked: the real Host, runtime, SSH,
 // remote bootstrap, durable owner and Agent. Opt in by naming the host, and the
@@ -28,7 +29,7 @@ if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
 } });
 const modules = installed && target ? await Promise.all([
-  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-fs-local'), import('@deepseek-ai/dsh-session-projection'),
+  import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-fs-local'), import('@deepseek-ai/dsh-session-projection'),
   import('../lib/config.js'), import('../lib/index.js'),
 ]) : [];
 const [cordis, sessionModule, fsModule, projectionModule, configModule, hostModule] = modules;
@@ -52,9 +53,11 @@ if (!installed && target) {
   async function startWorld(directory) {
     const mirror = join(directory, 'mirror'); mkdirSync(mirror, { recursive: true });
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
-    await root.plugin(projectionModule.SessionProjectionRegistry);
+    await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     const listModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
-    const list = new listModule.ApiSessionList({ sessionProjections: root.sessionProjections,
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
+    const list = new listModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
       agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
       logger: root.logger }, 5);
     await list.initialize();
@@ -89,7 +92,7 @@ if (!installed && target) {
       if (ownRuntime) spawnSync('ssh', ['-o', 'BatchMode=yes', `${target.user}@${target.host}`, `rm -rf ${ownRuntime}`], { encoding: 'utf8', timeout: 60000 });
       if (execution) spawnSync('ssh', ['-o', 'BatchMode=yes', `${target.user}@${target.host}`, `rm -rf "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"*`], { encoding: 'utf8', timeout: 60000 });
     });
-    const native = world.root.sessions.create('real-host-rebuild', { meta: { cwd: world.mirror } });
+    const native = await createNativeSession(world.root, 'real-host-rebuild', { meta: { cwd: world.mirror } });
     await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
     if (ownRuntime) { await step('installing the dependencies', () => host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true })); }
     const started = await step('starting the Session', () => host.api.acpStart({ dshSessionId: native.id }));

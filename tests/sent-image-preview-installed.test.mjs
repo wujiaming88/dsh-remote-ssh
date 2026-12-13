@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtemp } from 'node:fs/promises';
+import { createNativeSession } from './helpers/native-session.mjs';
 
 // A sent image, from the message that carried it to the address the browser draws it from — for every agent the
 // plugin serves, on the app's installed runtime, with its real attachment store and session query.
@@ -25,7 +26,7 @@ if (!process.versions.electron) {
 } else {
   const installed = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
   const { Context } = await import(installed.resolve('@deepseek-ai/cordis'));
-  const { SessionStore } = await import(installed.resolve('@deepseek-ai/dsh-session'));
+  const { SessionStore } = await import(installed.resolve('@deepseek-ai/dsh-session-store'));
   const { SessionProjectionRegistry } = await import(installed.resolve('@deepseek-ai/dsh-session-projection'));
   const { SessionQueryEngine } = await import(installed.resolve('@deepseek-ai/dsh-session-query'));
   const { LocalAttachmentStore } = await import(installed.resolve('@deepseek-ai/dsh-attachment-local'));
@@ -46,13 +47,12 @@ if (!process.versions.electron) {
     const ctx = new Context(); let recorder;
     try {
       await ctx.plugin(SessionStore);
-      await ctx.plugin(SessionProjectionRegistry);
+      await ctx.plugin((await import(installed.resolve('@deepseek-ai/dsh-session-data-persisted'))).PersistedSessionDataService); await ctx.plugin(SessionProjectionRegistry);
       await ctx.plugin(SessionQueryEngine);
       await ctx.plugin(LocalAttachmentStore, { dshHome: home });
       recorder = await RemoteTurnRecorder.create({ sessions: ctx.sessions, sessionProjections: ctx.sessionProjections });
       const dshSessionId = 'native';
-      const session = ctx.sessions.prepare(dshSessionId, { meta: { cwd: home } });
-      ctx.sessions.enter(session); ctx.sessions.announce(session);
+      const session = await createNativeSession(ctx, dshSessionId, { meta: { cwd: home } });
       const frame = { create: { width: 4, height: 2, channels: 3, background: { r: 200, g: 30, b: 30 } } };
       const images = [
         { said: 'a PNG', name: 'shot.png', mimeType: 'image/png', data: await sharp(frame).png().toBuffer() },

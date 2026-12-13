@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
+import { forkNativeSession } from './helpers/native-session.mjs';
 
 // Desktop's own Electron runtime reads its packaged ASAR. These fixtures create
 // isolated Cordis stores only: no profile, user Session, model, or SSH is opened.
@@ -23,7 +24,7 @@ if (!process.versions.electron) {
 } else {
   const installed = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
   const { Context } = await import(installed.resolve('@deepseek-ai/cordis'));
-  const { SessionStore, SESSION_FORMAT_VERSION } = await import(installed.resolve('@deepseek-ai/dsh-session'));
+  const { SessionStore } = await import(installed.resolve('@deepseek-ai/dsh-session-store'));
   const { SessionProjectionRegistry } = await import(installed.resolve('@deepseek-ai/dsh-session-projection'));
   const { ApiSessionList } = await import(pathToFileURL(join(dirname(installed.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
   const { RemoteTurnRecorder } = await import('../lib/remote-turn-recorder.js');
@@ -35,10 +36,13 @@ if (!process.versions.electron) {
   async function fixture(t) {
     const ctx = new Context();
     await ctx.plugin(SessionStore);
-    await ctx.plugin(SessionProjectionRegistry);
+    await ctx.plugin((await import(installed.resolve('@deepseek-ai/dsh-session-data-persisted'))).PersistedSessionDataService); await ctx.plugin(SessionProjectionRegistry);
     let nativeCalls = 0;
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    await ctx.plugin((await import(installed.resolve('@deepseek-ai/dsh-session-query'))).SessionQueryEngine);
     const list = new ApiSessionList({
       sessionProjections: ctx.sessionProjections,
+      sessionQuery: ctx.sessionQuery,
       agents: { get: () => undefined, prompt: () => { nativeCalls++; throw Error('Native model must not run'); } },
       attachments: { imageLimits: { maxImageBytes: 1, maxImagesPerMessage: 1, maxMessageImageBytes: 1, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
       logger: ctx.logger,
@@ -51,8 +55,13 @@ if (!process.versions.electron) {
       for (const detach of detachments) detach();
       await ctx.fiber.dispose();
     });
-    function native(id, seed) {
-      const session = ctx.sessions.prepare(id, seed ? { seed, eventState: 'detached', inheritedEventCount: 0, meta: { version: SESSION_FORMAT_VERSION, id, createdAt: 0, cwd: tmpdir(), isSeeded: false } } : { meta: { cwd: tmpdir() } });
+    // Made as the app makes one (its guide `session-construction-data`): data from the session data service, prepared by the
+    // store, flushed, then entered and announced. It is entered under the fixture, so the tests that unload a native
+    // Session themselves still hold its detach.
+    async function native(id, seed) {
+      const data = await ctx.sessionData.create(id, seed ? { createdAt: 0, cwd: tmpdir(), isSeeded: false } : { cwd: tmpdir() }, seed ? { seed, inheritedEventCount: 0 } : undefined);
+      const session = ctx.sessions.prepare(data, { mode: 'create' });
+      await data.flush();
       const detach = ctx.sessions.enter(session); ctx.sessions.announce(session); detachments.push(detach);
       return { session, detach };
     }
@@ -79,7 +88,7 @@ if (!process.versions.electron) {
   }
 
   test('real execution changes native blank eligibility; queued/cancelled input does not open a turn', async t => {
-    const f = await fixture(t), native = f.native('native-a'), spare = f.native('native-blank');
+    const f = await fixture(t), native = await f.native('native-a'), spare = await f.native('native-blank');
     const remote = await f.acp('acp-a', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session); await recorder.flush();
     assert.equal(f.list.summaryFor(native.session).blank, true);
@@ -104,7 +113,7 @@ if (!process.versions.electron) {
 
   test('a turn the Agent began is left out of the native log, live and on replay, and the person’s turns around it are still recorded', async t => {
     const failures = [];
-    const f = await fixture(t), native = f.native('agent-turn'), remote = await f.acp('acp-agent-turn', native.session.id);
+    const f = await fixture(t), native = await f.native('agent-turn'), remote = await f.acp('acp-agent-turn', native.session.id);
     const recorder = await f.recorder({ onError: error => failures.push(error.code) });
     const work = update => remote.session._emitUpdate({ sessionUpdate: update, content: { type: 'text', text: 'on its own' } }, { sessionId: 'remote-acp-agent-turn' });
     recorder.attach(remote.session, native.session); await recorder.flush();
@@ -136,9 +145,9 @@ if (!process.versions.electron) {
   });
 
   test('public wire exposes only a durable remote fact without marking blank/native sessions or republishing internal changes', async t => {
-    const f = await fixture(t), native = f.native('wire-remote'), untouched = f.native('wire-blank'), ordinary = f.native('wire-native');
+    const f = await fixture(t), native = await f.native('wire-remote'), untouched = await f.native('wire-blank'), ordinary = await f.native('wire-native');
     const remote = await f.acp('acp-wire', native.session.id), recorder = await f.recorder();
-    const wire = session => f.ctx.sessionProjections.snapshot(session, [REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY];
+    const wire = session => f.ctx.sessionProjections.getProjections(session, [REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY];
     recorder.attach(remote.session, native.session); await recorder.flush();
     assert.deepEqual(wire(native.session), { remote: false });
     assert.deepEqual(wire(untouched.session), { remote: false });
@@ -155,15 +164,18 @@ if (!process.versions.electron) {
     });
     const pending = remote.session.prompt('real remote input'); pending.catch(() => {}); await recorder.flush();
     assert.deepEqual(wire(native.session), { remote: true });
-    assert.deepEqual(changes, [{ remote: false }, { remote: true }]); // First live publication, then the committed remote user message.
+    // One frame, for the batch that committed the remote user message: on DSH 0.3.0 a client-visible unit publishes its current view once
+    // at its first driven event, carrying that event's final values, and publishes nothing when a Session is only attached
+    // (the app's guide `session-projection-publication`).
+    assert.deepEqual(changes, [{ remote: true }]);
     remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await recorder.flush();
-    assert.deepEqual(changes, [{ remote: false }, { remote: true }]); // Closing a turn only changes private projection state.
+    assert.deepEqual(changes, [{ remote: true }]); // Closing a turn only changes private projection state, so no further frame is published.
     assert.equal(f.ctx.sessionProjections.summaryKeys().has(REMOTE_SESSION_PROJECTION_KEY), true);
     assert.deepEqual(wire(untouched.session), { remote: false }); assert.equal(untouched.session.seq, 0);
   });
 
   test('steered user input belongs to the active turn and does not fabricate a second turn', async t => {
-    const f = await fixture(t), native = f.native('steering'), remote = await f.acp('acp-steering', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('steering'), remote = await f.acp('acp-steering', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session);
     const pending = remote.session.prompt('original'); await recorder.flush();
     await remote.session.steer('actual injected request', { requestId: 'steer-1' }); await recorder.flush();
@@ -174,7 +186,7 @@ if (!process.versions.electron) {
   });
 
   test('late steering ACK records Host-admitted attachment content before ending its original native turn', async t => {
-    const f = await fixture(t), native = f.native('late-steering'), remote = await f.acp('acp-late-steering', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('late-steering'), remote = await f.acp('acp-late-steering', native.session.id), recorder = await f.recorder();
     const ack = gate(), requestId = 'late-steer', admitted = [{type:'text',text:'consider this'}, {type:'text',text:'Host-admitted file reference: /remote/work/report.pdf'}];
     remote.controller.steer = () => ack.promise;
     remote.session.nativeContentFor = event => event.requestId === requestId ? admitted : undefined;
@@ -190,15 +202,15 @@ if (!process.versions.electron) {
   });
 
   test('projection rebuild restores the numeric counter and suppresses replay duplicates', async t => {
-    const f = await fixture(t), initial = f.native('restored'), remote = await f.acp('acp-restored', initial.session.id), recorder = await f.recorder();
+    const f = await fixture(t), initial = await f.native('restored'), remote = await f.acp('acp-restored', initial.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, initial.session);
     const pending = remote.session.prompt('persisted user content'); await recorder.flush();
     remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await recorder.flush();
     const seed = JSON.parse(JSON.stringify(initial.session.snapshotEvents()));
     await recorder.dispose(); initial.detach();
-    const restored = f.native('restored', seed), nextRecorder = await f.recorder();
+    const restored = await f.native('restored', seed), nextRecorder = await f.recorder();
     const restoredCount = restored.session.seq; // DSH itself appends session/end-seed on restore.
-    assert.deepEqual(f.ctx.sessionProjections.snapshot(restored.session, [REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY], { remote: true });
+    assert.deepEqual(f.ctx.sessionProjections.getProjections(restored.session, [REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY], { remote: true });
     assert.equal(restored.session.seq, restoredCount); // The public fact rebuilds before any private ACP attach/RPC.
     const reads = [], subscriptions = [], eventsSince = remote.session.eventsSince.bind(remote.session), subscribe = remote.session.subscribe.bind(remote.session);
     remote.session.eventsSince = (cursor, options) => { reads.push({ cursor, options }); return eventsSince(cursor, options); };
@@ -214,7 +226,7 @@ if (!process.versions.electron) {
   });
 
   test('pre-admission rejects unsupported native content before any remote or native turn', async t => {
-    const f = await fixture(t), native = f.native('admission'), remote = await f.acp('acp-admission', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('admission'), remote = await f.acp('acp-admission', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session); await recorder.flush();
     await assert.rejects(recorder.prepare(remote.session, '', { attachments: [{ type: 'image', mimeType: 'image/png', data: 'AA==' }] }), { code: 'native_content_admission_required' });
     assert.equal(remote.calls.length, 0); assert.equal(native.session.seq, 0); assert.equal(f.list.summaryFor(native.session).blank, true);
@@ -225,7 +237,7 @@ if (!process.versions.electron) {
   });
 
   test('explicit file-reference text records exactly the ACP content without embeddedContext capability', async t => {
-    const f = await fixture(t), native = f.native('file-reference'), remote = await f.acp('acp-file-reference', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('file-reference'), remote = await f.acp('acp-file-reference', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session);
     const options = { attachments: [{ type: 'text', name: 'archive.zip', remotePath: '/remote/work/.dsh-attachments/session/id/archive.zip', size: 123,
       text: 'Uploaded file: archive.zip (123 bytes) at /remote/work/.dsh-attachments/session/id/archive.zip' }] };
@@ -239,7 +251,7 @@ if (!process.versions.electron) {
   });
 
   test('existing nonblank native conversations are preserved and never rebound remotely', async t => {
-    const f = await fixture(t), native = f.native('native-history'), remote = await f.acp('acp-foreign', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('native-history'), remote = await f.acp('acp-foreign', native.session.id), recorder = await f.recorder();
     native.session.append([
       ['turn/start', { turn: 1 }],
       ['user/message', { id: 'native-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'native conversation' }] }, { surfaceOp: 'append' }],
@@ -251,7 +263,7 @@ if (!process.versions.electron) {
   });
 
   test('actual SessionStore eviction blocks stale writes without cancelling the external task', async t => {
-    const f = await fixture(t), native = f.native('evicted'), remote = await f.acp('acp-evicted', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('evicted'), remote = await f.acp('acp-evicted', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session);
     const pending = remote.session.prompt('survive UI cache eviction'); await recorder.flush();
     native.detach(); assert.equal(f.ctx.sessions.get(native.session.id), undefined);
@@ -260,14 +272,14 @@ if (!process.versions.electron) {
     assert.equal(remote.controller.cancelCalls, 0); assert.equal(native.session.seq, 2);
     const seed = JSON.parse(JSON.stringify(native.session.snapshotEvents()));
     await assert.rejects(recorder.dispose(), { code: 'native_session_unavailable' });
-    const retained = f.native('evicted', seed), recovered = await f.recorder();
+    const retained = await f.native('evicted', seed), recovered = await f.recorder();
     recovered.attach(remote.session, retained.session); await recovered.flush();
     assert.deepEqual(retained.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'session/end-seed', 'turn/end']);
     assert.equal(remote.controller.cancelCalls, 0);
   });
 
   test('durable replay records only the Host-admitted content and keeps a remotely active turn open', async t => {
-    const f = await fixture(t), native = f.native('durable-admission'), remote = await f.acp('acp-durable-admission', native.session.id);
+    const f = await fixture(t), native = await f.native('durable-admission'), remote = await f.acp('acp-durable-admission', native.session.id);
     const requestId = 'host-admitted-request';
     const admission = [{ type: 'text', text: 'actual admitted content before Host crash' }];
     // The private Host mapping survives separately from the canonical journal.
@@ -286,7 +298,7 @@ if (!process.versions.electron) {
   });
 
   test('unadmitted historical turns stay only in canonical ACP history without blocking later live recording', async t => {
-    const f = await fixture(t), native = f.native('unadmitted-replay'), remote = await f.acp('acp-unadmitted-replay', native.session.id);
+    const f = await fixture(t), native = await f.native('unadmitted-replay'), remote = await f.acp('acp-unadmitted-replay', native.session.id);
     const pending = remote.session.prompt('old unadmitted content', { requestId: 'unadmitted' }); pending.catch(() => {});
     const start = remote.session.events.find(event => event.type === 'turn_start');
     start.nativeContent = [{ type: 'text', text: 'forged admission' }];
@@ -303,7 +315,7 @@ if (!process.versions.electron) {
   });
 
   test('reattach skips old ACP-only turns without conflicting with the active native turn', async t => {
-    const f = await fixture(t), native = f.native('active-reattach'), remote = await f.acp('acp-active-reattach', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('active-reattach'), remote = await f.acp('acp-active-reattach', native.session.id), recorder = await f.recorder();
     const old = remote.session.prompt('old ACP-only turn', { requestId: 'old-acp-only' });
     const detach = recorder.attach(remote.session, native.session); await recorder.flush();
     remote.pending[0].resolve({ stopReason: 'end_turn' }); await old; await recorder.flush();
@@ -317,7 +329,7 @@ if (!process.versions.electron) {
   });
 
   test('bounded replay and later live steering ignore a base turn outside the tail', async t => {
-    const f = await fixture(t), native = f.native('bounded-acp-only'), remote = await f.acp('acp-bounded-acp-only', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('bounded-acp-only'), remote = await f.acp('acp-bounded-acp-only', native.session.id), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
     const first = remote.session.prompt('recorded native base'); await recorder.flush();
     remote.pending[0].resolve({ stopReason: 'end_turn' }); await first; await recorder.flush();
@@ -338,7 +350,7 @@ if (!process.versions.electron) {
   });
 
   test('live execution without durable native admission still fails closed', async t => {
-    const f = await fixture(t), native = f.native('unadmitted-live'), remote = await f.acp('acp-unadmitted-live', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('unadmitted-live'), remote = await f.acp('acp-unadmitted-live', native.session.id), recorder = await f.recorder();
     recorder.attach(remote.session, native.session);
     const event = { type: 'turn_start', turnId: 'live-without-admission', requestId: 'missing-admission', generation: remote.session.generation, submitted: true };
     for (const observer of remote.session.turnLifecycleSubscribers) observer(event);
@@ -347,7 +359,7 @@ if (!process.versions.electron) {
   });
 
   test('detached steering and its genuine stop replay before any orphan reconciliation', async t => {
-    const f = await fixture(t), native = f.native('detached-steer-replay'), remote = await f.acp('acp-detached-steer-replay', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('detached-steer-replay'), remote = await f.acp('acp-detached-steer-replay', native.session.id), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
     const pending = remote.session.prompt('base before detach'); await recorder.flush(); await detach();
     const steered = remote.session.steer('steered while detached', { requestId: 'detached-steer' });
@@ -358,7 +370,7 @@ if (!process.versions.electron) {
   });
 
   test('a retained genuine stop wins over idle orphan cleanup', async t => {
-    const f = await fixture(t), native = f.native('detached-stop-replay'), remote = await f.acp('acp-detached-stop-replay', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('detached-stop-replay'), remote = await f.acp('acp-detached-stop-replay', native.session.id), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
     const pending = remote.session.prompt('completed while detached'); await recorder.flush(); await detach();
     remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
@@ -368,7 +380,7 @@ if (!process.versions.electron) {
   });
 
   for (const agent of ['claude', 'codex', 'pi']) test(`bounded replay closes a known idle orphan before admitting later completed turns: ${agent}`, async t => {
-    const f = await fixture(t), native = f.native('orphan-before-replay-'+agent), remote = await f.acp('acp-orphan-before-replay-'+agent, native.session.id, agent), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('orphan-before-replay-'+agent), remote = await f.acp('acp-orphan-before-replay-'+agent, native.session.id, agent), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
     const first = remote.session.prompt('native turn left open by Host restart'); await recorder.flush();
     await detach(); remote.pending[0].resolve({ stopReason: 'end_turn' }); await first;
@@ -389,7 +401,7 @@ if (!process.versions.electron) {
   });
 
   test('a resumed idle adapter closes only its known orphan and continues at the next counter', async t => {
-    const f = await fixture(t), native = f.native('orphan'), remote = await f.acp('acp-orphan', native.session.id), recorder = await f.recorder();
+    const f = await fixture(t), native = await f.native('orphan'), remote = await f.acp('acp-orphan', native.session.id), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
     const pending = remote.session.prompt('real prompt before connection loss'); await recorder.flush();
     await detach(); await recorder.dispose(); await remote.session.dispose(); await assert.rejects(pending, { code: 'runtime_shutdown' });
@@ -402,16 +414,16 @@ if (!process.versions.electron) {
     assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2]);
   });
   test('authorized remote fork inherits real native history without replaying execution', async t => {
-    const f=await fixture(t), parent=f.native('fork-parent'), source=await f.acp('fork-source',parent.session.id), recorder=await f.recorder();
+    const f=await fixture(t), parent=await f.native('fork-parent'), source=await f.acp('fork-source',parent.session.id), recorder=await f.recorder();
     recorder.attach(source.session,parent.session);
     const first=source.session.prompt('parent context');await recorder.flush();source.pending[0].resolve({stopReason:'end_turn'});await first;await recorder.flush();
     const parentSeq=parent.session.seq,boundary=parentSeq-1;
-    const nativeChild=f.ctx.sessions.fork(parent.session,boundary,'fork-child');
+    const nativeChild=await forkNativeSession(f.ctx,parent.session,'fork-child',boundary);
     const child=await f.acp('fork-remote-child',nativeChild.id);
     child.session.forkOrigin={sourceId:source.session.id,sourceDshSessionId:parent.session.id};
     const proof={operationId:'fork-op',sourceId:source.session.id,sourceDshSessionId:parent.session.id,childId:child.session.id,childDshSessionId:nativeChild.id,nativeBoundary:boundary,ancestors:[]};
     assert.equal(recorder.inspect(nativeChild).inherited.length,1);
-    assert.equal(f.ctx.sessionProjections.snapshot(nativeChild,[REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY].remote,true);
+    assert.equal(f.ctx.sessionProjections.getProjections(nativeChild,[REMOTE_SESSION_PROJECTION_KEY]).values[REMOTE_SESSION_PROJECTION_KEY].remote,true);
     assert.throws(()=>recorder.attach(child.session,nativeChild),{code:'native_fork_unbound'});
     child.session.events.push({type:'turn_start',inherited:true,submitted:true,turnId:'inherited-only',seq:++child.session.eventSeq,generation:child.session.generation});
     const childSeq=nativeChild.seq;
@@ -421,13 +433,13 @@ if (!process.versions.electron) {
     assert.equal(parent.session.seq,parentSeq);assert.equal(f.nativeCalls(),0);
   });
   test('fork-of-fork requires the explicit ancestor chain and rejects a wrong prefix', async t => {
-    const f=await fixture(t), parent=f.native('ancestor'), source=await f.acp('ancestor-acp',parent.session.id), recorder=await f.recorder();
+    const f=await fixture(t), parent=await f.native('ancestor'), source=await f.acp('ancestor-acp',parent.session.id), recorder=await f.recorder();
     recorder.attach(source.session,parent.session);const one=source.session.prompt('ancestor');await recorder.flush();source.pending[0].resolve({stopReason:'end_turn'});await one;await recorder.flush();
-    const rootBoundary=parent.session.seq-1,childNative=f.ctx.sessions.fork(parent.session,rootBoundary,'descendant');
+    const rootBoundary=parent.session.seq-1,childNative=await forkNativeSession(f.ctx,parent.session,'descendant',rootBoundary);
     const child=await f.acp('descendant-acp',childNative.id);child.session.forkOrigin={sourceId:source.session.id,sourceDshSessionId:parent.session.id};
     const proof={sourceId:source.session.id,sourceDshSessionId:parent.session.id,childId:child.session.id,childDshSessionId:childNative.id,nativeBoundary:rootBoundary,ancestors:[]};
     recorder.attach(child.session,childNative,{forkOrigin:proof});const two=child.session.prompt('descendant');await recorder.flush();child.pending[0].resolve({stopReason:'end_turn'});await two;await recorder.flush();
-    const boundary=childNative.seq-1,grandNative=f.ctx.sessions.fork(childNative,boundary,'grandchild'),grand=await f.acp('grandchild-acp',grandNative.id);
+    const boundary=childNative.seq-1,grandNative=await forkNativeSession(f.ctx,childNative,'grandchild',boundary),grand=await f.acp('grandchild-acp',grandNative.id);
     grand.session.forkOrigin={sourceId:child.session.id,sourceDshSessionId:childNative.id};
     const nextProof={sourceId:child.session.id,sourceDshSessionId:childNative.id,childId:grand.session.id,childDshSessionId:grandNative.id,nativeBoundary:boundary,ancestors:[]};
     assert.throws(()=>recorder.attach(grand.session,grandNative,{forkOrigin:nextProof}),{code:'native_fork_history_mismatch'});

@@ -33,7 +33,7 @@
 
 ## 前置条件
 
-- DSH `0.2.2-rc.5`，本机 Node.js 22+。
+- DSH `0.3.0-rc.1`（`engines.dsh` 为 `^0.3.0-rc.1`，DSH 只按它判断兼容性），本机 Node.js 22+。
 - SSH 私钥/ssh-agent 或 Kerberos/GSSAPI。Kerberos 用户先取得有效票据。
 - 远端 Node.js 22+、npm、bash；文件和 worktree 功能需要 Python 3，worktree 需要 Git。
 - 远端 CLI 的账号、代理、模型网关和额度可用。发现可执行文件不等于已验证模型访问。

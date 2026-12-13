@@ -441,7 +441,8 @@ if (!installed || !uiDeps) {
 
   const React = await import('react');
   const { createRoot } = await import('react-dom/client');
-  const { act } = await import('react-dom/test-utils');
+  // `act` comes from React itself (DSH 0.3.0 runs React 19, under which react-dom/test-utils is deprecated; React 18.3 exports it too).
+  const { act } = await import('react');
   const { h, ui, locale } = await import('../src/client/shared.js');
   const { createFileTypeIcon } = await import('../src/client/file-type-icon.js');
   const { NativeToolRow, nativeToolFileTarget, nativeToolRowKeyDown, nativeToolFileKeyDown } = await import('../src/client/native-tool-row.js');
