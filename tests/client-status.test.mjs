@@ -20,7 +20,8 @@ test('failure and loading states render a structured status card, not a bare dot
   assert.match(icon,/'aria-hidden': true, focusable: false/); // NativeIcon owns decorative SVG defaults
   assert.match(status,/h\(ui\.StateDot,\{state:'ongoing',size:28\}\)/);
   assert.match(status,/statusTitle\(code,t\)/);
-  assert.match(status,/onRetry\?h\(ui.Button,\{variant:needsPrepare\|\|rebuild\?'ghost':'primary'/);
+  // A history the application could not load is final: the retry the page was given is not drawn for it.
+  assert.match(status,/onRetry&&!unreadable\?h\(ui.Button,\{variant:needsPrepare\|\|rebuild\?'ghost':'primary'/);
   assert.match(status,/needsPrepare&&onPrepare/);
 });
 test('prepare dialog lists versions, directory and safety instead of dumping raw JSON',()=>{

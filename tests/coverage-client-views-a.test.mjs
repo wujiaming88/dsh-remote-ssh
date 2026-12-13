@@ -1172,6 +1172,25 @@ if (!installed || !uiDeps) {
     await view.unmount();
   });
 
+  test('a history the application itself could not load is said once in the application\u2019s words: not a failed start, nothing to retry', async () => {
+    const retried = [];
+    const reason = 'The application could not load this conversation\'s history, so its remote Agent was not started: stored log is corrupt: SessionFormatError: system/message requires a protected first surface head';
+    const view = await mount(h(ConversationStatus, { kind: 'error', code: 'native_session_unreadable', description: reason, onRetry: () => retried.push('retry'), onRecreate: () => retried.push('recreate') }));
+    const section = $('section.rssh-status', view.container);
+    assert.equal(section.getAttribute('role'), 'alert'); assert.equal(section.getAttribute('data-kind'), 'error');
+    // What is said is what happened: the history could not be read. It is neither a remote session that failed to start, nor a
+    // Session called not blank, and no action is offered that could not succeed.
+    assert.equal(textContent('.rssh-status-title', section), t('status.unreadable'));
+    assert.notEqual(textContent('.rssh-status-title', section), t('status.failed'));
+    assert.doesNotMatch(section.textContent, /not blank|native_session_not_blank/i);
+    assert.equal(textContent('code.rssh-status-code', section), 'native_session_unreadable');
+    assert.ok(textContent('.rssh-status-description', section).endsWith('system/message requires a protected first surface head'), 'the application\u2019s own reason is kept whole');
+    assert.equal($$('button', section).length, 0, 'nothing can be retried: no button is drawn');
+    assert.deepEqual(retried, []);
+    for (const language of ['zh', 'en']) assert.ok(statusMessages[language]['status.unreadable'] && statusMessages[language]['status.unreadable'] !== statusMessages[language]['status.failed']);
+    await view.unmount();
+  });
+
   test('a failure that needs the runtime prepared offers to prepare it, with retry beside it as the lesser action; both are held while busy', async () => {
     const calls = [];
     const props = { kind: 'error', code: 'remote_node_missing', nodeMissing: true, needsPrepare: true, onPrepare: () => calls.push('prepare'), onRetry: () => calls.push('retry') };

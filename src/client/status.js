@@ -5,7 +5,7 @@ import {h,ui,useT,NativeIcon} from './shared.js';
 export const messages = {
   zh: {
     'status.starting':'正在启动远端 Agent','status.startingHint':'正在建立 SSH 连接并启动会话，请稍候。',
-    'status.failed':'无法启动远端会话','status.prepareRequired':'远端运行环境尚未就绪',
+    'status.failed':'无法启动远端会话','status.unreadable':'无法加载这段会话的历史','status.prepareRequired':'远端运行环境尚未就绪',
     'status.nodeMissing':'远端缺少 Node.js','status.connectionFailed':'连接或认证失败',
     'status.sessionMissing':'未找到对应的远端会话',
     'status.prepareHint':'需要安装固定版本依赖后才能启动。','status.nodeHint':'请在远端登录 shell 中启用 Node.js 22+，或准备运行环境。',
@@ -20,7 +20,7 @@ export const messages = {
   },
   en: {
     'status.starting':'Starting remote agent','status.startingHint':'Opening the SSH connection and starting the session…',
-    'status.failed':'Could not start the remote session','status.prepareRequired':'Remote runtime is not ready',
+    'status.failed':'Could not start the remote session','status.unreadable':'The history of this conversation could not be loaded','status.prepareRequired':'Remote runtime is not ready',
     'status.nodeMissing':'Remote Node.js is missing','status.connectionFailed':'Connection or authentication failed',
     'status.sessionMissing':'The remote session was not found',
     'status.prepareHint':'Fixed-version dependencies must be installed first.','status.nodeHint':'Enable Node.js 22+ in the remote login shell, or prepare the runtime.',
@@ -41,6 +41,8 @@ function statusTitle(code,t) {
     case 'remote_node_missing': case 'remote_runtime_missing': return t('status.nodeMissing');
     case 'ssh_authentication_failed': case 'ssh_connection_failed': case 'ssh_timeout': return t('status.connectionFailed');
     case 'session_not_found': case 'backend_binding_missing': case 'acp_not_found': return t('status.sessionMissing');
+    // The application itself could not read the stored history: the Host's message carries its reason. Nothing can be retried.
+    case 'native_session_unreadable': return t('status.unreadable');
     default: return t('status.failed');
   }
 }
@@ -58,6 +60,7 @@ export function ConversationStatus({kind,title,description,code,nodeMissing,need
   // it is a separate action and asks for a second click.
   const [armed,setArmed]=React.useState(false);
   const rebuild=error&&code==='remote_broker_lost'&&!!onRecreate;
+  const unreadable=error&&code==='native_session_unreadable';
   return h('section',{className:'rssh-status','data-kind':kind,role:error?'alert':'status'},
     error?h(WarningIcon):h('span',{className:'rssh-status-spinner',role:'img','aria-label':title||t('status.starting')},
       h(ui.StateDot,{state:'ongoing',size:28})),
@@ -71,7 +74,7 @@ export function ConversationStatus({kind,title,description,code,nodeMissing,need
     !error&&note?h('p',{className:'rssh-status-note'},note):null,
     error?h('div',{className:'rssh-status-actions'},
       needsPrepare&&onPrepare?h(ui.Button,{variant:'primary',disabled:!!busy,onClick:onPrepare},t('status.prepare')):null,
-      onRetry?h(ui.Button,{variant:needsPrepare||rebuild?'ghost':'primary',disabled:!!busy,onClick:onRetry},busy?t('status.retrying'):t('status.retry')):null,
+      onRetry&&!unreadable?h(ui.Button,{variant:needsPrepare||rebuild?'ghost':'primary',disabled:!!busy,onClick:onRetry},busy?t('status.retrying'):t('status.retry')):null,
       rebuild?h(ui.Button,{variant:'primary',disabled:!!busy,onClick:()=>{if(!armed){setArmed(true);return;}onRecreate();}},t(armed?'status.recreateConfirm':'status.recreate')):null):null);
 }
 

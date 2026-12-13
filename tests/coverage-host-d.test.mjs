@@ -403,7 +403,8 @@ if (!installed) {
       f.root.sessionController.resolveAgent = async id => failWith ? { error: failWith } : { agent: (await f.root.agents.resume({ resumeSessionId: id })).agent };
       failWith = Object.assign(new Error('The native Session could not be restored'), { code: 'native_session_unavailable' });
       const refused = await f.post('acpResume', base);
-      assert.deepEqual([refused.status, refused.ok, refused.error.code, refused.error.message], [400, false, 'native_session_unavailable', 'The native Session could not be restored']);
+      // The application's own reason for not restoring the Session is the whole answer, under a code the page can tell apart.
+      assert.deepEqual([refused.status, refused.ok, refused.error.code, refused.error.message], [400, false, 'native_session_unreadable', "The application could not load this conversation's history, so its remote Agent was not started: The native Session could not be restored"]);
       failWith = null;
       const resumed = await f.post('acpResume', base);
       assert.equal(resumed.ok, true, JSON.stringify(resumed));
