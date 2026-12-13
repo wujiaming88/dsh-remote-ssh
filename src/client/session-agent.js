@@ -4,10 +4,15 @@ import {h,NAMESPACE} from './shared.js';
 import {agentMask,agentMark,AGENT_ICON_NAMES} from './agent-icon.js';
 
 function rowTitle(row) { return row?.querySelector('[class*="_title_"]') || row?.children?.[1] || null; }
+// The mark is painted in the row, directly before its title — never inside the title. The app's title is a marquee: on
+// hover its text slides left inside a box that hides what leaves it and fades what comes to its edges. A mark inside that
+// box is slid over by the moving text, and faded at its edge with it. Beside the title, in the row, the mark is outside
+// that box and stays whole, and the moving text is cut off at the title's edge, as the app cuts off the text beside the
+// leading content of its own rows. The room the mark takes is the room it took before (styles.css).
 function paintAgentIcon(title,agent,preferred=null) {
-  let icon=preferred|| (title.firstChild?.className==='rssh-agent-title-icon'?title.firstChild:null);
+  let icon=preferred|| (title.previousSibling?.className==='rssh-agent-title-icon'?title.previousSibling:null);
   if(!icon){icon=document.createElement('span');icon.className='rssh-agent-title-icon';icon.setAttribute('aria-hidden','true');}
-  if(title.firstChild!==icon)title.insertBefore(icon,title.firstChild);
+  if(title.previousSibling!==icon)title.parentNode.insertBefore(icon,title);
   // An agent without a mark shows none, never a blank block in its place. One whose mark is a picture has it drawn by
   // the stylesheet in its own colours, with no mask over it; one whose mark is a mask has that mask and nothing else.
   const mark=agentMark(agent),mask=mark==='mask'?agentMask(agent):'';
@@ -25,7 +30,7 @@ export function reconcileBlankSessionAgentMarks({root,sessions,entries,owned}) {
     if(sessions[sessionId]?.blank===false){owned.delete(sessionId);continue;} // The native trailing slot adopts the shared icon.
     const agent=entries[sessionId]?.agent,row=sessionRow(root,sessionId),title=rowTitle(row);
     const healthy=sessions[sessionId]?.blank===true&&AGENT_ICON_NAMES[agent]&&title===owner.title
-      &&owner.agent===agent&&title.dataset.rsshAgent===agent&&owner.icon===title.firstChild&&owner.icon.parentNode===title;
+      &&owner.agent===agent&&title.dataset.rsshAgent===agent&&owner.icon===title.previousSibling;
     if(healthy)continue;
     clearOwned(owner);owned.delete(sessionId);
   }
@@ -52,7 +57,7 @@ export function installBlankSessionAgentMarks(ctx,store) {
   });
 }
 
-/** Hidden trailing marker; CSS paints the agent mark before the native title. */
+/** Hidden trailing marker; the agent mark is painted in the row, before the native title. */
 export function RemoteSessionAgentMark({sessionId, useRemoteSessionStatuses}) {
   const agent = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]?.agent);
   const marker = React.useRef(null);
@@ -63,7 +68,7 @@ export function RemoteSessionAgentMark({sessionId, useRemoteSessionStatuses}) {
     const ensure = () => {
       const title = rowTitle(row);
       if (!title) return;
-      if (icon && owner === title && title.firstChild === icon && title.dataset.rsshAgent === agent) return;
+      if (icon && owner === title && title.previousSibling === icon && title.dataset.rsshAgent === agent) return;
       if (owner && owner !== title) delete owner.dataset.rsshAgent;
       icon = paintAgentIcon(title, agent, icon); owner = title;
     };
