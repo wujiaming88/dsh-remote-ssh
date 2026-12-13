@@ -34,13 +34,17 @@ class FakeNode {
 }
 // The mark of a row, where the plugin paints it: directly before the title, in the row. Nothing when no mark is there.
 const markBefore=title=>title.previousSibling?.className==='rssh-agent-title-icon'?title.previousSibling:null;
+// The app's title of a row, as the installed release names it (a class such as `JoiKIa_title`, which does not contain the letters the page searches for — there the page falls back on the row's second part).
+const appTitle=()=>{const node=new FakeNode();node.className='row_title';return node;};
+// The row's search, as the page's is: by the letters of a class, and never the plugin's own mark, whose name carries the same letters.
+const searchRow=row=>selector=>selector.startsWith('[class*="_title_"]')?row.children.find(node=>node.className.includes('_title_')&&!node.className.includes('rssh-agent-title-icon'))||null:null;
 function fixture(t,{withTitle=true,agent='claude'}={}){
   const previousDocument=globalThis.document,PreviousObserver=globalThis.MutationObserver;
   const observers=[],cleanups=[];
-  const row=new FakeNode();let title=null;
-  row.querySelector=selector=>selector==='[class*="_title_"]'?title:null;
-  // A row of the session list as the app draws it: a leading cell, then the title.
-  if(withTitle){title=new FakeNode();row.children=[new FakeNode(),title];row.children.forEach(node=>{node.parentNode=row;});}
+  // A row of the session list as the app draws it: a leading cell, then the title — which, for a row the app has not titled yet, is not there.
+  const row=new FakeNode(),leading=new FakeNode();let title=null;
+  row.children=[leading];leading.parentNode=row;row.querySelector=searchRow(row);
+  if(withTitle){title=appTitle();row.children.push(title);title.parentNode=row;}
   const marker=new FakeNode();marker.closest=selector=>selector==='[role="treeitem"]'?row:null;
   globalThis.document={createElement:()=>new FakeNode()};
   globalThis.MutationObserver=class{
@@ -68,13 +72,13 @@ function fixture(t,{withTitle=true,agent='claude'}={}){
 test('agent icon appears when the native title mounts after the trailing marker',t=>{
   const f=fixture(t,{withTitle:false});
   assert.equal(f.observers.length,1);assert.equal(f.observers[0].target,f.row);assert.deepEqual(f.observers[0].options,{childList:true,subtree:true});
-  const title=new FakeNode();f.setTitle(title);f.observers[0].trigger();
+  const title=appTitle();f.setTitle(title);f.observers[0].trigger();
   assert.equal(title.children.length,0,'the title itself is left as the app drew it');assert.equal(title.previousSibling.className,'rssh-agent-title-icon');assert.equal(title.previousSibling.parentNode,f.row,'the mark stands in the row, directly before the title');assert.equal(title.dataset.rsshAgent,'claude');assert.match(title.previousSibling.style.maskImage,/^url\(/);
 });
 
 test('native title replacement reattaches the same icon without duplicating it',t=>{
   const f=fixture(t),original=f.getTitle(),icon=original.previousSibling;assert.ok(icon);
-  const replacement=new FakeNode();f.setTitle(replacement);f.observers[0].trigger();
+  const replacement=appTitle();f.setTitle(replacement);f.observers[0].trigger();
   assert.equal(replacement.previousSibling,icon);assert.equal(replacement.children.length,0);assert.equal(original.dataset.rsshAgent,undefined);
   assert.equal(f.row.children.filter(node=>node===icon).length,1,'the mark stands in the row once');assert.equal(replacement.parentNode,f.row);
   f.observers[0].trigger();assert.equal(replacement.children.length,0);assert.equal(f.row.children.filter(node=>node===icon).length,1);
@@ -91,7 +95,7 @@ test('native text updates that remove the icon are repaired and disposal stays f
 
 test('blank bound rows receive their agent icon before any prompt and relinquish it to the native slot',t=>{
   const previousDocument=globalThis.document;globalThis.document={createElement:()=>new FakeNode()};t.after(()=>{globalThis.document=previousDocument;});
-  const title=new FakeNode(),row=new FakeNode();row.children=[new FakeNode(),title];row.children.forEach(node=>{node.parentNode=row;});row.querySelector=selector=>selector==='[class*="_title_"]'?title:null;
+  const title=appTitle(),row=new FakeNode();row.children=[new FakeNode(),title];row.children.forEach(node=>{node.parentNode=row;});row.querySelector=searchRow(row);
   const root={querySelector:selector=>selector==='[data-row-key="session:fresh"]'?row:null};
   const sessions={fresh:{blank:true}},entries={fresh:{agent:'codex',status:'idle'}},owned=new Map();
   reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
