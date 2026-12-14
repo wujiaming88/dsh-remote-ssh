@@ -60,8 +60,9 @@ test('structured top-level commands work, while multiline title-only data stays 
 test('native terminal keeps every command line, indentation, blanks and separate output copying',()=>{
   const long=script+'\n'+Array.from({length:300},(_,index)=>'    # '+index+' '+ 'x'.repeat(200)).join('\n');
   const tree=nodes(ui.TerminalBlock({command:long,output:'result\n',maxLines:Number.MAX_SAFE_INTEGER}));
-  const commands=tree.filter(node=>node.props?.className==='rssh-native-terminal-command rssh-native-command-text');
-  assert.equal(commands.map(node=>node.props.children[0]).join('\n'),long);
+  // Each line is given to the app's CommandText (DSH 0.3.0-rc.1) as its text; the element is not drawn further here.
+  const commands=tree.filter(node=>node.type?.name==='CommandText'&&node.props.className==='rssh-native-terminal-command rssh-native-command-text');
+  assert.equal(commands.map(node=>node.props.text).join('\n'),long);
   assert.equal(tree.find(node=>node.type==='CopyButton').props.text,'result\n');
   assert.equal(tree.some(node=>node.props?.dangerouslySetInnerHTML),false);
 });

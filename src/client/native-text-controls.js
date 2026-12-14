@@ -1,9 +1,16 @@
-// View adaptations of installed DSH 0.2.2-rc.5, NOT native component imports.
-// index-Ciz7DZxv.js SHA256:
-// 65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b.
-// Reference (formatted): TerminalBlock ZB 19364-19374; toolbar Rp 19378-19381;
-// ReadBlock GB 19418-19432; DiffBlock rW 19487-19502; CodeBlock Zb
-// 19975-20017; MarkdownText Bp 20427-20432. DOM/CSS are copied/adapted.
+// View adaptations of DSH 0.3.0-rc.1's own source, NOT native component imports.
+// Read from the installed app (dsh-client-ui-primitives/src/client/, nothing executed):
+// ReadBlock.tsx + ReadBlock.module.css, DiffBlock.tsx + DiffBlock.module.css,
+// TerminalBlock.tsx + TerminalBlock.module.css, CodeToolbar.tsx + CodeCard.module.css,
+// FoldToggle.tsx, head-tail-cap.ts, CommandText.tsx + CommandText.module.css,
+// Pill.tsx + Pill.module.css, and markdown/CodeBlock.tsx + CodeBlock.module.css,
+// markdown/MarkdownText.module.css, markdown/render.tsx (renderTable). The SHA-256 of
+// each file is in docs/NATIVE_UI.md. DOM/CSS are copied/adapted under the plugin's
+// class prefix; the app's local custom properties are the plugin's --rssh-native-* ones.
+// Not copied: shiki highlighting, the `diff` package, ansi.ts, KaTeX, the Portal
+// tooltips, the run-state dot (the plugin draws none: an exit the Agent did not
+// report is never rendered as a settle, clean or otherwise) and the compact
+// Markdown variant (no seat of the plugin's draws one).
 // Keep the plugin safe parser, complete diffLines, terminal stripping, localized
 // labels and robust CopyButton. No private highlighting/provider state, raw HTML,
 // ANSI colors, native Markdown extensions, copy interception or native services.
@@ -128,24 +135,44 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
         maxLines: props.maxLines, rows, numbers: true, diff: true, copyText: text(diff.newText), status: '+' + added + ' / −' + removed});
     }));
   }
+  // CommandText.tsx: a command line is a scrollport that becomes a tab stop, named for its line, only while it overflows.
+  function CommandText({text, label, className}) {
+    const ref = React.useRef(null), [overflow, setOverflow] = React.useState(false);
+    React.useLayoutEffect(() => {
+      const element = ref.current;
+      if (element === null) return undefined;
+      const measure = () => setOverflow(element.scrollWidth > element.clientWidth);
+      measure();
+      const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+      observer?.observe(element);
+      const fonts = 'fonts' in element.ownerDocument ? element.ownerDocument.fonts : undefined;
+      fonts?.addEventListener('loadingdone', measure);
+      return () => { observer?.disconnect(); fonts?.removeEventListener('loadingdone', measure); };
+    }, [text]);
+    return h('span', {ref, className, 'data-command-text': '', tabIndex: overflow ? 0 : undefined,
+      role: overflow ? 'group' : undefined, 'aria-label': overflow ? label : undefined}, text);
+  }
   function TerminalBlock(props) {
     const [expanded, setExpanded] = React.useState(false), id = React.useId();
     const {output, command, status, failed} = terminalControlState(props), labels = props.labels || {};
     const rows = splitLines(output), window = textControlWindow(rows, props.maxLines, expanded);
     const commands = splitLines(command);
     function outputRows(values, start = 0) { return values.map((line, index) => h('div', {key: start + index, className: 'rssh-native-terminal-line'}, line)); }
+    // The status is the app's pill (Pill.module.css) capped to the prompt line (TerminalBlock.module.css .status). The app draws it for a
+    // signal, a missing exit code or a non-zero code only, its run-state dot saying the rest; the plugin draws no dot, so its words for
+    // a running command and for a reported zero say those too, in the pill's own colour.
     return h('section', {className: classes('rssh-native-terminal-block', props.className), 'data-terminal': '',
       'data-running': props.running ? '' : undefined, 'data-body': '', 'aria-label': props.label || textControlLabel(labels, 'commandLine', 'Terminal', 1),
       style: {'--rssh-native-terminal-line-whitespace': 'pre-wrap'}},
-      h('div', {className: 'rssh-native-terminal-header'},
+      h('div', {className: 'rssh-native-terminal-header', 'data-terminal-banner': ''},
         h('div', {className: 'rssh-native-terminal-prompt'},
           (commands.length ? commands : ['']).map((line, index) => h('div', {key: index, className: 'rssh-native-terminal-prompt-line'},
-            h('span', {className: 'rssh-native-terminal-cwd'}, index === 0 && props.cwd ? props.cwd : '$'),
-            h('span', {className: 'rssh-native-terminal-command rssh-native-command-text', tabIndex: 0,
-              'aria-label': textControlLabel(labels, 'commandLine', 'Command line ' + (index + 1), index + 1)}, line)))),
-        h('span', {className: failed ? 'rssh-native-terminal-status' : 'rssh-native-text-status', role: 'status'}, status),
+            h('span', {className: 'rssh-native-terminal-cwd', 'data-terminal-prompt': ''}, index === 0 && props.cwd ? props.cwd : '$'),
+            h(CommandText, {text: line, className: 'rssh-native-terminal-command rssh-native-command-text',
+              label: textControlLabel(labels, 'commandLine', 'Command line ' + (index + 1), index + 1)})))),
+        h('span', {className: classes('rssh-native-terminal-pill', failed && 'rssh-native-terminal-status'), role: 'status'}, status),
         h(CopyButton, {text: output, labels, className: 'rssh-native-terminal-copy'})),
-      rows.length ? h('div', {id, tabIndex: 0, className: 'rssh-native-terminal-output'},
+      rows.length ? h('div', {id, tabIndex: 0, className: 'rssh-native-terminal-output', 'data-terminal-output': ''},
         outputRows(window.head), h(Expansion, {window, expanded, setExpanded, labels, id, className: 'rssh-native-terminal-expand'}),
         outputRows(window.tail, window.head.length + window.hidden))
         : h('div', {className: 'rssh-native-terminal-empty'}, textControlLabel(labels, 'noOutput', 'No output')));
@@ -169,12 +196,13 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
       return h(token.type, {key: index}, renderInline(token.children, renderImage, renderCode));
     });
   }
-  function renderBlocks(blocks, labels, renderImage, renderCode) {
+  // `inQuote`: the blocks are inside a blockquote, where render.tsx lays every table out as one that fills the quote.
+  function renderBlocks(blocks, labels, renderImage, renderCode, inQuote = false) {
     return blocks.map((block, index) => {
       if (block.type === 'paragraph') return h('p', {key: index}, renderInline(inlineTokens(block.text), renderImage, renderCode));
       if (block.type === 'heading') return h('h' + block.level, {key: index}, renderInline(inlineTokens(block.text), renderImage, renderCode));
       if (block.type === 'hr') return h('hr', {key: index});
-      if (block.type === 'quote') return h('blockquote', {key: index}, renderBlocks(block.children, labels, renderImage, renderCode));
+      if (block.type === 'quote') return h('blockquote', {key: index}, renderBlocks(block.children, labels, renderImage, renderCode, true));
       if (block.type === 'code') {
         const codeLabels = labels?.code || {}, toolbar = codeLabels.toolbarLabels || {};
         return h(TextBlock, {key: index, lang: block.language, copyText: block.text,
@@ -184,9 +212,16 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
       if (block.type === 'list') return h(block.ordered ? 'ol' : 'ul', {key: index, start: block.ordered ? block.start : undefined, 'data-loose': !!block.loose},
         block.items.map((item, n) => h('li', {key: n}, item.checked == null ? null
           : h('input', {type: 'checkbox', checked: item.checked, disabled: true, 'aria-label': item.children[0]?.text || undefined}), renderBlocks(item.children, labels, renderImage, renderCode))));
-      if (block.type === 'table') return h('div', {key: index, className: 'rssh-native-markdown-table-scroll', tabIndex: 0}, h('table', null,
-        h('thead', null, h('tr', null, block.headers.map((cell, n) => h('th', {key: n, scope: 'col', style: {textAlign: block.align[n] || 'left'}}, renderInline(inlineTokens(cell), renderImage, renderCode))))),
-        h('tbody', null, block.rows.map((row, n) => h('tr', {key: n}, block.headers.map((_, column) => h('td', {key: column, style: {textAlign: block.align[column] || 'left'}}, renderInline(inlineTokens(row[column] || ''), renderImage, renderCode))))))));
+      if (block.type === 'table') {
+        // render.tsx renderTable: a table of four columns or more keeps its own width and scrolls, a tab stop so that its bar can be reached
+        // from the keyboard (MarkdownText.module.css .tableScroll); a narrower one, and any table inside a blockquote, fills the column
+        // instead (.tableFill) and never scrolls, so it is no stop.
+        const wide = block.headers.length >= 4 && !inQuote;
+        return h('div', {key: index, className: classes('rssh-native-markdown-table-scroll', wide ? 'rssh-native-markdown-table-wide' : 'rssh-native-markdown-table-fill'),
+          tabIndex: wide ? 0 : undefined}, h('table', null,
+          h('thead', null, h('tr', null, block.headers.map((cell, n) => h('th', {key: n, scope: 'col', style: {textAlign: block.align[n] || 'left'}}, renderInline(inlineTokens(cell), renderImage, renderCode))))),
+          h('tbody', null, block.rows.map((row, n) => h('tr', {key: n}, block.headers.map((_, column) => h('td', {key: column, style: {textAlign: block.align[column] || 'left'}}, renderInline(inlineTokens(row[column] || ''), renderImage, renderCode))))))));
+      }
       return null;
     });
   }

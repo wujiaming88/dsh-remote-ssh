@@ -1,16 +1,19 @@
-/* Installed DSH 0.2.2-rc.5 text presentation, copied locally, NOT native slots.
- * index-CSAdOBx6.css SHA256:
- * d487cca8d8a97f1e0cc5eca02343528c873e544eb7ec3a5b323a0f035553551d.
- * Formatted source groups/ranges: Markdown 13jw0 1896-2113 (only safe-parser
- * elements; no math/observer-wide-table rules); Terminal 15hvo 2852-2984;
- * CommandText 1wnek 2985-2995; shared toolbar/card 1mqf1 2996-3070;
- * Read cf6qc 3071-3109; Diff 1cyuy 3110-3177; Code kjs70 3273-3389.
- * Classes and --dsl local variables are prefixed. Transparent color literals
- * are equivalent CSS transparent. The copied baseline remains intact; the final
- * compatibility rules restore the Host content/code font preference axes and
- * keep expanded output unbounded (not a second vertically capped viewport).
- * Diff combines the native read gutters with native diff rows to preserve the
- * plugin's old/new line numbers; the safe data/parser pipeline remains owned.
+/* DSH 0.3.0-rc.1's own text presentation (dsh-client-ui-primitives/src/client/), copied
+ * locally, NOT native slots: ReadBlock.module.css, DiffBlock.module.css,
+ * TerminalBlock.module.css, Pill.module.css (the terminal's status), CodeCard.module.css
+ * (the toolbar and card of Read / Diff / Code), markdown/CodeBlock.module.css,
+ * markdown/MarkdownText.module.css and CommandText.module.css. Read directly from the
+ * installed app; the SHA-256 of each is in docs/NATIVE_UI.md. Classes and the app's
+ * local custom properties are prefixed with the plugin's own names. Transparent color literals are equivalent CSS
+ * transparent. Not copied: the rules of the app's image paragraphs and fences drawn by a
+ * delegate (.imageButton, .image, .fenceSeat), of its compact variant, of KaTeX, of shiki
+ * (pre.shiki) and of the file mentions it draws itself (.fileMention, .fileLink, .linkIcon
+ * are kept as copied for a renderer that produces them; the plugin's own way to a reported
+ * path is .rssh-path-mention-link below). The copied baseline remains intact; the final
+ * compatibility rules restore the Host content/code font preference axes and keep expanded
+ * output unbounded (not a second vertically capped viewport). Diff combines the native read
+ * gutters with native diff rows to preserve the plugin's old/new line numbers; the safe
+ * data/parser pipeline remains owned.
  */
 .rssh-native-markdown {
   min-width: 0;
@@ -83,27 +86,37 @@
 .rssh-native-markdown-file-mention:focus-visible {
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
-/* A path in back ticks in the text of a reply that the conversation reported (src/client/path-mentions.js): still code, in the
-   text's own colour, and a way to the file — said so by a dotted underline, as a link in the text is. What keeps it from being
-   opened is said right after it, as a limit of the view rather than a failure. */
+/* A path in back ticks in the text of a reply that the conversation reported (src/client/path-mentions.js): the look the app gives
+   its own file mention (MarkdownText.module.css .fileMention) — link-blue at rest, a dotted underline only under the pointer and
+   when focused, since an underline at rest reads badly inside the code chip. The app's leading category glyph is not drawn: the
+   plugin's icon table has none of those glyphs. */
 .rssh-path-mention-link {
   margin: 0;
   padding: 0;
   border: none;
   background: none;
   font: inherit;
-  color: inherit;
+  font-weight: 500;
+  color: var(--dsw-alias-link);
   text-align: left;
   overflow-wrap: anywhere;
-  text-decoration: underline dotted var(--dsw-alias-link);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
+  text-decoration: none;
   cursor: pointer;
 }
+.rssh-path-mention-link:focus {
+  outline: none;
+  text-decoration: underline dotted var(--dsw-alias-link);
+  text-underline-offset: 3px;
+}
+@media (hover: hover) {
+  .rssh-path-mention-link:hover {
+    outline: none;
+    text-decoration: underline dotted var(--dsw-alias-link);
+    text-underline-offset: 3px;
+  }
+}
 .rssh-path-mention-link:focus-visible {
-  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
-  border-radius: 4px;
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
 .rssh-path-mention-note {
   color: var(--dsw-alias-label-secondary);
@@ -112,8 +125,11 @@
   flex: none;
   width: 1.1em;
   height: 1.1em;
-  vertical-align: -.25em;
-  margin-right: 5px;
+  vertical-align: calc(0.5cap - 0.55em);
+  margin-inline: 0.25em 0.125em;
+}
+.rssh-native-markdown code .rssh-native-markdown-link-icon {
+  margin-inline-start: 0;
 }
 .rssh-native-markdown :where(ul, ol) {
   margin: 16px 0;
@@ -191,10 +207,31 @@
   outline: none;
   box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 }
+/* Many-column tables keep their natural width (MarkdownText.module.css .tableScroll table); on a hover-capable input a wide one
+   rests with its bar hidden and shows it under the pointer or from the keyboard (the app's `md-table-wide` hook is the plugin's
+   own class): the toggle is `overflow-x` itself, which Chromium repaints where a hover-conditioned scrollbar style would not. */
 .rssh-native-markdown-table-scroll table {
   border-collapse: collapse;
   width: max-content;
   max-width: max-content;
+}
+.rssh-native-markdown-table-scroll.rssh-native-markdown-table-wide:focus-visible {
+  overflow-x: scroll;
+}
+@media (hover: hover) {
+  .rssh-native-markdown-table-scroll.rssh-native-markdown-table-wide:not(:hover, :focus-visible) {
+    overflow-x: hidden;
+    padding-bottom: var(--dsh-scrollbar-width, 5px);
+  }
+  .rssh-native-markdown-table-scroll.rssh-native-markdown-table-wide:hover {
+    overflow-x: scroll;
+  }
+}
+/* Tables under four columns, and any table inside a blockquote, fill the column instead: cells wrap down to their minimum
+   readable width, and the wrapper's scroll remains for the below-floor case (MarkdownText.module.css .tableFill table). */
+.rssh-native-markdown-table-fill table {
+  width: 100%;
+  max-width: none;
 }
 .rssh-native-markdown-table-scroll th {
   text-align: start;
@@ -304,11 +341,29 @@
   --rssh-native-command-whitespace: var(--rssh-native-terminal-command-whitespace, pre);
   color: var(--dsw-alias-label-primary);
 }
-.rssh-native-terminal-status {
+/* The terminal's status is the app's pill (Pill.module.css .pill), capped to the prompt's line height (Pill's own 24px would
+   exceed a smaller-font prompt row and stretch the banner) and sticky against the banner's own scroll so the pill and the copy
+   control stay in reach while a long command scrolls underneath (TerminalBlock.module.css .status). The app's pill is red, drawn
+   for a failure only; the plugin's words for a running command or a reported zero take the pill's own colour. */
+.rssh-native-terminal-pill {
   flex: none;
   position: sticky;
   top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: var(--rssh-native-terminal-line-height);
+  padding: 0 8px;
+  border: none;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.rssh-native-terminal-status {
   color: var(--dsw-alias-state-error-primary);
 }
 .rssh-native-terminal-copy {
