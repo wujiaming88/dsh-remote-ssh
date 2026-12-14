@@ -1241,7 +1241,7 @@ button.rssh-stat-pill { cursor: pointer; }
   gap: 4px 12px;
 }
 .rssh-fork-step { color: var(--dsw-alias-label-primary); font-weight: 500; }
-.rssh-fork-elapsed, .rssh-fork-counts { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rssh-fork-counts { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rssh-fork-progress progress {
   display: block;
   width: 100%;

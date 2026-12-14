@@ -330,13 +330,14 @@ test('live progress updates retain exact counts, real steps, and running state',
  assert.equal(f.dialog().operation.activeStep,'checking');assert.equal(f.dialog().busy,true);
  f.update({type:'fork',sessionId:'remote',operation:{...operation,phase:'prepared',activeStep:'copyingHistory',stepStartedAt:1400,updatedAt:1600,progress:{processed:3,total:8}}});
  assert.equal(f.dialog().operation.activeStep,'copyingHistory');assert.deepEqual(f.dialog().operation.progress,{processed:3,total:8});assert.equal(f.dialog().busy,true);
- assert.deepEqual(present(f.dialog().operation,false,2600),{step:'copyingHistory',progress:{processed:3,total:8},running:true,elapsedSeconds:1});
+ assert.deepEqual(present(f.dialog().operation,false),{step:'copyingHistory',progress:{processed:3,total:8},running:true});
 });
 
-test('progress presentation uses total elapsed seconds and never invents determinate counts',()=>{
+test('progress presentation never invents determinate counts, and since 3.0.0-rc.151 keeps no clock',()=>{
  for(const step of ['checking','copyingHistory','creatingRemote','binding','restoringNative','flushing','completed'])assert.equal(present({activeStep:step,runState:'running'},false).step,step);
- assert.equal(present({activeStep:'flushing',runState:'running',createdAt:1000},false,16999).elapsedSeconds,15);
- assert.equal(present({activeStep:'completed',runState:'completed',durationMs:12999},false).elapsedSeconds,12);
+ // The dialog's 「总耗时: N 秒」 is gone (notes/session-lifecycle-inventory.md 9.2): the presentation no longer measures time, whatever the record says.
+ for(const operation of [{activeStep:'flushing',runState:'running',createdAt:1000,updatedAt:16999},{activeStep:'completed',runState:'completed',durationMs:12999}])
+  assert.equal('elapsedSeconds' in present(operation,false),false,'no elapsed seconds: '+operation.runState);
  assert.equal(present({activeStep:'checking',runState:'running',progress:{processed:2}},false).progress,null);
  assert.equal(present({activeStep:'checking',runState:'running',progress:{processed:0,total:0}},false).progress,null);
  assert.equal(present({activeStep:'checking',runState:'running',progress:{processed:-1,total:4}},false).progress,null);
@@ -411,14 +412,17 @@ test('disposal clears trailing fork status state',async t=>{
  assert.equal(f.statuses().byId.remote.status,'running');f.dispose();assert.deepEqual(f.statuses(),{byId:{}});
 });
 
-test('fork dialog renders real progress, elapsed time and a busy-safe close action',t=>{
+test('fork dialog renders real progress, no total time, no raw record on the way, and a busy-safe close action',t=>{
  const f=fixture(t),component=f.registration('shell.overlay').component;
  const base={kind:'fork',key:'dialog',title:'Source',metadata:{pending:false,canFork:false,archived:false},error:'',allowNew:false};
  const running={...base,busy:true,operation:{operationId:'render-running',activeStep:'copyingHistory',runState:'running',recoverable:false,createdAt:Date.now()-5000,progress:{processed:3,total:10}}};
  const {tree,calls}=renderDialog(component,running),progress=findNodes(tree,'progress');
  assert.equal(progress.length,1);assert.equal(progress[0].props.max,10);assert.equal(progress[0].props.value,3);assert.equal(progress[0].props['aria-label'],'session.forkProgressLabel');
- assert.match(JSON.stringify(tree),/session\.forkStep\.copyingHistory/);assert.match(JSON.stringify(tree),/session\.forkHideKeepsRunning/);assert.match(JSON.stringify(tree),/session\.forkElapsed/);
- for(const node of findNodes(tree,'span').filter(value=>value.props.role==='status'))assert.doesNotMatch(JSON.stringify(node),/session\.forkElapsed/);
+ assert.match(JSON.stringify(tree),/session\.forkStep\.copyingHistory/);assert.match(JSON.stringify(tree),/session\.forkHideKeepsRunning/);
+ assert.doesNotMatch(JSON.stringify(tree),/session\.forkElapsed|session\.seconds/,'no 「总耗时」 since 3.0.0-rc.151 (inventory 9.2)');
+ // The operation's raw record is not in a fork that is on its way (inventory 9.1): it was a <details> under the bare operation id, on every state.
+ assert.equal(findNodes(tree,'details').length,0,'no raw record while the fork runs');
+ assert.equal(findNodes(tree,'pre').length,0);
  findNodes(tree,'Modal')[0].props.onClose();assert.deepEqual(calls,['dismiss']);
  const indeterminate=renderDialog(component,{...base,busy:true,operation:{...running.operation,activeStep:'creatingRemote',progress:null}}).tree;
  assert.equal(findNodes(indeterminate,'progress')[0].props.value,undefined);
@@ -432,10 +436,14 @@ test('fork dialog renders recovery, unknown consent, operation errors and comple
  const base={kind:'fork',key:'dialog',title:'Source',metadata:{pending:false,canFork:false,archived:false},busy:false,error:'',allowNew:false};
  const recovery=renderDialog(component,{...base,operation:{operationId:'render-recovery',runState:'interrupted',recoverable:true,durationMs:2000}});
  assert.match(JSON.stringify(recovery.tree),/session\.forkRecovery/);assert.match(JSON.stringify(recovery.tree),/session\.recoverFork/);
+ // Recovery is the one state that keeps the record, folded under its name and closed until opened.
+ const record=findNodes(recovery.tree,'details');assert.equal(record.length,1);assert.equal(record[0].props.open,undefined,'closed until a person opens it');
+ assert.equal(findNodes(record[0],'summary')[0].children.join(''),'acp.rawDetails','named 「原始详情」, not by the operation id');assert.equal(findNodes(record[0],'pre')[0].props.className,'ra-acp-json');
  const unknown=renderDialog(component,{...base,allowNew:true,operation:{operationId:'render-unknown',runState:'failed',recoverable:false,outcome:'unknown',error:{message:'lost'}}});
  assert.match(JSON.stringify(unknown.tree),/session\.unknownFork/);assert.match(JSON.stringify(unknown.tree),/session\.newAfterUnknown/);
  findNodes(unknown.tree,'Checkbox')[0].props.onChange(true);assert.deepEqual(unknown.calls,[['allow',true]]);
  const completed=renderDialog(component,{...base,operation:{operationId:'render-complete',runState:'completed',phase:'completed',sessionId:'child'}});
+ assert.equal(findNodes(completed.tree,'details').length,0,'and a fork that is done shows no record');
  const primary=findNodes(completed.tree,'Button').find(node=>node.props.variant==='primary');assert.equal(primary.props.disabled,false);primary.props.onClick();assert.deepEqual(completed.calls,['open']);
 });
 
@@ -451,7 +459,7 @@ test('fork trailing button renders running/recovery accessibility and stops row 
 });
 
 test('fork dialog locale resources stay complete in Chinese and English',()=>{
- for(const key of ['session.forkPreparing','session.forkElapsed','session.forkHideKeepsRunning','session.forkRecovery','session.forkStep.copyingHistory','session.forkStep.creatingRemote','session.forkStatusRunning','session.forkStatusRecovery']){
+ for(const key of ['session.forkPreparing','session.forkHideKeepsRunning','session.forkRecovery','session.forkStep.copyingHistory','session.forkStep.creatingRemote','session.forkStatusRunning','session.forkStatusRecovery']){
   assert.equal(typeof messages.zh[key],'string',key);assert.equal(typeof messages.en[key],'string',key);
  }
 });

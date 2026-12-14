@@ -91,7 +91,9 @@ test('copy dialog renders accessible busy/error feedback and working controls',a
   const tree=drawn(f.overlay.component,{useCopyDialog:read=>read(dialog),dismissCopy:()=>calls.push('dismiss'),submitCopy:()=>calls.push('submit')});
   const buttons=findNodes(tree,'Button');assert.equal(buttons.length,2);assert.equal(buttons[1].props.disabled,true);assert.equal(buttons[1].props.loading,true);
   assert.equal(findNodes(tree,'p').filter(node=>node.props.role==='alert').length,1);assert.equal(findNodes(tree,'p').filter(node=>node.props.role==='status').length,1);
-  const elapsed=findNodes(tree,'p').find(node=>node.props.className==='rssh-session-copy-elapsed');assert.equal(elapsed.props['aria-live'],'off');assert.equal(elapsed.props.role,undefined);
+  // Since 3.0.0-rc.151 the busy dialog is one sentence (notes/session-lifecycle-inventory.md 9.2): 「已等待 N 秒；无需停留在本页。」 is gone.
+  assert.equal(findNodes(tree,'p').some(node=>node.props.className==='rssh-session-copy-elapsed'),false,'no waiting-time line under it');
+  assert.equal(findNodes(tree,'p').length,3,'the source, the description and the one status sentence');
   tree.props.onClose();assert.deepEqual(calls,['dismiss']);
   assert.equal(drawn(f.overlay.component,{useCopyDialog:read=>read(null),dismissCopy(){},submitCopy(){}}),null);
 });
@@ -105,15 +107,16 @@ test('real injected overlay props wire the X, footer Close and Create controls',
   await action.run();tree=render();await findNodes(tree,'Button')[1].props.onClick();assert.deepEqual(f.opened,['child'],'Create uses the injected submitCopy');assert.equal(f.snapshot(),null);
 });
 
-test('busy progress reports elapsed time and closing clears its timer without cancelling completion',async()=>{
-  let finish,tick,cleared=false,now=1000;const gate=new Promise(resolve=>{finish=resolve;}),originalSet=global.setInterval,originalClear=global.clearInterval,originalNow=Date.now;
-  global.setInterval=fn=>{tick=fn;return 17;};global.clearInterval=id=>{if(id===17)cleared=true;};Date.now=()=>now;
+test('a busy copy starts no clock, and closing the dialog does not cancel its completion',async()=>{
+  // The dialog counted seconds once a second while busy; since 3.0.0-rc.151 nothing is counted, so no interval is started.
+  let finish;const gate=new Promise(resolve=>{finish=resolve;}),originalSet=global.setInterval;let started=0;
+  global.setInterval=()=>{started++;return 17;};
   try{
     const f=fixture(async method=>{if(method==='sessionActions')return{ok:true,remote:true,canCopy:true,title:'Source'};await gate;return{ok:true,sessionId:'child',context:{records:1}};});
     const [action]=await f.registration.resolve({sessionId:'source',displayTitle:'Source'});await action.run();const pending=f.injected.submitCopy();
-    assert.equal(f.snapshot().busy,true);assert.equal(f.snapshot().elapsedSeconds,0);now=6100;tick();assert.equal(f.snapshot().elapsedSeconds,5);
-    f.injected.dismissCopy();assert.equal(f.snapshot(),null);assert.equal(cleared,true);finish();await pending;assert.equal(f.snapshot(),null,'late completion does not reopen the dismissed dialog');
-  }finally{global.setInterval=originalSet;global.clearInterval=originalClear;Date.now=originalNow;}
+    assert.equal(f.snapshot().busy,true);assert.equal('elapsedSeconds' in f.snapshot(),false,'nothing is counted');assert.equal(started,0,'and no clock is started');
+    f.injected.dismissCopy();assert.equal(f.snapshot(),null);finish();await pending;assert.equal(f.snapshot(),null,'late completion does not reopen the dismissed dialog');
+  }finally{global.setInterval=originalSet;}
 });
 
 test('copy performs one sequential follow-up when a pre-copy list baseline omitted the child',async()=>{
@@ -132,5 +135,6 @@ test('source-reference creation stays successful when catalog refresh fails and 
 });
 
 test('copy dialog describes the closed flow in both locales',()=>{
-  for(const key of ['session.copyToNew','session.copyDescription','session.copyCreate','session.copyCreating','session.copyCreated','session.copyCreatedListPending','session.copyListUnavailable','session.copyOpenFailed','session.copyBackground','session.copyElapsed','session.copyRetry','session.copyViewRetry','session.copySource','session.copyUntitled']){assert.equal(typeof messages.zh[key],'string',key);assert.equal(typeof messages.en[key],'string',key);}
+  assert.equal('session.copyElapsed' in messages.zh,false,'the waiting-time sentence is gone from both tables');assert.equal('session.copyElapsed' in messages.en,false);
+  for(const key of ['session.copyToNew','session.copyDescription','session.copyCreate','session.copyCreating','session.copyCreated','session.copyCreatedListPending','session.copyListUnavailable','session.copyOpenFailed','session.copyBackground','session.copyRetry','session.copyViewRetry','session.copySource','session.copyUntitled']){assert.equal(typeof messages.zh[key],'string',key);assert.equal(typeof messages.en[key],'string',key);}
 });
