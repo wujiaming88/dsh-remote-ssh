@@ -44,7 +44,7 @@ function fixture(t,handle){
   sessions:{list:observable,binding:id=>({session:{projections:{faceOf:()=>({getSnapshot:()=>({remote:id==='remote'})})}}})},
   workspaces:{list:observable},uiSession:{adapter:{current:{getSnapshot:()=>({key:current}),subscribe:listener=>{selectionListeners.add(listener);return()=>selectionListeners.delete(listener);}}}},
   uiWorkspace:{openSession:id=>opened.push(id),forkSession:(...args)=>{nativeForks.push(args);return Promise.resolve();}},
-  contextMenus:{register:definition=>{providers.set(definition.target,definition);return()=>providers.delete(definition.target);},notify:(...args)=>toasts.push(args)},
+  contextMenus:{register:definition=>{const key=definition.target+'/'+definition.id;providers.set(key,definition);return()=>providers.delete(key);},notify:(...args)=>toasts.push(args)},
   slots:{inject(_name,fn){const result=fn();if(typeof result==='function')cleanup.push(result);},register(options,component){registrations.set(options.name,{...options,component});return()=>{};}},
  };
  apiImpl=api;
@@ -52,7 +52,11 @@ function fixture(t,handle){
  const dispose=()=>{for(const action of cleanup.reverse())action();};t.after(dispose);
  return{ctx,providers,calls,opened,toasts,nativeForks,metadata,dispose,update:event=>onUpdate(event),select:id=>{current=id;for(const listener of selectionListeners)listener();},registration:name=>registrations.get(name),props:()=>registrations.get('shell.overlay').inject(),dialog:()=>registrations.get('shell.overlay').inject().hooks.actionDialog.getSnapshot(),statuses:()=>registrations.get('sidebar.session.row.trailing').inject().hooks.remoteSessionForkStatuses.getSnapshot(),reopenStatus:id=>registrations.get('sidebar.session.row.trailing').inject().openForkStatus(id)};
 }
-async function header(f){return f.providers.get('remote-agent-session').resolve({sessionId:'remote'},new AbortController().signal)}
+// The conversation's menu as the app resolves it for a remote Session: the plugin's two contributions to the app's `sessionHeader` target, in their order.
+// The registry asks every contribution of the target at once (dsh-client-ui-context-menu/src/client/registry.ts), and so does this.
+async function header(f){const signal=new AbortController().signal;
+ const [actions,ending]=await Promise.all([f.providers.get('sessionHeader/remote-session.actions'),f.providers.get('sessionHeader/remote-session.terminate')].map(provider=>provider.resolve({sessionId:'remote'},signal)));
+ return[...actions,...ending]}
 test('native fork service is routed to remote fork and delegated for local sessions',async t=>{
  const f=fixture(t);
  await f.ctx.uiWorkspace.forkSession('remote');
@@ -60,8 +64,14 @@ test('native fork service is routed to remote fork and delegated for local sessi
  const call=f.calls.find(value=>value.method==='sessionFork');assert.ok(call);assert.equal(call.args.sessionId,'remote');assert.deepEqual(f.opened,['child']);
  await f.ctx.uiWorkspace.forkSession('local');assert.equal(f.nativeForks.length,1);assert.equal(f.nativeForks[0][0],'local');
 });
-test('header uses native structured actions and local row menus remain untouched',async t=>{
- const f=fixture(t);const actions=await header(f);assert.deepEqual(actions.map(action=>action.id),['rename','pin','fork','terminate']);
+test('the conversation\u2019s menu is registered on the app\u2019s header menu target, in the app\u2019s own order, with the ending one apart and last, and reads the Session once',async t=>{
+ // DSH 0.3.0-rc.1 dsh-client-ui-workspace/src/client/session-actions/context-menus.tsx:44-90: pin, rename, fork, then the ending one apart and last, as the archive is.
+ const f=fixture(t);const actions=await header(f);assert.deepEqual(actions.map(action=>action.id),['pin','rename','fork','terminate']);
+ assert.deepEqual([...f.providers.keys()],['sessionHeader/remote-session.actions','sessionHeader/remote-session.terminate'],'both on the target the app\u2019s own header opens');
+ assert.deepEqual([f.providers.get('sessionHeader/remote-session.actions').order,f.providers.get('sessionHeader/remote-session.terminate').order],[50,700],'the actions before the app\u2019s rows (100 and up), the ending one after them');
+ assert.deepEqual([actions[3].separatorBefore,actions[3].afterContent],[true,true],'the ending one stands apart, in the menu\u2019s footer');
+ assert.equal(f.calls.filter(call=>call.method==='sessionActions').length,1,'what may be done to the Session is read once for both');
+ assert.equal(f.providers.get('remote-agent-session'),undefined,'the target nothing opened is gone');
  const count=f.calls.length;assert.equal(f.providers.get('session'),undefined);assert.equal(f.calls.length,count);
 });
 test('pin operates on the captured session, not whichever session is now selected',async t=>{
@@ -97,7 +107,7 @@ test('client disposal cannot publish a late result or navigate a different page'
 
 test('native rename failures are visible on menu reopen and notify live outcomes only once',async t=>{
  const f=fixture(t);f.metadata.titleSync={status:'unknown',error:{message:'remote result unknown'}};
- const actions=await header(f);assert.equal(actions[0].label,'session.renameUnsynced');actions[0].run();assert.match(f.dialog().error,/remote result unknown/);
+ const rename=(await header(f)).find(action=>action.id==='rename');assert.equal(rename.label,'session.renameUnsynced');rename.run();assert.match(f.dialog().error,/remote result unknown/);
  f.props().dismissAction();
  f.update({type:'title_sync',snapshot:true,sessionId:'remote',revision:1,status:'unknown',title:'A',error:{message:'old'}});assert.equal(f.toasts.length,0);
  const update={type:'title_sync',sessionId:'remote',revision:2,status:'failed',title:'B',error:{message:'new failure'}};

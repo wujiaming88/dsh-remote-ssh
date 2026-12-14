@@ -213,14 +213,18 @@ if (!installed || !uiDeps) {
     Object.assign(answers, answered);
     const pool = shared || new SessionClientPool();
     if (!shared) disposers.push(() => pool.dispose());
-    const opened = [], sideChat = [], slots = [];
+    const opened = [], sideChat = [], slots = [], notices = [];
+    // The app's shared notice (`ctx.contextMenus.notify`), as the page is given it by the app: what the conversation could not do is said here, briefly.
     const page = await mount(ChatPane, { backend, clients: pool, preferences: { transcriptView: 'standard' }, busyEnter: 'queue',
       renderFactorySlot: (...args) => { slots.push(args); return null; }, openRemoteFile: path => { opened.push(path); },
-      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; }, ...props });
+      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; },
+      notify: (text, success, action) => { notices.push({ text, success, action }); }, ...props });
     const view = () => page.container.querySelector('.ra-acp');
     const editor = () => one(page.container, 'textarea.rssh-native-composer-input');
     const pane = () => page.container.querySelector('section.ra-acp-view');
-    return { ...page, backend, the, pool, opened, sideChat, slots, view, editor, pane,
+    return { ...page, backend, the, pool, opened, sideChat, slots, notices, view, editor, pane,
+      // What the notice was asked to say, in order.
+      said: () => notices.map(notice => notice.text),
       status: () => page.container.querySelector('.rssh-status'),
       notice: () => one(page.container, '.rssh-native-composer-noticeError'),
       alerts: () => all(page.container, '[role="alert"]').map(text).filter(Boolean) };
@@ -376,7 +380,7 @@ if (!installed || !uiDeps) {
       // The same conversation again is not added twice, and nothing is said of it.
       await typeInto(page.editor(), '@kerb'); await settle(260);
       await clickOn(sessionRows()[0]);
-      assert.deepEqual([referenceBlocks().length, text(page.notice())], [2, '']);
+      assert.deepEqual([referenceBlocks().length, page.said()], [2, []], 'nothing is said against the two');
       // At most three; a fourth is not added, and it is said why.
       await typeInto(page.editor(), '@no'); await settle(260);
       await clickOn(sessionRows()[0]);
@@ -384,7 +388,7 @@ if (!installed || !uiDeps) {
       page.the.answer('sessionReferenceCandidates', () => (listed('fourth', [candidate('s9', 'A fourth')])));
       await typeInto(page.editor(), '@fourth'); await settle(260);
       await keyOn(page.editor(), 'Enter');
-      assert.deepEqual([referenceBlocks().length, text(page.notice()), page.editor().value], [3, '每条消息最多引用 3 个对话。', ''], 'a fourth is not added; the reason is said where the message is written');
+      assert.deepEqual([referenceBlocks().length, (page.said().at(-1) ?? ''), page.editor().value], [3, '每条消息最多引用 3 个对话。', ''], 'a fourth is not added; the reason is said by the app\u2019s notice');
       // Removed, a block is gone and its place is free again; the draft is as it was.
       await clickOn(buttonLabelled(referenceBlocks()[1], '移除引用的对话: Same place'));
       assert.deepEqual(referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel'))), [KERBEROS, 'No directory']);
@@ -480,7 +484,7 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'while you work');
       await keyOn(page.editor(), 'Enter'); await settle();
       assert.deepEqual([page.the.sent('acpSteer').length, page.the.sent('acpQueue').length, page.the.sent('acpPrompt').length], [0, 0, 0], 'nothing is sent');
-      assert.equal(text(page.notice()), '引用了对话的消息不能追加到正在运行的一轮，本次未发送。请改为排队发送：本轮结束后它会作为新的消息发送。草稿已保留。', 'the person is told why, where the message was written');
+      assert.equal((page.said().at(-1) ?? ''), '引用了对话的消息不能追加到正在运行的一轮，本次未发送。请改为排队发送：本轮结束后它会作为新的消息发送。草稿已保留。', 'the person is told why, by the app\u2019s notice');
       assert.deepEqual([page.editor().value, referenceBlocks().length], ['while you work', 1], 'and the draft keeps the message and its conversation');
       // Chosen to queue instead — the other Enter — it is queued with its conversation.
       page.the.answer('acpQueue', args => ({ ok: true, accepted: true, outcome: 'queued', delivery: 'queued', requestId: args.requestId, session: running() }));
@@ -492,13 +496,13 @@ if (!installed || !uiDeps) {
     const queue = [{ requestId: 'q1', text: '@' + KERBEROS + '\n\nwhile you work', attachments: [], references: [{ sessionId: 's1', label: KERBEROS }] }];
     const waiting = await up(t, { snapshot: agent({ busy: true, capabilities: steering, queuedMessages: queue }) });
     try {
-      const row = () => one(waiting.view(), '.rssh-native-queue-row'), said = () => one(waiting.view(), '.rssh-native-queue-error');
+      const row = () => one(waiting.view(), '.rssh-native-queue-row'), said = () => waiting.said().at(-1);
       waiting.the.answer('acpPromoteQueued', () => ({ response: { status: 400 }, answer: refusal('reference_not_steered', 'a message that references sessions cannot be steered') }));
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
       assert.deepEqual(waiting.the.sent('acpPromoteQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q1' }], 'sending it into the turn now is asked of the Host');
       // The row says in one sentence what became of the message; the sentence that explains it at length is the row's hover text.
-      assert.equal(text(said()), '消息引用了对话，会在本轮结束后发送。', 'and the refusal is given in its own terms, in one sentence');
-      assert.equal(said().getAttribute('title'), '这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。', 'with the full explanation as its hover text');
+      assert.equal(said(), '消息引用了对话，会在本轮结束后发送。', 'and the refusal is given in its own terms, in one sentence, by the notice');
+      assert.equal(one(waiting.view(), '.rssh-native-queue-error'), null, 'said briefly, not as a standing row');
       assert.equal(text(one(row(), '.rssh-native-queue-preview')).replace(/\s+/g, ' '), '@' + KERBEROS + ' while you work', 'with the message still listed');
     } finally { await waiting.unmount(); }
   });
@@ -720,7 +724,7 @@ if (!installed || !uiDeps) {
       for (const [code, sentence] of Object.entries(said)) {
         page.the.answer('acpPrompt', { response: { status: 400 }, answer: refusal(code, 'the Host\'s own words: ' + code) });
         await clickOn(sendButton(page)); await settle();
-        assert.deepEqual([text(page.notice()), noticeLine(), page.editor().value, referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
+        assert.deepEqual([(page.said().at(-1) ?? ''), noticeLine(), page.editor().value, referenceBlocks().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
           [sentence, null, 'what happened before?', ['Same place']], code);
       }
       // Taken out, what is left is sent as a new message, and nothing is said any more.
@@ -730,7 +734,7 @@ if (!installed || !uiDeps) {
       await clickOn(sendButton(page)); await settle();
       const last = page.the.sent('acpPrompt').at(-1);
       assert.deepEqual([last.text, last.references, refused.includes(last.requestId)], ['what happened before?', undefined, false], 'a new message, without the conversation');
-      assert.deepEqual([text(page.notice()), noticeLine()], ['', null]);
+      assert.deepEqual([page.said().length, noticeLine()], [Object.keys(said).length, null], 'nothing more is said: each refusal was said once, and nothing stands in the composer');
     } finally { await page.unmount(); }
     // A queued message that refers to a conversation is not sent into the running turn. When the turn has ended, the Host sends it as a message of
     // its own: it leaves the queue, stands in the conversation as a sent message, and the line under it is the same as under any other.
@@ -790,7 +794,7 @@ if (!installed || !uiDeps) {
         page.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 's1', label: KERBEROS, reason, cause: 'SESSION_QUERY_CORRUPT_SESSION' }));
         await clickOn(sendButton(page)); await settle();
         // Said once, where the message is written, in the page's words; the draft is whole; nothing says a message is pending.
-        assert.deepEqual([text(page.notice()), statusLine(page), page.editor().value, labels()], [sentence, null, 'what happened before?', [KERBEROS, 'No directory']], reason);
+        assert.deepEqual([(page.said().at(-1) ?? ''), statusLine(page), page.editor().value, labels()], [sentence, null, 'what happened before?', [KERBEROS, 'No directory']], reason);
         // The block of the conversation the Host named is marked, with the app's colour for a warning, and says so for a screen reader; it can be taken out.
         assert.deepEqual([marked().length, notes().map(text), notes()[0].getAttribute('role'), text(one(marked()[0], '.rssh-native-composer-referenceLabel'))],
           [1, ['这个对话无法读取，刚才的消息未发送。可以移除它，或直接重新发送。'], 'status', KERBEROS], reason);
@@ -803,15 +807,15 @@ if (!installed || !uiDeps) {
       // Too long to fit even shortened: said with the limit the Host gave, and its block is marked as well.
       page.the.answer('acpPrompt', refused('session_reference_budget_exceeded', { sessionId: 's3', label: 'No directory', limitBytes: 65536 }));
       await clickOn(sendButton(page)); await settle();
-      assert.deepEqual([text(page.notice()), marked().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
+      assert.deepEqual([(page.said().at(-1) ?? ''), marked().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
         ['对话「No directory」太长，即使删减到 64 KiB 也放不进这条消息。这条消息未发送，请移除它后重新发送。', [KERBEROS, 'No directory']]);
       // The Host names a conversation that is not in the draft, or gives no title: the sentence says what the Host said, and no other block is marked.
       page.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 's9', label: 'Elsewhere', reason: 'corrupt' }));
       await clickOn(sendButton(page)); await settle();
-      assert.deepEqual([text(page.notice()), marked().length], ['无法读取对话「Elsewhere」：它的记录已损坏。这条消息未发送，请移除它后重新发送。', 2]);
+      assert.deepEqual([(page.said().at(-1) ?? ''), marked().length], ['无法读取对话「Elsewhere」：它的记录已损坏。这条消息未发送，请移除它后重新发送。', 2]);
       page.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 's9', reason: 'corrupt' }));
       await clickOn(sendButton(page)); await settle();
-      assert.equal(text(page.notice()), '无法读取所引用的对话：它的记录已损坏。这条消息未发送，请移除它后重新发送。', 'no title is made up for a conversation the Host gave none');
+      assert.equal((page.said().at(-1) ?? ''), '无法读取所引用的对话：它的记录已损坏。这条消息未发送，请移除它后重新发送。', 'no title is made up for a conversation the Host gave none');
       // Sent again as it is, the Host reading it this time: a new message, with its conversations.
       promptStream(page);
       await clickOn(sendButton(page)); await settle();
@@ -822,19 +826,20 @@ if (!installed || !uiDeps) {
       await act(async () => { stream.send(nextEvent({ type: 'request_ack', requestId: read.requestId })); stream.send(nextEvent({ type: 'user_message', requestId: read.requestId, text: read.text })); stream.send(nextEvent({ type: 'turn_start' }));
         stream.send(nextEvent({ type: 'text', messageId: 'm1', text: 'Before…' })); stream.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); stream.end(); });
       await settle();
-      assert.deepEqual([page.editor().value, referenceBlocks().length, marked().length, text(page.notice())], ['', 0, 0, ''], 'the message sent, its conversations, their marks and what was said of them went with it');
+      assert.deepEqual([page.editor().value, referenceBlocks().length, marked().length, page.said().length], ['', 0, 0, Object.keys(said).length + 3], 'the message sent, its conversations and their marks went with it; what was said of them was said once each, and stands nowhere');
       // The same, with the marked conversation taken out first: the mark goes with its block, and what is left goes without it.
       await typeInto(page.editor(), '@same'); await settle(260); await keyOn(page.editor(), 'Enter');
       await typeInto(page.editor(), 'and then?');
       page.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 's2', label: 'Same place', reason: 'timeout' }));
       await clickOn(sendButton(page)); await settle();
-      assert.deepEqual([labels(), marked().length, text(page.notice())], [['Same place'], 1, '读取对话「Same place」用时过长。这条消息未发送，请稍后重新发送，或移除它。']);
+      assert.deepEqual([labels(), marked().length, (page.said().at(-1) ?? '')], [['Same place'], 1, '读取对话「Same place」用时过长。这条消息未发送，请稍后重新发送，或移除它。']);
+      const saidBefore = page.said().length;
       await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: Same place'));
       assert.deepEqual([labels(), marked().length, notes().length], [[], 0, 0]);
       promptStream(page);
       await clickOn(sendButton(page)); await settle();
       const last = page.the.sent('acpPrompt').at(-1);
-      assert.deepEqual([last.text, last.references, text(page.notice())], ['and then?', undefined, '']);
+      assert.deepEqual([last.text, last.references, page.said().length], ['and then?', undefined, saidBefore], 'and nothing more is said');
     } finally { await page.unmount(); }
     // Queued behind a running turn, the message is refused the same way when the Host cannot read a conversation: said with the reason, the draft kept.
     const queue = await up(t, { snapshot: agent({ busy: true, capabilities: { steering: { supported: true } } }), props: { busyEnter: 'steer' }, answered: withCandidates });
@@ -843,7 +848,7 @@ if (!installed || !uiDeps) {
       await typeInto(queue.editor(), 'while you work');
       queue.the.answer('acpQueue', refused('session_reference_unreadable', { sessionId: 's1', label: KERBEROS, reason: 'not_found' }));
       await keyOn(queue.editor(), 'Enter', { metaKey: true }); await settle();
-      assert.deepEqual([text(queue.notice()), statusLine(queue), queue.editor().value, labels(), notes().map(text)],
+      assert.deepEqual([(queue.said().at(-1) ?? ''), statusLine(queue), queue.editor().value, labels(), notes().map(text)],
         ['无法读取对话「' + KERBEROS + '」：它已不在应用中。这条消息未发送，请移除它后重新发送。', null, 'while you work', [KERBEROS], ['这个对话无法读取，刚才的消息未发送。可以移除它，或直接重新发送。']]);
     } finally { await queue.unmount(); }
   });
@@ -1024,7 +1029,7 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       await keyOn(page.editor(), 'ArrowDown'); await keyOn(page.editor(), 'Enter');
       assert.deepEqual(blocks(), [[marks, where]]);
       assert.equal(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + marks + ' · ' + where).title, '移除引用的对话');
-      assert.equal(text(page.notice()), '', 'nothing is said against it');
+      assert.deepEqual(page.said(), [], 'nothing is said against it');
       // Sent and journalled with the same: said whole under the message too.
       await clickOn(sendButton(page)); await settle();
       const wire = page.the.sent('acpPrompt').at(-1);
@@ -1051,19 +1056,19 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       // A fourth — one of the app\'s own, or a remote one — is not added; the reason is said where the message is written, and the words typed are taken out.
       page.the.answer('sessionReferenceCandidates', () => listed('place', [candidate('s2', 'Same place')]));
       await typeInto(page.editor(), '@place'); await settle(260); await keyOn(page.editor(), 'Enter');
-      assert.deepEqual([referenceBlocks().length, text(page.notice()), page.editor().value], [3, '每条消息最多引用 3 个对话。', '']);
+      assert.deepEqual([referenceBlocks().length, (page.said().at(-1) ?? ''), page.editor().value], [3, '每条消息最多引用 3 个对话。', '']);
       page.the.answer('sessionReferenceCandidates', () => listed('far', [remote('r7', 'A seventh')]));
       await typeInto(page.editor(), '@far'); await settle(260); await keyOn(page.editor(), 'Enter');
-      assert.deepEqual([referenceBlocks().length, text(page.notice())], [3, '每条消息最多引用 3 个对话。']);
+      assert.deepEqual([referenceBlocks().length, (page.said().at(-1) ?? '')], [3, '每条消息最多引用 3 个对话。']);
       // The same remote conversation is not referred to twice, and nothing is said of it.
       page.the.answer('sessionReferenceCandidates', mixed);
       await typeInto(page.editor(), '@build'); await settle(260); await keyOn(page.editor(), 'Enter');
-      assert.deepEqual([referenceBlocks().length, text(page.notice())], [3, '每条消息最多引用 3 个对话。'], 'nothing is added, and nothing new is said: the sentence already there stands');
+      assert.deepEqual([referenceBlocks().length, page.said().length], [3, 2], 'nothing is added, and nothing new is said: the notice said it for each refusal, and stands nowhere');
       // One taken out, a remote one can be chosen again; the draft\'s own words stay.
       await clickOn(buttonLabelled(referenceBlocks()[0], '移除引用的对话: ' + KERBEROS));
       page.the.answer('sessionReferenceCandidates', () => listed('far', [remote('r7', 'A seventh')]));
       await typeInto(page.editor(), 'and @far'); await settle(260); await keyOn(page.editor(), 'Enter');
-      assert.deepEqual([blocks(), page.editor().value, text(page.notice())], [[[FAR, 'Claude Code · devbox'], ['Build failure', 'Codex'], ['A seventh', 'Claude Code · devbox']], 'and ', '']);
+      assert.deepEqual([blocks(), page.editor().value, page.said().length], [[[FAR, 'Claude Code · devbox'], ['Build failure', 'Codex'], ['A seventh', 'Claude Code · devbox']], 'and ', 2], 'and nothing more is said');
     } finally { await page.unmount(); }
     // Opened again, the draft still says where each remote one runs — kept with the draft, as its conversations are.
     const again = await up(t, { answered: withMixed });
@@ -1086,7 +1091,7 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
         page.the.answer('acpPrompt', refused('session_reference_unreadable', { sessionId: 'r1', label: FAR, reason, cause: 'REMOTE_JOURNAL_CORRUPT' }));
         await clickOn(sendButton(page)); await settle();
         // Said once, where the message is written, in the page's words; the draft is whole; nothing says a message is pending.
-        assert.deepEqual([text(page.notice()), statusLine(page), page.editor().value, labels(), blocks()], [sentence, null, 'what happened there?', [FAR], [[FAR, 'Claude Code · devbox']]], reason);
+        assert.deepEqual([(page.said().at(-1) ?? ''), statusLine(page), page.editor().value, labels(), blocks()], [sentence, null, 'what happened there?', [FAR], [[FAR, 'Claude Code · devbox']]], reason);
         // The block of the remote conversation is marked, with the app's colour for a warning, and says so for a screen reader; it can be taken out.
         assert.deepEqual([marked().length, notes().map(text), notes()[0].getAttribute('role'), text(one(marked()[0], '.rssh-native-composer-referenceLabel')), text(blockWhere(marked()[0]))],
           [1, ['这个对话无法读取，刚才的消息未发送。可以移除它，或直接重新发送。'], 'status', FAR, 'Claude Code · devbox'], reason);
@@ -1096,7 +1101,7 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       // Too long to fit even shortened: said with the limit the Host gave, and its block is marked as well.
       page.the.answer('acpPrompt', refused('session_reference_budget_exceeded', { sessionId: 'r1', label: FAR, limitBytes: 65536 }));
       await clickOn(sendButton(page)); await settle();
-      assert.deepEqual([text(page.notice()), marked().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
+      assert.deepEqual([(page.said().at(-1) ?? ''), marked().map(node => text(one(node, '.rssh-native-composer-referenceLabel')))],
         ['对话「' + FAR + '」太长，即使删减到 64 KiB 也放不进这条消息。这条消息未发送，请移除它后重新发送。', [FAR]]);
       // Sent again as it is, the Host reading it this time: a new message — never one of the identities tried before — with the conversation, as an id and a title.
       promptStream(page);
@@ -1108,7 +1113,7 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       await act(async () => { stream.send(nextEvent({ type: 'request_ack', requestId: read.requestId })); stream.send(nextEvent({ type: 'user_message', requestId: read.requestId, text: read.text }));
         stream.send(nextEvent({ type: 'turn_start' })); stream.send(nextEvent({ type: 'stop', stopReason: 'end_turn', busy: false })); stream.end(); });
       await settle();
-      assert.deepEqual([page.editor().value, referenceBlocks().length, marked().length, text(page.notice())], ['', 0, 0, ''], 'the message sent: its conversation, its mark and what was said of it went with it');
+      assert.deepEqual([page.editor().value, referenceBlocks().length, marked().length, page.said().length], ['', 0, 0, Object.keys(said).length + 1], 'the message sent: its conversation and its mark went with it; what was said of it was said once each, and stands nowhere');
     } finally { await page.unmount(); }
     // Taken out after a refusal instead: the mark goes with its block, and what is left is sent without the conversation.
     const other = await up(t, { answered: withMixed });
@@ -1123,7 +1128,7 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       promptStream(other);
       await clickOn(sendButton(other)); await settle();
       const last = other.the.sent('acpPrompt').at(-1);
-      assert.deepEqual([last.text, last.references, text(other.notice())], ['and without it?', undefined, '']);
+      assert.deepEqual([last.text, last.references, other.said().length], ['and without it?', undefined, 1], 'and nothing more is said');
     } finally { await other.unmount(); }
   });
 
@@ -1135,7 +1140,7 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       await typeInto(page.editor(), 'while you work');
       await keyOn(page.editor(), 'Enter'); await settle();
       assert.deepEqual([page.the.sent('acpSteer').length, page.the.sent('acpQueue').length, page.the.sent('acpPrompt').length], [0, 0, 0], 'nothing is sent');
-      assert.equal(text(page.notice()), baseMessages['acp.referenceNoSteer'], 'the person is told why, where the message was written');
+      assert.equal((page.said().at(-1) ?? ''), baseMessages['acp.referenceNoSteer'], 'the person is told why, where the message was written');
       assert.deepEqual([page.editor().value, blocks()], ['while you work', [[FAR, 'Claude Code · devbox']]], 'and the draft keeps the message and its conversation');
       // Chosen to queue instead, it is queued with its id and title, as any conversation.
       page.the.answer('acpQueue', args => ({ ok: true, accepted: true, outcome: 'queued', delivery: 'queued', requestId: args.requestId, session: running() }));
@@ -1147,11 +1152,11 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
     const queue = [{ requestId: 'q1', text: '@' + FAR + '\n\nwhile you work', attachments: [], references: [{ sessionId: 'r1', label: FAR }] }];
     const waiting = await up(t, { snapshot: agent({ busy: true, capabilities: steering, queuedMessages: queue }) });
     try {
-      const row = () => one(waiting.view(), '.rssh-native-queue-row'), said = () => one(waiting.view(), '.rssh-native-queue-error');
+      const row = () => one(waiting.view(), '.rssh-native-queue-row'), said = () => waiting.said().at(-1);
       waiting.the.answer('acpPromoteQueued', () => ({ response: { status: 400 }, answer: refusal('reference_not_steered', 'a message that references sessions cannot be steered') }));
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
-      assert.deepEqual([text(said()), row() !== null], [baseMessages['acp.queueSendNowReferenceShort'], true], 'refused in the page\'s words, in one sentence; the message still waits in the queue');
-      assert.equal(said().getAttribute('title'), baseMessages['acp.queueSendNowReference'], 'with the full explanation as its hover text');
+      assert.deepEqual([said(), row() !== null], [baseMessages['acp.queueSendNowReferenceShort'], true], 'refused in the page\'s words, in one sentence, by the notice; the message still waits in the queue');
+      assert.equal(one(waiting.view(), '.rssh-native-queue-error'), null, 'said briefly, not as a standing row');
       // The turn over, the Host sends it as a message of its own: the line under it says where the conversation runs, as the journal records it.
       await waiting.the.live(event(1, { type: 'queue_snapshot', queuedMessages: [] }), event(2, { turnId: 't2', type: 'user_message', requestId: 'q1', text: queue[0].text,
         references: [journalled('r1', FAR, { origin: REMOTE })] }), event(3, { turnId: 't2', type: 'turn_start' }));

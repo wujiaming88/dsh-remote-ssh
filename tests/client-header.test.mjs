@@ -21,14 +21,24 @@ test('remote header begins with its title and retains only the requested right-s
   assert.doesNotMatch(header,/toggleNavigation|IconSidebarOutlineRegular|acp\.navigation/);
   // The ways into the workspace, from the left: a terminal only where the app has one, the files, then what the entry gives — a new conversation in the same place.
   // Each is one of the app's own header controls: a compact button with an icon and its name, and no words.
-  // The menu of the Session itself is not in the header: it is the app's own, opened on the conversation (src/client/session-actions.js), and is registered there as before.
+  // The Session's own menu is the last control, where the app's own header keeps it (DSH 0.3.0-rc.1 ConversationSession.tsx:218-224): the app's `contextMenu.button`
+  // over the app's `sessionHeader` menu; where the app's factories are not at hand, the plugin's own control opens the same menu through the app's service.
   assert.match(header,/onTerminal \? h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t\('header\.terminal'\), title: t\('header\.terminal'\)/);
   assert.match(header,/h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t\('header\.files'\), title: t\('header\.files'\), onClick: onFiles \}/);
-  assert.match(header,/\n\s+newSession\)\);\n\}/,'the actions end with the new conversation');
-  assert.doesNotMatch(header,/moreMenu/,'the header has no control for the Session\u2019s menu');
-  assert.doesNotMatch(entry,/moreMenu|contextMenu\.button|session\.more/,'nor does the entry give it one');
+  assert.match(header,/\n\s+newSession,\n\s+menuControl\)\);\n\}/,'the actions end with the new conversation and the Session\u2019s menu');
+  assert.match(header,/renderFactorySlot\('contextMenu\.button', more\)/,'the menu control is the app\u2019s own, asked of the app\u2019s factories by name');
+  assert.match(header,/const more = \{ target: \{ kind: 'sessionHeader', value: \{ sessionId \} \}, label: t\('header\.more'\), size: 'sm' \}/,'for the menu the app\u2019s own header opens, with the app\u2019s own label and size');
+  assert.match(header,/typeof openMenu === 'function' \? h\(ui\.Button, \{ size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': more\.label, title: more\.label, 'aria-haspopup': 'menu',/,'where the app\u2019s button is not had, the plugin\u2019s own control, one of the header\u2019s icon controls');
+  assert.match(header,/openMenu\(more\.target, \{ x: rect\.left, y: rect\.bottom \}\)/,'opens the same menu below itself');
+  assert.doesNotMatch(header,/session\.more/,'the control\u2019s words are the app\u2019s (header.more), not a set of its own');
+  assert.match(entry,/renderFactorySlot: props\.renderFactorySlot, openMenu: props\.openMenu,\n/,'the entry hands the header the app\u2019s factories and the app\u2019s menu service');
+  assert.match(entry,/askInSideChat, notify, openMenu \}\) \}, ConversationEntry\);/,'both given to the page as the app gives it a slot\u2019s props');
+  assert.match(entry,/const openMenu = \(target, point\) => ctx\.contextMenus\.open\(target, point\);/,'through the app\u2019s own service');
   const actions=readFileSync(new URL('../src/client/session-actions.js',import.meta.url),'utf8');
-  assert.match(actions,/ctx\.contextMenus\.register\(\{id:'remote-session\.actions',target:'remote-agent-session'/,'the Session\u2019s menu is still registered with the app, to be opened on a conversation');
+  // The Session's actions are registered on the menu the app's own header opens, beside the app's own rows there (tests/client-session-actions.test.mjs).
+  assert.match(actions,/ctx\.contextMenus\.register\(\{id:'remote-session\.actions',target:'sessionHeader',order:50,/,'the Session\u2019s actions are registered on the app\u2019s header menu');
+  assert.match(actions,/ctx\.contextMenus\.register\(\{id:'remote-session\.terminate',target:'sessionHeader',order:700,/,'with the ending one apart and last');
+  assert.doesNotMatch(actions,/remote-agent-session/,'and on no target of the plugin\u2019s own, which nothing opened');
   assert.doesNotMatch(actions,/session\.more/,'and its words for the header control are gone with it');
   assert.doesNotMatch(header,/rssh-header-divider/,'no divider: the app\u2019s own header parts its controls by one gap');
   // The new conversation is started by the app's own mark for it, named as before for what cannot see the mark.

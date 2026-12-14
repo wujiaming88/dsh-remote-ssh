@@ -288,6 +288,7 @@ test('the pane words a failure with what it carries, says which files went as fi
   assert.match(chat,/t\(asFile\.length===1\?'acp\.attachmentUploadedInstead':'acp\.attachmentUploadedInsteadMany',\{/,'one file is named; more are counted');
   assert.match(chat,/setError\(''\); setIntakeNotice\(''\); scroll\.latest\(\);/,'and sending forgets it');
   assert.match(chat,/if\(!composer\.getSnapshot\(\)\.sending\)\{setIntakeNotice\(''\);setAttachments\(/,'and so does removing an attachment');
-  assert.match(chat,/if \(attachments\.length >= 16\) \{ setError\(t\('acp\.attachmentCountExceeded'\)\); return; \}/,'sixteen is a count, and is said as one');
+  // Said by the app's own notice (`say`: ctx.contextMenus.notify through the pane), not as a line standing over the composer.
+  assert.match(chat,/if \(attachments\.length >= 16\) \{ say\(t\('acp\.attachmentCountExceeded'\)\); return; \}/,'sixteen is a count, and is said as one');
   assert.doesNotMatch(chat,/attachmentTooLarge|attachmentTextTooLarge/,'no limit that no longer fails is spoken of');
 });

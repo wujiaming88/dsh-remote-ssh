@@ -1593,7 +1593,7 @@ if (!installed || !uiDeps) {
       assert.equal(failed.hook.history.error.code, 'history_failed', 'a page that cannot be read is said');
       await wheel(failed.viewport, -100); await settle();
       assert.equal(attempts, 1, 'and is not asked for again without the reader trying again');
-      await act(async () => { failed.hook.retryHistory(); }); await settle(); await flushFrames(); await settle();
+      await act(async () => { failed.hook.loadEarlier(); }); await settle(); await flushFrames(); await settle();
       assert.equal(attempts, 2, 'trying again asks once more'); assert.ok(failed.hook.history.error, 'and the failure is said again when it fails again');
       assert.equal(typeof failed.viewport.focus, 'function', 'the way to try again is reached from the conversation itself');
     } finally { await failed.unmount(); }
@@ -1613,7 +1613,7 @@ if (!installed || !uiDeps) {
       const down = new window.Event('pointerdown', { bubbles: true }); Object.defineProperty(down, 'clientY', { value: 600 }); Object.defineProperty(down, 'button', { value: 0 });
       await use(page.viewport, down);
       await use(document, new window.Event('pointermove', { bubbles: true })); await use(document, new window.Event('pointerup', { bubbles: true }));
-      await act(async () => { page.hook.retryHistory(); }); await flushFrames();
+      await act(async () => { page.hook.loadEarlier(); }); await flushFrames();
       assert.equal(page.hook.following, false, 'asking for history again stops following');
       await act(async () => { page.hook.latest(); }); await flushFrames(); assert.equal(page.hook.following, true);
       // Touches: a finger moving down the screen reads upward; one moving up reads downward at the end.

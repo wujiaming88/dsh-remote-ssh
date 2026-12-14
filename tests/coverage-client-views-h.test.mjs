@@ -203,14 +203,18 @@ if (!installed || !uiDeps) {
     Object.assign(answers, answered);
     const pool = shared || new SessionClientPool();
     if (!shared) disposers.push(() => pool.dispose());
-    const opened = [], sideChat = [], slots = [];
+    const opened = [], sideChat = [], slots = [], notices = [];
+    // The app's shared notice (`ctx.contextMenus.notify`), as the page is given it by the app: what the conversation could not do is said here, briefly.
     const page = await mount(ChatPane, { backend, clients: pool, preferences: { transcriptView: 'standard' }, busyEnter: 'queue',
       renderFactorySlot: (...args) => { slots.push(args); return null; }, openRemoteFile: path => { opened.push(path); },
-      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; }, ...props });
+      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; },
+      notify: (text, success, action) => { notices.push({ text, success, action }); }, ...props });
     const view = () => page.container.querySelector('.ra-acp');
     const editor = () => one(page.container, 'textarea.rssh-native-composer-input');
     const pane = () => page.container.querySelector('section.ra-acp-view');
-    return { ...page, backend, the, pool, opened, sideChat, slots, view, editor, pane,
+    return { ...page, backend, the, pool, opened, sideChat, slots, notices, view, editor, pane,
+      // What the notice was asked to say, in order.
+      said: () => notices.map(notice => notice.text),
       status: () => page.container.querySelector('.rssh-status'),
       notice: () => one(page.container, '.rssh-native-composer-noticeError'),
       alerts: () => all(page.container, '[role="alert"]').map(text).filter(Boolean) };
@@ -552,7 +556,8 @@ if (!installed || !uiDeps) {
     try {
       await typeInto(plain.editor(), 'steer this'); await keyOn(plain.editor(), 'Enter'); await settle();
       assert.equal(plain.the.sent('acpSteer').length + plain.the.sent('acpQueue').length, 0, 'nothing is sent under a mode the Agent does not have');
-      assert.equal(text(plain.notice()), 'This adapter does not advertise native steering. Choose queue instead.', 'the reason is said where the message was written');
+      assert.deepEqual(plain.said(), ['This adapter does not advertise native steering. Choose queue instead.'], 'the reason is said by the app\u2019s notice, briefly');
+      assert.equal(plain.notice(), null, 'and nothing stands in the composer');
       assert.equal(plain.editor().value, 'steer this', 'and the message is kept');
     } finally { await plain.unmount(); }
   });
@@ -605,11 +610,10 @@ if (!installed || !uiDeps) {
       promoted = 'promptRequired';
       await clickOn(buttonLabelled(rows()[0], '立即发送')); await settle();
       assert.equal(page.the.sent('acpPromoteQueued').length, 2);
-      // The row says in one sentence what became of the message; the Host's sentence that explains it is the row's hover text.
-      assert.match(text(one(dock(), '[role="alert"]')), /当前没有运行中的一轮/, 'a promotion the Agent did not make is said, in one sentence');
-      assert.match(text(one(dock(), '[role="alert"]')), /消息会在下一轮发送/, 'and what becomes of the message');
-      assert.match(one(dock(), '[role="alert"]').getAttribute('title'), /当前没有可注入的运行中 turn/, 'with the Host\'s explanation as its hover text');
-      assert.match(one(dock(), '[role="alert"]').getAttribute('title'), /消息仍在队列中/, 'which says where the message is');
+      // The notice says in one sentence what became of the message (QueueDock.tsx:166-168 tells a refused action the same way); nothing stands in the list.
+      assert.match(page.said().at(-1), /当前没有运行中的一轮/, 'a promotion the Agent did not make is said, in one sentence');
+      assert.match(page.said().at(-1), /消息会在下一轮发送/, 'and what becomes of the message');
+      assert.equal(one(dock(), '[role="alert"]'), null, 'said briefly, not as a standing row');
       assert.deepEqual(rows().map(text), ['second, reworded'], 'as it is');
     } finally { await page.unmount(); }
   });
@@ -622,7 +626,7 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'risky'); await keyOn(page.editor(), 'Enter'); await settle();
       const first = page.the.sent('acpQueue')[0];
       assert.ok(first, 'the message was sent for queueing');
-      assert.equal(text(page.notice()), 'Failed to fetch', 'and the composer says the request did not get through');
+      assert.equal(page.said().at(-1), 'Failed to fetch', 'and the app\u2019s notice says the request did not get through');
       const pending = one(page.view(), '.rssh-native-composer-notice:not(.rssh-native-composer-noticeError)');
       assert.equal(text(pending), '上次提交结果尚未确认', 'and that its result is not known, in a few words');
       assert.equal(pending.getAttribute('title'), '发送按钮或 Enter 将按原方式重试同一条消息，不会重复创建提交。', 'with what Send will do about it as the line\'s hover text');
@@ -631,12 +635,13 @@ if (!installed || !uiDeps) {
       // Changing the way it is sent would create a second submission, so it is refused.
       await keyOn(page.editor(), 'Enter', { ctrlKey: true }); await settle();
       assert.deepEqual(page.the.sent('acpSteer'), [], 'nothing is steered');
-      assert.equal(text(page.notice()), '此消息的提交结果尚未确认，不能切换发送方式。请按 Enter 或点击重试，沿用原提交方式。', 'and the composer says why');
+      assert.equal(page.said().at(-1), '此消息的提交结果尚未确认，不能切换发送方式。请按 Enter 或点击重试，沿用原提交方式。', 'and the notice says why');
       page.the.answer('acpQueue', args => ({ ok: true, accepted: true, outcome: 'queued', requestId: args.requestId, session: agent({ busy: true, capabilities: steering }) }));
       await keyOn(page.editor(), 'Enter'); await settle();
       assert.deepEqual(page.the.sent('acpQueue')[1], first, 'the retry is the same submission: the same id, the same message');
       assert.equal(page.editor().value, '', 'accepted, the composer is free');
-      assert.equal(page.notice(), null);
+      assert.deepEqual(page.said(), ['Failed to fetch', '此消息的提交结果尚未确认，不能切换发送方式。请按 Enter 或点击重试，沿用原提交方式。'], 'each failure was said once, by the notice');
+      assert.equal(page.notice(), null, 'and nothing stands in the composer');
       assert.ok(one(page.view(), '.rssh-native-composer-notice') === null, 'and nothing more is said about it');
     } finally { await page.unmount(); }
   });
