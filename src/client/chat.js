@@ -558,20 +558,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             }
             if (gesture!==null) { event.preventDefault(); send(gesture); }
           }},
-        // Disabled composer explains itself in place rather than in a second notice.
-        // Match the bar's own claim: a first-ever connection has nothing to
-        // "restore", so its placeholder must not promise recovery either. The
-        // bar names such a connection two ways — "Connecting" while the owner
-        // is being asked for, then "Syncing latest messages" while the
-        // subscription's first frame is awaited — and both must read "once
-        // connected", not "when the connection is restored". The same wait
-        // occurs with no bar at all: after the owner has answered a Retry, the
-        // bar is gone before the new subscription's first frame arrives, and
-        // nothing can be sent until it does. There too the placeholder says
-        // so, rather than standing ordinary beside a Send that cannot be pressed.
-        placeholder: t(!state.connected&&!remoteStatus.offline&&!remoteStatus.closed&&(!connection
-            ||connection.titleKey==='flow.connectingTitle'||connection.labelKey==='flow.syncConnecting')?'flow.composerConnecting'
-          :!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder':'flow.composerOffline'),
+        // Since 3.0.0-rc.151 the placeholder is the one sentence of an empty composer whatever the connection says
+        // (notes/session-lifecycle-inventory.md 3.7): as in the app, which keeps its own placeholder while offline
+        // and only pauses, the connection bar above names the state, and a composer that cannot be sent from is
+        // disabled. Until then the placeholder read 「连接后即可发送」 while the first frame was awaited and
+        // 「连接恢复后即可发送」 while the connection was down.
+        placeholder: t('acp.composerPlaceholder'),
         showPlaceholder: !draft && !quotes.length && !attachments.length && !references.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,

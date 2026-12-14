@@ -842,7 +842,7 @@ if (!installed || !uiDeps) {
       assert.match(text(bar), /正在同步最新消息/);
       assert.equal(one(bar, 'summary').textContent, '查看详情', 'with its reason to be read');
       assert.match(text(bar), /订阅流被服务端正常关闭，正在续接 · 第 1 次尝试/, 'which names why it dropped, and that it is being taken up again');
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接恢复后即可发送', 'and the composer, which has a connection to restore, says when it can send again');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'the composer keeps its own sentence since 3.0.0-rc.151 (inventory 3.7), not the connection\u2019s: ' + 'and the composer, which has a connection to restore, says when it can send again');
       assert.ok(page.the.sent('acpAttach').length >= 2, 'the subscription is being taken up again by itself');
       assert.equal(all(bar, 'button').length, 0, 'and offers nothing to click: the recovery is not the person\'s to do');
       await typeInto(page.editor(), 'later');
@@ -1319,7 +1319,7 @@ if (!installed || !uiDeps) {
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'the owner has answered, and the bar is gone');
       // The new subscription has not said anything yet: nothing can be sent until its first frame, and the composer says so
       // rather than standing ordinary beside a Send that cannot be pressed.
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'the composer says that sending waits for the connection');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'the composer keeps its own sentence since 3.0.0-rc.151 (inventory 3.7), not the connection\u2019s: ' + 'the composer says that sending waits for the connection');
       assert.equal(buttonNamed(card(), '允许一次').disabled, true, 'and the request still waits');
       await beat(page); await settle();
       assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'once the subscription has spoken, the composer is as ever');

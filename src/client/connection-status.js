@@ -152,8 +152,8 @@ export const messages={
     'flow.transportReasonDetached':'SSH 会话已分离，正在重新接管',
     'flow.transportReasonError':'SSH 传输出错',
     'flow.viewDetails':'查看详情',
-    'flow.composerOffline':'连接恢复后即可发送',
-    'flow.composerConnecting':'连接后即可发送',
+    
+    
   },
   en:{
     'flow.reconnectingTitle':'Connection lost, reconnecting',
@@ -186,7 +186,7 @@ export const messages={
     'flow.transportReasonDetached':'The SSH session was detached; taking it over again',
     'flow.transportReasonError':'The SSH transport failed',
     'flow.viewDetails':'View details',
-    'flow.composerOffline':'Sending resumes when the connection is restored',
-    'flow.composerConnecting':'Sending is available once connected',
+    
+    
   },
 };
