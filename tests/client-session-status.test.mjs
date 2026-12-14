@@ -113,25 +113,46 @@ test('registration is declaration-aware, leading-only and shares the supplied ob
 
 test('component uses owned themed status glyphs with textual accessible status', () => {
   const imports = ast.body.filter(node => node.type === 'ImportDeclaration');
-  assert.deepEqual(imports.map(node=>node.source.value), ['./guard.js','./shared.js']);
+  assert.deepEqual(imports.map(node=>node.source.value), ['./guard.js','./shared.js','./agent-mark.js','./agent-icon.js']);
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
   assert.match(css,/\.rssh-session-status-dot \{ width: 10px; height: 10px/);
   assert.match(css,/\.rssh-session-status-dot\[data-state=ongoing\] \{ width: 14px; height: 14px/);
   assert.doesNotMatch(css,/\.rssh-session-status-dot\[data-state=idle\]/);
+  // The box of an Agent's mark and the status at its corner fit the 16 px cell the Sidebar gives a row, and nothing is styled by the app's own names.
+  const box=/^\.rssh-session-agent \{([^}]*)\}$/m.exec(css);
+  assert.ok(box,'the box of a mark beside a status has a rule of its own');
+  assert.match(box[1],/width: 16px; height: 20px;/,'no wider than the cell');assert.match(box[1],/display: inline-flex; align-items: center; justify-content: center;/);
+  const corner=/^\.rssh-session-agent-dot \{([^}]*)\}$/m.exec(css);
+  assert.ok(corner,'the status at the corner of a mark has a rule of its own');
+  assert.match(corner[1],/position: absolute; right: 0; bottom: 0;/);assert.doesNotMatch(corner[1],/width|height|left|top/,'its size is the dot\u2019s own, and it stays inside the cell');
+  assert.doesNotMatch(css,/\.rssh-agent-title-icon|_title_|data-row-key/,'nothing is styled by the app\u2019s row or title any more');
   const component = exported('RemoteSessionStatus');
   assert.match(component, /useRemoteSessionStatuses\(snapshot => snapshot\.byId\[sessionId\]\)/);
-  assert.match(component, /if \(!presentation\) return null/);
+  assert.match(component, /const agent = sessionAgentPresentation\(entry, sessionId\)/);
   assert.match(component, /t\(presentation\.label\)/);
   assert.match(component, /role: 'img', title: label, 'aria-label': label/);
-  assert.match(component, /h\(ui.StateDot, \{ state: presentation\.state, className: 'rssh-session-status-dot' \}\)/);
-  assert.doesNotMatch(component, /size:|style:|onClick:|tabIndex:/);
+  assert.match(component, /h\(ui\.StateDot, \{ state: presentation\.state, className: 'rssh-session-status-dot' \}\)/);
+  assert.match(component, /h\(ui\.StateDot, \{ state: presentation\.state, size: CORNER_DOT, className: 'rssh-session-agent-dot' \}\)/);
+  assert.match(source, /const CORNER_DOT = 10;/,'small enough to sit at the corner of a 16 px mark');
+  assert.doesNotMatch(component, /style:|onClick:|tabIndex:/);
 });
 
-test('decoration does not open streams, retain sessions, mutate native state or invent replacement slots', () => {
+test('the Agent presentation names only a Host-confirmed entry of this very Session whose Agent has a known mark', () => {
+  // The mark lookup is the one the controls of the page use (agent-icon.js); it is handed in as the component's module has it.
+  const agent = new Function('agentMark', `${exported('sessionAgentPresentation')}\nreturn sessionAgentPresentation;`)(name => ['claude','codex','pi','traecli','hermes'].includes(name) ? 'mask' : '');
+  for (const name of ['claude','codex','pi','traecli','hermes']) assert.deepEqual(agent({ sessionId: 'remote', agent: name }, 'remote'), { agent: name });
+  for (const none of [undefined, null, false, {}, { sessionId: 'other', agent: 'claude' }, { agent: 'claude' }, { sessionId: 'remote', agent: 'unknown' }])
+    assert.equal(agent(none, 'remote'), null);
+  assert.equal(agent({ sessionId: 'remote', agent: 'claude' }, ''), null);
+});
+
+test('decoration does not open streams, retain sessions, mutate native state, search the app\u2019s rows or invent replacement slots', () => {
   assert.deepEqual(ast.body.filter(node => node.type === 'ImportDeclaration').map(node => node.source.value), [
     './guard.js',
     './shared.js',
+    './agent-mark.js',
+    './agent-icon.js',
   ]);
-  assert.doesNotMatch(source, /sidebar\.session\.row\.(?:trailing|status)|useSessionStatus|useSessions|useProjection/);
-  assert.doesNotMatch(source, /\.binding\(|\.retain\(|\.observeRunning\(|markSeen|fetch\(|EventSource|SessionClient|setInterval|document\.|localStorage/);
+  assert.doesNotMatch(source, /sidebar\.session\.row\.(?:trailing|status)|useSessionStatus|useSessions|useProjection|ctx\.sessions/);
+  assert.doesNotMatch(source, /\.binding\(|\.retain\(|\.observeRunning\(|markSeen|fetch\(|EventSource|SessionClient|setInterval|document\.|localStorage|MutationObserver|querySelector|closest\(/);
 });

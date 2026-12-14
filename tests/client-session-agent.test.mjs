@@ -1,131 +1,94 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
+import {readFileSync} from 'node:fs';
 
-const effects=[];
-const react={
-  useRef:initial=>({current:initial}),
-  useEffect:fn=>{effects.push(fn);},
-};
-const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)});
-globalThis.__dshClientAgentTest={react,shared:{h,NAMESPACE:'namespace'}};
+// The Agent's mark of a Session's row, as the plugin decides it (src/client/session-status.js): which Agent's mark a row
+// shows, and what the row's component hands to React for it. React and the plugin's own element factory are stood in, so
+// what is looked at is the tree the component builds — never a DOM, for the plugin no longer searches or watches the
+// app's rows: the mark is drawn in the leading cell the Sidebar gives the row, through the seat it registers.
+const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(child=>child!==null&&child!==undefined&&child!==false)});
+const StateDot='StateDot';
+globalThis.__dshClientAgentTest={h,ui:{StateDot},NAMESPACE:'namespace'};
 registerHooks({resolve(specifier,context,next){
   if(specifier==='react')return{url:'dsh-test:agent-react',shortCircuit:true};
-  if(specifier==='./shared.js'&&context.parentURL?.includes('/src/client/session-agent.js'))return{url:'dsh-test:agent-shared',shortCircuit:true};
+  if(specifier==='./shared.js'&&(context.parentURL||'').includes('/src/client/'))return{url:'dsh-test:agent-shared',shortCircuit:true};
   return next(specifier,context);
 },load(url,context,next){
-  if(url==='dsh-test:agent-react')return{format:'module',source:'export default globalThis.__dshClientAgentTest.react;',shortCircuit:true};
-  if(url==='dsh-test:agent-shared')return{format:'module',source:"export const h=globalThis.__dshClientAgentTest.shared.h,NAMESPACE=globalThis.__dshClientAgentTest.shared.NAMESPACE;",shortCircuit:true};
+  if(url==='dsh-test:agent-react')return{format:'module',source:'export default {};',shortCircuit:true};
+  if(url==='dsh-test:agent-shared')return{format:'module',source:"const s=globalThis.__dshClientAgentTest;export const h=s.h,ui=s.ui,NAMESPACE=s.NAMESPACE;",shortCircuit:true};
   return next(url,context);
 }});
-const {RemoteSessionAgentMark,installSessionAgentMark,reconcileBlankSessionAgentMarks}=await import('../src/client/session-agent.js?icon-tests');
+const {RemoteSessionStatus,installSessionStatus,sessionAgentPresentation}=await import('../src/client/session-status.js?agent-tests');
+const source=readFileSync(new URL('../src/client/session-status.js',import.meta.url),'utf8');
 
-class FakeNode {
-  constructor(){this.children=[];this.parentNode=null;this.dataset={};this.style={};this.attributes={};this.className='';}
-  get firstChild(){return this.children[0]||null;}
-  get previousSibling(){if(!this.parentNode)return null;const index=this.parentNode.children.indexOf(this);return index>0?this.parentNode.children[index-1]:null;}
-  insertBefore(node,before){
-    node.remove();const index=before?this.children.indexOf(before):-1;
-    if(index<0)this.children.push(node);else this.children.splice(index,0,node);
-    node.parentNode=this;return node;
+// The row's component as the Sidebar's seat hands it the row: the row's Session, a Hook reading the plugin's one overview, and the plugin's words.
+// The tree a component hands to React, with every component of the plugin's own drawn — as React draws it — so that what is looked at is what reaches the DOM.
+const drawn=tree=>{if(!tree||typeof tree!=='object')return tree;if(typeof tree.type==='function')return drawn(tree.type(tree.props));return {...tree,children:(tree.children||[]).map(drawn)};};
+const row=(entry,sessionId='s')=>drawn(RemoteSessionStatus({sessionId,useRemoteSessionStatuses:read=>read({byId:{[sessionId]:entry}}),t:key=>key}));
+const entry=(status,agent,sessionId='s')=>({sessionId,status,...(agent?{agent}:{})});
+const marks=tree=>tree.children.filter(child=>child.type==='span'&&child.props.className==='rssh-agent-mark');
+const dots=tree=>tree.children.filter(child=>child.type===StateDot);
+
+test('an Agent\u2019s mark is shown for a row only when the Host\u2019s entry for that very Session names an Agent whose mark is known',()=>{
+  for(const agent of ['claude','codex','pi','traecli','hermes'])assert.deepEqual(sessionAgentPresentation(entry('idle',agent),'s'),{agent},agent);
+  // The Host has said nothing of this Session, or what it said was of another.
+  for(const none of [undefined,null,false,{},entry('idle','claude','other'),{status:'running'}])assert.equal(sessionAgentPresentation(none,'s'),null);
+  assert.equal(sessionAgentPresentation(entry('idle','claude'),''),null,'no Session named');
+  // An Agent without a mark shows none — and nothing in its place.
+  for(const agent of ['not-an-agent','',undefined,null])assert.equal(sessionAgentPresentation(entry('idle',agent),'s'),null,String(agent));
+});
+
+test('with an Agent and no state, a row draws the Agent\u2019s mark alone, in its box, and says nothing to what reads the page',()=>{
+  const tree=row(entry('idle','claude'));
+  assert.equal(tree.type,'span');assert.equal(tree.props.className,'rssh-session-agent','the mark\u2019s box, which the leading cell holds');
+  for(const said of ['role','title','aria-label'])assert.equal(tree.props[said],undefined,'the mark alone is not named: '+said);
+  assert.equal(dots(tree).length,0,'no status, and no empty place for one');
+  const [mark]=marks(tree);assert.equal(mark.type,'span');assert.equal(mark.props.className,'rssh-agent-mark');assert.equal(mark.props['aria-hidden'],'true');
+  assert.equal(mark.props['data-rssh-mark'],'mask');assert.match(mark.props.style.maskImage,/^url\("data:image\/svg\+xml,/,'a one-colour mask in the colour of the cell');
+  const picture=marks(row(entry('unknown','hermes')))[0];
+  assert.equal(picture.props['data-rssh-mark'],'image','Hermes\u2019 mark is the official picture');assert.equal(picture.props.style,undefined,'with no mask over it');
+});
+
+test('with an Agent and a state, a row draws both: the mark, and the status at its corner; the whole is named for the state',()=>{
+  const tree=row(entry('running','claude'));
+  assert.equal(tree.type,'span');assert.equal(tree.props.className,'rssh-session-agent');
+  assert.equal(tree.props.role,'img');assert.equal(tree.props.title,'sessionStatus.running');assert.equal(tree.props['aria-label'],'sessionStatus.running');
+  const [mark,dot]=tree.children;
+  assert.equal(mark.props.className,'rssh-agent-mark','the same mark as without a state');assert.equal(mark.props['aria-hidden'],'true','and it is not what is named');
+  assert.equal(dot.type,StateDot);assert.deepEqual({state:dot.props.state,size:dot.props.size,className:dot.props.className},{state:'ongoing',size:10,className:'rssh-session-agent-dot'},'the app\u2019s own mark for the state, small, at the corner');
+  // Each state the plugin has words for is drawn with the app's own mark for it, beside the mark of each Agent.
+  const states=[['waiting',{waitingFor:'permission'},'warning','sessionStatus.permission'],['completed',{completionUnread:true},'done','sessionStatus.completed'],['error',{},'error','sessionStatus.error']];
+  for(const [status,extra,state,label] of states){
+    const both=row({sessionId:'s',status,agent:'hermes',...extra});
+    assert.equal(both.props['aria-label'],label,status);assert.equal(dots(both)[0].props.state,state,status);assert.equal(marks(both)[0].props['data-rssh-mark'],'image');
   }
-  remove(){if(!this.parentNode)return;const siblings=this.parentNode.children,index=siblings.indexOf(this);if(index>=0)siblings.splice(index,1);this.parentNode=null;}
-  setAttribute(name,value){this.attributes[name]=value;}
-}
-// The mark of a row, where the plugin paints it: directly before the title, in the row. Nothing when no mark is there.
-const markBefore=title=>title.previousSibling?.className==='rssh-agent-title-icon'?title.previousSibling:null;
-// The app's title of a row, as the installed release names it (a class such as `JoiKIa_title`, which does not contain the letters the page searches for — there the page falls back on the row's second part).
-const appTitle=()=>{const node=new FakeNode();node.className='row_title';return node;};
-// The row's search, as the page's is: by the letters of a class, and never the plugin's own mark, whose name carries the same letters.
-const searchRow=row=>selector=>selector.startsWith('[class*="_title_"]')?row.children.find(node=>node.className.includes('_title_')&&!node.className.includes('rssh-agent-title-icon'))||null:null;
-function fixture(t,{withTitle=true,agent='claude'}={}){
-  const previousDocument=globalThis.document,PreviousObserver=globalThis.MutationObserver;
-  const observers=[],cleanups=[];
-  // A row of the session list as the app draws it: a leading cell, then the title — which, for a row the app has not titled yet, is not there.
-  const row=new FakeNode(),leading=new FakeNode();let title=null;
-  row.children=[leading];leading.parentNode=row;row.querySelector=searchRow(row);
-  if(withTitle){title=appTitle();row.children.push(title);title.parentNode=row;}
-  const marker=new FakeNode();marker.closest=selector=>selector==='[role="treeitem"]'?row:null;
-  globalThis.document={createElement:()=>new FakeNode()};
-  globalThis.MutationObserver=class{
-    constructor(callback){this.callback=callback;this.disconnected=false;observers.push(this);}
-    observe(target,options){this.target=target;this.options=options;}
-    disconnect(){this.disconnected=true;}
-    trigger(){if(!this.disconnected)this.callback([],this);}
-  };
-  const tree=RemoteSessionAgentMark({sessionId:'session-real',useRemoteSessionStatuses:read=>read({byId:{'session-real':{agent}}})});
-  tree.props.ref.current=marker;
-  for(const effect of effects.splice(0)){const cleanup=effect();if(typeof cleanup==='function')cleanups.push(cleanup);}
-  t.after(()=>{
-    for(const cleanup of cleanups.reverse())cleanup();
-    globalThis.document=previousDocument;globalThis.MutationObserver=PreviousObserver;
-  });
-  // The app replaces the row's title, or takes it away: the rest of the row, the plugin's mark among it, stays where it is.
-  return{row,marker,observers,cleanups,getTitle:()=>title,setTitle(value){
-    const at=row.children.indexOf(title);
-    if(value){value.parentNode=row;if(at<0)row.children.push(value);else row.children[at]=value;}
-    else if(at>=0)row.children.splice(at,1);
-    title=value;
-  }};
-}
-
-test('agent icon appears when the native title mounts after the trailing marker',t=>{
-  const f=fixture(t,{withTitle:false});
-  assert.equal(f.observers.length,1);assert.equal(f.observers[0].target,f.row);assert.deepEqual(f.observers[0].options,{childList:true,subtree:true});
-  const title=appTitle();f.setTitle(title);f.observers[0].trigger();
-  assert.equal(title.children.length,0,'the title itself is left as the app drew it');assert.equal(title.previousSibling.className,'rssh-agent-title-icon');assert.equal(title.previousSibling.parentNode,f.row,'the mark stands in the row, directly before the title');assert.equal(title.dataset.rsshAgent,'claude');assert.match(title.previousSibling.style.maskImage,/^url\(/);
 });
 
-test('native title replacement reattaches the same icon without duplicating it',t=>{
-  const f=fixture(t),original=f.getTitle(),icon=original.previousSibling;assert.ok(icon);
-  const replacement=appTitle();f.setTitle(replacement);f.observers[0].trigger();
-  assert.equal(replacement.previousSibling,icon);assert.equal(replacement.children.length,0);assert.equal(original.dataset.rsshAgent,undefined);
-  assert.equal(f.row.children.filter(node=>node===icon).length,1,'the mark stands in the row once');assert.equal(replacement.parentNode,f.row);
-  f.observers[0].trigger();assert.equal(replacement.children.length,0);assert.equal(f.row.children.filter(node=>node===icon).length,1);
+test('a state without a known mark draws the status alone, as it always did: the app\u2019s own mark at its own size, named',()=>{
+  const tree=row(entry('running','not-an-agent'));
+  assert.equal(tree.type,'span');assert.equal(tree.props.role,'img');assert.equal(tree.props.title,'sessionStatus.running');assert.equal(tree.props['aria-label'],'sessionStatus.running');
+  assert.equal(tree.props.className,undefined,'no box of a mark');
+  assert.deepEqual(tree.children,[{type:StateDot,props:{state:'ongoing',className:'rssh-session-status-dot'},children:[]}]);
+  // And a quiet state draws nothing at all.
+  for(const status of ['idle','stopped','unknown','disconnected'])assert.equal(row(entry(status,'claude')).props.role,undefined,status);
 });
 
-test('native text updates that remove the icon are repaired and disposal stays final',t=>{
-  const f=fixture(t),title=f.getTitle(),icon=title.previousSibling;assert.ok(icon);
-  // A change in the row that takes the mark out of it.
-  f.row.children=f.row.children.filter(node=>node!==icon);icon.parentNode=null;f.observers[0].trigger();assert.equal(title.previousSibling,icon);
-  for(const cleanup of f.cleanups.reverse())cleanup();
-  assert.equal(icon.parentNode,null);assert.equal(title.dataset.rsshAgent,undefined);assert.equal(f.observers[0].disconnected,true);
-  f.observers[0].trigger();assert.equal(title.children.length,0);assert.equal(markBefore(title),null);assert.equal(f.row.children.length,2,'the row is as the app drew it');
+test('nothing is drawn for a row the Host has not confirmed: no entry, or an entry of another Session',()=>{
+  for(const none of [undefined,null,false,{},entry('running','claude','other')])assert.equal(row(none),null);
+  assert.equal(row(entry('running','claude'), ''),null,'no Session named');
 });
 
-test('blank bound rows receive their agent icon before any prompt and relinquish it to the native slot',t=>{
-  const previousDocument=globalThis.document;globalThis.document={createElement:()=>new FakeNode()};t.after(()=>{globalThis.document=previousDocument;});
-  const title=appTitle(),row=new FakeNode();row.children=[new FakeNode(),title];row.children.forEach(node=>{node.parentNode=row;});row.querySelector=searchRow(row);
-  const root={querySelector:selector=>selector==='[data-row-key="session:fresh"]'?row:null};
-  const sessions={fresh:{blank:true}},entries={fresh:{agent:'codex',status:'idle'}},owned=new Map();
-  reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
-  // The mark stands in the row before the title; the title keeps only what the app put in it.
-  assert.equal(title.previousSibling.className,'rssh-agent-title-icon');assert.equal(title.dataset.rsshAgent,'codex');assert.match(title.previousSibling.style.maskImage,/^url\(/);assert.equal(owned.size,1);
-  assert.equal(row.children.length,3,'the leading cell, the mark, the title');assert.equal(row.children[1].parentNode,row);assert.equal(title.children.length,0);
-  reconcileBlankSessionAgentMarks({root,sessions,entries,owned});assert.equal(row.children.length,3);assert.equal(title.children.length,0);
-  const codexMask=title.previousSibling.style.maskImage;entries.fresh={agent:'claude',status:'idle'};reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
-  assert.equal(title.dataset.rsshAgent,'claude');assert.notEqual(title.previousSibling.style.maskImage,codexMask);assert.equal(row.children.length,3);assert.equal(title.children.length,0);
-  // A change in the row that takes the mark out of it: it is painted again, before the title.
-  const removed=title.previousSibling;row.children=row.children.filter(node=>node!==removed);removed.parentNode=null;reconcileBlankSessionAgentMarks({root,sessions,entries,owned});
-  assert.equal(title.previousSibling.className,'rssh-agent-title-icon');assert.equal(title.dataset.rsshAgent,'claude');assert.equal(row.children.length,3);
-  sessions.fresh.blank=false;reconcileBlankSessionAgentMarks({root,sessions,entries,owned});assert.equal(owned.size,0);assert.equal(title.previousSibling.className,'rssh-agent-title-icon');
-  sessions.fresh.blank=true;reconcileBlankSessionAgentMarks({root,sessions,entries,owned});assert.equal(owned.size,1);
-  reconcileBlankSessionAgentMarks({root,sessions,entries:{},owned});assert.equal(markBefore(title),null,'the mark is taken away');assert.equal(title.dataset.rsshAgent,undefined);assert.equal(row.children.length,2,'and the row is as the app drew it');
-});
-
-test('agent mark remains a trailing slot and never registers a leading cell',()=>{
-  const calls=[],registrations=[];
-  const dispose=installSessionAgentMark({slots:{inject(name,fn){calls.push(name);return fn();},register(options,component){registrations.push({options,component});return()=>{};}}},{});
-  assert.deepEqual(calls,['sidebar.session.row.trailing']);assert.equal(registrations[0].options.id,'remote-ssh.agent');assert.equal(registrations[0].options.order,-100);const entry=registrations[0].component({});const drawn=typeof entry.type?.prototype?.render==='function'?new entry.type(entry.props).render():entry;assert.equal(drawn.type,RemoteSessionAgentMark,'the entry registered is the agent mark, drawn through the guard');assert.equal(typeof dispose,'function');
-});
-
-test('an agent whose mark is the official picture has it drawn by the stylesheet, in its own colours and with no mask over it; one whose mark is a mask has that and nothing else',t=>{
-  const hers=fixture(t,{agent:'hermes'}),picture=hers.getTitle().previousSibling;
-  assert.equal(hers.getTitle().dataset.rsshAgent,'hermes');
-  assert.equal(picture.className,'rssh-agent-title-icon');assert.equal(picture.style.display,'','the mark is shown');
-  assert.equal(picture.dataset.rsshMark,'image','and the stylesheet is told to draw the picture');
-  assert.equal(picture.style.maskImage,'');assert.equal(picture.style.webkitMaskImage,'','with no mask over it');
-  const his=fixture(t,{agent:'claude'}),mask=his.getTitle().previousSibling;
-  assert.equal(mask.dataset.rsshMark,undefined,'a one-colour mark carries no picture');
-  assert.match(mask.style.maskImage,/^url\("data:image\/svg\+xml,/);assert.equal(mask.style.display,'');
+test('the row\u2019s mark is offered to the app in the Sidebar\u2019s leading cell only, once, under the plugin\u2019s own name, with the one overview it reads',()=>{
+  const calls=[],registrations=[];const store={getSnapshot:()=>({byId:{}}),subscribe:()=>()=>{}};
+  const dispose=installSessionStatus({slots:{inject(name,fn){calls.push(name);return fn();},register(options,component){registrations.push({options,component});return()=>{};}}},store);
+  assert.deepEqual(calls,['sidebar.session.row.leading']);assert.equal(registrations.length,1,'one registration for every row: none per row');
+  const [registered]=registrations;
+  assert.equal(registered.options.name,'sidebar.session.row.leading');assert.equal(registered.options.id,'remote-ssh.status');assert.equal(registered.options.order,0);
+  assert.equal(registered.options.locale,'namespace');assert.equal(registered.options.inject().hooks.remoteSessionStatuses,store);
+  const offered=registered.component({});assert.equal(offered.type,RemoteSessionStatus,'what is registered is the row\u2019s component itself, through the guard');assert.deepEqual(offered.props,{});
+  assert.equal(typeof dispose,'function');
+  // Nothing is registered beside the row's time any more for the mark, and nothing in the page looks for the app's rows.
+  assert.doesNotMatch(source,/sidebar\.session\.row\.trailing|MutationObserver|querySelector|closest\(|data-row-key|_title_|insertBefore|previousSibling/);
+  assert.equal(readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8').includes('session-agent'),false,'no module of the mark\u2019s own is loaded any more');
 });

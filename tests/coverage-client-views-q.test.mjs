@@ -10,9 +10,11 @@ import { spawnSync } from 'node:child_process';
 // The mark beside a remote conversation in the session list (src/client/session-status.js), as a person sees it: drawn
 // into a real DOM for rows of the list, and following the one overview of remote sessions the plugin keeps
 // (src/client/session-status-store.js, the real one), which is fed here the events the Host sends on that overview.
-// The mark is mounted the way the app mounts what a plugin registers for a row: with the overview the registration
-// names as its source, and the plugin's words for the row's language. What is not real here is what surrounds the row
-// in the app — the list, its styles, DSH's locale — and the Host itself.
+// The mark is mounted the way the app mounts what a plugin registers for a row (dsh-client-ui-workspace, the seat
+// `sidebar.session.row.leading`): the row's Session alone as the owner's props, the overview the registration names as
+// its source, and the plugin's words for the row's language. What is not real here is what surrounds the row in the
+// app — the list, its styles, DSH's locale — and the Host itself; nothing here stands in for the app's row to prove where
+// the mark lands: that is the seat's, and the seat is what the registration names.
 //
 // Opt in with two variables, as tests/forwards-panel.test.mjs does. DSH_UI_DEPS names a directory whose node_modules
 // hold react, react-dom and jsdom; DSH_NODE_EXECUTABLE names the DSH's own Electron, whose Node runs them.
@@ -78,15 +80,16 @@ if (!installed || !uiDeps) {
     installSessionStatus(ctx, store);
     return { entries: registered, entry: registered[0] };
   }
-  // One row of the session list with the mark's seat in it, as the app draws the row for that Session.
+  // The seat of one row, as the app hands it to the plugin's component for that Session: nothing of the app's row is imitated.
   async function showRow(entry, sessionId) {
     const container = document.createElement('div'); container.setAttribute('role', 'treeitem'); document.body.append(container);
     const root = createRoot(container);
     const props = { sessionId, t, useRemoteSessionStatuses: hookOf(entry.face.hooks.remoteSessionStatuses) };
-    await act(async () => { flushSync(() => root.render(React.createElement('div', { className: 'row' }, React.createElement(entry.component, props), React.createElement('span', { className: 'title' }, 'the conversation\u2019s title')))); });
+    await act(async () => { flushSync(() => root.render(React.createElement(entry.component, props))); });
     return { container, unmount: async () => { await act(async () => { root.unmount(); }); container.remove(); },
       mark: () => container.querySelector('[role="img"].rssh-session-status, [role="img"][title]'),
-      seat: () => container.querySelector('.row').firstChild };
+      seat: () => container.firstChild, agentMark: () => container.querySelector('.rssh-agent-mark'), box: () => container.querySelector('.rssh-session-agent'),
+      corner: () => container.querySelector('.rssh-session-agent-dot') };
   }
 
   // ---- The Host's overview ----
@@ -125,7 +128,7 @@ if (!installed || !uiDeps) {
       // Quiet, stopped, away from the overview, of a state not known, or never reported: no mark, and no empty circle in its place.
       for (const id of ['quiet', 'stopped', 'away', 'odd', 'never-reported']) {
         assert.equal(mark(id), null, id);
-        assert.equal(rows[id].seat().matches('.title'), true, id + ': the seat draws nothing, not even an empty element');
+        assert.equal(rows[id].seat(), null, id + ': the seat draws nothing, not even an empty element');
       }
     } finally { for (const row of Object.values(rows)) await row.unmount(); store.dispose(); }
   });
@@ -219,5 +222,68 @@ if (!installed || !uiDeps) {
         } finally { await english.unmount(); }
       } finally { language = 'zh'; }
     } finally { store.dispose(); }
+  });
+
+  // ---- The Agent's mark, in the same seat ----
+  const agentSession = (sessionId, status, agent, extra = {}) => ({ sessionId, status, agent, ...extra });
+  test('a row whose Session the Host names an Agent for shows that Agent\u2019s mark alone while the Agent is quiet — saying nothing — and the status at the corner of the same mark once there is one, the whole named for the status', async () => {
+    const store = overview([agentSession('s', 'idle', 'claude')]);
+    const { entry } = slotFor(store);
+    const row = await showRow(entry, 's');
+    try {
+      const mark = row.agentMark();
+      assert.ok(mark, 'the Agent\u2019s mark is drawn in the seat'); assert.equal(mark.getAttribute('data-rssh-mark'), 'mask'); assert.match(mark.style.maskImage, /^url\("data:image\/svg\+xml,/, 'a one-colour mask in the colour of the cell');
+      assert.equal(mark.getAttribute('aria-hidden'), 'true', 'the mark alone says nothing to what reads the page');
+      assert.equal(row.mark(), null, 'nothing is named while the Agent is quiet'); assert.equal(row.corner(), null, 'and no status is drawn, nor an empty place for one');
+      // The Agent starts a turn: the status appears at the corner of the same mark, and the whole is named for the status.
+      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'running', 'claude') }));
+      assert.equal(row.agentMark(), mark, 'the same mark: nothing of it is drawn again');
+      assert.equal(row.mark(), row.box(), 'the box of the mark is what is named'); assert.equal(row.box().getAttribute('aria-label'), words.running); assert.equal(row.box().getAttribute('title'), words.running);
+      assert.equal(row.corner().getAttribute('data-state'), 'ongoing'); assert.equal(row.corner().getAttribute('aria-hidden'), 'true', 'the status is not named twice');
+      assert.equal(row.box().querySelector('[onclick], button'), null, 'nothing to click: the row\u2019s mark only says');
+      // Waiting for approval: said so, in words, with the app\u2019s warning mark at the corner.
+      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'waiting', 'claude', { waitingFor: 'permission' }) }));
+      assert.equal(row.box().getAttribute('aria-label'), words.permission); assert.equal(row.corner().getAttribute('data-state'), 'warning');
+      // A heartbeat changes nothing on the row: the same elements stay.
+      const box = row.box(), corner = row.corner(); await said(() => store.receive({ type: 'heartbeat' }));
+      assert.equal(row.box(), box); assert.equal(row.corner(), corner);
+      // Quiet again: the status goes; the mark stays as it was, and nothing is named.
+      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'idle', 'claude') }));
+      assert.equal(row.corner(), null); assert.equal(row.mark(), null); assert.equal(row.agentMark(), mark);
+      // The overview loses its connection: the Agent is still the one the Host named, so its mark stays; no state is claimed.
+      await said(() => store.unknown());
+      assert.equal(row.agentMark(), mark, 'the mark stays'); assert.equal(row.corner(), null);
+      // The Host revokes the overview: nothing the Host confirmed remains, and nothing is drawn.
+      await said(() => store.receive({ type: 'reset', reason: 'access_revoked' }));
+      assert.equal(row.seat(), null, 'nothing is drawn, not even an empty element');
+    } finally { await row.unmount(); store.dispose(); }
+  });
+
+  test('a row whose Agent has no known mark shows the status alone, as a row without an Agent does — and a row handed the entry of another Session shows nothing', async () => {
+    const store = overview([session('run', 'running')]);
+    const { entry } = slotFor(store);
+    // The overview carries only the Agents the Host knows (the store keeps no other), so the component\u2019s own guard is asked directly, through a Hook reading entries the store would not hold.
+    const snapshot = { byId: { x: { sessionId: 'x', status: 'running', agent: 'an-agent-without-a-mark' }, y: { sessionId: 'elsewhere', status: 'running', agent: 'claude' } } };
+    const source = { getSnapshot: () => snapshot, subscribe: () => () => {} };
+    const { remoteSessionStatuses, ...hooks } = entry.face.hooks; const strange = { ...entry, face: { hooks: { ...hooks, remoteSessionStatuses: source } } };
+    const x = await showRow(strange, 'x'), y = await showRow(strange, 'y');
+    try {
+      assert.equal(x.mark()?.getAttribute('aria-label'), words.running); assert.equal(x.agentMark(), null, 'no mark for an Agent without one — and nothing in its place'); assert.equal(x.corner(), null);
+      assert.equal(x.mark().getAttribute('class'), null, 'no box of a mark'); assert.equal(x.mark().firstElementChild.getAttribute('class'), 'rssh-native-spinner rssh-session-status-dot', 'the status as it always was');
+      assert.equal(y.seat(), null, 'an entry of another Session is not this row\u2019s: nothing is drawn');
+    } finally { await x.unmount(); await y.unmount(); store.dispose(); }
+  });
+
+  test('unmounted, the seat leaves nothing in the page: no mark, no status, and nothing written on anything else', async () => {
+    const store = overview([agentSession('s', 'running', 'hermes')]);
+    const { entry } = slotFor(store);
+    const row = await showRow(entry, 's');
+    try {
+      assert.equal(row.agentMark().getAttribute('data-rssh-mark'), 'image', 'Hermes\u2019 mark is its official picture, never a mask'); assert.equal(row.agentMark().getAttribute('style'), null);
+      assert.equal(row.box().getAttribute('aria-label'), words.running); assert.equal(row.corner().getAttribute('data-state'), 'ongoing');
+      assert.deepEqual([...row.container.attributes].map(attribute => attribute.name), ['role'], 'the row is as the test made it: the seat wrote nothing on it');
+    } finally { await row.unmount(); store.dispose(); }
+    assert.equal(row.container.childNodes.length, 0, 'unmounted, nothing of the seat remains');
+    assert.equal(document.querySelectorAll('.rssh-session-agent, .rssh-agent-mark, .rssh-session-status-dot, .rssh-session-agent-dot').length, 0, 'and nothing of it is left anywhere in the page');
   });
 }

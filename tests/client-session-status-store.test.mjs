@@ -41,7 +41,7 @@ test('EOF marks known statuses unknown, reconnect snapshot replaces stale sessio
   f.requests[1].receive({type:'snapshot',sessions:[{sessionId:'new',status:'idle'}]});
   assert.deepEqual(Object.keys(f.store.getSnapshot().byId),['new']);f.store.dispose();
 });
-test('transport unknown preserves the authoritative agent identity for blank-row icons',async()=>{
+test('transport unknown preserves the authoritative agent identity for the row\u2019s Agent mark',async()=>{
   const f=fixture();f.store.start();f.requests[0].receive({type:'upsert',session:{sessionId:'fresh',status:'idle',agent:'claude'}});f.requests[0].resolve();await f.store.task;
   assert.deepEqual(f.store.getSnapshot().byId.fresh,{sessionId:'fresh',status:'unknown',agent:'claude'});f.store.dispose();
 });
@@ -83,6 +83,7 @@ test('timer calls retain browser receivers and integration owns lifecycle once',
   const index=readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8');
   assert.match(source,/globalThis.setTimeout\(fn,ms\)/);assert.match(source,/globalThis.clearTimeout\(id\)/);
   assert.match(index,/sessionStatuses.start\(\);return \(\)=>sessionStatuses.dispose\(\)/);
-  assert.match(index,/installBlankSessionAgentMarks\(ctx,sessionStatuses\)/);
+  // The row's mark is the one registration on the Sidebar's leading cell; nothing else is installed for it, and no module of a DOM-painted mark is loaded.
+  assert.match(index,/installSessionStatus\(ctx,sessionStatuses\)/);assert.doesNotMatch(index,/installBlankSessionAgentMarks|installSessionAgentMark|session-agent/);
   assert.doesNotMatch(source,/acpAttach|acpResume|sessionBackend|localStorage|sessionStorage/);
 });

@@ -51,8 +51,9 @@ test('status styles are calm, centered and theme-token only',async()=>{
   assert.match(css,/\.rssh-status-actions/);assert.match(css,/\.rssh-prepare-list/);
   assert.match(css,/prefers-reduced-motion: reduce/);
   assert.equal((await transform(css,{loader:'css'})).warnings.length,0);
+  // The Sidebar's own fill is the one token added for the session list: the disc under the status at the corner of an Agent's mark is the fill the row rests on (src/client/styles.css, .rssh-session-agent-dot).
   const vars=[...css.matchAll(/var\((--[\w-]+)/g)].map(match=>match[1]);
-  assert.ok(vars.every(name=>['--dsw-alias-','--dsw-radius-','--dsw-specific-input-major','--dsw-specific-selector','--dsw-elevation-soft','--dsw-specific-bubble','--dsw-specific-menu','--dsw-menu-backdrop-filter','--dsw-elevation-prominent','--dsw-font-','--ds-font-','--dsh-'].some(prefix=>name.startsWith(prefix))));
+  assert.ok(vars.every(name=>['--dsw-alias-','--dsw-radius-','--dsw-specific-input-major','--dsw-specific-selector','--dsw-elevation-soft','--dsw-specific-bubble','--dsw-specific-menu','--dsw-specific-sidebar-fill','--dsw-menu-backdrop-filter','--dsw-elevation-prominent','--dsw-font-','--ds-font-','--dsh-'].some(prefix=>name.startsWith(prefix))));
 });
 
 test('when the original remote owner is gone, the failure offers a separate rebuild that asks for confirmation',()=>{

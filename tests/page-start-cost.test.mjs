@@ -13,7 +13,10 @@ import { spawnSync } from 'node:child_process';
 // are counted — every search of the document the page makes, every callback its observers receive, every row part it draws,
 // every request — and the page's timers run on a clock the test moves, so a minute takes no time.
 // The owner's report this answers (3.0.0-rc.138 on DSH 0.3.0-rc.1): 「DeepSeek Harness 的前端 JavaScript 持续占满主线程，
-// 导致页面卡顿」. An unbounded count is the defect: work that does not stop when nothing more happens.
+// 导致页面卡顿」. An unbounded count is the defect: work that does not stop when nothing more happens. Since 3.0.0-rc.142 the
+// Agent's mark of a row is drawn through the Sidebar's own leading seat and nothing in the page searches the document or
+// watches it: the counts are kept to prove that — a search or an observer callback is a failure — and the mark is still
+// counted, so that a list with marks that never stops drawing them is caught.
 //
 // Opt in with two variables, as tests/coverage-client-views-r.test.mjs does. DSH_UI_DEPS names a directory whose node_modules
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -334,7 +337,9 @@ if (!installed || !uiDeps) {
       observe(target, options) { watched.set(this, target === document.body ? 'list' : 'row'); counts.observers++; return super.observe(target, options); }
     };
     undo.push(() => { globalThis.MutationObserver = Real; });
-    const own = new Real(records => { for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1 && node.classList.contains('rssh-agent-title-icon')) { counts.marks++; if (counts.marks > counts.cap) throw new Error('The mark was put in ' + counts.marks + ' times: what puts it in is set off by its own doing'); } });
+    // The Agent's mark, each time one is put in the page. (Looked for by walking the added nodes, not with a search: the meter counts searches, and must add none of its own.)
+    const marksIn = node => { let found = 0; for (let child = node.firstChild; child; child = child.nextSibling) found += child.nodeType === 1 ? marksIn(child) : 0; return found + (node.nodeType === 1 && node.hasAttribute('data-rssh-mark') ? 1 : 0); };
+    const own = new Real(records => { for (const record of records) for (const node of record.addedNodes) { const found = node.nodeType === 1 ? marksIn(node) : 0; if (found) { counts.marks += found; if (counts.marks > counts.cap) throw new Error('The mark was drawn ' + counts.marks + ' times: what draws it is set off by its own doing'); } } });
     own.observe(document.body, { childList: true, subtree: true }); undo.push(() => own.disconnect());
     const at = () => ({ ...counts });
     return { counts, at, since: mark => Object.fromEntries(Object.keys(counts).filter(key => key !== 'cap').map(key => [key, +(counts[key] - mark[key]).toPrecision(5)])), stop: () => { for (const one of undo.reverse()) one(); } };
@@ -407,63 +412,61 @@ if (!installed || !uiDeps) {
   const exactly = (name, counts, expected) => assert.deepEqual(Object.fromEntries(Object.keys(expected).map(key => [key, counts[key]])), expected, name);
   const total = asked => Object.values(byMethod(asked)).reduce((sum, value) => sum + value, 0);
 
-  test('at start the page’s work is bounded: the list growing costs the list’s observer one pass a row; the Host’s overview costs one pass and one mark a Session with an Agent — and, for the plugin’s own insertions, passes more that change nothing; a minute with nothing open costs one pass; each event costs one pass, of two searches per marked row, and moves no mark; a row the app draws again, or whose title the app replaces, keeps its mark in place', { timeout: 120_000 }, async t => {
+  test('at start the page’s work is bounded: the list growing, the Host’s overview arriving, a minute with nothing open, a burst of events, the list drawn again and titles replaced — none of it makes the page search the document or call an observer; the Agent’s mark of each row with a history is drawn once, when the overview names its Agent, and is not drawn again when its status comes or goes', { timeout: 120_000 }, async t => {
     const page = await started(t);
     let mark = page.counting.at();
     await listGrows(page.app, [...blankIds, ...agentedIds, ...ownIds].map(remoteRow));
     const grown = page.counting.since(mark);
     line(t, 'rows appearing one by one, before the overview:', grown);
-    exactly('no Session is known to have an Agent yet', grown, { marks: 0, rowCallbacks: 0, observers: 0 });
-    atMost('a row appearing', grown, { listCallbacks: ALL, searches: 3 * ALL });
+    // No Session is known to have an Agent yet: the seat of each row that has one draws nothing, and the page looks nothing up and watches nothing.
+    exactly('no Session is known to have an Agent yet', grown, { marks: 0, searches: 0, observers: 0, listCallbacks: 0, rowCallbacks: 0 });
+    assert.equal(document.querySelectorAll('[data-rssh-mark]').length, 0, 'no mark before the Host names an Agent');
 
     mark = page.counting.at();
     tells(() => page.feed().send({ type: 'snapshot', sessions: overview() })); await pause(15);
     const painted = page.counting.since(mark);
-    line(t, 'the overview arrives:', { ...painted, marksInPage: document.querySelectorAll('.rssh-agent-title-icon').length });
-    exactly('one mark for each Session with an Agent', painted, { marks: marked, observers: AGENTED });
-    // The plugin's own insertions set the list's observer off again; those passes find every mark in place and change nothing.
-    atMost('the plugin’s own insertions', painted, { listCallbacks: 2, searches: 4 * marked });
-    exactly('the plugin’s own insertions', painted, { rowCallbacks: 0 });
-    assert.equal(document.querySelectorAll('.rssh-agent-title-icon').length, marked, 'and no mark twice');
+    line(t, 'the overview arrives:', { ...painted, marksInPage: document.querySelectorAll('[data-rssh-mark]').length, rowsWithAMark: agentedIds.length });
+    // One mark for each Session with a history and an Agent: the Sidebar mounts a row's seats only for a row that is not blank, so the blank ones — which the app shows only while they are the current Session — get none.
+    exactly('one mark for each Session with a history and an Agent', painted, { marks: AGENTED, searches: 0, observers: 0, listCallbacks: 0, rowCallbacks: 0 });
+    assert.equal(document.querySelectorAll('[data-rssh-mark]').length, AGENTED, 'and no mark twice');
+    for (const sessionId of agentedIds) assert.ok(document.querySelector(`[data-row-key="session:${sessionId}"] .slot [data-rssh-mark]`), 'the mark is drawn in the row\u2019s leading cell');
+    for (const sessionId of blankIds) assert.equal(document.querySelector(`[data-row-key="session:${sessionId}"] [data-rssh-mark]`), null, 'a blank row has no seat, so no mark');
 
     mark = page.counting.at(); let asked = requests.length;
     await page.time.advance(60_000);
     const idle = { ...page.counting.since(mark), requests: total(asked) };
     line(t, 'a minute with nothing open and nothing changing:', { ...idle, timersAtSeconds: page.time.times() });
     // The Host's overview sends no heartbeat here, so its watch (45 s) runs out once and the stream is opened once more.
-    exactly('a minute idle', idle, { marks: 0, rowCallbacks: 0, listCallbacks: 0, requests: 1 });
+    exactly('a minute idle', idle, { marks: 0, searches: 0, rowCallbacks: 0, listCallbacks: 0, requests: 1 });
     assert.deepEqual(byMethod(asked), { sessionActivityEvents: 1 }, 'nothing is asked of the Host but the overview, once');
-    atMost('a minute idle', idle, { searches: 4 * marked });
 
     mark = page.counting.at(); asked = requests.length;
     tells(() => { for (const sessionId of [...blankIds, ...agentedIds]) page.feed().send({ type: 'upsert', session: { sessionId, status: 'running', agent: 'claude' } }); }); await pause(30);
     const burst = { ...page.counting.since(mark), requests: total(asked) };
-    line(t, 'a burst of one event per Session with an Agent:', burst);
-    // Each event is one pass over the blank Sessions, two searches each; each row that is not blank changes once — its status appears — and both observers look once.
-    exactly('a burst of events', burst, { marks: 0, rowCallbacks: AGENTED, requests: 0 });
-    atMost('a burst of events', burst, { listCallbacks: AGENTED, searches: 2 * BLANK * (marked + 1) + 2 * AGENTED });
+    line(t, 'a burst of one event per Session with an Agent:', { ...burst, statusesInPage: document.querySelectorAll('.rssh-session-agent-dot').length });
+    // Each row with a history and a mark now shows the status at the corner of the same mark: the mark is not drawn again, and nothing is looked up.
+    exactly('a burst of events', burst, { marks: 0, searches: 0, rowCallbacks: 0, listCallbacks: 0, requests: 0 });
+    assert.equal(document.querySelectorAll('[data-rssh-mark]').length, AGENTED, 'the same marks');
+    assert.equal(document.querySelectorAll('.rssh-session-agent-dot').length, AGENTED, 'a status at the corner of each');
 
     mark = page.counting.at(); asked = requests.length;
     // The app draws every row again, as it does when a workspace group is rebuilt.
     tells(() => page.app.rows.set(value => ({ byId: { ...value.byId } }))); await pause(15);
     const redrawn = { ...page.counting.since(mark), requests: total(asked) };
     line(t, 'the list drawn again with the same rows:', redrawn);
-    // The list's own notice costs one pass; the rows drawn again change nothing in the page, so the list's observer is not even called.
-    exactly('the list drawn again', redrawn, { marks: 0, requests: 0 });
-    atMost('the list drawn again', redrawn, { listCallbacks: 1 });
-    atMost('the list drawn again', redrawn, { searches: 4 * marked });
+    exactly('the list drawn again', redrawn, { marks: 0, searches: 0, rowCallbacks: 0, listCallbacks: 0, requests: 0 });
 
+    // The app replaces the title of every row that has a history, as it does when a title is mounted anew. (The titles are found before the count begins: the test\u2019s own lookups are counted too.)
+    const titles = agentedIds.map(sessionId => document.querySelector(`[data-row-key="session:${sessionId}"] .row_title`));
     mark = page.counting.at();
-    // The app replaces the title of every row that has a history, as it does when a title is mounted anew.
-    for (const sessionId of agentedIds) { const old = document.querySelector(`[data-row-key="session:${sessionId}"] .row_title`); tells(() => old.replaceWith(old.cloneNode(true))); }
+    for (const old of titles) tells(() => old.replaceWith(old.cloneNode(true)));
     await pause(30);
     const retitled = page.counting.since(mark);
     line(t, 'the app replaces the title of every row with a history:', retitled);
-    exactly('titles replaced', retitled, { marks: 0, rowCallbacks: AGENTED, listCallbacks: 1 });
-    for (const sessionId of agentedIds) assert.ok(document.querySelector(`[data-row-key="session:${sessionId}"] .row_title`).previousElementSibling?.classList.contains('rssh-agent-title-icon'), 'the mark stays directly before the new title');
-    assert.equal(document.querySelectorAll('.rssh-agent-title-icon').length, marked, 'a mark for each Session with an Agent, and no more');
+    exactly('titles replaced', retitled, { marks: 0, searches: 0, rowCallbacks: 0, listCallbacks: 0 });
+    assert.equal(document.querySelectorAll('[data-rssh-mark]').length, AGENTED, 'a mark for each Session with an Agent, and no more');
     mark = page.counting.at(); await pause(30);
-    exactly('and then it is still', page.counting.since(mark), { marks: 0, rowCallbacks: 0, listCallbacks: 0 });
+    exactly('and then it is still', page.counting.since(mark), { marks: 0, searches: 0, rowCallbacks: 0, listCallbacks: 0 });
   });
 
   test('when the Host does not answer at start, the page asks again a bounded number of times in the first minute — and after it, no more than its backoff allows — and searches for and draws nothing meanwhile', async t => {
@@ -476,8 +479,7 @@ if (!installed || !uiDeps) {
     assert.ok(first.sessionBackend >= 6 && first.sessionBackend <= 8, 'asked once and again a few times: ' + first.sessionBackend);
     assert.ok((first.listWorkspaces || 0) <= 1, 'the workspaces are asked for once');
     assert.ok((first.sessionActivityEvents || 0) <= 7 && (first.sessionActionEvents || 0) <= 9, 'each stream is opened again at a growing interval: ' + JSON.stringify(first));
-    exactly('no mark is put in or moved meanwhile', meanwhile, { marks: 0, rowCallbacks: 0 });
-    atMost('the page waiting for the Host', meanwhile, { searches: 8 });
+    exactly('no mark is drawn meanwhile, and nothing is looked up or watched', meanwhile, { marks: 0, searches: 0, observers: 0, rowCallbacks: 0, listCallbacks: 0 });
     asked = requests.length;
     await page.time.advance(60_000);
     const second = byMethod(asked);
@@ -508,7 +510,7 @@ if (!installed || !uiDeps) {
     assert.ok(byMethod(0).sessionBackend <= 2, 'a refusal is an answer: it is not asked for again');
   });
 
-  test('a turn the plugin did not record, running in a remote conversation that is open and idle: for each change the page does a bounded amount of work, asks the Host once about the conversation, and starts nothing', async t => {
+  test('a turn the plugin did not record, running in a remote conversation that is open and idle: for each change the page asks the Host once about the conversation, searches nothing, watches nothing and starts nothing', async t => {
     host({ s1: bound('s1') });
     const page = await started(t, { timers: false, backend: args => (args.sessionId === 's1' ? bound('s1') : native(args.sessionId)) });
     await listGrows(page.app, [row('s1', { cwd: '/mirror/w1/s1', displayTitle: 'A remote conversation' }), ...agentedIds.map(remoteRow), ...blankIds.map(remoteRow)]);
@@ -528,10 +530,8 @@ if (!installed || !uiDeps) {
     }
     const turn = { ...page.counting.since(mark), requests: byMethod(asked) };
     line(t, STEPS + ' steps of a turn the plugin did not record:', turn);
-    exactly('a turn in a remote conversation', turn, { marks: 0 });
-    // Per step: a pass over the blank Sessions for the event, one for the row the app drew again and one for the status that appeared in it — two searches per blank Session each — and one look by that row's own observer.
-    exactly('a turn in a remote conversation', turn, { rowCallbacks: STEPS });
-    atMost('a turn in a remote conversation', turn, { listCallbacks: 2 * STEPS, searches: STEPS * (6 * BLANK + 12) });
+    // The row's mark stays in place while its status changes at each step, and the page looks nothing up and watches nothing: the test's own lookups (drawn, below) are the only searches, and there are few.
+    exactly('a turn in a remote conversation', turn, { marks: 0, rowCallbacks: 0, listCallbacks: 0, searches: 0 });
     assert.equal(turn.requests.sessionBackend, STEPS, 'the Host is asked about the conversation once for each change of what is recorded');
     assert.deepEqual(Object.keys(turn.requests), ['sessionBackend'], 'and nothing else is asked: no Agent is started, resumed or prompted');
     assert.equal(conversation.state(), 'plugin', 'and the page stays the plugin’s');

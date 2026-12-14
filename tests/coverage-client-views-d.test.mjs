@@ -767,63 +767,82 @@ if (!installed || !uiDeps) {
       assert.equal(observersOf(body).length, 0, 'closed, its size is no longer watched');
     } finally { await page.unmount(); }
   });
-  // ---- session-agent.js ----
-  const { installBlankSessionAgentMarks, RemoteSessionAgentMark, installSessionAgentMark } = await import('../src/client/session-agent.js');
+  // ---- session-status.js: the Agent's mark and the status of a remote conversation, in the leading cell the Sidebar gives its row ----
+  const { RemoteSessionStatus, installSessionStatus, messages: sessionStatusWords } = await import('../src/client/session-status.js');
   // A store as the plugin's are: read by snapshot, watched by subscription.
   function store(snapshot) {
     const listeners = new Set(); let current = snapshot; const api = { reads: 0, getSnapshot: () => { api.reads++; return current; },
       subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); }, set(next) { current = next; for (const listener of listeners) listener(); } };
     return api;
   }
-  // A row of the session list as the app draws it: a leading cell, then the title.
-  function sessionRow(id, title = 'A session') {
-    const row = document.createElement('div'); row.setAttribute('data-row-key', 'session:' + id); row.setAttribute('role', 'treeitem');
-    row.append(document.createElement('span')); const name = document.createElement('span'); name.className = 'native_title_x1'; name.textContent = title; row.append(name); return row;
-  }
-  const settleDom = () => sleep(5);
-  // The title of a row the app drew, and the plugin's mark of it, which stands in the row directly before the title — never inside it.
-  const titleOf = row => row.querySelector('[class*="native_title_"]');
-  const iconOf = title => title.previousElementSibling?.classList.contains('rssh-agent-title-icon') ? title.previousElementSibling : null;
-  test('a session row with nothing drawn in it yet gets its agent\'s mark, keeps it through the list\'s changes, and gives it up when the app draws the row', async () => {
-    const holder = document.createElement('div'); document.body.append(holder);
-    const rows = { one: sessionRow('one'), two: sessionRow('two'), three: sessionRow('three'), four: sessionRow('four') }; Object.values(rows).forEach(row => holder.append(row));
-    const sessions = store({ byId: { one: { blank: true }, two: { blank: true }, three: { blank: false }, four: { blank: true } } });
-    const entries = store({ byId: { one: { agent: 'claude' }, three: { agent: 'claude' }, four: { agent: 'codex' } } });
-    const cleanups = []; const ctx = { sessions: { list: sessions }, effect: effect => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); } };
+  // The Hook the app makes of a source a registration names: `use<Name>(selector)`, which reads the source and follows it.
+  const useStatuses = statuses => selector => { const read = () => selector(statuses.getSnapshot()); return React.useSyncExternalStore(statuses.subscribe, read, read); };
+  // The plugin's words for a row, as the app hands them to the component (the registration names the plugin's namespace).
+  const words = (key, params = {}) => (sessionStatusWords.zh[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+  // The row's component as the Sidebar's seat hands it to the row (dsh-client-ui-workspace, SessionNodeItem): the row's Session alone — the owner's props — the plugin's words, and a Hook reading the one overview the registration names.
+  const seat = (statuses, sessionId, t = words) => RemoteSessionStatus({ sessionId, t, useRemoteSessionStatuses: useStatuses(statuses) });
+  // The same as a component, to be drawn with the owner's props.
+  const rowOf = statuses => ({ sessionId }) => seat(statuses, sessionId);
+  const said = (statuses, byId) => act(async () => { statuses.set({ byId }); });
+  const entry = (sessionId, status, extra = {}) => ({ sessionId, status, ...extra });
+  test('a row shows the Agent\u2019s mark alone when the Host\u2019s entry for that Session names an Agent and gives no state — saying nothing to what reads the page — and nothing at all when the Host has said nothing for that Session', async () => {
+    const statuses = store({ byId: { claude: entry('claude', 'idle', { agent: 'claude' }), quiet: entry('quiet', 'idle'), stray: entry('elsewhere', 'running', { agent: 'claude' }) } });
+    const page = await mount(rowOf(statuses), { sessionId: 'claude' });
     try {
-      installBlankSessionAgentMarks(ctx, entries);
-      const marked = iconOf(titleOf(rows.one));
-      assert.equal(titleOf(rows.one).dataset.rsshAgent, 'claude', 'the row\'s title carries the agent\'s name');
-      assert.equal(marked.nextElementSibling, titleOf(rows.one), 'the mark stands in the row, directly before the title'); assert.equal(marked.parentElement, rows.one); assert.equal(titleOf(rows.one).children.length, 0, 'and the title itself is as the app drew it');
-      assert.equal(marked.className, 'rssh-agent-title-icon'); assert.equal(marked.getAttribute('aria-hidden'), 'true'); assert.equal(marked.style.display, '', 'the mark is shown');
-      assert.ok(marked.style.maskImage.startsWith('url("data:image/svg+xml'), 'painted with the agent\'s own mark');
-      assert.equal(iconOf(titleOf(rows.two)), null, 'a row whose agent is not known yet gets no mark');
-      assert.equal(iconOf(titleOf(rows.three)), null, 'a row the app draws itself is left to the app');
-      await settleDom(); const reads = entries.reads;
-      holder.append(document.createElement('p'));
-      await settleDom();
-      assert.equal(entries.reads, reads, 'a change elsewhere in the page is no reason to look again');
-      // The app draws a row: its title is replaced, and the mark follows the title.
-      const replacement = document.createElement('span'); replacement.className = 'native_title_x2'; replacement.textContent = 'A session, renamed';
-      titleOf(rows.one).replaceWith(replacement); await settleDom();
-      assert.ok(entries.reads > reads, 'a change in a session row is looked at');
-      assert.equal(replacement.dataset.rsshAgent, 'claude'); assert.ok(iconOf(replacement)?.className === 'rssh-agent-title-icon', 'a mark is painted in the row before the new title'); assert.equal(rows.one.querySelectorAll('.rssh-agent-title-icon').length, 1, 'and only one'); assert.equal(replacement.children.length, 0, 'and the new title itself is as the app drew it');
-      // A row that is no longer blank gives its mark to the app's own slot.
-      sessions.set({ byId: { one: { blank: false }, two: { blank: true }, four: { blank: true } } }); await settleDom();
-      assert.ok(iconOf(replacement), 'the mark already painted stays for the app\'s slot to adopt');
-      const readsAfter = entries.reads; iconOf(replacement).remove(); await settleDom();
-      assert.equal(iconOf(replacement), null, 'but is no longer kept up by the plugin');
-      assert.equal(entries.reads > readsAfter || iconOf(replacement) === null, true);
-      entries.set({ byId: { one: { agent: 'codex' }, four: { agent: 'codex' } } }); await settleDom();
-      assert.equal(replacement.dataset.rsshAgent, 'claude', 'and a later change of agent is not painted into it');
-      // A new row appears: it is marked at once.
-      const five = sessionRow('five'); holder.append(five); entries.set({ byId: { four: { agent: 'codex' }, five: { agent: 'claude' } } });
-      sessions.set({ byId: { two: { blank: true }, four: { blank: true }, five: { blank: true } } }); await settleDom();
-      assert.equal(titleOf(five).dataset.rsshAgent, 'claude'); assert.equal(titleOf(rows.four).dataset.rsshAgent, 'codex');
-      for (const cleanup of cleanups.splice(0)) cleanup();
-      assert.equal(iconOf(titleOf(five)), null, 'closed, the marks the plugin painted are taken away'); assert.equal(titleOf(five).dataset.rsshAgent, undefined);
-      assert.equal(rows.four.querySelector('.rssh-agent-title-icon'), null); assert.equal(titleOf(rows.four).dataset.rsshAgent, undefined);
-    } finally { for (const cleanup of cleanups.splice(0)) cleanup(); holder.remove(); }
+      const box = page.container.firstElementChild;
+      assert.equal(box.tagName, 'SPAN'); assert.equal(box.className, 'rssh-session-agent', 'the mark\u2019s box, which the leading cell holds');
+      for (const said of ['role', 'title', 'aria-label']) assert.equal(box.getAttribute(said), null, 'a mark alone is not named: ' + said);
+      const mark = box.querySelector('.rssh-agent-mark');
+      assert.equal(mark.getAttribute('aria-hidden'), 'true'); assert.equal(mark.getAttribute('data-rssh-mark'), 'mask'); assert.match(mark.style.maskImage, /^url\("data:image\/svg\+xml,/, 'a one-colour mask in the colour of the cell');
+      assert.equal(box.querySelector('.rssh-native-dot, svg'), null, 'no status, and no empty place for one');
+      assert.equal(statuses.reads > 0, true, 'the overview was read for this Session');
+      // The Host has said nothing of this Session: nothing is drawn — not even an empty element.
+      await page.rerender(rowOf(statuses), { sessionId: 'quiet' });
+      assert.equal(page.container.firstElementChild, null, 'no entry: the seat draws nothing');
+      // What the Host said was of another Session: a row never borrows it.
+      await page.rerender(rowOf(statuses), { sessionId: 'stray' });
+      assert.equal(page.container.firstElementChild, null, 'an entry of another Session is not this row\u2019s');
+    } finally { await page.unmount(); }
+    assert.equal(document.querySelectorAll('.rssh-session-agent, .rssh-agent-mark').length, 0, 'unmounted, nothing of the row is left in the page');
+  });
+  test('with a state, the status comes at the corner of the Agent\u2019s mark and the whole is named for the state; the mark itself is the same element as the state comes and goes', async () => {
+    const statuses = store({ byId: { s: entry('s', 'idle', { agent: 'claude' }) } });
+    const page = await mount(rowOf(statuses), { sessionId: 's' });
+    try {
+      const box = page.container.firstElementChild, mark = box.querySelector('.rssh-agent-mark');
+      await said(statuses, { s: entry('s', 'running', { agent: 'claude' }) });
+      assert.equal(page.container.firstElementChild, box, 'the same box'); assert.equal(box.querySelector('.rssh-agent-mark'), mark, 'the same mark: nothing of it flickers');
+      assert.equal(box.getAttribute('role'), 'img'); assert.equal(box.getAttribute('title'), '远端运行中'); assert.equal(box.getAttribute('aria-label'), '远端运行中');
+      const spinner = box.querySelector('.rssh-session-agent-dot');
+      assert.equal(spinner.tagName.toLowerCase(), 'svg'); assert.equal(spinner.getAttribute('data-state'), 'ongoing'); assert.equal(spinner.getAttribute('aria-hidden'), 'true', 'the status is not named twice');
+      assert.equal(spinner.getAttribute('width'), '10', 'the app\u2019s own spinner, small enough for the corner of the mark');
+      assert.equal(box.querySelector('[onclick], button'), null, 'nothing to click: the row\u2019s mark only says');
+      await said(statuses, { s: entry('s', 'waiting', { agent: 'claude', waitingFor: 'permission' }) });
+      assert.equal(box.getAttribute('aria-label'), '远端等待审批');
+      const dot = box.querySelector('.rssh-session-agent-dot');
+      assert.equal(dot.getAttribute('data-state'), 'warning'); assert.equal(dot.style.width, '10px'); assert.equal(dot.style.height, '10px'); assert.equal(box.querySelector('.rssh-agent-mark'), mark);
+      // Quiet again: the status goes, and the mark is as it was, unnamed.
+      await said(statuses, { s: entry('s', 'idle', { agent: 'claude' }) });
+      assert.equal(box.querySelector('.rssh-session-agent-dot'), null); assert.equal(box.getAttribute('role'), null); assert.equal(box.querySelector('.rssh-agent-mark'), mark);
+      // The overview losing its connection leaves the Agent\u2019s mark — the Host named it — and shows no state, as the store keeps the Agent and not the state.
+      await said(statuses, { s: entry('s', 'unknown', { agent: 'claude' }) });
+      assert.equal(box.querySelector('.rssh-session-agent-dot'), null); assert.ok(box.querySelector('.rssh-agent-mark'), 'the mark stays');
+      // Nothing confirmed any more (the overview reset): nothing is drawn.
+      await said(statuses, {});
+      assert.equal(page.container.firstElementChild, null);
+    } finally { await page.unmount(); }
+  });
+  test('a state without a known mark is drawn alone, as it always was: the app\u2019s own mark at its own size, named, with no box of a mark', async () => {
+    const statuses = store({ byId: { s: entry('s', 'running', { agent: 'an-agent-without-a-mark' }) } });
+    const page = await mount(rowOf(statuses), { sessionId: 's' });
+    try {
+      const named = page.container.firstElementChild;
+      assert.equal(named.tagName, 'SPAN'); assert.equal(named.className, ''); assert.equal(named.getAttribute('role'), 'img');
+      assert.equal(named.getAttribute('title'), '远端运行中'); assert.equal(named.getAttribute('aria-label'), '远端运行中');
+      assert.equal(named.children.length, 1); assert.equal(named.firstElementChild.getAttribute('class'), 'rssh-native-spinner rssh-session-status-dot');
+      assert.equal(named.firstElementChild.getAttribute('width'), '14', 'the app\u2019s own size for its spinner, as before');
+      assert.equal(page.container.querySelector('.rssh-session-agent, .rssh-agent-mark, .rssh-session-agent-dot'), null, 'no mark, and no box or corner for one');
+    } finally { await page.unmount(); }
   });
   test('a row of a Hermes conversation shows the mark as the official picture, which the stylesheet draws in its own colours — its dark picture in the dark theme — and never as a mask', async () => {
     // What the stylesheet says, as a browser reads it.
@@ -831,119 +850,36 @@ if (!installed || !uiDeps) {
     const selector = '[data-rssh-mark="image"]', rules = [...style.sheet.cssRules];
     const light = rules.find(rule => rule.selectorText === selector);
     const dark = rules.flatMap(rule => rule.media ? [...rule.cssRules] : []).find(rule => rule.selectorText === selector);
-    const statuses = store({ byId: { s1: { agent: 'hermes' } } });
-    const useStatuses = selector => { const read = () => selector(statuses.getSnapshot()); return React.useSyncExternalStore(statuses.subscribe, read, read); };
+    const statuses = store({ byId: { s1: entry('s1', 'idle', { agent: 'hermes' }) } });
     let page;
     try {
-      assert.match(light.style.cssText, /background-image: url\('\.\/assets\/hermes-logo\.png'\)/, 'in a light page the figure is the site\'s black one');
+      assert.match(light.style.cssText, /background-image: url\('\.\/assets\/hermes-logo\.png'\)/, 'in a light page the figure is the site\u2019s black one');
       assert.match(rules.find(rule => rule.media && rule.cssRules.includes(dark)).media.mediaText, /prefers-color-scheme: dark/, 'and only in a dark page is it the white one');
       assert.match(dark.style.cssText, /background-image: url\('\.\/assets\/hermes-logo-dark\.png'\)/);
-      page = await mount(() => React.createElement('div', { role: 'treeitem' }, React.createElement('span'), React.createElement('span', { className: 'native_title_a' }, 'A Hermes conversation'),
-        React.createElement(RemoteSessionAgentMark, { sessionId: 's1', useRemoteSessionStatuses: useStatuses })));
-      const row = page.container.querySelector('[role="treeitem"]'), title = row.querySelector('.native_title_a'), picture = title.previousElementSibling;
-      assert.equal(title.dataset.rsshAgent, 'hermes'); assert.equal(picture.className, 'rssh-agent-title-icon');
-      assert.equal(picture.style.display, '', 'the mark is shown');
-      assert.equal(picture.getAttribute('data-rssh-mark'), 'image', 'and it is the picture the stylesheet draws');
-      assert.equal(picture.style.maskImage + picture.style.webkitMaskImage, '', 'with no mask over it: a drawn figure is not one colour');
-      await act(async () => { statuses.set({ byId: { s1: { agent: 'claude' } } }); });
-      const mask = title.previousElementSibling;
-      assert.equal(title.dataset.rsshAgent, 'claude'); assert.notEqual(mask, picture);
-      assert.equal(mask.hasAttribute('data-rssh-mark'), false, 'a one-colour mark carries no picture'); assert.match(mask.style.maskImage, /^url\("data:image\/svg\+xml,/, 'and is a mask, as before');
-      await act(async () => { statuses.set({ byId: { s1: { agent: 'hermes' } } }); });
-      assert.equal(title.previousElementSibling.getAttribute('data-rssh-mark'), 'image'); assert.equal(title.previousElementSibling.style.maskImage, '');
+      page = await mount(rowOf(statuses), { sessionId: 's1' });
+      const picture = page.container.querySelector('.rssh-agent-mark');
+      assert.equal(picture.getAttribute('data-rssh-mark'), 'image', 'the stylesheet is told to draw the picture');
+      assert.equal(picture.getAttribute('style'), null, 'with no mask over it: a drawn figure is not one colour');
+      await said(statuses, { s1: entry('s1', 'completed', { agent: 'hermes', completionUnread: true }) });
+      assert.equal(page.container.firstElementChild.getAttribute('aria-label'), '远端已完成，尚未查看', 'the picture and the status at its corner are named for the status');
+      assert.equal(page.container.querySelector('.rssh-session-agent-dot').getAttribute('data-state'), 'done');
+      await said(statuses, { s1: entry('s1', 'idle', { agent: 'claude' }) });
+      const mask = page.container.querySelector('.rssh-agent-mark');
+      assert.equal(mask, picture, 'the same element, drawn again for the other Agent'); assert.equal(mask.getAttribute('data-rssh-mark'), 'mask', 'a one-colour mark is a mask, never the picture');
+      assert.match(mask.style.maskImage, /^url\("data:image\/svg\+xml,/, 'and is a mask');
     } finally { if (page) await page.unmount(); style.remove(); }
   });
-  test('a title too long for its row travels inside the app\'s own title box, and the Agent\'s mark stays whole beside it: the mark is in the row before the title, never inside the box that hides and fades the moving text; a row without a mark is as the app drew it', async () => {
-    // A row of the session list and its title box as the app draws them (dsh-client-ui-workspace rows and the MarqueeText of dsh-client-ui-primitives, 0.3.0-rc.1), with the app's rules as it holds them: the row is a row of flex items with no gap between them, its leading cell comes first, and the title follows with the app's own gap before it; the title box hides what leaves it, and while its text travels it also fades whatever comes to its two edges.
-    const app = document.createElement('style');
-    app.textContent = '.app-row { display: flex; align-items: center; gap: 0; height: 32px; padding: 0 8px; }'
-      + '.app-slot { width: 16px; height: 20px; flex: none; display: inline-flex; }'
-      + '.app-title { margin: 0 12px 0 var(--dsh-sidebar-label-gap); text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 14px; line-height: 20px; overflow: hidden; display: block; }'
-      + '.app-title[data-marquee] { text-overflow: clip; mask-image: linear-gradient(90deg, #0000, #000 12px calc(100% - 12px), #0000); }'
-      + '.app-title[data-marquee] > .app-travel { display: inline-block; }';
-    document.head.append(app);
-    const holder = document.createElement('div'); holder.style.width = '240px'; document.body.append(holder);
-    // The row of the owner's report: a Hermes conversation under a workspace whose title begins 「拉取远端这个分支：…」 and goes on.
-    const long = sessionRow('long', ''), plain = sessionRow('plain', 'A short title'); holder.append(long, plain);
-    long.classList.add('app-row'); plain.classList.add('app-row');
-    for (const row of [long, plain]) { row.firstElementChild.className = 'app-slot'; const title = titleOf(row); title.classList.add('app-title'); }
-    titleOf(long).innerHTML = '<span class="app-travel">拉取远端这个分支：把远端上新的提交取下来，看看和本地分叉在哪里，再决定是合并还是变基</span>';
-    titleOf(plain).innerHTML = '<span class="app-travel">A short title</span>';
-    const sessions = store({ byId: { long: { blank: true }, plain: { blank: true } } });
-    const entries = store({ byId: { long: { agent: 'hermes' } } });
-    const cleanups = []; const ctx = { sessions: { list: sessions }, effect: effect => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); } };
-    try {
-      installBlankSessionAgentMarks(ctx, entries);
-      const title = titleOf(long), mark = iconOf(title);
-      assert.ok(mark?.classList.contains('rssh-agent-title-icon'), 'the row of a Hermes conversation has its mark');
-      assert.equal(mark.nextElementSibling, title, 'in the row, directly before its title'); assert.equal(mark.parentElement, long);
-      assert.equal(title.contains(mark), false, 'and never inside the title: the box that hides its text, and fades what comes to its edges while the text travels');
-      assert.deepEqual([...title.children].map(node => node.className), ['app-travel'], 'the title box holds the app\'s own text alone');
-      assert.equal(getComputedStyle(title).overflow, 'hidden', 'the app\'s title box hides what leaves it'); assert.equal(getComputedStyle(title).display, 'block');
-      assert.equal(mark.getAttribute('data-rssh-mark'), 'image', 'the mark is Hermes\' picture, whole');
-      // The text travels, as the app makes it on hover: the title is marked, and its text slides left inside the box.
-      title.dataset.marquee = ''; title.style.setProperty('--dsh-marquee-range', '160px');
-      title.firstElementChild.style.transform = 'translateX(-80px)';
-      assert.equal(title.contains(mark), false, 'wherever the text has travelled to, it cannot reach the mark: the mark is outside the box that cuts it off');
-      assert.equal(mark.nextElementSibling, title); assert.equal(mark.parentElement, long);
-      assert.deepEqual([...long.children].map(node => node.className), ['app-slot', 'rssh-agent-title-icon', 'native_title_x1 app-title'], 'the row: the app\'s leading cell, the mark, the title');
-      // The room the mark takes is the room it took inside the title: the app's own gap before it — the gap the app gives a title — and nothing after it, for the title brings that same gap with it.
-      const rule = /^\.rssh-agent-title-icon \{([^}]*)\}/m.exec(readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8'))[1];
-      assert.match(rule, /width: 14px; height: 14px;/); assert.match(rule, /flex: none;/);
-      assert.match(rule, /; margin-left: var\(--dsh-sidebar-label-gap\); flex: none;/); assert.doesNotMatch(rule, /margin-right|vertical-align/, 'the title\'s own gap follows the mark');
-      // A row without a mark is as the app drew it.
-      assert.equal(iconOf(titleOf(plain)), null); assert.equal(plain.querySelector('.rssh-agent-title-icon'), null);
-      assert.deepEqual([...plain.children].map(node => node.className), ['app-slot', 'native_title_x1 app-title']);
-      // And the plugin's stylesheet says nothing about the app's own title: its one rule here is the mark's.
-      const plugin = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
-      assert.equal((plugin.match(/\.rssh-agent-title-icon \{/g) || []).length, 1, 'one rule for the mark');
-      for (const [, selectors] of plugin.matchAll(/^([^@/\n][^{]*)\{/gm)) assert.doesNotMatch(selectors, /_title_|native_title/, 'no rule of the plugin selects the app\'s title');
-    } finally { for (const cleanup of cleanups.splice(0)) cleanup(); holder.remove(); app.remove(); }
-  });
-  test('where the page has no observer, or no body, the plugin paints nothing', () => {
-    const previous = globalThis.MutationObserver; const row = sessionRow('x'); document.body.append(row);
-    try {
-      globalThis.MutationObserver = undefined;
-      installBlankSessionAgentMarks({ sessions: { list: store({ byId: { x: { blank: true } } }) }, effect: effect => effect() }, store({ byId: { x: { agent: 'claude' } } }));
-      assert.equal(row.children[1].dataset.rsshAgent, undefined, 'nothing is painted without a way to watch the rows');
-    } finally { globalThis.MutationObserver = previous; row.remove(); }
-  });
-  test('the trailing mark of a session row paints the agent beside its title, follows a replaced title, and leaves nothing behind', async () => {
-    const statuses = store({ byId: { s1: { agent: 'claude' } } });
-    const useStatuses = selector => { const read = () => selector(statuses.getSnapshot()); return React.useSyncExternalStore(statuses.subscribe, read, read); };
-    let page;
-    try {
-      page = await mount(({ sessionId }) => React.createElement('div', { role: 'treeitem' }, React.createElement('span'), React.createElement('span', { className: 'native_title_a' }, 'A session'),
-        React.createElement(RemoteSessionAgentMark, { sessionId, useRemoteSessionStatuses: useStatuses })), { sessionId: 's1' });
-      const row = page.container.querySelector('[role="treeitem"]'), marker = row.querySelector('[data-rssh-agent-marker]');
-      assert.equal(marker.hidden, true); assert.equal(marker.getAttribute('data-rssh-agent-marker'), 'claude', 'the mark itself is hidden; it only carries the agent');
-      let title = row.querySelector('.native_title_a'), icon = title.previousElementSibling;
-      assert.equal(icon.className, 'rssh-agent-title-icon'); assert.equal(title.dataset.rsshAgent, 'claude');
-      const replacement = document.createElement('span'); replacement.className = 'native_title_b'; replacement.textContent = 'Renamed'; title.replaceWith(replacement); await settleDom();
-      assert.equal(iconOf(replacement), icon, 'the same mark moves before the new title'); assert.equal(title.dataset.rsshAgent, undefined, 'and the old title no longer claims it');
-      title = replacement;
-      await act(async () => { statuses.set({ byId: { s1: { agent: 'codex' } } }); });
-      assert.equal(title.dataset.rsshAgent, 'codex', 'a change of agent repaints the mark'); assert.notEqual(iconOf(title), icon);
-      icon = iconOf(title);
-      await act(async () => { statuses.set({ byId: { s1: { agent: 'not-an-agent' } } }); });
-      assert.equal(icon.parentNode, null, 'an agent without a mark leaves none in its place'); assert.equal(title.dataset.rsshAgent, undefined);
-      assert.equal(marker.getAttribute('data-rssh-agent-marker'), 'not-an-agent');
-      await act(async () => { statuses.set({ byId: { s1: { agent: 'claude' } } }); });
-      assert.ok(iconOf(title)?.className === 'rssh-agent-title-icon');
-      await page.unmount(); page = null;
-      assert.equal(row.querySelector('.rssh-agent-title-icon'), null, 'unmounted, the mark is taken away'); assert.equal(title.textContent, 'Renamed', 'and the title is as the app drew it');
-    } finally { if (page) await page.unmount(); }
-    // A row with no title yet gets no mark, and nothing fails.
-    const bare = await mount(({ sessionId }) => React.createElement('div', { role: 'treeitem' }, React.createElement(RemoteSessionAgentMark, { sessionId, useRemoteSessionStatuses: useStatuses })), { sessionId: 's1' });
-    try { assert.equal(bare.container.querySelector('.rssh-agent-title-icon'), null); } finally { await bare.unmount(); }
-  });
-  test('the trailing mark is offered to the app under its own name, with the session statuses it reads', () => {
-    const statuses = store({ byId: {} }); let registered = null, injected = null;
-    const off = installSessionAgentMark({ slots: { inject: (name, register) => { injected = name; return register(); }, register: (entry, component) => { registered = { entry, component }; return 'removed'; } } }, statuses);
-    assert.equal(off, 'removed'); assert.equal(injected, 'sidebar.session.row.trailing');
-    assert.equal(registered.entry.name, 'sidebar.session.row.trailing'); assert.equal(registered.entry.id, 'remote-ssh.agent'); assert.equal(registered.entry.order, -100);
-    assert.equal(registered.entry.locale, 'dsh-remote-ssh'); assert.equal(registered.entry.inject().hooks.remoteSessionStatuses, statuses, 'the component reads the statuses of the plugin\'s own store');
-    assert.equal(typeof registered.component, 'function', 'what is registered is drawn through a boundary');
+  test('the row\u2019s mark and status are offered to the app on the Sidebar\u2019s leading cell alone, once, with the one overview they read', () => {
+    const statuses = store({ byId: {} }); const injected = [], registered = [];
+    const off = installSessionStatus({ slots: { inject: (name, register) => { injected.push(name); return register(); }, register: (entry, component) => { registered.push({ entry, component }); return 'removed'; } } }, statuses);
+    assert.equal(off, 'removed'); assert.deepEqual(injected, ['sidebar.session.row.leading']); assert.equal(registered.length, 1);
+    const { entry, component } = registered[0];
+    assert.equal(entry.name, 'sidebar.session.row.leading'); assert.equal(entry.id, 'remote-ssh.status'); assert.equal(entry.order, 0);
+    assert.equal(entry.locale, 'dsh-remote-ssh'); assert.equal(entry.inject().hooks.remoteSessionStatuses, statuses, 'the component reads the statuses of the plugin\u2019s own store');
+    assert.equal(typeof component, 'function', 'what is registered is drawn through a boundary');
+    // The page loads nothing that paints into the app's rows, and asks for no seat beside the row's time for the mark.
+    const index = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(index, /session-agent|installSessionAgentMark|installBlankSessionAgentMarks/);
   });
 
   // ---- sent-attachments.js ----

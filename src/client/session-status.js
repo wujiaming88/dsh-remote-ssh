@@ -1,5 +1,7 @@
 import {guarded} from './guard.js';
 import { h, ui, NAMESPACE } from './shared.js';
+import { AgentMark } from './agent-mark.js';
+import { agentMark } from './agent-icon.js';
 
 export const messages = {
   zh: {
@@ -36,14 +38,29 @@ export function sessionStatusPresentation(entry, sessionId) {
   }
 }
 
+/** The Agent whose mark a row shows: only the one the Host's entry for this very Session names, and only when its mark is known. */
+export function sessionAgentPresentation(entry, sessionId) {
+  if (!sessionId || !entry || entry.sessionId !== sessionId || !agentMark(entry.agent)) return null;
+  return { agent: entry.agent };
+}
+
+// The status mark beside an Agent's mark is the app's own dot or spinner, this small, on a disc of the Sidebar's own fill at the mark's corner (styles.css).
+const CORNER_DOT = 10;
+
 /** Root-scoped decoration: reads one shared overview, never binds a Session. */
 export function RemoteSessionStatus({ sessionId, useRemoteSessionStatuses, t }) {
   const entry = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]);
   const presentation = sessionStatusPresentation(entry, sessionId);
-  if (!presentation) return null;
-  const label = t(presentation.label);
-  return h('span', { role: 'img', title: label, 'aria-label': label },
-    h(ui.StateDot, { state: presentation.state, className: 'rssh-session-status-dot' }));
+  const agent = sessionAgentPresentation(entry, sessionId);
+  // With a state the whole is named for it, as the status mark always was; an Agent's mark alone says nothing to what
+  // reads the page, as the mark beside a control's label does not (agent-mark.js).
+  const label = presentation ? t(presentation.label) : undefined;
+  if (!agent) return presentation ? h('span', { role: 'img', title: label, 'aria-label': label },
+    h(ui.StateDot, { state: presentation.state, className: 'rssh-session-status-dot' })) : null;
+  // The mark's box is drawn as soon as the mark is, so that a state coming or going adds or takes the status at its corner and
+  // leaves the mark itself in place.
+  return h('span', { className: 'rssh-session-agent', role: presentation ? 'img' : undefined, title: label, 'aria-label': label },
+    h(AgentMark, agent), presentation ? h(ui.StateDot, { state: presentation.state, size: CORNER_DOT, className: 'rssh-session-agent-dot' }) : null);
 }
 
 /** The owner mounts this list only for nonblank, unarchived, native-idle rows.

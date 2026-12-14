@@ -121,6 +121,8 @@ New data has explicit schema/version under the current profile's `data/remote-ac
 - [Native turn recorder](./lib/remote-turn-recorder.js): legitimate Session events and a deduplicating projection.
 - [Client entry](./src/client/index.js), with independent settings, creation, conversation, state, files, controls and CSS modules.
 
+A Session's row shows, in the Sidebar's own leading cell (`sidebar.session.row.leading`), two things: the mark of the Agent the Host confirmed for that Session — only when that Agent has a known mark — and the plugin's status mark for the remote execution (running, waiting for approval or an answer, completed and not yet viewed, error). With both, the status sits at the corner of the mark, and the whole stays within the 16 px the app gives the cell. Both read one shared, session-authorized metadata stream by Session id: nothing per row starts or resumes an ACP session, and nothing in the page searches or watches the DOM of the app or of another plugin. A lost overview degrades to unknown; cold history never guesses success. Native reminders keep priority: while a row carries the app's own status dot (a pending interaction, a new message, live activity), the app owns that cell and does not mount the seat.
+
 The client imports only Host React, not Harness Client UI packages. Base controls and icons are copied from the installed DSH release and locally adapted with plugin-owned classes; existing public native factories remain in use. Markdown adopts native typography but retains the safe basic parser; full CommonMark and pixel-identical rendering are not claimed. See [source, license and adaptation details](./docs/NATIVE_UI.md).
 
 ## Build and install
@@ -148,6 +150,7 @@ HTTP routes live under `/remote-ssh/v3/` and use one JSON envelope, current DSH 
 - ACP reports only `used/size/cost`: no system/tools/messages context breakdown, per-turn input/output/cache tokens, tokens-per-second or LLM/tool timing. The UI shows current-context tokens, a single occupancy segment, turn count and running state; session age appears in statistics details, not as execution time. Cost data is not displayed, and missing native metrics are not fabricated.
 - There is no public general-purpose Markdown factory, so body text uses the plugin's own safe Markdown subset (no HTML execution, no inline executable documents); full CommonMark is not claimed.
 - DSH has no verified composable early rejection hook for native prompts. Normal plugin UI keeps the remote backend, but Host-level prevention of an owner directly invoking native `session/prompt` is not claimed. No private patch or late fake guard is installed.
+- The Agent mark and the status mark of a row show only on rows where the app mounts `sidebar.session.row.leading`: blank Sessions (no first message yet), archived Sessions and search-result rows show none, and while a row carries the app's own status dot the cell is the app's.
 - Real GUI dark/light theme, focus, keyboard and pixel-level appearance have not been manually verified.
 
 [MIT license](./LICENSE)

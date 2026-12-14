@@ -11,7 +11,6 @@ import {SessionClientPool} from './session-pool.js';
 import {refreshRemoteSessionList,refreshRemoteSessionListForTurn} from './session-list-refresh.js';
 import {SessionStatusStore} from './session-status-store.js';
 import {installSessionStatus,messages as sessionStatusMessages} from './session-status.js';
-import {installSessionAgentMark,installBlankSessionAgentMarks} from './session-agent.js';
 import { SessionSetup, messages as setupMessages } from './session-setup.js';
 import { NewRemoteSession } from './new-session.js';
 import { ConversationBar, messages as headerMessages } from './conversation-header.js';
@@ -113,8 +112,6 @@ export function apply(ctx) {
   installSessionCopy(ctx);
   const sessionStatuses=new SessionStatusStore();
   installSessionStatus(ctx,sessionStatuses);
-  installSessionAgentMark(ctx,sessionStatuses);
-  installBlankSessionAgentMarks(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
     const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + connectionCss; document.head.appendChild(style);
