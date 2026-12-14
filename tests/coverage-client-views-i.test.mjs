@@ -29,6 +29,9 @@ if (installed && uiDeps) registerHooks({
   },
   load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
 });
+// The app's interface primitives, which the page asks for by name while it runs (src/client/ui-primitives.js): answered with the
+// real package, after the hooks above so that it answers first (tests/helpers/ui-primitives.mjs). Nothing is loaded until a module asks.
+if (installed && uiDeps) (await import('./helpers/ui-primitives.mjs')).installUiPrimitives();
 
 if (!installed || !uiDeps) {
   test('the conversation pane of a remote Session is drawn into a real DOM and used as a person uses it', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\'s Electron) and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
@@ -45,7 +48,7 @@ if (!installed || !uiDeps) {
   // bytes can be read and which a page can copy. This DOM's File has neither, and a page that reads one refuses it.
   const StandardFile = globalThis.File;
   // What a React root and the plugin's controls read from the page.
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'File', 'DataTransfer', 'DragEvent', 'FocusEvent', 'location']) {
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'File', 'DataTransfer', 'DragEvent', 'FocusEvent', 'location', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
