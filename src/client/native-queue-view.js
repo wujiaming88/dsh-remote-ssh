@@ -41,7 +41,7 @@ function QueueAttachment({file,t}) {
     h('span',{className:'rssh-native-queue-fileName'},name),
     view.size?h('span',{className:'rssh-native-queue-fileSize'},view.size):null);
 }
-export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNowReason='',onRemove,onEdit,onSendNow,t}) {
+export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNowReason='',onRemove,onEdit,onSendNow,t,notify}) {
   const rows=queueRows(items),[collapsed,setCollapsed]=React.useState(true),[busy,setBusy]=React.useState(null);
   const [busyKind,setBusyKind]=React.useState(null),[error,setError]=React.useState(null);
   const [editing,setEditing]=React.useState(null);
@@ -54,7 +54,12 @@ export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNo
     if(disabled||inFlight.current)return false;
     inFlight.current=true;setBusy(requestId);setBusyKind(kind);setError(null);
     try {await work();return true;}
-    catch (error) {if(active.current)setError(failureKey || queueSendNowFailureKey(error));return false;}
+    // QueueDock.tsx:166-168: a refused action is said briefly by the notice (`notify`, the app's own). Where none is given, the panel's own row says it.
+    catch (error) {
+      const key=failureKey || queueSendNowFailureKey(error);
+      if(active.current){if(notify)notify(t(queueSendNowShortKey(key)));else setError(key);}
+      return false;
+    }
     finally {inFlight.current=false;if(active.current){setBusy(null);setBusyKind(null);}}
   }
   function remove(requestId) { return run(requestId,'remove',()=>onRemove(requestId),'acp.queueRemoveFailed'); }

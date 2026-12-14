@@ -1,0 +1,105 @@
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-approval/src/client/ApprovalPanel.module.css
+ * (SHA-256 582a90c3edf903c6c95456011cfbd99010659dbd3b666af8b6d9a6e436fcbf4b), the rules of the card itself and of the seat it takes over:
+ * .root → .rssh-approval-seat, .card → .rssh-approval-card, .strip, .body, .headline, .command, .actionRow, .actions and the refusal's hover;
+ * .detail is the plugin's own grouping of the places and the command (the app's .command is the detail of its card).
+ * The values are kept as the source writes them; only the class names are the plugin's. Not copied: the warning tag and its popover
+ * (the plugin has no warning to show), the subject row and the remember box (an ACP request offers its own options instead, and the
+ * refusal keeps the name the Agent gave it, so the hover of the app's one .reject is given to each refusal by .rssh-approval-reject). */
+
+/* The card in the composer's place, as the app's card sits in the composer seat it takes over (ConversationContent.tsx:209-213). */
+.rssh-approval-seat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px calc(var(--dsh-composer-side-clearance) + 16px) 12px;
+}
+
+/* The composer under the card is kept mounted and hidden, as the app keeps its composer under the card elected over it
+ * (dsh-client-ui-slots/src/client/index.ts:279-286, `overlay`). The stack's own display would outbid the attribute, so it is said here. */
+.rssh-native-composer-stack[hidden] { display: none; }
+
+.rssh-approval-card {
+  overflow: hidden;
+  width: 100%;
+  max-width: var(--dsh-chat-content-width);
+  border: 1px solid var(--dsw-alias-state-warn-secondary);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-specific-input-major);
+  box-shadow: var(--dsw-shadow-lv2);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.rssh-approval-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.rssh-approval-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  max-height: var(--dsh-composer-text-max-height);
+  overflow-y: auto;
+  padding: 12px 16px 0;
+}
+
+.rssh-approval-headline {
+  color: var(--dsw-alias-label-primary);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+/* The command the call names (ApprovalCommand.tsx gives the app's card the command of the call). */
+.rssh-approval-command {
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 13px;
+  line-height: 20px;
+  word-break: break-all;
+}
+
+.rssh-approval-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* The same seat's places and files, as the tool row shows them (ra-acp-loc, styles.css). */
+.rssh-approval-detail .ra-acp-locations { padding: 0; }
+
+.rssh-approval-actionRow {
+  display: flex;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 14px 16px;
+}
+
+.rssh-approval-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+@media (hover: hover) {
+  .rssh-approval-reject:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+    color: var(--dsw-alias-state-error-primary);
+    --dsh-button-outline-color: transparent;
+  }
+}

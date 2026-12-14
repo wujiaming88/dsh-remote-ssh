@@ -10,6 +10,7 @@ import { ComposerControls, AttachmentButton } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
+import {withQuestionAnswers} from './question-answer.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
 import {visibleTranscriptItem} from './transcript-model.js';
@@ -54,7 +55,7 @@ export function ChatPane({backend,clients,...props}) {
   return client?h(ConnectedChatPane,{...props,key:client.viewKey,backend,client}):h(ConversationStatus,{kind:binding.error?'error':'loading',
     title:t(binding.error?'session.setup.loadFailed':'session.setup.loading'),description:binding.error?.message,onRetry:binding.error?binding.retry:undefined});
 }
-function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions, askInSideChat }) {
+function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions, askInSideChat, notify }) {
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
@@ -117,7 +118,25 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const attachmentInput=React.useRef(null);
   const [busy, setBusy] = React.useState('');
   const [actionError, setError] = React.useState('');
-  const error=actionError||composerState.error||(state.binding?.status==='closed'?state.error:'');
+  // What could not be done — an attachment the Agent cannot take, a mode that did not change, a queued message that was not sent — is said
+  // briefly by the app's own notice (`notify`: a banner that holds a few seconds and goes, `ctx.contextMenus.notify`), as the app's composer
+  // says a refused attachment or a failed change (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx:139-148,442-450).
+  // Why a control cannot be used stays written with the control. Where no notice is given — a surface without the app's service — the
+  // composer's own line says it, as before.
+  // The notice is reached through what was last given, so a surface that hands a new function each time it is drawn does not say one failure twice.
+  const notice = React.useRef(notify); notice.current = notify;
+  const say = React.useCallback(text => { if (notice.current) notice.current(text); else setError(text); }, []);
+  const composerFailure = composerState.error;
+  // The composer says a failure in the Host's words first, and the page may say the same failure at once in its own (send, below: an
+  // attachment the Agent cannot take, a message refused for the conversations it refers to). The notice waits for the turn to settle, so
+  // that it is said once, in the words it ends with.
+  const failureNow = React.useRef(composerFailure); failureNow.current = composerFailure;
+  React.useEffect(() => {
+    if (!composerFailure) return;
+    const timer = setTimeout(() => { if (failureNow.current === composerFailure && notice.current) notice.current(composerFailure); }, 0);
+    return () => clearTimeout(timer);
+  }, [composerFailure]);
+  const error=actionError||(notify?'':composerFailure)||(state.binding?.status==='closed'?state.error:'');
   const [preparePlan, setPreparePlan] = React.useState(null);
   const [commandOpen, setCommandOpen] = React.useState(false);
   const [commandDismissed,setCommandDismissed]=React.useState(false);
@@ -141,6 +160,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [choice, setChoice] = React.useState(0);
   const pickerPanel = React.useRef(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
+  // What was submitted for each question the Agent put, for as long as this conversation is on screen (question-answer.js): the Host's
+  // journal keeps no form answers, so the receipt it records is drawn as the user's own message only from this.
+  const [answers,setAnswers]=React.useState(new Map());
   const alive = React.useRef(false);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // A new attempt to connect — a retry, a rebuild — supersedes the failure of
@@ -210,7 +232,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   function chooseFile(file) {
     if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
     if (file.type === 'directory') { input(replaceMention(draftRef.current, caretRef.current, `@${file.path}/`)); backToEditor(); return; }
-    if (attachments.length >= 16) { setError(t('acp.attachmentCountExceeded')); return; }
+    if (attachments.length >= 16) { say(t('acp.attachmentCountExceeded')); return; }
     setAttachments(previous => [...previous, { id: crypto.randomUUID(), path: file.path, name: file.name }]);
     input(replaceMention(draftRef.current, caretRef.current));
     backToEditor();
@@ -220,7 +242,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   function chooseSession(candidate) {
     if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
     if(composer.addReference(candidate))setError('');
-    else if(!references.some(reference=>reference.sessionId===candidate.sessionId))setError(t('acp.referenceLimit',{count:MAX_REFERENCES}));
+    else if(!references.some(reference=>reference.sessionId===candidate.sessionId))say(t('acp.referenceLimit',{count:MAX_REFERENCES}));
     input(replaceMention(draftRef.current, caretRef.current));
     backToEditor();
   }
@@ -228,9 +250,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length && !references.length)) return;
     const mode=resolveDeliveryMode(busyEnter,personRunning,gesture);
     // A message that refers to conversations is not steered into a running turn. It is not sent now: the draft keeps it, and the person is told.
-    if(mode==='steer'&&references.length){setError(t('acp.referenceNoSteer'));return;}
+    if(mode==='steer'&&references.length){say(t('acp.referenceNoSteer'));return;}
     if(pendingKind&&gesture==='accelerated'&&deliveryConflicts(pendingKind,mode,personRunning)) {
-      setError(t('acp.deliveryLocked'));return;
+      say(t('acp.deliveryLocked'));return;
     }
     setError(''); setIntakeNotice(''); scroll.latest();
     try { await client.sendDraft(pendingKind?'retry':mode); }
@@ -257,13 +279,17 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     if (!client || busy) return;
     setBusy(key); setError('');
     try { await client.action(method, payload); }
-    catch (failure) { if (alive.current) setError(failure.message); }
+    catch (failure) { if (alive.current) say(failure.message); }
     finally { if (alive.current) setBusy(''); }
   }
   async function answer(request, payload, method) {
     if (!client || state.resuming || !state.connected || pendingAnswers.has(request.requestId)) return;
     setPendingAnswers(previous => new Set([...previous, request.requestId]));
-    try { await client.action(method, { requestId: request.requestId, ...payload }); }
+    try {
+      await client.action(method, { requestId: request.requestId, ...payload });
+      // Kept only once the Host has taken the answer, and only what was sent: an answer the Host refused is not an answer.
+      if(method==='acpElicitation'&&payload?.action==='accept')setAnswers(previous=>new Map([...previous,[request.requestId,{schema:request.requestedSchema||request.schema||{},content:payload.content}]]));
+    }
     catch (failure) { if (alive.current) setError(failure.message); }
     finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(id => id !== request.requestId))); }
   }
@@ -297,7 +323,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     if(source){setToolImage({source:source.src,name:String(path).split('/').pop()||t('acp.previewImage')});return 'image';}
     const result = await api('sessionBackend', { sessionId: sid });
     if (!alive.current) return 'unavailable';
-    if (!result.ok) { setError(formatError(result)); return 'unavailable'; }
+    if (!result.ok) { say(formatError(result)); return 'unavailable'; }
     let relative = String(path);
     if (relative.startsWith('/')) {
       const root = result.canonicalRemotePath?.replace(/\/$/, '');
@@ -352,6 +378,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const {controls: configs, modes: permission} = composerSeats(configuration, action);
   const waiting = state.permissions.length || state.elicitations.length;
   const hasVisibleContent=state.items.some(visibleTranscriptItem);
+  // Whether this conversation has been known to have earlier pages than the newest (read while drawing, as the app's `historyWasPartial` is).
+  const historyPartial=React.useRef(false);
+  // The one state the history button is in, as ChatView.tsx:280-283 chooses it: the start once nothing earlier is left, then loading, a failure, or ready.
+  const historyState=!state.hasEarlier?'start':scroll.history.loading?'loading':scroll.history.error?'error':'more';
   const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';
   const remotePath = backend.workspace?.remotePath || backend.canonicalRemotePath || '';
   const startMeta = [agentLabel, remotePath].filter(Boolean).join(' · ');
@@ -396,20 +426,29 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       h('div',{className:'rssh-transcript-frame'},
         h('div', {className:'ra-acp-messages',ref:scroll.viewportRef,tabIndex:0,role:'region','aria-label':t('acp.messageHistory'),onScroll:scroll.onScroll,onWheel:scroll.onWheel,onKeyDown:scroll.onKeyDown,onPointerDown:scroll.onPointerDown,onTouchStart:scroll.onTouchStart,onTouchMove:scroll.onTouchMove,onTouchEnd:scroll.onTouchEnd,onTouchCancel:scroll.onTouchEnd},
           h('div',{className:'rssh-transcript-column',ref:scroll.contentRef},
-            h('div',{className:'rssh-history-status','aria-busy':scroll.history.loading},
-              h('span',{role:scroll.history.error?'alert':'status',title:scroll.history.error?.message},
-                scroll.history.error?t(scroll.history.error.code==='history_no_progress'?'acp.historyNoProgress':'acp.historyFailed'):
-                scroll.history.loading?t('acp.historyLoading'):state.hasEarlier?t('acp.historyScrollHint'):hasVisibleContent?t('acp.historyStart'):''),
-              scroll.history.error?h(ui.Button,{variant:'ghost',size:'sm',onClick:scroll.retryHistory},t('acp.historyRetry')):null),
-            hasVisibleContent?h(Transcript,{guardItems:true,items:state.items,running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            // DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:269-289: the top of the history is one button, saying in its
+            // states what became of what came before — to load, loading, failed (it is pressed to try again), the start reached — with the
+            // other states kept in the button but hidden, so it does not change width from one state to the next. It is drawn once the
+            // conversation is known to have had earlier pages (the app's `historyWasPartial`); a conversation that never did says nothing.
+            // The app has a fifth state, processing, for pages it holds back while input is pending; the plugin's pager has no such hold.
+            state.hasEarlier?historyPartial.current=true:null,
+            state.hasEarlier||historyPartial.current?h('div',{className:'rssh-history-older','data-chat-history':historyState},
+              h('button',{type:'button',className:'rssh-history-button',disabled:!state.hasEarlier,'aria-busy':scroll.history.loading||undefined,
+                // A failure's reason — the Host's own words, or the plugin's sentence where it has none — is the button's hover text.
+                title:scroll.history.error?(scroll.history.error.message||t(scroll.history.error.code==='history_no_progress'?'acp.historyNoProgress':'acp.historyFailed')):undefined,
+                onClick:()=>{if(state.hasEarlier)scroll.loadEarlier();}},
+                [['more',t('acp.historyLoadOlder')],['loading',t('acp.historyLoadingOlder')],['error',t('acp.historyRetryOlder')],['start',t('acp.historyStart')]]
+                  .map(([kind,label])=>h('span',{key:kind,'aria-hidden':kind===historyState?undefined:true,className:kind===historyState?undefined:'rssh-history-hidden'},label)))):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:withQuestionAnswers(state.items,answers),running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
             h(RunningTail,{state:tail,t}))),
         scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
         }},h(NativeIcon,{name:'chevron-down',size:16})):null),
-      waiting ? h('div', { className: 'ra-acp-perms' },
-        state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId),
-          onAnswer: (request, optionId) => answer(request, { optionId }, 'acpPermission'), onDismiss: request => answer(request, { cancelled: true }, 'acpPermission') })),
+      // A question the Agent puts is drawn above the composer, where it was. A permission request takes the composer's place instead, as an
+      // approval takes over the app's composer (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx:199-213):
+      // the composer is kept mounted and hidden under it, so a draft being written is where it was once the request is settled.
+      state.elicitations.length ? h('div', { className: 'ra-acp-perms' },
         state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
       !state.running && state.suggestions.length ? h('div', {className:'ra-acp-suggestions', 'aria-label':t('acp.suggestions')},
         state.suggestions.filter(value=>value.text && Array.isArray(value.content) && value.content.every(block=>block.type==='text')).map((value,index)=>
@@ -418,10 +457,17 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         // A successful retry unmounts the bar; hand focus back to the editor
         // rather than letting it fall to <body>.
         onReturnFocus:()=>editorRef.current?.focus({preventScroll:true}),t}),
-      remoteStatus.closed?null:h('div',{className:'rssh-native-composer-stack'},
+      state.permissions.length ? h('div', { className: 'rssh-approval-seat' },
+        // A refusal of an answer is said where the answer was given. The composer's own line said it until now; the composer is hidden here.
+        error ? h('div', { className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert' }, error) : null,
+        state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId),
+          pending: pendingAnswers.has(request.requestId),
+          onAnswer: (request, optionId) => answer(request, { optionId }, 'acpPermission'), onDismiss: request => answer(request, { cancelled: true }, 'acpPermission') }))) : null,
+      remoteStatus.closed?null:h('div',{className:'rssh-native-composer-stack',hidden:!!state.permissions.length},
       h(NativeQueueView,{items:state.queuedMessages,disabled:inputUnavailable,canSendNow:state.running===true&&state.capabilities?.steering?.supported===true,sendNowReason:state.running===true?'':'acp.queueSendNowNoTurn',
         onRemove:targetRequestId=>client.action('acpRemoveQueued',{targetRequestId}),
         onEdit:(targetRequestId,text)=>client.action('acpUpdateQueued',{targetRequestId,text}),
+        notify,
         onSendNow: async targetRequestId=>{const result=await client.action('acpPromoteQueued',{targetRequestId});
           if(result?.outcome!=='injected')throw Object.assign(new Error('Queued message was not injected; it remains queued'),{code:result?.outcome==='promptRequired'?'queue_awaiting_turn':'queue_not_injected'});
           return result;},t}),
@@ -440,14 +486,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
               onClick:()=>composer.removeQuote(quote.id)},'×')))) : null) : null,
         // The pending-submission notice is the more urgent status; an intake
         // notice waits for it. An error stands above both.
-        error,
+        // While a permission request takes the composer's place, an error is said in that place instead (above the card), once.
+        error: state.permissions.length ? '' : error,
         notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice||listingSentence,
         // The notice says in a few words what happened (the submission is not confirmed); the sentence that says what Send will do about it is its hover text.
         noticeHint: pendingKind&&!sending?t('acp.pendingSubmissionHint'):undefined,
         cardProps: {onDragOver: event => { if ([...event.dataTransfer.types].includes('Files')) event.preventDefault(); },
         onDrop: event => {
           if ([...event.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {
-            event.preventDefault();setError(t('acp.attachmentInvalidFile'));return;
+            event.preventDefault();say(t('acp.attachmentInvalidFile'));return;
           }
           if (event.dataTransfer.files.length) { event.preventDefault(); receiveFiles([...event.dataTransfer.files]); }
         }},

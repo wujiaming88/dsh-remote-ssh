@@ -6,6 +6,7 @@ import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentat
 import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent,RunningText} from './disclosure.js';
 import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndBadge} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
+import {AcpQuestionAnswerBubble} from './question-answer.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
 import {AcpThought} from './thought.js';
 import {thoughtIsStreaming} from './thought-model.js';
@@ -238,6 +239,8 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
       case 'compaction': return h(AcpCompactionCard,common);
       case 'notice': return h(AcpNoticeCard,common);
       case 'interaction_receipt': return h(AcpInteractionReceipt,common);
+      // A question answered while the conversation is on screen: the answer, in the user's own bubble, where the receipt of it stands (question-answer.js).
+      case 'question_answer': return h(AcpQuestionAnswerBubble,{key:item.key||id,item,t});
       default: return h('div',{key:item.key,className:item.type==='error'?'ra-acp-error':'ra-acp-system',role:item.type==='error'?'alert':undefined},
         fallback?h(AcpSourceFallback,{item,fallback,t}):null,
         item.type==='system'&&item.stopReason==='cancelled'?t('flow.stopped'):item.text);

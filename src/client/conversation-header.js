@@ -9,7 +9,7 @@
  * use of its host, one item for each part that was read; and how long ago it
  * was last active. Then what can be done, as the app's own header does it:
  * icon controls of one size and one kind, in one order — a terminal, the files,
- * a new conversation in the same place, and the menu the app gives a Session.
+ * a new conversation in the same place, and last the menu the app gives a Session.
  * Each thing reported is drawn from what was reported, and nothing is drawn for
  * what was not (src/client/conversation-header-model.js).
  */
@@ -66,13 +66,13 @@ function usePooledClient(clients, backend) {
  * gathered for it. `active` is whether the conversation is on screen: the host
  * is read only then.
  */
-export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, timing }) {
+export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu }) {
   const client = usePooledClient(clients, backend);
   const snapshot = useSessionSnapshot(client);
   const statusEntry = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]) || null;
   const updatedAt = useSessions(value => value.byId[sessionId]?.updatedAt) || 0;
   const metrics = useHostMetrics({ sessionId, active: !!(active && backend), timing });
-  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing });
+  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu });
 }
 
 /** One thing reported about the Session: its icon, its value, the details on hover, and its name for what cannot see the icon. */
@@ -94,8 +94,10 @@ function Fact({ icon, item, title, label, children }) {
  * @param onFiles         shows the files of the workspace
  * @param newSession      the control that starts a new conversation in the same place
  * @param timing          how old a reading may be to still be shown; a test shortens it
+ * @param renderFactorySlot  the app's component factories, by name; `contextMenu.button` is asked for the Session's menu control
+ * @param openMenu        where the app's button is not had, opens a menu for a target below an element (the app's context-menu service)
  */
-export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing = {} }) {
+export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing = {}, renderFactorySlot, openMenu }) {
   const t = useT();
   // The header looks again at what it states every quarter minute, so that the words of a moment keep up, and once more at
   // the moment a reading of the host grows too old. Each look reads the clock as it is then (`now` below): the time is never
@@ -127,6 +129,15 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
   const count = (list, one, many) => list.length === 1 ? t(one) : t(many, { count: list.length });
   const names = list => t('header.runningList', { names: list.map(subagentName).filter(Boolean).join(t('header.nameSeparator')) || '—' });
   const statusLabel = status ? t(status.label) : '';
+  // The Session's menu, the last control of the header, as the app's own header keeps it (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/
+  // skeleton/ConversationSession.tsx:218-224): the app's `contextMenu.button` over the app's `sessionHeader` menu, which the plugin registers this
+  // conversation's actions on too (src/client/session-actions.js), beside what the app itself puts there. Where the app's button is not had, the
+  // plugin's own control opens the same menu through the app's service; where the app's button finds nothing registered, it draws nothing.
+  const more = { target: { kind: 'sessionHeader', value: { sessionId } }, label: t('header.more'), size: 'sm' };
+  const menuControl = typeof renderFactorySlot === 'function' ? renderFactorySlot('contextMenu.button', more)
+    : typeof openMenu === 'function' ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': more.label, title: more.label, 'aria-haspopup': 'menu',
+      onClick: event => { const rect = event.currentTarget.getBoundingClientRect(); openMenu(more.target, { x: rect.left, y: rect.bottom }); } },
+      h(NativeIcon, { name: 'more', size: 15 })) : null;
   return h('header', { className: 'rssh-conversation-header', 'data-window-drag': '' },
     h('span', { className: 'rssh-conversation-title', title: title || undefined }, title),
     // What is reported, in three groups. The first is the one to keep when the rest does not fit.
@@ -142,8 +153,8 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
       // How long ago the conversation was last active — said in full to what cannot see the clock beside it; when it was created is said on hover.
       active ? h('div', { className: 'rssh-header-group', 'data-group': 'time', key: 'time' },
         h(Fact, { icon: 'clock-outline', label: t('header.updatedAt', { ago: active }), title: [t('header.updatedAtFull', { time: moment(updatedAt, now) }), Number.isFinite(created) ? t('header.createdAtFull', { time: moment(created, now) }) : ''].filter(Boolean).join('\n') }, active)) : null),
-    // The ways into the workspace, from the left: a terminal only where the app has one, the files, and a new conversation in the same place.
-    // The Session's own menu is not among them: the app keeps it for the conversation, where it is opened on the conversation itself.
+    // The ways into the workspace, from the left: a terminal only where the app has one, the files, and a new conversation in the same place;
+    // then the Session's own menu, last.
     h('div', { className: 'rssh-header-actions' },
       terminalFailure ? h('span', { role: 'alert', className: 'rssh-header-notice' }, terminalFailure) : null,
       onTerminal ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.terminal'), title: t('header.terminal'), loading: openingTerminal,
@@ -153,5 +164,6 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
           finally { setOpeningTerminal(false); }
         } }, h(NativeIcon, { name: 'terminal', size: 15 })) : null,
       h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.files'), title: t('header.files'), onClick: onFiles }, h(NativeIcon, { name: 'folder-open', size: 15 })),
-      newSession));
+      newSession,
+      menuControl));
 }

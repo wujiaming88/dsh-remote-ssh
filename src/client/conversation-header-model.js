@@ -293,7 +293,7 @@ export const headerMessages = {
     'header.metricsHint': '远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。',
     'header.updatedAt': '最近活动 {ago}', 'header.createdAtFull': '创建于 {time}', 'header.updatedAtFull': '最近一次活动：{time}',
     'header.justNow': '刚刚', 'header.minutesAgo': '{count} 分钟前', 'header.hoursAgo': '{count} 小时前', 'header.daysAgo': '{count} 天前',
-    'header.terminal': '打开远端终端', 'header.files': '文件',
+    'header.terminal': '打开远端终端', 'header.files': '文件', 'header.more': '更多操作',
   },
   en: {
     'header.status.running': 'Running', 'header.status.permission': 'Waiting for approval', 'header.status.input': 'Waiting for input', 'header.status.waiting': 'Waiting',
@@ -306,6 +306,6 @@ export const headerMessages = {
     'header.metricsHint': 'What the remote host is using now. Read only while this conversation is looked at, every 10 seconds.',
     'header.updatedAt': 'active {ago}', 'header.createdAtFull': 'Created {time}', 'header.updatedAtFull': 'Last activity {time}',
     'header.justNow': 'just now', 'header.minutesAgo': '{count} min ago', 'header.hoursAgo': '{count} h ago', 'header.daysAgo': '{count} days ago',
-    'header.terminal': 'Open a remote terminal', 'header.files': 'Files',
+    'header.terminal': 'Open a remote terminal', 'header.files': 'Files', 'header.more': 'More actions',
   },
 };
