@@ -16,6 +16,22 @@ test('settled turn view has factual duration, no false arrow, and accessible who
   assert.match(view,/failedCount\?` · \$\{t\('flow.hadFailures'\)\} \$\{failedCount\}`/);
   assert.doesNotMatch(view,/Date\.now|setInterval|aria-live|useSessions|useChat/);
 });
+test('the summary is read from DSH 0.3.0-rc.1\u2019s own TurnProcessNodeView sheet, with the plugin\u2019s two recorded differences',()=>{
+  // Re-read against dsh-client-ui-chat/src/client/chat/TurnProcessNodeView.module.css in 3.0.0-rc.147: the chevron, the label and the reduced-motion
+  // rules are the app's; the root keeps the app's declarations except for a fixed height, which is a min-height here because a row without a process
+  // is a static line, and the cursor is the button's own (0.3.0 keeps a disabled button, whose cursor is default).
+  for(const source of [view,css])assert.match(source,/0\.3\.0-rc\.1[\s\S]*TurnProcessNodeView/);
+  assert.doesNotMatch(css,/0\.2\.2-rc\.5/);
+  const root=css.match(/\.rssh-turn-summary \{([^}]*)\}/)[1];
+  for(const rule of ['box-sizing: border-box;','display: flex;','align-items: center;','width: 100%;','min-width: 0;','padding: 0 0 8px;','border: none;',
+    'border-bottom: 0.5px solid var(--dsw-alias-border-l2);','background: none;','color: var(--dsw-alias-label-tertiary);','font: inherit;',
+    'font-size: var(--dsh-content-font-size, 14px);','text-align: left;','transition: color 100ms ease;'])assert.ok(root.includes(rule),rule);
+  assert.match(root,/min-height: calc\(33px \+ var\(--dsh-content-font-delta, 0px\)\)/);assert.doesNotMatch(root,/(?<!-)height:/,'not the app\u2019s fixed height');
+  assert.match(css,/button\.rssh-turn-summary \{ cursor: pointer; \}/);
+  assert.match(css,/\.rssh-turn-summary-chevron \{ flex: none; width: 14px; height: 14px; margin-left: 4px; color: inherit; transition: transform 100ms ease; \}/);
+  assert.match(css,/\.rssh-turn-summary-label \{ min-width: 0; overflow: hidden; font-size: inherit; line-height: calc\(24px \+ var\(--dsh-content-font-delta, 0px\)\); text-overflow: ellipsis; white-space: nowrap; \}/);
+  assert.match(css,/\.rssh-turn-summary-number \{ font-family: var\(--ds-font-family-code\); font-variant-numeric: tabular-nums; \}/);
+});
 test('ordinary settled summaries actually render activity text in coordinated and flat modes',()=>{
   assert.match(adapter,/const activityTitle=policy.showProcessSummary&&!summary.interleaved&&processKeys.size\?processCategoryPresentation\(\{items:processItems\},t,built.map\).title:''/);
   assert.match(adapter,/summary,t,\.\.\.presentation,activityTitle/);

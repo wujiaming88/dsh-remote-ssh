@@ -20,7 +20,11 @@ test('connection result identity changes with credentials/target but not a displ
   assert.match(source,/h\(ConnectionRow,\{key:connectionRowKey\(profile\),profile/);
 });
 test('native density uses separator rows rather than framed cards and heavy titles',()=>{
-  assert.match(css,/\.rssh-settings-row\s*\{[^}]*padding: 16px 0;[^}]*border-bottom: \.5px solid var\(--dsw-alias-border-l2\)/);
+  // The row is DSH 0.3.0-rc.1's own settings row (dsh-client-ui-settings-general/src/client/DeveloperToolsRow.module.css), re-read in 3.0.0-rc.147.
+  assert.match(css,/0\.3\.0-rc\.1[\s\S]*DeveloperToolsRow\.module\.css/);assert.doesNotMatch(css,/0\.2\.2-rc\.5/);
+  assert.match(css,/\.rssh-settings-row\s*\{[^}]*justify-content: space-between;[^}]*padding: 16px 0;[^}]*border-bottom: \.5px solid var\(--dsw-alias-border-l2\)/);
+  const muted=css.match(/\.rssh-settings-muted\s*\{([^}]*)\}/)[1];assert.match(muted,/color: var\(--dsw-alias-label-secondary\); font-size: 12px; line-height: 18px/);
+  const meta=css.match(/\.rssh-settings-meta\s*\{([^}]*)\}/)[1];assert.match(meta,/margin-top: 4px/);
   const list=css.match(/\.rssh-settings-list\s*\{([^}]+)\}/)[1];assert.doesNotMatch(list,/border|radius|overflow: hidden/);
   assert.match(css,/\.rssh-settings-row-title[^}]*font-size: 14px; line-height: 20px; font-weight: 400/);
   assert.match(css,/\.rssh-settings-muted[^}]*font-size: 12px; line-height: 18px/);

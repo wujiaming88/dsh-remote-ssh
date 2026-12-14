@@ -1,4 +1,8 @@
 /* Match native Settings' 14/20 titles, 12/18 descriptions and separator rows.
+   Checked against DSH 0.3.0-rc.1's own settings rows in 3.0.0-rc.147
+   (dsh-client-ui-settings-general/src/client/DeveloperToolsRow.module.css: a 16px 0 row with a
+   0.5px border-l2 separator, a 14/20 title and a 12/18 secondary description 4px below it),
+   with no change to a rule; the page itself is the plugin's.
    Scope every override to this feature; the DSH settings shell is untouched. */
 .rssh-settings { display: flex; flex-direction: column; gap: 28px; width: 100%; min-width: 0; container: rssh-settings / inline-size; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 20px; }
 .rssh-settings h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }

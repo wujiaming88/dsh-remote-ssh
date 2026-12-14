@@ -1,4 +1,4 @@
-// COPY/ADAPTATION: DSH 0.2.2-rc.5 ui-chat TurnProcessNodeView.tsx:19–59.
+// COPY/ADAPTATION: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/TurnProcessNodeView.tsx (first copied from an earlier published bundle).
 // The remote adapter owns authoritative turn status/time and process visibility.
 // No private turn stores, inferred completion, minimum-duration clamp or history live announcements.
 import {h,NativeIcon} from './shared.js';
