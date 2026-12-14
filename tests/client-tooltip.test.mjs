@@ -107,6 +107,21 @@ test('the bubble is raised by a hover after its delay or by a keyboard focus, ke
     await pointer('pointerover', 'touch'); await pause(80); await act(async () => {});
     assert.ok(bubble() === null, 'a touch is not a hover');
     await pointer('pointerout', 'touch');
+    // A touch's press on the anchor, while a bubble is shown for another reason, takes it away — the app's own guard for a tap.
+    await act(async () => { button().dispatchEvent(new dom.window.FocusEvent('focusin', { bubbles: true })); });
+    await act(async () => { observers.at(-1).callback([{ borderBoxSize: [{ inlineSize: 120, blockSize: 26 }] }]); });
+    assert.equal(bubble().style.visibility, 'visible');
+    await act(async () => { button().dispatchEvent(new dom.window.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })); });
+    assert.ok(bubble() === null, 'a touch\u2019s press takes the bubble away');
+    await act(async () => { button().dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })); dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Tab' })); });
+    // The page's resize places the bubble again from the anchor's new place, as the app's does.
+    await act(async () => { button().dispatchEvent(new dom.window.FocusEvent('focusin', { bubbles: true })); });
+    await act(async () => { observers.at(-1).callback([{ borderBoxSize: [{ inlineSize: 120, blockSize: 26 }] }]); });
+    assert.equal(bubble().style.visibility, 'visible');
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('resize')); });
+    assert.equal(bubble().style.visibility, 'visible', 'a resize keeps it shown, placed again');
+    await act(async () => { button().dispatchEvent(new dom.window.FocusEvent('focusout', { bubbles: true })); });
+    assert.ok(bubble() === null);
     // A focus that came from the keyboard raises it without a delay; one that came from the pointer does not.
     await act(async () => { button().dispatchEvent(new dom.window.FocusEvent('focusin', { bubbles: true })); });
     assert.ok(bubble(), 'a keyboard focus raises the bubble');

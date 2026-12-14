@@ -63,7 +63,7 @@ test('the status bar sits in the composer area, not inside the transcript',()=>{
 });
 
 test('offline keeps transcript history and the true running state',()=>{
-  assert.match(body,/h\(Transcript,\{guardItems:true,items:withQuestionAnswers\(state\.items\),running:state\.running,turns:/);
+  assert.match(body,/h\(Transcript,\{guardItems:true,items:answeredItems,running:state\.running,turns:/);
   assert.doesNotMatch(body,/running:state\.running&&!remoteStatus\.offline/,'history is no longer hidden or frozen while offline');
 });
 
