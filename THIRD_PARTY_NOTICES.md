@@ -2,14 +2,26 @@
 
 ## DeepSeek Harness UI source adaptations
 
-The local native UI adapters, SVG icon geometry, and associated view styling in
-the local native UI modules, selected page styles, and the generated [client bundle](lib/client.js)
+The local native UI adapters and associated view styling in the local native UI
+modules, selected page styles, and the generated [client bundle](lib/client.js)
 include material adapted from **DeepSeek Harness 0.2.2-rc.5**, distributed as
 `@deepseek-ai/dsh-web-frontend` and the corresponding DSH UI packages.
 The conversation view copies also use distributed TSX/CSS from
 `@deepseek-ai/dsh-client-ui-chat`, `@deepseek-ai/dsh-client-ui-tool`,
 `@deepseek-ai/dsh-client-ui-conversation`, and
 `@deepseek-ai/dsh-client-ui-attachment` in that same installation.
+
+The SVG icon geometry in [native-icons.js](src/client/native-icons.js) is
+adapted from **DeepSeek Harness 0.3.0-rc.1**, whose installation ships the source
+of the UI packages: fifty-two glyphs from `@deepseek-ai/dsh-client-ui-primitives`,
+`src/client/icons/artwork.ts` (`ICON_ARTWORK`, published by the app as its
+`dsw-icon-<glyph>-<weight>` sprite); and nine shapes from that package's
+`src/client/icons/shared-artwork.tsx`, `src/client/FileTypeIcon.tsx` and
+`src/client/FishLogo.tsx`, from `@deepseek-ai/dsh-client-ui-conversation`
+`src/client/skeleton/InputBar.tsx`, and from `@deepseek-ai/dsh-client-ui-chat`
+`src/client/chat/RunningWhaleTail.tsx`. The table was first copied from the
+0.2.2-rc.5 distribution and then compared shape by shape with the 0.3.0-rc.1 source; the
+digest of each file is kept in the module (`NATIVE_ICON_SOURCE_SHA256`).
 
 Upstream: https://github.com/deepseek-ai/deepseek-harness
 
@@ -24,6 +36,7 @@ the running picture of DSH's own chat view
 shipped there as `lib/assets/running-whale@2x-06738fa29b2f.png`): a 28 × 28 APNG of
 60 frames, 21,631 bytes, SHA-256
 `0fd990d118113d19af7af4480f2b55d610b103451a08be6f7bf5a146823f8bd3`, not modified.
+The 0.3.0-rc.1 installation ships the same file with the same bytes.
 The drawing of the tail at rest and the rules that choose between the two
 (`RunningWhaleTail.tsx`, `ChatView.module.css` 218–317) are adapted in
 [transcript.js](src/client/transcript.js) and [styles.css](src/client/styles.css);

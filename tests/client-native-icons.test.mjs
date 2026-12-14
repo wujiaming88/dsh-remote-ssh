@@ -34,8 +34,18 @@ const required = ['queue', 'send', 'stop', 'spinner', 'add', 'plus', 'close', 'r
 const OPEN_SOURCE = ['command'];
 
 test('all requested icon roles point to documented copied native shapes', () => {
-  assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.2.2-rc.5');
-  assert.equal(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), '65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b');
+  assert.equal(exportedLiteral('NATIVE_ICON_VERSION'), '0.3.0-rc.1');
+  // The table was copied from the installed 0.3.0-rc.1 sources, so its identity is one digest per
+  // file rather than the one bundle digest of the 0.2.2-rc.5 table. Every sprite glyph comes from
+  // artwork.ts; the other six files are named by the roles that were copied from them.
+  assert.deepEqual(exportedLiteral('NATIVE_ICON_SOURCE_SHA256'), {
+    'dsh-client-ui-primitives/src/client/icons/artwork.ts': 'dd9a9be60f93882822562940f0236fb9ee253ae3c9712516d26d2fc316ec8edc',
+    'dsh-client-ui-primitives/src/client/icons/shared-artwork.tsx': '69bcd3f9ff01213fc161e7971ef72b93ff9d02d429cca1d13254c5ecf177adc3',
+    'dsh-client-ui-primitives/src/client/FileTypeIcon.tsx': 'f92e6ac71b25e3e6de9be891ae11274eb4eca9486cc0f2b6ddc20e5b76a29353',
+    'dsh-client-ui-primitives/src/client/FishLogo.tsx': '284e14941ee40ecb3473f424866a2f9370fb28ecdb8e5f1bbd8b1af295e5ddeb',
+    'dsh-client-ui-conversation/src/client/skeleton/InputBar.tsx': 'bc481f0ffd6937ca7e68c53ea3ff331407ba9026ea29d8091d52c0c2c975f327',
+    'dsh-client-ui-chat/src/client/chat/RunningWhaleTail.tsx': '0ddb0ab3819c0eb3b8a5ab96d8c3d5ada30771fa66d16e594faa5e552161905d',
+  });
   // 59 before the conversation header took the app's new-conversation mark for its control and its stack mark for a host's memory.
   // 61 before the running line took the app's whale tail at rest for wherever its animated picture is not played.
   assert.equal(Object.keys(data).length, 62);
@@ -96,7 +106,8 @@ test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   // mixes paints: the frame is a filled outline, the lines and star are stroked.
   // All four elements were verified byte-identical against that bundle.
   assert.ok(skill);
-  assert.equal(skill[1].viewBox, '0 0 17 17');
+  // 0.3.0-rc.1 draws the same four paths in a box offset by a quarter unit (artwork.ts:105).
+  assert.equal(skill[1].viewBox, '-.25 -.25 17 17');
   assert.equal(skill[2].length, 4);
   assert.deepEqual(skill[2].map(element => [element[0], element[1].fill ?? null, element[1].stroke ?? null]),
     [['path', null, 'currentColor'], ['path', null, 'currentColor'], ['path', 'currentColor', null], ['path', null, 'currentColor']]);
@@ -124,7 +135,11 @@ test('copied geometry and SVG structure retain their reviewed snapshot', () => {
   assert.equal(database[2][0][1].d, 'M13.1967 5.1869C13.7232 4.77378 14.0003 4.30517 14.0001 3.82819C14.0003 3.3512 13.7232 2.88259 13.1967 2.46947C12.6702 2.05635 11.9128 1.71328 11.0006 1.47475C10.0885 1.23621 9.05371 1.11062 8.00039 1.1106C6.94707 1.11057 5.9123 1.23612 5.00009 1.47461C4.08742 1.71301 3.32948 2.05604 2.80249 2.46919C2.2755 2.88235 1.99805 3.35106 1.99805 3.82819C1.99805 4.30531 2.2755 4.77402 2.80249 5.18718C3.32948 5.60033 4.08742 5.94336 5.00009 6.18176C5.9123 6.42025 6.94707 6.5458 8.00039 6.54578C9.05371 6.54575 10.0885 6.42016 11.0006 6.18163C11.9128 5.94309 12.6702 5.60002 13.1967 5.1869Z');
   assert.equal(database[2][1][1].d, 'M2 3.80371V11.7848');
   assert.equal(database[2][2][1].d, 'M14 3.80371V11.7848');
-  assert.equal(createHash('sha256').update(JSON.stringify(previousShapes)).digest('hex'), 'bf7b8cda6aede64daa8ae17706c4864a6a0f2b238abdb0d641d3c43c4fc7dd11');
+  // The digest is of the 47 shapes not pinned one by one above, after every one of them was compared
+  // with the installed 0.3.0-rc.1 source: 36 unchanged since 0.2.2-rc.5, and 11 that changed — the four
+  // chevrons, plan, think and settings in their viewBox alone, and check-circle, clock, data and edit in
+  // their paths (each of the eleven is also pinned in the 0.3.0-rc.1 test below).
+  assert.equal(createHash('sha256').update(JSON.stringify(previousShapes)).digest('hex'), 'fa5240113d20d2982143a8b35087f154f390056903df56a975cf22e8e27d80f2');
   assert.equal(data['send-outline'][1].viewBox, '0 0 16 16');
   assert.equal(data['send-outline'][2][1][1].d, 'M7.97571 14.5732L8.02421 2.34139');
   assert.equal(data['plus-outline'][2][0][1].d, 'M8 2V14');
@@ -136,8 +151,8 @@ test('copied geometry and SVG structure retain their reviewed snapshot', () => {
 test('queue glyph retains all native paths through the central icon boundary', () => {
   assert.equal(sources.queue.key, 'queue-outline');
   assert.match(sources.queue.symbol, /IconQueueOutlineRegular/);
-  assert.equal(sources.queue.line, 129);
-  assert.match(sources.queue.compiled, /index-Ciz7DZxv\.js/);
+  assert.equal(sources.queue.line, 98);
+  assert.match(sources.queue.compiled, /dsh-client-ui-primitives src\/client\/icons\/artwork\.ts ICON_ARTWORK\['queue-outline'\]/);
   const icon = data['queue-outline'];
   assert.deepEqual(icon[1], {xmlns:'http://www.w3.org/2000/svg',viewBox:'0 0 16 16',fill:'none',strokeWidth:'$stroke'});
   assert.deepEqual(icon[2].map(node => node[1].d), [
@@ -185,8 +200,9 @@ test('tool variants use the exact native browse/api/edit/search/sparkle geometry
   assert.equal(sources.search.key, 'search-outline');
   assert.equal(sources.tool.key, 'sparkle');
   assert.deepEqual(data['browse-outline'][2], data['reference-file'][2]);
-  assert.deepEqual(data['api-outline'][2].map(node => node[1].d), ['M3 4L7 8L3 12', 'M9 12H13']);
-  // The new-conversation mark the header's control draws is the app's own, path for path (index-Ciz7DZxv.js:129).
+  assert.deepEqual(data['api-outline'][2].map(node => node[1].d), ['M2 3L7 8L2 13', 'M9 13H14']);
+  // The new-conversation mark the header's control draws is the app's own, path for path
+  // (@deepseek-ai/dsh-client-ui-primitives 0.3.0-rc.1, src/client/icons/artwork.ts:28).
   assert.deepEqual(data['new-chat-outline'][1], {xmlns:'http://www.w3.org/2000/svg',viewBox:'0 0 16 16',fill:'none',strokeWidth:'$stroke'});
   assert.deepEqual(data['new-chat-outline'][2].map(node => node[1].d), [
     'M2.37091 11.2501C1.58745 9.89288 1.32067 8.29835 1.61969 6.76006C1.91872 5.22177 2.76342 3.8433 3.99826 2.87846C5.2331 1.91362 6.77494 1.42737 8.33988 1.50925C9.90482 1.59113 11.3875 2.23562 12.5149 3.32406C13.6425 4.41269 14.3387 5.87206 14.4754 7.4334C14.612 8.99474 14.18 10.5529 13.2587 11.8209C12.3375 13.0888 10.9891 13.9813 9.46194 14.3337C8.18691 14.628 6.85895 14.5294 5.64989 14.0605C5.1712 13.8748 4.76962 13.4932 4.26534 13.3967C3.67413 13.2835 2.95257 13.5598 2.03794 14.3337',
@@ -214,11 +230,70 @@ test('composer glyphs retain InputBar inline geometry rather than toolbar aliase
   assert.equal(data['composer-sending'][2][1][1].d, 'M8 2a6 6 0 0 1 6 6');
 });
 
+// The fourteen glyphs DSH 0.3.0-rc.1 draws differently from 0.2.2-rc.5, each compared with the installed
+// source: @deepseek-ai/dsh-client-ui-primitives 0.3.0-rc.1, src/client/icons/artwork.ts (SHA-256 in
+// NATIVE_ICON_SOURCE_SHA256), the glyph's line in ICON_ARTWORK given per shape, regular stroke. The
+// viewBox is part of the copy: nine of the fourteen changed only there, and NativeIcon takes its
+// width and height from it.
+test('the fourteen glyphs that changed in DSH 0.3.0-rc.1 carry the new geometry', () => {
+  const root = {xmlns: 'http://www.w3.org/2000/svg', fill: 'none', strokeWidth: '$stroke'};
+  const stroke = (d, extra = {}) => ['path', {d, stroke: 'currentColor', ...extra}, []];
+  const circle = ['circle', {cx: '8', cy: '8', r: '6.5', stroke: 'currentColor'}, []];
+  const changed = ['api-outline', 'close-fill', 'chevron-down-outline', 'chevron-right-outline', 'chevron-up-outline', 'chevron-left-outline', 'check-circle-outline', 'plan-outline', 'think-outline', 'clock-outline', 'data-outline', 'settings-outline', 'edit-outline', 'skill-outline'];
+  for (const key of changed) {
+    const {viewBox, ...rest} = data[key][1];
+    assert.deepEqual(rest, root, key);
+    // The source puts vector-effect="non-scaling-stroke" on every stroked path; the plugin's table has never carried it.
+    walk(data[key], ([, attributes]) => assert.equal(attributes.vectorEffect, undefined, key));
+  }
+  // viewBox only (lines 45, 39, 41, 43, 40, 115, 56, 33, 105): the paths are those of the 0.2.2-rc.5 table.
+  for (const [key, viewBox] of [['close-fill', '1 1 14 14'], ['chevron-down-outline', '1 1 14 14'], ['chevron-right-outline', '1 1 14 14'], ['chevron-up-outline', '1 1 14 14'], ['chevron-left-outline', '1 1 14 14'], ['plan-outline', '.5 0 16 16'], ['think-outline', '.75 .75 14.5 14.5'], ['settings-outline', '.5 .5 15 15'], ['skill-outline', '-.25 -.25 17 17']]) {
+    assert.equal(data[key][1].viewBox, viewBox, key);
+  }
+  // api-outline (line 83): the chevron reaches further and the line runs lower and longer.
+  assert.equal(data['api-outline'][1].viewBox, '0 0 16 16');
+  assert.deepEqual(data['api-outline'][2], [stroke('M2 3L7 8L2 13'), stroke('M9 13H14')]);
+  // check-circle-outline (line 118): a stroked circle and a stroked tick, where 0.2.2-rc.5 filled both.
+  assert.equal(data['check-circle-outline'][1].viewBox, '0 0 16 16');
+  assert.deepEqual(data['check-circle-outline'][2], [circle, stroke('M4.5 8L7 10.5L11.5 6', {strokeLinejoin: 'round'})]);
+  // clock-outline (line 95): a stroked circle and new hands.
+  assert.equal(data['clock-outline'][1].viewBox, '0 0 16 16');
+  assert.deepEqual(data['clock-outline'][2], [circle, stroke('M8 4V8.5L11 10')]);
+  // data-outline (line 93): the cylinder is an ellipse and a stroked body; the gear is the one the
+  // 0.2.2-rc.5 table already had (the same 1,473 characters), pinned by length and digest.
+  assert.equal(data['data-outline'][1].viewBox, '0 0 16 16');
+  const [top, body, gear] = data['data-outline'][2];
+  assert.deepEqual([top, body], [['ellipse', {cx: '7', cy: '4', rx: '5.5', ry: '2', stroke: 'currentColor'}, []], stroke('M1.5 4V12C1.5 13.1 4 14 7 14H8.5M12.5 4V8M1.5 8C1.5 9.1 4 10 7 10H8.5')]);
+  assert.deepEqual([gear[0], gear[1].stroke, gear[1].strokeMiterlimit], ['path', 'currentColor', '10']);
+  assert.equal(gear[1].d.length, 1473);
+  assert.equal(createHash('sha256').update(gear[1].d).digest('hex'), '477073074d2246f59803c9d9cca47f03025306c578cb5e9ebde60718f2684935');
+  // edit-outline (line 55): the frame is an open stroked path, where 0.2.2-rc.5 filled a closed one; the pencil line is the same.
+  assert.equal(data['edit-outline'][1].viewBox, '0 0 16 16');
+  assert.deepEqual(data['edit-outline'][2], [stroke('M8.85596 2.19971H4.19971C3.09514 2.19971 2.19971 3.09514 2.19971 4.19971V11.8003C2.19971 12.9049 3.09514 13.8003 4.19971 13.8003H11.8003C12.9049 13.8003 13.8003 12.9049 13.8003 11.8003V7.89893'), stroke('M7.7849 8.23878L13.888 2.13574')]);
+  // Every sprite role names the 0.3.0-rc.1 file and its glyph's line there, never the 0.2.2-rc.5 bundle.
+  for (const [role, source] of Object.entries(sources)) {
+    if (role === 'command') continue;
+    assert.match(source.compiled, /@deepseek-ai\/dsh-client-ui-(primitives|conversation|chat) src\/client\//, role);
+    assert.doesNotMatch(source.compiled, /index-Ciz7DZxv/, role);
+  }
+  assert.equal(sources['composer-send'].line, 593);
+  assert.equal(sources['composer-stop'].line, 563);
+  assert.equal(sources['composer-sending'].line, 586);
+  assert.equal(sources.message.line, 14);
+  assert.equal(sources.file.line, 54);
+  assert.equal(sources.image.line, 224);
+  assert.equal(sources['file-code'].line, 203);
+  assert.equal(sources.running.line, 7);
+  assert.equal(sources['running-tail'].line, 4);
+});
+
 test('static nodes contain SVG only, no native class dependency or executable markup', () => {
   const tags = new Set(['svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon', 'ellipse', 'defs', 'mask', 'clipPath', 'linearGradient', 'radialGradient', 'stop']);
   for (const [name, icon] of Object.entries(data)) {
     assert.equal(icon[0], 'svg', name);
-    assert.match(icon[1].viewBox, /^0 0 [\d.]+ [\d.]+$/, name);
+    // Four numbers; the origin may be offset or fractional (0.3.0-rc.1 draws nine glyphs that way).
+    const [x, y, width, height] = icon[1].viewBox.split(/\s+/).map(Number);
+    assert.ok([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0, name + ': ' + icon[1].viewBox);
     walk(icon, ([tag, attributes, children]) => {
       assert.ok(tags.has(tag), name + ': ' + tag);
       assert.ok(Array.isArray(children));
