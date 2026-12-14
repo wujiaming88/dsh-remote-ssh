@@ -73,5 +73,11 @@ test('secondary typography, non-shrinking rows and reduced-motion are explicitly
   const processCss=readFileSync(new URL('../src/client/tool-stream.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/animation:[^;]*rssh-thought-shimmer/);assert.match(processCss,/prefers-reduced-motion: reduce/);
   assert.match(processCss,/\.rssh-flow-status\[data-active\]/);
+  // The leading box and its glyph are DSH 0.3.0-rc.1's DisclosureRow.module.css (.leading, .leading svg): 16px and 14px, each riding the body font delta, 6px after the box.
+  assert.match(processCss,/0\.3\.0-rc\.1[\s\S]*DisclosureRow\.module\.css/);assert.doesNotMatch(processCss,/0\.2\.2-rc\.5/);
+  assert.match(processCss,/\.rssh-disclosure-leading \{ position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: calc\(16px \+ var\(--dsh-content-font-delta, 0px\)\); height: calc\(16px \+ var\(--dsh-content-font-delta, 0px\)\); margin-right: 6px; padding: 0; border: none; background: none; color: inherit; \}/);
+  assert.match(processCss,/\.rssh-disclosure-leading svg:not\(\[data-state\]\) \{ flex: none; width: calc\(14px \+ var\(--dsh-content-font-delta, 0px\)\); height: calc\(14px \+ var\(--dsh-content-font-delta, 0px\)\); \}/);
+  assert.match(processCss,/\.rssh-disclosure-icon \{ display: inline-flex; opacity: 1; transition: opacity 100ms ease; \}/);
+  assert.match(processCss,/\.rssh-disclosure-chevron \{ position: absolute; inset: 0; margin: auto; color: inherit; opacity: 0;/);
   assert.match(css,/\.rssh-thought-toggle:focus-visible/);
 });

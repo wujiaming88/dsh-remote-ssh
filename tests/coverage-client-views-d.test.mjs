@@ -473,8 +473,13 @@ if (!installed || !uiDeps) {
       assert.equal(block.getAttribute('aria-label'), 'the run'); assert.equal(block.getAttribute('data-running'), null);
       assert.deepEqual([...block.querySelectorAll('.rssh-native-terminal-line')].map(node => node.textContent), ['red', 'plain'], 'the marks of the terminal are not shown');
       assert.equal(block.querySelector('.rssh-native-terminal-cwd').textContent, '/work', 'the first command line is shown where it ran');
-      assert.equal(block.querySelector('.rssh-native-terminal-command').textContent, 'npm test'); assert.equal(block.querySelector('.rssh-native-terminal-command').getAttribute('aria-label'), '命令行 1');
+      // The command line is the app's CommandText (DSH 0.3.0-rc.1): a scrollport named for its line and a tab stop only while it overflows.
+      // This DOM measures no width, so the line fits and is neither.
+      const command = block.querySelector('.rssh-native-terminal-command');
+      assert.equal(command.textContent, 'npm test'); assert.equal(command.getAttribute('data-command-text'), '');
+      assert.equal(command.getAttribute('aria-label'), null, 'a line that fits is not a tab stop and needs no name'); assert.equal(command.getAttribute('tabindex'), null); assert.equal(command.getAttribute('role'), null);
       assert.equal(block.querySelector('[role="status"]').textContent, '没有退出码'); assert.equal(block.querySelector('.rssh-native-terminal-status'), null, 'with no exit code nothing is marked as failed');
+      assert.ok(block.querySelector('[role="status"]').classList.contains('rssh-native-terminal-pill'), 'but what is said of it is said in the app\u2019s status pill');
     });
     await run({ output: 'x', command: 'a\nb', exitCode: 0 }, block => {
       assert.deepEqual([...block.querySelectorAll('.rssh-native-terminal-cwd')].map(node => node.textContent), ['$', '$'], 'without a directory the prompt is a plain mark');
@@ -499,6 +504,30 @@ if (!installed || !uiDeps) {
       await clickOn(block.querySelector('.rssh-native-terminal-copy')); await act(async () => { await Promise.resolve(); });
       assert.equal(block.dataset.written, 'to copy', 'the copy control copies the output'); delete window.navigator.clipboard;
     });
+    // A command line wider than its box is a tab stop named for its line, and follows the box and the font as the app's does: it is
+    // measured again when the box resizes and when the font finishes loading, and is no longer watched once the block is gone.
+    const prototype = window.HTMLElement.prototype, described = Object.getOwnPropertyDescriptor(prototype, 'scrollWidth');
+    Object.defineProperty(prototype, 'scrollWidth', { configurable: true, get() { return 100; } });
+    const fontEvents = new Map(), fonts = { addEventListener: (type, listener) => fontEvents.set(type, listener), removeEventListener: (type, listener) => { if (fontEvents.get(type) === listener) fontEvents.delete(type); } };
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    try {
+      const wide = await mount(ui.TerminalBlock, { output: 'x', command: 'a very long line', labels: textLabels });
+      try {
+        const command = wide.container.querySelector('.rssh-native-terminal-command');
+        assert.deepEqual([command.getAttribute('tabindex'), command.getAttribute('role'), command.getAttribute('aria-label')], ['0', 'group', '命令行 1'], 'an overflowing line is a tab stop, named for its line');
+        assert.ok(fontEvents.has('loadingdone'), 'and it waits for the font to finish loading');
+        const observers = resizeObservers.filter(observer => !observer.stopped && observer.targets.has(command));
+        assert.equal(observers.length, 1, 'and for its box to be resized');
+        Object.defineProperty(prototype, 'scrollWidth', { configurable: true, get() { return 0; } }); resized(command); await act(async () => { await Promise.resolve(); });
+        assert.equal(command.getAttribute('tabindex'), null, 'resized so that it fits, it is a tab stop no longer');
+        Object.defineProperty(prototype, 'scrollWidth', { configurable: true, get() { return 100; } }); fontEvents.get('loadingdone')(); await act(async () => { await Promise.resolve(); });
+        assert.equal(command.getAttribute('tabindex'), '0', 'and once the font has loaded it is measured again');
+      } finally { await wide.unmount(); }
+      assert.ok(resizeObservers.every(observer => observer.stopped), 'the watchers stop with the block'); assert.equal(fontEvents.size, 0, 'and the font is listened to no longer');
+    } finally {
+      if (described) Object.defineProperty(prototype, 'scrollWidth', described); else delete prototype.scrollWidth;
+      delete document.fonts;
+    }
   });
   test('markdown is drawn as its blocks and inline marks, links open safely, and an image is never a link', async () => {
     const source = ['# Title', 'Some **bold**, *em*, `code`, ~~gone~~, [web](https://example.com/a "the title"), [mail](mailto:a@b.c), [in-app](/remote/x) and ![pic](https://i.example/p.png "the pic").', '> quoted line', '',

@@ -99,7 +99,8 @@ test('text flow follows Host font axes without fixed vertical scroll cages or wi
   assert.match(css,/\.rssh-native-markdown-table-scroll\s*\{[^}]*max-width: 100%;[^}]*overflow-x: auto/);
   assert.match(css,/\.rssh-native-markdown p\s*\{\s*margin: 16px 0;/);
   assert.match(css,/\.rssh-native-markdown li > :where\(ul, ol\)\s*\{\s*margin-top: 4px;/);
-  assert.match(section('renderBlocks'),/className: 'rssh-native-markdown-table-scroll', tabIndex: 0/);
+  // render.tsx renderTable (DSH 0.3.0-rc.1): only a wide table — four columns or more, outside a blockquote — is a tab stop; a narrow one fills the column and never scrolls.
+  assert.match(section('renderBlocks'),/className: classes\('rssh-native-markdown-table-scroll', wide \? 'rssh-native-markdown-table-wide' : 'rssh-native-markdown-table-fill'\),\s*tabIndex: wide \? 0 : undefined/);
   for(const code of [source,nativeSource])assert.doesNotMatch(code,/dangerouslySetInnerHTML|innerHTML|require\(['"]@deepseek-ai/);
 });
 

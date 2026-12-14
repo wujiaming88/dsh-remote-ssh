@@ -81,7 +81,7 @@ test('queue Edit and Send now are exact-target, pessimistic and never cancel the
   assert.match(chat,/items:state\.queuedMessages,disabled:inputUnavailable/);
 });
 test('public Host settings hook and separate native queue dock share composer geometry',async()=>{
-  const index=read('index.js'),chat=read('chat.js'),css=read('native-queue-view.css');
+  const index=read('index.js'),chat=read('chat.js'),css=read('native-queue-view.css'),view=read('native-queue-view.js');
   assert.match(index,/conversationPreferences:ctx.configForms.get\('ui-conversation'\)/);
   assert.match(index,/useConversationPreferences\(snapshot=>snapshot.value\)/);
   assert.match(index,/busyEnter:conversationPreferences\?\.busyEnter/);
@@ -90,6 +90,20 @@ test('public Host settings hook and separate native queue dock share composer ge
   assert.match(css,/max-height: 180px/);assert.match(css,/min-height: 36px/);
   assert.match(css,/width: 28px; height: 28px/);assert.match(css,/border-bottom: none/);
   assert.match(css,/--dsh-composer-stack-gap: 6px/);
+  // Read from DSH 0.3.0-rc.1's own source (QueueDock.module.css and primitives' InlineEditor.module.css), no longer from the 0.2.2-rc.5 bundle.
+  assert.doesNotMatch(css,/0\.2\.2-rc\.5/);assert.match(view,/QueueDock\.tsx/);assert.match(view,/InlineEditor\.tsx/);
+  const editor=css.match(/\.rssh-native-queue-editor-input \{([^}]*)\}/)[1];
+  for(const rule of ['min-height: 28px;','max-height: 127px;','margin: 0;','padding: 3px 8px;','border: 0.5px solid var(--dsw-alias-border-l4);','border-radius: var(--dsw-radius-sm);','outline: none;',
+    'background: var(--dsw-alias-bg-base);','color: var(--dsw-alias-label-primary);','font: var(--dsw-font-xs-13);','font-family: Inter, var(--dsw-font-family);','overflow-y: auto;','resize: none;'])assert.ok(editor.includes(rule),rule);
+  assert.match(css,/\.rssh-native-queue-editor-input:focus \{ border-color: var\(--dsw-alias-state-business-primary\); \}/);
+  assert.doesNotMatch(css,/\.rssh-native-queue-row\[data-editing\]/,'a row keeps the app\u2019s centred alignment while its editor grows');
+  // InlineEditor.tsx: it grows with its text, Enter saves, Shift+Enter breaks the line, an IME composition\u2019s Enter does nothing and Escape cancels.
+  assert.match(view,/autoFocus:true,rows:1,/);assert.match(view,/node\.style\.height=`\$\{node\.scrollHeight\+node\.offsetHeight-node\.clientHeight\}px`/);
+  assert.match(view,/if\(event\.key==='Escape'\)\{if\(!disabled\)onCancel\(\);return;\}/);
+  assert.match(view,/event\.nativeEvent\.isComposing\|\|Reflect\.get\(event\.nativeEvent,'keyCode'\)===229/);
+  assert.match(view,/if\(event\.key!=='Enter'\|\|event\.shiftKey\|\|composing\)return;/);
+  assert.match(view,/event\.preventDefault\(\);onSave\(\);/);
+  assert.doesNotMatch(view,/metaKey\|\|event\.ctrlKey/,'Cmd/Ctrl+Enter no longer saves: the app\u2019s editor saves on Enter');
   assert.equal((await transform(css,{loader:'css'})).warnings.length,0);
   for(const name of ['chat.js','index.js','native-queue-view.js','native-queue-model.js','composer-delivery-model.js'])parse(read(name),{ecmaVersion:'latest',sourceType:'module'});
 });

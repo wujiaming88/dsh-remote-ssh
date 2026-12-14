@@ -581,10 +581,22 @@ if (!installed || !uiDeps) {
       await clickOn(buttonLabelled(rows()[0], '编辑排队消息'));
       const field = () => one(dock(), 'textarea.rssh-native-queue-editor-input');
       assert.equal(field().value, 'second, waiting', 'the message is rewritten in place, starting from what it says');
-      await typeInto(field(), 'second, reworded'); await keyOn(field(), 'Enter', { metaKey: true }); await settle();
+      assert.equal(field().getAttribute('rows'), '1', 'the editor is the app\u2019s InlineEditor (DSH 0.3.0-rc.1): one line to begin with, growing with its text');
+      const watchers = resizeObservers.filter(observer => !observer.stopped && observer.targets.has(field()));
+      assert.ok(watchers.length >= 1, 'and it is measured again whenever its box is resized');
+      await typeInto(field(), 'second, reworded');
+      // Enter saves, as the app\u2019s editor does; a line break, an Enter inside an IME composition and its legacy keyCode do not.
+      await keyOn(field(), 'Enter', { shiftKey: true }); await keyOn(field(), 'Enter', { isComposing: true }); await keyOn(field(), 'Enter', { keyCode: 229 });
+      assert.deepEqual(page.the.sent('acpUpdateQueued'), [], 'none of them ends the editing');
+      await keyOn(field(), 'Enter'); await settle();
       assert.deepEqual(page.the.sent('acpUpdateQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q2', text: 'second, reworded' }], 'saving sends the new wording for that message');
       assert.deepEqual(rows().map(text), ['second, reworded', 'third, waiting']);
       assert.ok(field() === null, 'and the editor closes');
+      assert.ok(watchers.every(observer => observer.stopped), 'no longer watched for resizing');
+      // Escape closes the editor with the message as it was.
+      await clickOn(buttonLabelled(rows()[0], '编辑排队消息')); await typeInto(field(), 'never sent'); await keyOn(field(), 'Escape'); await settle();
+      assert.ok(field() === null, 'the editing is cancelled'); assert.deepEqual(rows().map(text), ['second, reworded', 'third, waiting'], 'and the message is as it was');
+      assert.equal(page.the.sent('acpUpdateQueued').length, 1, 'with nothing sent for it');
       await clickOn(buttonLabelled(rows()[1], '立即发送')); await settle();
       assert.deepEqual(page.the.sent('acpPromoteQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q3' }], 'send-now asks the Host to send that message into the turn now');
       assert.deepEqual(rows().map(text), ['second, reworded'], 'and a message the Agent took is gone from the list, as the Host reports it');

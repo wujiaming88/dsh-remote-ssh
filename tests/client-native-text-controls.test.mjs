@@ -28,7 +28,9 @@ test('native text factory imports only safe transforms, with explicit adaptation
   });
   assert.deepEqual(members, ['TextBlock', 'ReadBlock', 'DiffBlock', 'TerminalBlock', 'MarkdownText']);
   assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML|document\.|querySelector|ReactDOM|require\(/);
-  for (const symbol of ['ZB 19364', 'Rp 19378', 'GB 19418', 'rW 19487', 'Zb', 'Bp 20427']) assert.ok(source.includes(symbol));
+  // Read from DSH 0.3.0-rc.1's own source (dsh-client-ui-primitives/src/client/), no longer from the 0.2.2-rc.5 bundle.
+  for (const symbol of ['ReadBlock.tsx', 'DiffBlock.tsx', 'TerminalBlock.tsx', 'CodeToolbar.tsx', 'CodeCard.module.css', 'FoldToggle.tsx', 'head-tail-cap.ts', 'CommandText.tsx', 'Pill.module.css', 'markdown/MarkdownText.module.css', 'render.tsx (renderTable)']) assert.ok(source.includes(symbol), symbol);
+  assert.doesNotMatch(source, /index-Ciz7DZxv|0\.2\.2-rc\.5/);
 });
 
 test('head/tail preview is complete on expansion and never duplicates rows', () => {
@@ -101,8 +103,32 @@ test('Markdown remains driven by the safe parser with native element layout', ()
   assert.equal(inlineTokens('[x](javascript:alert(1))').some(token => token.type === 'link'), false);
   assert.match(source, /parseMarkdown\(props\.text\)/);
   assert.match(source, /rel: .*'noopener noreferrer'/);
-  assert.match(source, /'rssh-native-markdown-table-scroll', tabIndex: 0/);
+  // render.tsx renderTable: four columns or more, outside a blockquote, is the wide table that scrolls and is a tab stop; any other fills the column and is no stop.
+  assert.match(source, /const wide = block\.headers\.length >= 4 && !inQuote/);
+  assert.match(source, /wide \? 'rssh-native-markdown-table-wide' : 'rssh-native-markdown-table-fill'/);
+  assert.match(source, /tabIndex: wide \? 0 : undefined/);
+  assert.match(source, /renderBlocks\(block\.children, labels, renderImage, renderCode, true\)/);
   assert.match(source, /type: 'checkbox', checked: item\.checked, disabled: true/);
+});
+
+test('a table fills the column unless it is wide, and a wide one keeps its bar hidden until it is hovered or focused', () => {
+  // MarkdownText.module.css .tableFill table, and the .md-table-wide rules under the plugin's own class.
+  assert.match(css, /\.rssh-native-markdown-table-fill table \{\s*width: 100%;\s*max-width: none;/);
+  assert.match(css, /\.rssh-native-markdown-table-scroll\.rssh-native-markdown-table-wide:focus-visible \{\s*overflow-x: scroll;/);
+  assert.match(css, /@media \(hover: hover\) \{\s*\.rssh-native-markdown-table-scroll\.rssh-native-markdown-table-wide:not\(:hover, :focus-visible\) \{\s*overflow-x: hidden;\s*padding-bottom: var\(--dsh-scrollbar-width, 5px\);/);
+  assert.match(css, /\.rssh-native-markdown-table-scroll\.rssh-native-markdown-table-wide:hover \{\s*overflow-x: scroll;/);
+});
+
+test('the terminal\u2019s status is the app\u2019s pill, red for a failure', () => {
+  // Pill.module.css .pill with TerminalBlock.module.css .status over it.
+  const pill = css.slice(css.indexOf('.rssh-native-terminal-pill {'), css.indexOf('.rssh-native-terminal-copy {'));
+  for (const rule of ['display: inline-flex;', 'align-items: center;', 'gap: 4px;', 'height: var(--rssh-native-terminal-line-height);', 'padding: 0 8px;', 'border: none;',
+    'border-radius: 999px;', 'corner-shape: round;', 'font-size: 12px;', 'line-height: 18px;', 'white-space: nowrap;', 'color: var(--dsw-alias-label-secondary);',
+    'background: var(--dsw-alias-bg-layer-2);', 'position: sticky;', 'top: 0;', 'flex: none;']) assert.ok(pill.includes(rule), rule);
+  assert.match(css, /\.rssh-native-terminal-status \{\s*color: var\(--dsw-alias-state-error-primary\);/);
+  assert.match(source, /className: classes\('rssh-native-terminal-pill', failed && 'rssh-native-terminal-status'\), role: 'status'/);
+  assert.match(source, /'data-terminal-banner': ''/); assert.match(source, /'data-terminal-prompt': ''/); assert.match(source, /'data-terminal-output': ''/);
+  assert.match(source, /'data-command-text': ''/);
 });
 
 test('localization functions, copy feedback labels and disclosure ARIA stay intact', () => {
@@ -118,7 +144,8 @@ test('localization functions, copy feedback labels and disclosure ARIA stay inta
 test('native typography/card/terminal CSS is copied, scoped and uses no hashed selectors', () => {
   assert.doesNotMatch(css, /\._[a-zA-Z]+_[a-z0-9]+_\d+|--dsl-|#[0-9a-f]{3,8}\b|rgba?\(/i);
   for (const token of css.matchAll(/var\((--[\w-]+)/g)) {
-    assert.match(token[1], /^(?:--dsw-|--rssh-native-|--ds-font-family-code$|--ds-transition-duration$|--ds-ease-in-out$|--dsh-(?:content-font-(?:size(?:-secondary)?|delta)|code-font-(?:size|delta)|font-family-code(?:-default)?)$)/);
+    // --dsh-scrollbar-width is the theme's own (scrollbar.css), as the app's wide-table rule reads it; the rest are the aliases, the plugin's locals and the Host font axes.
+    assert.match(token[1], /^(?:--dsw-|--rssh-native-|--ds-font-family-code$|--ds-transition-duration$|--ds-ease-in-out$|--dsh-scrollbar-width$|--dsh-(?:content-font-(?:size(?:-secondary)?|delta)|code-font-(?:size|delta)|font-family-code(?:-default)?)$)/);
   }
   assert.match(css, /font: var\(--dsw-font-markdown-base\)/);
   assert.match(css, /font: var\(--dsw-font-markdown-h1\)/);
@@ -225,9 +252,17 @@ test('a span of code in back ticks is drawn by the renderCode given for it where
   assert.deepEqual([link.length, link[0].props.href, flat(link[0]).filter(node => node.type === 'code').map(node => node.props.children[0]), seen.map(([type, path]) => path)],
     [1, 'https://example.test', ['/work/app/a.js'], []], 'the link is drawn as the app draws links, and the code in it stays code: a way drawn there would be a control inside the link');
 });
-test('a reported path in the text of a reply keeps the look of code and is marked as a way: a dotted underline, a ring when focused by the keyboard, and its note in the secondary colour', () => {
+test('a reported path in the text of a reply is drawn as the app draws a file mention: link-blue, no underline at rest, a dotted one under the pointer and when focused, a ring from the keyboard, and its note in the secondary colour', () => {
+  // MarkdownText.module.css .fileMention (DSH 0.3.0-rc.1): "An underline at rest reads badly inside the code chip". Until 3.0.0-rc.146 the plugin's
+  // own way kept the colour of the code and was underlined at rest; it now takes the app's look, so the fallback renderer draws what the app's
+  // component draws in the same seat. The app's leading category glyph is not drawn.
   const link = css.slice(css.indexOf('.rssh-path-mention-link {'), css.indexOf('.rssh-path-mention-note {'));
-  for (const rule of ['font: inherit;', 'color: inherit;', 'text-decoration: underline dotted var(--dsw-alias-link);', 'cursor: pointer;', 'overflow-wrap: anywhere;']) assert.ok(link.includes(rule), rule);
-  assert.match(css, /\.rssh-path-mention-link:focus-visible \{\s*outline: 2px solid/);
+  for (const rule of ['font: inherit;', 'font-weight: 500;', 'color: var(--dsw-alias-link);', 'text-decoration: none;', 'cursor: pointer;', 'overflow-wrap: anywhere;']) assert.ok(link.includes(rule), rule);
+  const rest = link.slice(0, link.indexOf('}'));
+  assert.ok(rest.includes('text-decoration: none;') && !rest.includes('underline'), 'not underlined at rest');
+  assert.match(css, /\.rssh-path-mention-link:focus \{\s*outline: none;\s*text-decoration: underline dotted var\(--dsw-alias-link\);/);
+  assert.match(css, /@media \(hover: hover\) \{\s*\.rssh-path-mention-link:hover \{\s*outline: none;\s*text-decoration: underline dotted var\(--dsw-alias-link\);/);
+  assert.match(css, /\.rssh-path-mention-link:focus-visible \{\s*box-shadow: 0 0 0 2px var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\);/);
   assert.match(css, /\.rssh-path-mention-note \{\s*color: var\(--dsw-alias-label-secondary\);/);
+  assert.doesNotMatch(source, /rssh-native-markdown-link-icon/, 'the plugin\u2019s renderer draws no link glyph');
 });

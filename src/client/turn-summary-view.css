@@ -1,6 +1,8 @@
-/* COPY: DSH 0.2.2-rc.5 ui-chat TurnProcessNodeView.module.css:1–62.
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/TurnProcessNodeView.module.css (first copied
+   from an earlier published bundle; re-read against the source in 3.0.0-rc.147, with no change to a rule).
    ADAPTATION: scoped names; static div without a false disclosure when no process
-   exists or the selected view is always open; focus ring, touch target, and honest
+   exists or the selected view is always open (0.3.0 keeps a button and disables it), so
+   the fixed height is a min-height here; focus ring, 40px touch target, and honest
    failed-step warning. Copyright (c) 2026 DeepSeek. MIT: THIRD_PARTY_NOTICES.md. */
 .rssh-turn-summary {
   box-sizing: border-box;

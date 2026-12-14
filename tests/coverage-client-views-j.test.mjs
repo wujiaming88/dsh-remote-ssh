@@ -615,8 +615,12 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), '   ');
       assert.equal(buttonLabelled(page.dock(), '保存修改').disabled, true, 'a message cannot be saved empty');
       await typeInto(page.editor(), 'first, reworded');
-      await keyOn(page.editor(), 'Enter', { ctrlKey: true }); await settle();
-      assert.deepEqual(acted, [['edit', 'q1', 'first, reworded']], 'saving sends the new wording of that message, and of that message only');
+      // The app's InlineEditor (DSH 0.3.0-rc.1) saves on Enter; Shift+Enter only breaks the line.
+      await keyOn(page.editor(), 'Enter', { shiftKey: true }); await settle();
+      assert.deepEqual(acted, [], 'a line break does not save');
+      assert.equal(page.editor().value, 'first, reworded', 'and the editor is left to the browser to break the line (this DOM inserts no text)');
+      await typeInto(page.editor(), 'first, reworded again'); await keyOn(page.editor(), 'Enter'); await settle();
+      assert.deepEqual(acted, [['edit', 'q1', 'first, reworded again']], 'saving sends the new wording of that message, and of that message only');
       assert.equal(page.editor(), null, 'and closes the editor');
       assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), 'first, waiting', 'while the list shows what the Agent has reported: it is the Agent that says otherwise');
       // A change given up, in each of the ways there are.
