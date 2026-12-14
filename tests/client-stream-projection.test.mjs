@@ -50,10 +50,16 @@ test('permission resolution emits only allowlisted identity and outcome, never a
   assert.deepEqual(receipts(state)[0],{type:'interaction_receipt',interaction:'permission',outcome:'resolved',sessionId:'root',turnId:'turn',requestId:'p',parentToolCallId:'tool',decision:'resolved',key:'receipt:["permission","root","turn","p","tool"]',seq:2,lastSeq:2});
   assert.doesNotMatch(JSON.stringify(receipts(state)),/SECRET|optionId|password|message|rawInput/);
 });
-test('question receipt retains no answer or schema, and explicit cancellation is not approval',()=>{
-  for(const [type,extra,outcome] of [['elicitation_resolved',{action:'accept'},'resolved'],['elicitation_resolved',{action:'decline'},'resolved'],['elicitation_resolved',{action:'cancel'},'cancelled'],['elicitation_cancelled',{},'cancelled']]){
-    const state=project([event(1,{type:'elicitation',requestId:'q',message:'SECRET',schema:{default:'SECRET'}}),event(2,{type,requestId:'q',content:{token:'SECRET'},...extra})]);
-    assert.equal(state.elicitations.length,0);assert.equal(receipts(state)[0].interaction,'question');assert.equal(receipts(state)[0].outcome,outcome);assert.doesNotMatch(JSON.stringify(receipts(state)),/SECRET|content|schema/);
+test('a question receipt keeps only the journal\u2019s reduced answer of an accepted one with the form\u2019s schema — never the message or a stray field — and explicit cancellation is not approval',()=>{
+  const form={type:'object',properties:{token:{type:'string'}}};
+  for(const [type,extra,outcome,answered] of [['elicitation_resolved',{action:'accept',content:{token:'kept'}},'resolved',true],['elicitation_resolved',{action:'decline',content:{token:'kept'}},'resolved',false],['elicitation_resolved',{action:'cancel'},'cancelled',false],['elicitation_cancelled',{},'cancelled',false]]){
+    const state=project([event(1,{type:'elicitation',requestId:'q',message:'SECRET',requestedSchema:form,schema:'SECRET'}),event(2,{type,requestId:'q',...extra})]);
+    const receipt=receipts(state)[0];
+    assert.equal(state.elicitations.length,0);assert.equal(receipt.interaction,'question');assert.equal(receipt.outcome,outcome);
+    assert.doesNotMatch(JSON.stringify(receipts(state)),/SECRET|message/,'neither the question\u2019s message nor a field that is not the form\u2019s schema');
+    // Since 3.0.0-rc.151 the journal keeps an accepted answer's reduced content (lib/acp.js), and the receipt carries it with the schema the
+    // Agent gave (requestedSchema) for the page to draw the answer's bubble after a reload; a declined or cancelled one carries neither.
+    assert.deepEqual(receipt.content,answered?{token:'kept'}:undefined);assert.deepEqual(receipt.schema,answered?form:undefined);
   }
   assert.equal(receipts(project([event(1,{type:'permission',requestId:'p'}),event(2,{type:'permission_resolved',requestId:'p',outcome:'cancelled'})]))[0].outcome,'cancelled');
 });

@@ -3,15 +3,17 @@
 // draws an answered batch the same way — in the shared user-message surface, each question above its answer, a question left without one
 // saying so — and its look is copied beside the user bubble's (native-message-view.css, `.rssh-question-answer-*`).
 //
-// The Host keeps no form answers in its journal (lib/acp.js, `_resolveElicitation`: they can hold credentials), so its record of an answer
-// is the receipt alone. While the conversation is on screen, the page keeps what was submitted beside that receipt, and the receipt is drawn
-// as this bubble in its place; read back from the journal, it is the line of the flow it always was. Declining and cancelling a question
-// are recorded as lines of the flow too.
+// Since 3.0.0-rc.151 the Host's journal keeps an accepted answer's fields (lib/acp.js, `_resolveElicitation`, by journalElicitationContent:
+// never a password field, never a field of unknown type — the owner's decision of 2026-12-14), and the receipt of the answer carries them
+// with the form's schema (events.js). The bubble is drawn from that receipt alone, so it is the same on screen and after a reload, and a
+// password field is in neither: the journal never has it, so the bubble has no row for it. A journal written before keeps no answer: its
+// receipt is drawn as the line of the flow it always was. Declining and cancelling a question are recorded as lines of the flow too.
 import {h} from './shared.js';
 import {acpQuestionField} from './presentation.js';
 
 const present=value=>value!==undefined&&value!==null&&value!==''&&!(Array.isArray(value)&&!value.length);
-// A choice is said by the name the Agent gave it, where it gave one; several are joined; a checkbox says yes or no; a password is not shown.
+// A choice is said by the name the Agent gave it, where it gave one; several are joined; a checkbox says yes or no. A password field never
+// reaches the bubble (the journal keeps none, and the bubble is drawn from the journal); should one arrive all the same, it is not shown.
 const choiceName=(one,names,list)=>{const index=Array.isArray(list)?list.indexOf(one):-1;return index>=0&&names&&names[index]!==undefined?String(names[index]):String(one);};
 export function answerText(field,value,t) {
   if(field.format==='password')return'••••••';
@@ -28,12 +30,11 @@ export function answerRows(schema,content,t) {
     return[{key,title:String(field.title||key),text:answerText(field,value,t)}];
   });
 }
-/** The transcript with the receipt of each answered question replaced by the answer submitted for it, where the page has that answer. */
-export function withQuestionAnswers(items,answers) {
-  if(!answers||!answers.size)return items;
-  return items.map(item=>item.type==='interaction_receipt'&&item.interaction==='question'&&item.decision==='answered'&&answers.has(item.requestId)
+/** The transcript with the receipt of each answered question that keeps its answer replaced by the answer's bubble, drawn from the journal. */
+export function withQuestionAnswers(items) {
+  return items.map(item=>item.type==='interaction_receipt'&&item.interaction==='question'&&item.decision==='answered'&&item.content&&typeof item.content==='object'
     ?{type:'question_answer',key:`answer:${item.requestId}`,requestId:item.requestId,sessionId:item.sessionId||'',turnId:item.turnId||'',
-      parentToolCallId:item.parentToolCallId||'',seq:item.seq,lastSeq:item.lastSeq,...answers.get(item.requestId)}
+      parentToolCallId:item.parentToolCallId||'',seq:item.seq,lastSeq:item.lastSeq,schema:item.schema||null,content:item.content}
     :item);
 }
 export function AcpQuestionAnswerBubble({item,t}) {

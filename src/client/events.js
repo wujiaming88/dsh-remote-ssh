@@ -148,6 +148,14 @@ function resolveInteraction(state, event, interaction) {
       : interaction === 'question' && event.action === 'decline' ? 'declined'
       : ['allow_once','allow_always'].includes(kind) ? 'allowed'
       : ['reject_once','reject_always'].includes(kind) ? 'denied' : previousDecision;
+    // Since 3.0.0-rc.151 the journal keeps an accepted answer's fields (lib/acp.js, journalElicitationContent: never a password field, never a
+    // field of unknown type), and the receipt carries them with the schema the Agent gave, so the answer's bubble is drawn from the journal
+    // after a reload exactly as it was on screen. A journal written before keeps no answer: its receipt stays the line of the flow it was.
+    if (receipt.decision === 'answered' && event.content && typeof event.content === 'object' && !Array.isArray(event.content)) {
+      receipt.content = { ...event.content };
+      const schema = source.requestedSchema || source.schema;
+      if (schema && typeof schema === 'object') receipt.schema = schema;
+    }
     const identity = receiptIdentity(receipt);
     items = upsert(items,item => item.type === 'interaction_receipt' && receiptIdentity(item) === identity,
       item => ({...receipt,key:item?.key || `receipt:${identity}`,seq:event.seq,lastSeq:event.seq}));

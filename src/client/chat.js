@@ -161,9 +161,6 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [choice, setChoice] = React.useState(0);
   const pickerPanel = React.useRef(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
-  // What was submitted for each question the Agent put, for as long as this conversation is on screen (question-answer.js): the Host's
-  // journal keeps no form answers, so the receipt it records is drawn as the user's own message only from this.
-  const [answers,setAnswers]=React.useState(new Map());
   const alive = React.useRef(false);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // A new attempt to connect — a retry, a rebuild — supersedes the failure of
@@ -288,8 +285,6 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     setPendingAnswers(previous => new Set([...previous, request.requestId]));
     try {
       await client.action(method, { requestId: request.requestId, ...payload });
-      // Kept only once the Host has taken the answer, and only what was sent: an answer the Host refused is not an answer.
-      if(method==='acpElicitation'&&payload?.action==='accept')setAnswers(previous=>new Map([...previous,[request.requestId,{schema:request.requestedSchema||request.schema||{},content:payload.content}]]));
     }
     catch (failure) { if (alive.current) setError(failure.message); }
     finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(id => id !== request.requestId))); }
@@ -440,7 +435,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 onClick:()=>{if(state.hasEarlier)scroll.loadEarlier();}},
                 [['more',t('acp.historyLoadOlder')],['loading',t('acp.historyLoadingOlder')],['error',t('acp.historyRetryOlder')],['start',t('acp.historyStart')]]
                   .map(([kind,label])=>h('span',{key:kind,'aria-hidden':kind===historyState?undefined:true,className:kind===historyState?undefined:'rssh-history-hidden'},label)))):null,
-            hasVisibleContent?h(Transcript,{guardItems:true,items:withQuestionAnswers(state.items,answers),running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:withQuestionAnswers(state.items),running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             // A conversation without a message yet is not told what it could do (rc.150 and before wrote 「发送消息，或从命令面板…」 here): as the app's
             // new-session page has its hero in the middle of the page, what was settled when this conversation was started stands here — its Agent, its
             // directory and its permission, and nothing that was not (src/client/empty-hero.js). A Session that has ended runs nothing: the bar says so, and
