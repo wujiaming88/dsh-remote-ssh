@@ -1,14 +1,21 @@
 // Local source adaptation of DeepSeek Harness UI primitives.
-// Checkbox, StateDot and Input follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/:
+// Checkbox, StateDot, Input, Button and Tag follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/:
 // Checkbox.tsx (SHA-256 ac55fec37197c0cf7a2eb503f5c00381246fba326148cd507e64de1b8a402ada) with
 // Checkbox.module.css (b85b5b4febcd39d62183af69063edce0f0342c13bd1855b136d9d796c057312c);
 // StateDot.tsx (763299e4317dfa2794b15f934df35a123c8184136007da4c04bdb2a586cf3c70) with StateDot.module.css
 // (7c2ad14096b4ecf9792d831c570d3e195e998b3c3e9738315952933688a2a029), ongoingLoaderClock.ts
 // (38d9a7bc20ee589120118f4df656d348efffdfa62f6de1a501b14b74537e7b2f) and useOngoingLoaderClock.ts
 // (8f31ff72a30052e3bd8df651ea9f25aeb7898bbab1cee80c4f387dd08e5e9e52), the last copied whole into
-// ongoing-loader-clock.js. Button and Tag follow the installed DSH 0.2.2-rc.5 frontend
-// index-Ciz7DZxv.js (SHA-256 65411dabad4de33466b12643cf30376d3d41ea1b7ce10ce329e97c89992d308b) and have
-// not been re-read against 0.3.0.
+// ongoing-loader-clock.js; Input.tsx (f418f7ea495f16c5c656e87f61c27d262f86f39e8bf14c33b8eeccfb41492b67) with
+// Input.module.css (9e720c81ec2956e847d663656a78c882b72987bd001140e5656117bcd14a5727); Button.tsx
+// (b7fa58fb0b88be96d93144be9f2a25b3487d9ef49afe991d1f6073c8a814f46f) with Button.module.css
+// (90183bb1a427e52cecbf08981e51177f12b3a97d61bb5f50446be49c1975ed3d); Tag.tsx
+// (2f4845c6b5c7d6f06304de6b972127692a909c775bae72c14799acfd2dc56289) with Tag.module.css
+// (ac135f028674d5bce37a2617902c86d5934b299742536056a2abc5e99583764e).
+// Of the app's Button the plugin keeps its own default variant (outline, where the app's is ghost: the plugin's
+// call sites name their variant), and its loading and block props, which the app's has not. Of the app's Tag it takes
+// the app's default tone (outline); the plugin's two tags that name none are neutral facts and say so.
+// Before 3.0.0-rc.145 these copies were read from the DSH 0.2.2-rc.5 published bundle, where their symbols were:
 // Original symbols: Button Pi, Input DH, Checkbox cb, Tag Ep, StateDot zd.
 // This is copied implementation, NOT a runtime import or an official native slot.
 // Adaptations: plugin-prefixed classes, and the loader's own property and attribute under the plugin's
@@ -108,7 +115,7 @@ export function createNativeControls(React) {
         h('span', {className: 'rssh-native-dash', 'aria-hidden': 'true'})),
       h('span', null, label == null ? children : label));
   }
-  function Tag({tone = 'neutral', className, children, ...props}) {
+  function Tag({tone = 'outline', className, children, ...props}) {
     return h('span', {...props, className: join('rssh-native-tag', className), 'data-tone': tone}, children);
   }
   function StateDot({state = 'idle', size, className, style, label, title, appearance = 'dot'}) {

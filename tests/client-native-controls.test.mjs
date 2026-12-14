@@ -38,9 +38,11 @@ test('copied control factory exposes five native copies and a local select-shell
   assert.deepEqual(members, ['Button', 'Input', 'SelectField', 'Checkbox', 'Tag', 'StateDot']);
   assert.doesNotMatch(source, /(?:require\(|import\(|document\.|querySelector|innerHTML)/);
   assert.match(source, /Original symbols: Button Pi, Input DH, Checkbox cb, Tag Ep, StateDot zd/);
-  // Which parts follow DSH 0.3.0-rc.1's source, and which are still read from the 0.2.2 release.
-  assert.match(source, /Checkbox, StateDot and Input follow the source of DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\//);
-  assert.match(source, /Button and Tag follow the installed DSH 0\.2\.2-rc\.5 frontend/);
+  // Every copy follows DSH 0.3.0-rc.1's own source; the 0.2.2-rc.5 bundle it was first read from is named only as history.
+  assert.match(source, /Checkbox, StateDot, Input, Button and Tag follow the source of DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\//);
+  assert.match(source, /Button\.module\.css\s+[\/*\s]+\(90183bb1a427e52cecbf08981e51177f12b3a97d61bb5f50446be49c1975ed3d\)/);
+  assert.match(source, /Tag\.module\.css\s+[\/*\s]+\(ac135f028674d5bce37a2617902c86d5934b299742536056a2abc5e99583764e\)/);
+  assert.doesNotMatch(source, /have\s+not been re-read against 0\.3\.0/);
   assert.match(clock, /COPY: DSH 0\.3\.0-rc\.1 dsh-client-ui-primitives\/src\/client\/ongoingLoaderClock\.ts/);
   assert.doesNotMatch(clock, /^import /m);
 });
@@ -139,10 +141,15 @@ test('StateDot draws ongoing as the source\'s CSS loader on a shared clock, othe
 });
 
 test('copied CSS is namespaced, theme-based and retains original control geometry', () => {
-  assert.doesNotMatch(css, /\._\w|var\(--dsh-|#[0-9a-f]{3,8}\b|rgba?\(/i);
-  // Theme tokens, and the loader's own three variables, which the component sets on its own element (native-controls.js).
-  const own = ['--rssh-state-dot-stroke', '--rssh-state-dot-inset', '--rssh-state-dot-phase'];
+  assert.doesNotMatch(css, /\._\w|var\(--dsh-(?!hairline-width, 0\.5px\))|#[0-9a-f]{3,8}\b|rgba?\(/i);
+  // Theme tokens; the loader's own three variables, which the component sets on its own element (native-controls.js);
+  // and the one variable of the app the outline button's stroke reads, always with the value the app falls back to.
+  const own = ['--rssh-state-dot-stroke', '--rssh-state-dot-inset', '--rssh-state-dot-phase', '--dsh-hairline-width'];
   for (const token of css.matchAll(/var\((--[\w-]+)/g)) assert.ok(token[1].startsWith('--dsw-') || own.includes(token[1]), token[1]);
+  assert.equal((css.replace(/\/\*[\s\S]*?\*\//g, '').match(/--dsh-hairline-width/g) || []).length, 1, 'the app\u2019s hairline width is read in one place only');
+  // Button.module.css .outline: the stroke is the hairline the theme publishes for the document, in the outline colour, each with the app's fallback.
+  assert.match(css, /\.rssh-native-button-outline \{\s*border: \.5px solid transparent;\s*background: transparent;\s*box-shadow: inset 0 0 0 var\(--dsh-hairline-width, 0\.5px\) var\(--dsw-button-outline-color, var\(--dsw-alias-border-l3\)\);\s*\}/);
+  assert.doesNotMatch(css, /inset 0 0 0 \.5px var\(--dsw-alias-border-l3\)/, 'no fixed half-pixel stroke: on a 1× screen the app\u2019s outline is a whole pixel');
   assert.match(css, /\.rssh-native-button-md\s*\{\s*height: 36px/);
   assert.match(css, /\.rssh-native-button-sm\s*\{\s*height: 28px/);
   assert.match(css, /\.rssh-native-input-wrap\s*\{[^}]*height: 32px/);
@@ -156,5 +163,15 @@ test('copied CSS is namespaced, theme-based and retains original control geometr
   assert.match(css, /@media \(pointer: coarse\) \{\s*\.rssh-native-input \{\s*font-size: 16px;/);
   for (const tone of ['outline', 'solid', 'neutral', 'quiet', 'success', 'info', 'warning', 'danger']) {
     assert.ok(css.includes(`.rssh-native-tag[data-tone=${tone}]`));
+  }
+  // Tag.tsx: the read-only default is the hairline outline; the plugin's two tags that name no tone say they are neutral facts.
+  assert.match(source, /function Tag\(\{tone = 'outline', className, children, \.\.\.props\}\)/);
+});
+
+test('the plugin\u2019s two tags that once took the default now say they are neutral facts', async () => {
+  for (const [file, source] of [['settings.js', 'rssh.settings.kerberos'], ['forwards.js', 'fw.reverse']]) {
+    const code = await readFile(new URL('../src/client/' + file, import.meta.url), 'utf8');
+    assert.match(code, new RegExp("h\\(ui\\.Tag, ?\\{ ?tone: ?'neutral' ?\\}, ?t\\([^)]*'" + source));
+    assert.doesNotMatch(code, /h\(ui\.Tag, ?null,/, file + ': no tag left to the default');
   }
 });
