@@ -9,7 +9,8 @@
     not shown dimmed), the ongoing-action reveal (data-action-ongoing: no plugin action runs on), the clocks' own type
     (the plugin's usage and time facts are its own meta span) and the wide-table rules of the app's Markdown.
     ADAPTATION: namespaced selectors, safe plain user text and Markdown slots,
-    local clipboard feedback, hover/focus actions for all assistant messages,
+    local clipboard feedback, hover/focus actions for every assistant message but the reply that closes the last Turn (whose actions are always
+    in reach, as the app's are: data-actions-reveal='always', TurnTailNodeView.tsx:62),
     per-turn usage/time facts when ACP supplies them; the actions row keeps a minimum height and may wrap,
     where the app's is one fixed 28px line, so that the usage and time facts still fit a narrow side panel.
     Copyright (c) 2026 DeepSeek. MIT: see THIRD_PARTY_NOTICES.md. */

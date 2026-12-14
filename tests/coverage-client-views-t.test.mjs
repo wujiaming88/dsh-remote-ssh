@@ -496,7 +496,9 @@ if (!installed || !uiDeps) {
       waiting.the.answer('acpPromoteQueued', () => ({ response: { status: 400 }, answer: refusal('reference_not_steered', 'a message that references sessions cannot be steered') }));
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
       assert.deepEqual(waiting.the.sent('acpPromoteQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q1' }], 'sending it into the turn now is asked of the Host');
-      assert.equal(text(said()), '这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。', 'and the refusal is given in its own terms');
+      // The row says in one sentence what became of the message; the sentence that explains it at length is the row's hover text.
+      assert.equal(text(said()), '消息引用了对话，会在本轮结束后发送。', 'and the refusal is given in its own terms, in one sentence');
+      assert.equal(said().getAttribute('title'), '这条消息引用了对话，不能立即发送到正在运行的 turn；它仍在队列中，会在本轮结束后作为新的消息发送。', 'with the full explanation as its hover text');
       assert.equal(text(one(row(), '.rssh-native-queue-preview')).replace(/\s+/g, ' '), '@' + KERBEROS + ' while you work', 'with the message still listed');
     } finally { await waiting.unmount(); }
   });
@@ -1148,7 +1150,8 @@ assert.equal(text(recallRows().at(-1)), '跨会话召回 · A seventh');
       const row = () => one(waiting.view(), '.rssh-native-queue-row'), said = () => one(waiting.view(), '.rssh-native-queue-error');
       waiting.the.answer('acpPromoteQueued', () => ({ response: { status: 400 }, answer: refusal('reference_not_steered', 'a message that references sessions cannot be steered') }));
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
-      assert.deepEqual([text(said()), row() !== null], [baseMessages['acp.queueSendNowReference'], true], 'refused in the page\'s words; the message still waits in the queue');
+      assert.deepEqual([text(said()), row() !== null], [baseMessages['acp.queueSendNowReferenceShort'], true], 'refused in the page\'s words, in one sentence; the message still waits in the queue');
+      assert.equal(said().getAttribute('title'), baseMessages['acp.queueSendNowReference'], 'with the full explanation as its hover text');
       // The turn over, the Host sends it as a message of its own: the line under it says where the conversation runs, as the journal records it.
       await waiting.the.live(event(1, { type: 'queue_snapshot', queuedMessages: [] }), event(2, { turnId: 't2', type: 'user_message', requestId: 'q1', text: queue[0].text,
         references: [journalled('r1', FAR, { origin: REMOTE })] }), event(3, { turnId: 't2', type: 'turn_start' }));

@@ -27,14 +27,19 @@ test('assistant view keeps keyed streaming content and interrupted marker separa
   assert.match(assistant,/h\(NativeMessageCopy,\{text:copy.part,labels:\{\.\.\.copyLabels,copy:t\('flow.copyPart'\)\}\}\)/);
   assert.doesNotMatch(assistant,/copy\.turn|flow\.copyTurn|iconOnly:false/);
   assert.match(view,/h\('div',\{className:'rssh-native-assistant-body'\},body,/);
-  assert.match(view,/interrupted\?h\('span',\{className:'rssh-native-assistant-stopped'\}/);
+  assert.match(view,/interrupted\?h\('span',\{className:'rssh-native-assistant-stopped',title:interrupted\.hint\|\|undefined\},interrupted\.text\):null/);
   assert.match(css,/--dsh-assistant-block-gap: 16px/);
   assert.match(css,/rssh-native-assistant-footer \{ margin-top: 16px; margin-left: -6px/);
 });
-test('all assistant copy actions use hover or keyboard focus without hiding touch controls',()=>{
+test('assistant copy actions use hover or keyboard focus under every reply but the one that closes the last Turn, without hiding touch controls',()=>{
   const assistant=view.split('export function NativeAssistantMessage')[1];
-  assert.match(assistant,/'data-actions-reveal':'hover'/);
-  assert.doesNotMatch(assistant,/\btail\b|'always'/);
+  // DSH 0.3.0-rc.1 TurnTailNodeView.tsx:62: data-actions-reveal={endsWithResponse ? 'always' : 'hover'} — the latest reply's row is always in reach.
+  assert.match(assistant,/^\(\{label,streaming=false,source,body,actions,interrupted,latest=false\}\) \{/);
+  assert.match(assistant,/'data-actions-reveal':latest\?'always':'hover'/);
+  assert.doesNotMatch(assistant,/\btail\b|'data-actions-reveal':'always'/);
+  // The transcript hands `latest` to the reply that closes the last Turn only (TurnTailNodeView.tsx:36-42, endsWithResponse).
+  assert.match(adapter,/latestReply=lastEntry\?\.kind==='item'&&lastEntry\.item\?\.type==='assistant'&&copyableResponses\.has\(lastEntry\.item\.key\)\?lastEntry\.item\.key:null/);
+  assert.match(adapter,/latest:item\.key===latestReply,/);
   assert.match(css,/@media \(hover: hover\)\s*\{\s*:is\(\.rssh-native-user,\.rssh-native-assistant\)\[data-actions-reveal='hover'\] \.rssh-native-message-actions \{ opacity: 0;/);
   assert.match(css,/\[data-actions-reveal='hover'\]:hover \.rssh-native-message-actions,/);
   assert.match(css,/\[data-actions-reveal='hover'\]:focus-within \.rssh-native-message-actions \{ opacity: 1;/);

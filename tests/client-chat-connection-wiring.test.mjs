@@ -22,10 +22,10 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   // paragraph over the transcript, far from the file that was dropped.
   assert.doesNotMatch(body,/ra-acp-error|rssh-output-alert/,'no alert paragraph over the transcript');
   // (A listing of the conversations that failed is said after an intake notice, in the page's words by the Host's reason: coverage-client-views-t.test.mjs.)
-  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice\|\|listingSentence,/,
+  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice\|\|listingSentence,\n\s+\/\/[^\n]*\n\s+noticeHint: pendingKind&&!sending\?t\('acp\.pendingSubmissionHint'\):undefined,/,
     'the composer is given the error, and the pending-submission notice ahead of an intake notice, which is ahead of a failed listing');
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
-  assert.match(view,/error \? h\('div', \{className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'\}, error\) : null,\n\s+notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status'\}, notice\) : null,\n\s+h\('div', \{\.\.\.cardProps/,
+  assert.match(view,/error \? h\('div', \{className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'\}, error\) : null,\n\s+\/\/[^\n]*\n\s+notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status', title: noticeHint \|\| undefined\}, notice\) : null,\n\s+h\('div', \{\.\.\.cardProps/,
     'an error stands above the notice, both directly above the card');
   assert.match(readFileSync(new URL('../src/client/native-composer-view.css',import.meta.url),'utf8'),/\.rssh-native-composer-noticeError \{[^}]*border-left: 3px solid var\(--dsw-alias-state-error-primary\);[^}]*color: var\(--dsw-alias-state-error-primary\);/);
   // A conversation is shown as soon as it has been read — the journal is local —

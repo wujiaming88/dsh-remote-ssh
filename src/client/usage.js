@@ -5,7 +5,7 @@ import {usageDetails,formatTokens,formatPercentage,formatCost,sessionStats,forma
 export const messages = {
   zh: {
     'usage.title':'上下文与用量','usage.context':'上下文','usage.usage':'用量',
-    'usage.model':'模型','usage.reasoning':'思考级别','usage.mode':'权限模式','usage.unreported':'尚未报告',
+    'usage.model':'模型','usage.reasoning':'思考级别','usage.mode':'权限模式',
     'stats.title':'会话统计','stats.turns':'轮','stats.elapsed':'会话时长','stats.running':'进行中',
     'usage.contextUsed':'当前上下文 token','usage.capacity':'上下文容量',
     // Dock pills, worded after the native StatsPills (counts · speed / total · cache hit).
@@ -18,7 +18,7 @@ export const messages = {
   },
   en: {
     'usage.title':'Context & usage','usage.context':'Context','usage.usage':'Usage',
-    'usage.model':'Model','usage.reasoning':'Reasoning','usage.mode':'Permission mode','usage.unreported':'Not reported',
+    'usage.model':'Model','usage.reasoning':'Reasoning','usage.mode':'Permission mode',
     'stats.title':'Session statistics','stats.turns':'turns','stats.elapsed':'Session age','stats.running':'Running',
     'usage.contextUsed':'Current context tokens','usage.capacity':'Context capacity',
     'stats.turnsLabel':'{count} turns','stats.cancelled':'{count} cancelled','stats.turnsCount':'{count} turns',
@@ -46,7 +46,8 @@ export function UsageMeter({state}) {
   // Native ContextMeter renders nothing until both pressure and capacity exist.
   if (details.percent === null) return null;
   const reading=formatPercentage(details.percent);
-  const row=(key,value)=>h('div',{className:'rssh-meter-row',key},h('dt',null,t(key)),h('dd',null,value||t('usage.unreported')));
+  // A row for what was reported only: the model, the reasoning level and the mode are each the Agent's to say, and one it did not name has no row.
+  const row=(key,value)=>value?h('div',{className:'rssh-meter-row',key},h('dt',null,t(key)),h('dd',null,value)):null;
   return h(ui.Menu, {open,onClose:()=>setOpen(false),autoFocus:false,role:'dialog',align:'end',
     className:'rssh-meter-panel','aria-label':t('usage.title'),
     anchor:h('button',{type:'button',className:'rssh-meter-trigger','data-tone':details.tone,

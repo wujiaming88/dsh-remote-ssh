@@ -605,8 +605,11 @@ if (!installed || !uiDeps) {
       promoted = 'promptRequired';
       await clickOn(buttonLabelled(rows()[0], '立即发送')); await settle();
       assert.equal(page.the.sent('acpPromoteQueued').length, 2);
-      assert.match(text(one(dock(), '[role="alert"]')), /当前没有可注入的运行中 turn/, 'a promotion the Agent did not make is said');
-      assert.match(text(one(dock(), '[role="alert"]')), /消息仍在队列中/, 'and that the message is where it was');
+      // The row says in one sentence what became of the message; the Host's sentence that explains it is the row's hover text.
+      assert.match(text(one(dock(), '[role="alert"]')), /当前没有运行中的一轮/, 'a promotion the Agent did not make is said, in one sentence');
+      assert.match(text(one(dock(), '[role="alert"]')), /消息会在下一轮发送/, 'and what becomes of the message');
+      assert.match(one(dock(), '[role="alert"]').getAttribute('title'), /当前没有可注入的运行中 turn/, 'with the Host\'s explanation as its hover text');
+      assert.match(one(dock(), '[role="alert"]').getAttribute('title'), /消息仍在队列中/, 'which says where the message is');
       assert.deepEqual(rows().map(text), ['second, reworded'], 'as it is');
     } finally { await page.unmount(); }
   });
@@ -620,7 +623,9 @@ if (!installed || !uiDeps) {
       const first = page.the.sent('acpQueue')[0];
       assert.ok(first, 'the message was sent for queueing');
       assert.equal(text(page.notice()), 'Failed to fetch', 'and the composer says the request did not get through');
-      assert.match(text(one(page.view(), '.rssh-native-composer-notice:not(.rssh-native-composer-noticeError)')), /上次提交结果尚未确认/, 'and that its result is not known');
+      const pending = one(page.view(), '.rssh-native-composer-notice:not(.rssh-native-composer-noticeError)');
+      assert.equal(text(pending), '上次提交结果尚未确认', 'and that its result is not known, in a few words');
+      assert.equal(pending.getAttribute('title'), '发送按钮或 Enter 将按原方式重试同一条消息，不会重复创建提交。', 'with what Send will do about it as the line\'s hover text');
       assert.equal(page.editor().value, 'risky', 'the message is kept');
       assert.ok(buttonLabelled(page.view(), '按原方式重试提交'), 'the button offers to retry it as it was');
       // Changing the way it is sent would create a second submission, so it is refused.

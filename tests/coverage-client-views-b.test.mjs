@@ -671,4 +671,43 @@ if (!installed || !uiDeps) {
     absent('.ra-acp-locations', card(), 'no location named: none shown');
     await view.unmount();
   });
+
+  test('a thought that is still streaming shows it by the sweep of its summary and says 「运行中」 to screen readers only; a settled thought shows its first line plain', async () => {
+    // DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx:68-77,94: the summary is swept by TextShimmer while running and
+    // the word 「运行中」 sits in a visually hidden span outside the row's button; nothing of it is visible.
+    const { AcpThought } = await import('../src/client/thought.js');
+    const item = { type: 'thought', text: 'Looking at the build\n\nand the tests', streaming: true };
+    const view = await mount(h(AcpThought, { item, t, running: true }));
+    try {
+      const row = $('.rssh-thought', view.container), toggle = $('.rssh-thought-toggle', row);
+      assert.ok(row.hasAttribute('data-running'));
+      assert.equal($('.rssh-flow-status', row), null, 'no visible 「运行中」 beside the title');
+      assert.ok(!toggle.textContent.includes('运行中'), 'nothing inside the button says it: the row\u2019s visible words are its title and its summary');
+      const hidden = $('.rssh-flow-sr', row);
+      assert.ok(hidden, 'the word is in the row for screen readers'); assert.equal(hidden.textContent, '运行中');
+      assert.equal(row.firstElementChild, hidden, 'it stands outside the button: the button\u2019s accessible name is its aria-label, and a hidden word inside it would not be read');
+      assert.equal(toggle.getAttribute('aria-label'), '思考 · 展开');
+      const summary = $('.rssh-thought-summary', row);
+      assert.equal($('.rssh-running-text-base', summary).textContent, 'Looking at the build', 'the latest completed paragraph\u2019s first line, as the app previews it while streaming');
+      assert.ok(summary.hasAttribute('data-streaming'));
+      const sweep = $('.rssh-running-sweep', summary);
+      assert.ok(sweep, 'the words are swept while the thought runs'); assert.equal(sweep.textContent, 'Looking at the build', 'a copy of the words in the sweep\u2019s colour travels with it');
+      assert.equal($('.rssh-running-text-decoration', summary).getAttribute('aria-hidden'), 'true', 'the decoration is not read');
+      assert.ok($('.rssh-running-text-decoration', summary).hasAttribute('inert'), 'and takes no pointer');
+      // The thought settles: no sweep, no hidden word, the first line plain.
+      await view.rerender(h(AcpThought, { item: { type: 'thought', text: item.text }, t, running: false }));
+      const settled = $('.rssh-thought', view.container);
+      assert.equal(settled.hasAttribute('data-running'), false); assert.equal($('.rssh-flow-sr', settled), null);
+      const plain = $('.rssh-thought-summary', settled);
+      assert.equal(plain.hasAttribute('data-streaming'), false); assert.equal($('.rssh-running-sweep', settled), null, 'a settled thought does not sweep');
+      assert.equal(plain.textContent, 'Looking at the build'); assert.equal(plain.getAttribute('title'), 'Looking at the build');
+      // Opened while running: the summary gives way to the body, and the hidden word stays.
+      await view.rerender(h(AcpThought, { item, t, running: true, renderFactorySlot: (name, props) => h('p', { className: 'the-body' }, props.text) }));
+      await click($('.rssh-thought-toggle', view.container));
+      assert.equal($('.rssh-thought-toggle', view.container).getAttribute('aria-expanded'), 'true');
+      assert.equal($('.rssh-thought-summary', view.container), null, 'no summary beside an open thought');
+      assert.equal(textContent('.the-body', view.container), item.text);
+      assert.equal($('.rssh-flow-sr', view.container).textContent, '运行中');
+    } finally { await view.unmount(); }
+  });
 }

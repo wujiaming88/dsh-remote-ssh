@@ -6,7 +6,7 @@
 // (.pendingRow — the plugin queues only what the Host reports).
 import React from 'react';
 import {h,NativeIcon} from './shared.js';
-import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey} from './native-queue-model.js';
+import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey,queueSendNowShortKey} from './native-queue-model.js';
 
 // InlineEditor.tsx: an autofocused textarea that grows with its text up to six lines, then
 // scrolls. Enter saves, Shift+Enter breaks the line, Enter during IME composition does
@@ -43,18 +43,18 @@ function QueueAttachment({file,t}) {
 }
 export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNowReason='',onRemove,onEdit,onSendNow,t}) {
   const rows=queueRows(items),[collapsed,setCollapsed]=React.useState(true),[busy,setBusy]=React.useState(null);
-  const [busyKind,setBusyKind]=React.useState(null),[error,setError]=React.useState('');
+  const [busyKind,setBusyKind]=React.useState(null),[error,setError]=React.useState(null);
   const [editing,setEditing]=React.useState(null);
   const listId=React.useId(),active=React.useRef(false),inFlight=React.useRef(false);
   React.useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
-  React.useEffect(()=>{if(!rows.length){setCollapsed(true);setError('');setEditing(null);}},[rows.length]);
+  React.useEffect(()=>{if(!rows.length){setCollapsed(true);setError(null);setEditing(null);}},[rows.length]);
   React.useEffect(()=>{if(editing&&!rows.some(row=>row.requestId===editing.requestId))setEditing(null);},[editing,rows]);
   const view=queuePresentation(rows.length,collapsed,busy);
   async function run(requestId,kind,work,failureKey) {
     if(disabled||inFlight.current)return false;
-    inFlight.current=true;setBusy(requestId);setBusyKind(kind);setError('');
+    inFlight.current=true;setBusy(requestId);setBusyKind(kind);setError(null);
     try {await work();return true;}
-    catch (error) {if(active.current)setError(t(failureKey || queueSendNowFailureKey(error)));return false;}
+    catch (error) {if(active.current)setError(failureKey || queueSendNowFailureKey(error));return false;}
     finally {inFlight.current=false;if(active.current){setBusy(null);setBusyKind(null);}}
   }
   function remove(requestId) { return run(requestId,'remove',()=>onRemove(requestId),'acp.queueRemoveFailed'); }
@@ -89,12 +89,14 @@ export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNo
           rowEditing?null:h('div',{className:'rssh-native-queue-actions'},
             onEdit?h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy||row.textTruncated,
               title:t(row.textTruncated?'acp.queueEditTruncatedUnsupported':'acp.queueEdit'),'aria-label':t(row.textTruncated?'acp.queueEditTruncatedUnsupported':'acp.queueEdit'),
-              onClick:()=>{if(row.textTruncated)return;setError('');setEditing({requestId:row.requestId,text:String(row.text||'')});}},h(NativeIcon,{name:'edit',size:14})):null,
+              onClick:()=>{if(row.textTruncated)return;setError(null);setEditing({requestId:row.requestId,text:String(row.text||'')});}},h(NativeIcon,{name:'edit',size:14})):null,
             h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy,title:t(busy===row.requestId&&busyKind==='remove'?'acp.queueRemoving':'acp.queueRemove'),'aria-label':t('acp.queueRemove'),onClick:()=>void remove(row.requestId)},h(NativeIcon,{name:'trash',size:14})),
             onSendNow?h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy||!canSendNow,
-              title:t(canSendNow?(busy===row.requestId&&busyKind==='promote'?'acp.queueSendingNow':'acp.queueSendNow'):(sendNowReason||'acp.queueSendNowUnsupported')),
-              'aria-label':t(canSendNow?'acp.queueSendNow':'acp.queueSendNowUnsupported'),
+              // A 「立即发送」 that cannot be used says in one sentence what will become of the message and why (queueSendNowShortKey); the full
+              // sentence is the hover text of the failure row once an attempt was made.
+              title:t(canSendNow?(busy===row.requestId&&busyKind==='promote'?'acp.queueSendingNow':'acp.queueSendNow'):queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
+              'aria-label':t(canSendNow?'acp.queueSendNow':queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
               onClick:()=>void promote(row.requestId)},h(NativeIcon,{name:'upload',size:14})):null));
       }):null),
-      error?h('div',{className:'rssh-native-queue-error',role:'alert'},error):null));
+      error?h('div',{className:'rssh-native-queue-error',role:'alert',title:queueSendNowShortKey(error)!==error?t(error):undefined},t(queueSendNowShortKey(error))):null));
 }

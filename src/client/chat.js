@@ -442,6 +442,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         // notice waits for it. An error stands above both.
         error,
         notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice||listingSentence,
+        // The notice says in a few words what happened (the submission is not confirmed); the sentence that says what Send will do about it is its hover text.
+        noticeHint: pendingKind&&!sending?t('acp.pendingSubmissionHint'):undefined,
         cardProps: {onDragOver: event => { if ([...event.dataTransfer.types].includes('Files')) event.preventDefault(); },
         onDrop: event => {
           if ([...event.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory)) {
