@@ -93,7 +93,8 @@ test('affordances, activity and focus are visible without hover or animation',()
   assert.match(disclosure,/className:failed\?'rssh-flow-failure':'rssh-flow-status'/);
   assert.match(thought,/className:'rssh-flow-status','data-active':''/);
   for(const [source,selector] of [[css,'rssh-flow-toggle'],[thoughtCss,'rssh-thought-toggle']]){
-    assert.match(source,new RegExp('\\.'+selector+':focus-visible \\{[^}]*outline: 2px solid var\\(--dsw-alias-state-info-primary\\);[^}]*outline-offset: 2px'));
+    // The app's ring form (dsh-client-ui-theme/src/styles/focus.css): ring width and ring colour tokens over the business blue, never a colour 0.3.0 does not define.
+    assert.match(source,new RegExp('\\.'+selector+':focus-visible \\{[^}]*outline: var\\(--dsw-focus-ring-width\\) solid var\\(--dsw-focus-ring-color, var\\(--dsw-alias-state-business-primary\\)\\);[^}]*outline-offset: 2px'));
   }
   assert.match(css,/prefers-reduced-motion: reduce/);
   assert.match(css,/pointer: coarse/);

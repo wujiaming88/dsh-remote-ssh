@@ -11,7 +11,7 @@
 .rssh-native-sent-fileCard { min-width: 0; max-width: 100%; flex-basis: min(240px, 100%); }
 button.rssh-native-sent-filePreview { appearance: none; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 button.rssh-native-sent-filePreview:hover { border-color: var(--dsw-alias-border-l1-darkmode-thin); background: var(--dsw-alias-interactive-bg-hover); }
-button.rssh-native-sent-filePreview:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 2px; }
+button.rssh-native-sent-filePreview:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .rssh-sent-text-modal { width: min(1080px, calc(100vw - 48px)); max-width: calc(100vw - 48px); }
 .rssh-sent-text-preview { box-sizing: border-box; width: 100%; max-height: min(62dvh, 640px); margin: 0; padding: 16px 20px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-markdown-code-block); border-radius: var(--dsw-radius-lg, 8px); font-family: var(--ds-font-family-code); font-size: var(--dsh-code-font-size, 12px); line-height: 1.65; }
 .rssh-source-context-preview { display: grid; gap: 16px; max-height: min(62dvh, 620px); padding: 2px 4px 2px 0; overflow: auto; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 1.75; }

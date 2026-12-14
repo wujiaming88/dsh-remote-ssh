@@ -143,7 +143,7 @@ if (!installed || !uiDeps) {
   const text = container => container.textContent;
   const buttonNamed = (container, label) => [...container.querySelectorAll('button')].find(button => button.textContent.trim() === label);
   const buttonLabelled = (container, label) => [...container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label);
-  const flushFrames = async () => { await act(async () => { for (const callback of frames.splice(0)) callback(); }); };
+  const flushFrames = async () => { await act(async () => { for (const callback of frames.splice(0)) callback(performance.now()); }); }; // each with its timestamp, as a browser gives a frame
   // What the page was told of the reader's intent, in order.
   function readingIntents() {
     const seen = []; document.addEventListener('rssh:reading-intent', event => seen.push(event.detail), true);

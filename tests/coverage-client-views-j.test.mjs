@@ -47,6 +47,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'FocusEvent', 'location', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // The menus open with the browser's own popover and the dialogs as its modal dialogs; this DOM has neither, and a
   // menu's items are in the document whether or not it is shown, so the calls are made to do nothing.

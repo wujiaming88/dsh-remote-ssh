@@ -57,6 +57,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'DOMParser']) {
     Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // The panel's menus open with the browser's own popover. The DOM here has none of it; a menu's items are in
   // the document whether or not it is shown, so the calls are made to do nothing.
@@ -886,7 +890,7 @@ if (!installed || !uiDeps) {
         ['error', '出错', '.rssh-native-dot[data-state="error"]'], ['disconnected', '未连接', ':scope > svg'], ['stopped', '已停止', ':scope > svg']]) {
         statuses = { byId: { [native.id]: { sessionId: native.id, status: state, waitingFor: state === 'waiting' ? 'permission' : undefined, completionUnread: state === 'completed' } } }; await render();
         assert.equal(status().getAttribute('aria-label'), aria, state); assert.equal(status().querySelector(mark) !== null, true, state + ': its mark');
-        assert.equal(status().querySelectorAll('svg, .rssh-native-dot').length, 1, state + ': one mark, never a dot and an icon');
+        assert.equal(status().querySelectorAll('svg, .rssh-native-dot, .rssh-native-spinner').length, 1, state + ': one mark, never a dot and an icon');
         assert.equal(status().textContent, '', state + ': not written out');
       }
       statuses = { byId: {} }; sessions = { byId: {} }; await render();

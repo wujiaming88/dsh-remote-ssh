@@ -75,7 +75,8 @@ const css = `
 .rssh-session-setup-form{width:100%;max-width:640px;box-sizing:border-box}
 .rssh-session-setup-hero{text-align:center;margin-bottom:24px}
 .rssh-session-setup-hero h2{font-size:24px;line-height:32px;font-weight:600;margin:0 0 8px}
-.rssh-session-setup-panel{padding:16px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-bg-primary)}
+/* The panel sits on the conversation's own surface (--dsw-alias-bg-base, styles.css .rssh-conversation). 0.3.0 names no bg-primary. */
+.rssh-session-setup-panel{padding:16px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-bg-base)}
 .rssh-session-setup-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .rssh-session-setup-workspace{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px}
 .rssh-session-setup-workspace span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

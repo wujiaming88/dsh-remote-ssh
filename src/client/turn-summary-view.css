@@ -20,7 +20,7 @@
   transition: color 100ms ease;
 }
 button.rssh-turn-summary { cursor: pointer; }
-.rssh-turn-summary:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 2px; border-radius: 4px; }
+.rssh-turn-summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; border-radius: 4px; }
 .rssh-turn-summary-chevron { flex: none; width: 14px; height: 14px; margin-left: 4px; color: inherit; transition: transform 100ms ease; }
 .rssh-turn-summary[data-open] .rssh-turn-summary-chevron { transform: rotate(180deg); }
 .rssh-turn-summary-label { min-width: 0; overflow: hidden; font-size: inherit; line-height: calc(24px + var(--dsh-content-font-delta, 0px)); text-overflow: ellipsis; white-space: nowrap; }

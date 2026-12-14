@@ -43,6 +43,8 @@ test('one bundle factory owns UI and asks the module table for Host React and, b
  // These copied local override seats are optional and have CSS fallbacks; the
  // row gutter / terminal whitespace are also supplied by the component itself.
  for(const name of ['--rssh-native-terminal-command-whitespace','--rssh-native-terminal-output-max-height','--rssh-native-terminal-line-whitespace','--rssh-native-read-gutter','--rssh-native-code-block-line-number-width'])local.add(name);
+ // The ongoing loader's stroke, inset and phase are written on its own element by the component (native-controls.js, ongoing-loader-clock.js), as the app's StateDot writes its own.
+ for(const name of ['--rssh-state-dot-stroke','--rssh-state-dot-inset','--rssh-state-dot-phase'])local.add(name);
  assert.ok(variables.length>30);
  const unexpected=variables.filter(name=>!name.startsWith('--dsw-alias-')&&!name.startsWith('--dsw-font-')&&!name.startsWith('--dsw-radius-')&&!typography.has(name)&&!nativeTokens.has(name)&&!local.has(name));
  assert.deepEqual([...new Set(unexpected)],[]);

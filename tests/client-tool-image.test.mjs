@@ -189,5 +189,6 @@ test('the notice style is a neighbour of the tool error detail, uses only native
   assert.match(css, /\.rssh-tool-unopened > span \{[^}]*overflow-wrap: anywhere/);
   assert.match(css, /\.rssh-tool-unopened code \{[^}]*overflow-wrap: anywhere/);
   const block = css.slice(css.indexOf('/* A path that could not be opened'), css.indexOf('/* Compact mode'));
-  for (const token of block.match(/var\(--[a-z0-9-]+/g) || []) assert.match(token, /^var\(--dsw-/, 'only native tokens: ' + token);
+  // Native tokens, and the app's own code font, which its theme names (dsh-client-ui-theme/src/styles/base.css).
+  for (const token of block.match(/var\(--[a-z0-9-]+/g) || []) assert.match(token, /^var\(--(?:dsw-|ds-font-family-code|dsh-font-family-code)/, 'only native tokens: ' + token);
 });
