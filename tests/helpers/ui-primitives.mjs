@@ -134,7 +134,9 @@ export function installUiPrimitives(options = {}) {
     const entryFileText = readFileSync(entryFile, 'utf8');
     register(entryFileText, entryFile, registrations, pkg);
     const entry = materialize(pkg);
-    table.records[pkg] = { entry, factories: registrations.factories, cache, dir };
+    // `require` is the entry's own module-table require, kept for a test of how the table refuses what it has not (the package's own
+    // factories are the only ones that reach it otherwise).
+    table.records[pkg] = { entry, factories: registrations.factories, cache, dir, require: requireOf(entry) };
     table.exports[pkg] = entry.exports;
     return table.records[pkg];
   };

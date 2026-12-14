@@ -94,6 +94,7 @@ export default {
   "acp.fileAttachment": "文件",
   "acp.remoteFileAttachment": "远端文件",
   "acp.previewImage": "查看图片",
+  "acp.imagePreview": "图片预览",
   "acp.imagePreviewLoading": "正在加载预览",
   "acp.imagePreviewUnavailable": "无法预览",
   "acp.imageAttachmentRetained": "附件仍已保留",

@@ -190,4 +190,11 @@ if (!installed || !uiDeps) {
     await draw(() => root.render(React.createElement(asked.MarkdownText, { text: '| a |\n| --- |\n| b |\n', labels })));
     assert.equal(count('table td'), 1, 'and it draws');
   });
+
+  test('the table refuses, as the app\u2019s table does, a module it has not: a package\u2019s factory that asks for one is thrown the table\u2019s own words, not a silent undefined', () => {
+    const record = globalThis.__dshUiPrimitives.records[UI_PRIMITIVES];
+    assert.throws(() => record.require('@deepseek-ai/dsh-client-ui-primitives/nothing-here'), /missed the module table/, 'a name nothing registered');
+    assert.throws(() => record.require('./client.NOT-A-CHUNK.js'), /invalid relative chunk request/, 'a relative request that is not a chunk file of the package');
+    assert.equal(record.require('react'), React.default, 'and gives the React the page is drawn with, which is the test\u2019s: the one module of the test\u2019s node_modules, as the table gives the one of the app');
+  });
 }

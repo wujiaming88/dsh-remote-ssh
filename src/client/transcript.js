@@ -15,9 +15,8 @@ import {NativeUserMessage,NativeAssistantMessage,NativeMessageActions,NativeMess
 import {SentReferences} from './session-reference.js';
 import {turnMessageMeta,formatTurnTime} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
-import {OutputImage} from './output-image.js';
-import {reportedToolPaths,reportedPath,PathMention} from './path-mentions.js';
-import {markdownImageAlt} from './output-image-model.js';
+import {MarkdownBody} from './native-body.js';
+import {reportedToolPaths} from './path-mentions.js';
 import {activeRootScope,actionLabel,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionPresentation} from './stream-view-model.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
   commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
@@ -204,10 +203,10 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
           sourceSessionId:item.sessionId}:null;
         return h(NativeAssistantMessage,{key:item.key||id,label:t('flow.agent'),streaming,
           source:fallback?h(AcpSourceFallback,{item,fallback,t}):null,
-          body:h(ui.MarkdownText,{text:item.text,labels:labels.markdown,renderImage:(token,index)=>h(OutputImage,{
-            key:`${index}:${token.href}`,href:token.href,alt:markdownImageAlt(token),title:token.title,request:imageRequest,t}),
-            ...reported.size?{renderCode:(token,index)=>{const path=reportedPath(token.text,reported);
-              return path===undefined?undefined:h(PathMention,{key:index,path,openFile,t});}}:{}}),
+          // The text of the reply and its code blocks: the app's own Markdown where the running DSH gives it, the plugin's own
+          // renderer otherwise (native-body.js). While the reply streams it is drawn as streaming, and the paths the conversation
+          // reported are the only spans of code that are ways to a file.
+          body:h(MarkdownBody,{text:item.text,labels:labels.markdown,streaming,imageRequest,reported,openFile,t}),
           actions:copyableResponses.has(item.key)?h(NativeMessageActions,{clock:'end'},
             h(NativeMessageCopy,{text:copy.part,labels:{...copyLabels,copy:t('flow.copyPart')}}),
             h(NativeMessageUsage,{tokens:meta.tokens,usage:meta.usage,label:t('flow.usage'),title:t('flow.turnUsage'),hint:t('flow.usageHint'),

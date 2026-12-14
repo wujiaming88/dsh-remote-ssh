@@ -94,6 +94,7 @@ export default {
   "acp.fileAttachment": "File",
   "acp.remoteFileAttachment": "Remote file",
   "acp.previewImage": "View image",
+  "acp.imagePreview": "Image preview",
   "acp.imagePreviewLoading": "Loading preview",
   "acp.imagePreviewUnavailable": "Preview unavailable",
   "acp.imageAttachmentRetained": "Attachment retained",

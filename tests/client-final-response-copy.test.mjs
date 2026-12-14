@@ -116,11 +116,12 @@ test('assistant renderer omits intermediate action containers and copies only fi
   const state=events.reduce(reduceEvent,initialState()),copyableResponses=completedResponseCopyKeys(state.items,state.turns);
   const projected=transcriptEntries(state.items,{turns:state.turns}),entries=new Map(projected.filter(entry=>entry.kind==='item').map(entry=>[entry.key,entry]));
   const dependencies={h,turns:state.turns,running:false,activeScope:null,copyableResponses,copyLabels:{},labels:{markdown:{}},fallback:null,id:'id',t:key=>key,
-    ancestors:[],rootSessionId:undefined,attachmentContext:null,OutputImage:'OutputImage',markdownImageAlt:()=> '',
+    ancestors:[],rootSessionId:undefined,attachmentContext:null,
     turnMessageMeta: turn => ({tokens:'46.9M',time:'17:10',dateTime:'2026-11-26T09:10:00.000Z'}),
     // No path of this conversation was reported by a tool, so the text of a reply is not given the way to a file (path-mentions.js).
-    reported:new Set(),PathMention:'PathMention',
-    transcriptScope,responseCopyParts,NativeAssistantMessage:'Assistant',NativeMessageActions:'Actions',NativeMessageCopy:'Copy',NativeMessageUsage:'Usage',NativeMessageTime:'Time',ui:{MarkdownText:'Markdown'}};
+    // The text of a reply is drawn by the body (src/client/native-body.js), which decides between the app's own Markdown and the plugin's.
+    MarkdownBody:'MarkdownBody',openFile:async()=> 'opened',reported:new Set(),
+    transcriptScope,responseCopyParts,NativeAssistantMessage:'Assistant',NativeMessageActions:'Actions',NativeMessageCopy:'Copy',NativeMessageUsage:'Usage',NativeMessageTime:'Time'};
   const render=new Function('item','entry',...Object.keys(dependencies),assistant);
   const draw=item=>render(item,entries.get(item.key),...Object.values(dependencies));
   const intermediate=draw(state.items.find(item=>item.key==='g:2'));

@@ -23,8 +23,10 @@ const changedDeps=(before,after)=>before===undefined||after===undefined||before.
 const element=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(child=>child!==null&&child!==undefined&&child!==false)});
 export const React={
   Fragment:'Fragment',createElement:element,
-  // Enough of a class component for a module that declares one; an error boundary itself is never exercised here.
-  Component:class Component{},
+  // Enough of a class component for a module that declares one. A class is drawn as React draws one (mount): the instance of a
+  // context is kept across its passes, so its state stays. What React does when a child throws — asking the nearest boundary for
+  // the state its error gives, then drawing the boundary again — is done by a test on that instance (tests/client-native-body.test.mjs).
+  Component:class Component{constructor(props){this.props=props;}},
   isValidElement:value=>!!value&&typeof value==='object'&&'type' in value,
   forwardRef:render=>({render}),memo:component=>component,cloneElement:(node,props)=>element(node.type,{...node.props,...props},...(node.children||[])),
   useState(initial){const i=active.cursor++,context=active;context.slots[i]??={value:typeof initial==='function'?initial():initial};return[context.slots[i].value,value=>{context.slots[i].value=typeof value==='function'?value(context.slots[i].value):value;context.changed=true;}];},
@@ -37,16 +39,26 @@ export const React={
 for(const name of ['useEffect','useLayoutEffect'])React[name]=(fn,deps)=>{const i=active.cursor++;const old=active.slots[i];
   if(!old||changedDeps(old.deps,deps)){const context=active;context.slots[i]={deps,cleanup:old?.cleanup};context.effects.push(()=>{context.slots[i].cleanup?.();context.slots[i].cleanup=fn();});}};
 
+const isClass=component=>typeof component==='function'&&!!component.prototype&&typeof component.prototype.render==='function';
 // Draws a component until its state settles: each pass runs what the effects queued, as a browser would commit them.
-// A component drawn inside another gets a context of its own, so the two never share a hook slot.
+// A component drawn inside another gets a context of its own, so the two never share a hook slot. A class component is drawn
+// through an instance kept for that context; its setState asks for another pass.
 export function mount(component,props,context=newContext()){
   let tree,limit=80;
   contexts.push(context);
-  try{do{context.changed=false;context.cursor=0;active=context;tree=component(props);for(const run of context.effects.splice(0))run();}while(context.changed&&--limit>0);}
+  try{do{context.changed=false;context.cursor=0;active=context;tree=isClass(component)?drawClass(component,props,context):component(props);for(const run of context.effects.splice(0))run();}while(context.changed&&--limit>0);}
   finally{contexts.pop();active=contexts.at(-1)||null;}
   if(limit<=0)throw new Error('the component did not settle');
   return tree;
 }
+function drawClass(component,props,context){
+  context.classes??=new Map();
+  let instance=context.classes.get(component);
+  if(!instance){instance=new component(props);context.classes.set(component,instance);}else instance.props=props;
+  instance.setState=(update,callback)=>{Object.assign(instance.state,typeof update==='function'?update(instance.state,instance.props):update);context.changed=true;callback?.();};
+  return instance.render();
+}
+export {isClass};
 export const newHooks=()=>newContext();
 export const unmountAll=()=>{for(const context of drawn.splice(0))for(const slot of context.slots)try{slot.off?.();slot.cleanup?.();}catch{}};
 export const inside=node=>typeof node?.type==='function'?mount(node.type,node.props):node;

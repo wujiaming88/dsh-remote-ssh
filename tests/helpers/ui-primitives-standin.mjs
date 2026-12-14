@@ -58,14 +58,15 @@ export function FenceMathBlock({ code }) {
 
 // A Markdown document: headings, paragraphs, lists, quotes, tables, fences and formulas, with the inline marks of a paragraph — code,
 // strong, a formula, a link that keeps only a safe address. `renderCode` in the delegate, where given, draws a fence of final language
-// in the owner's way, as the real package does; images and the file mentions of the real package are not stood in for.
-export function MarkdownText({ text = '', labels, className, variant }) {
+// in the owner's way, as the real package does; a span of code that `fileMentions` resolves is a button inside the code, named as the
+// resolver says, as the real package draws it (the real one keeps the mention for a settled document alone). Images are not stood in for.
+export function MarkdownText({ text = '', labels, className, variant, streaming = false, fileMentions }) {
   drawn();
   return h('div', { className: ['dsw-markdown', variant === 'compact' && 'dsw-markdown-compact', className].filter(Boolean).join(' '),
-    'data-markdown-variant': variant === 'compact' ? variant : undefined }, ...blocks(text, labels));
+    'data-markdown-variant': variant === 'compact' ? variant : undefined, 'data-streaming': streaming ? 'true' : undefined }, ...blocks(text, labels, fileMentions));
 }
 
-function blocks(text, labels) {
+function blocks(text, labels, fileMentions) {
   const out = [], lines = text.split('\n');
   for (let i = 0; i < lines.length;) {
     const line = lines[i];
@@ -87,17 +88,17 @@ function blocks(text, labels) {
     }
     if (!line.trim()) { i += 1; continue; }
     const heading = /^\s{0,3}(#{1,6})\s+(.*)$/.exec(line);
-    if (heading) { out.push(h(`h${heading[1].length}`, { key: out.length }, ...inline(heading[2]))); i += 1; continue; }
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const items = [];
-      for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]); i += 1) items.push(h('li', { key: items.length }, ...inline(lines[i].replace(/^\s*[-*+]\s+/, ''))));
+      if (heading) { out.push(h(`h${heading[1].length}`, { key: out.length }, ...inline(heading[2], fileMentions))); i += 1; continue; }
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const items = [];
+        for (; i < lines.length && /^\s*[-*+]\s+/.test(lines[i]); i += 1) items.push(h('li', { key: items.length }, ...inline(lines[i].replace(/^\s*[-*+]\s+/, ''), fileMentions)));
       out.push(h('ul', { key: out.length }, ...items));
       continue;
     }
     if (/^\s*>\s?/.test(line)) {
       const quoted = [];
       for (; i < lines.length && /^\s*>\s?/.test(lines[i]); i += 1) quoted.push(lines[i].replace(/^\s*>\s?/, ''));
-      out.push(h('blockquote', { key: out.length }, ...blocks(quoted.join('\n'), labels)));
+      out.push(h('blockquote', { key: out.length }, ...blocks(quoted.join('\n'), labels, fileMentions)));
       continue;
     }
     if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {
@@ -105,25 +106,28 @@ function blocks(text, labels) {
       const align = cells(lines[i + 1]).map((cell) => /:-+$/.test(cell) && /^-+:$/.test(cell) ? 'center' : /^-+:$/.test(cell) ? 'right' : 'left');
       const head = cells(line), rows = [];
       for (i += 2; i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i]); i += 1) rows.push(cells(lines[i]));
-      out.push(h('table', { key: out.length },
-        h('thead', null, h('tr', null, ...head.map((cell, index) => h('th', { key: index, scope: 'col', style: { textAlign: align[index] } }, ...inline(cell))))),
-        h('tbody', null, ...rows.map((row, index) => h('tr', { key: index }, ...row.map((cell, at) => h('td', { key: at, style: { textAlign: align[at] } }, ...inline(cell))))))));
+        out.push(h('table', { key: out.length },
+        h('thead', null, h('tr', null, ...head.map((cell, index) => h('th', { key: index, scope: 'col', style: { textAlign: align[index] } }, ...inline(cell, fileMentions))))),
+        h('tbody', null, ...rows.map((row, index) => h('tr', { key: index }, ...row.map((cell, at) => h('td', { key: at, style: { textAlign: align[at] } }, ...inline(cell, fileMentions))))))));
       continue;
     }
     const paragraph = [];
     for (; i < lines.length && lines[i].trim() && !/^\s*(`{3,}|~{3,}|\$\$\s*$)/.test(lines[i]); i += 1) paragraph.push(lines[i]);
-    out.push(h('p', { key: out.length }, ...inline(paragraph.join('\n'))));
+    out.push(h('p', { key: out.length }, ...inline(paragraph.join('\n'), fileMentions)));
   }
   return out;
 }
 
-function inline(text) {
+function inline(text, fileMentions) {
   const out = [], pattern = /(`[^`\n]+`)|\*\*[^*\n]+\*\*|\$[^$\n]+\$|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
   let last = 0, match;
   while ((match = pattern.exec(text))) {
     if (match.index > last) out.push(text.slice(last, match.index));
     const [token, , label, href] = match;
-    if (token.startsWith('`')) out.push(h('code', { key: out.length }, token.slice(1, -1)));
+    if (token.startsWith('`')) {
+      const value = token.slice(1, -1), mention = fileMentions?.resolve(value);
+      out.push(h('code', { key: out.length }, mention ? h('button', { type: 'button', className: 'dsw-markdown-file-mention', title: mention.title, 'aria-label': mention.label, onClick: mention.open }, value) : value));
+    }
     else if (token.startsWith('**')) out.push(h('strong', { key: out.length }, token.slice(2, -2)));
     else if (token.startsWith('$')) out.push(h('span', { key: out.length, className: 'katex' }, token.slice(1, -1)));
     else out.push(safe(href) ? h('a', { key: out.length, href: safe(href) }, label) : h('span', { key: out.length }, label));

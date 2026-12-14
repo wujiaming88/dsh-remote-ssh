@@ -3,22 +3,31 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync} from 'node:fs';
 import {parse} from 'acorn';
 import * as pure from '../src/client/ui-pure.js';
+import {runtimeImports} from '../build-client.mjs';
 const plain=value=>value;
 const source=readFileSync(new URL('../src/client/ui.js',import.meta.url),'utf8');
 const overlay=readFileSync(new URL('../src/client/native-overlays.js',import.meta.url),'utf8');
 const nativeControls=readFileSync(new URL('../src/client/native-controls.js',import.meta.url),'utf8');
 const nativeText=readFileSync(new URL('../src/client/native-text-controls.js',import.meta.url),'utf8');
+const nativeBody=readFileSync(new URL('../src/client/native-body.js',import.meta.url),'utf8');
 const css=['ui.css','native-controls.css','native-overlays.css','native-text-controls.css'].map(file=>readFileSync(new URL('../src/client/'+file,import.meta.url),'utf8')).join('\n');
 
-test('one bundle factory owns UI and only imports Host React',()=>{
- const bundle=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8');
- assert.equal((bundle.match(/window\.__ModuleLoader__\.load\(/g)||[]).length,1);
- const imports=[...bundle.matchAll(/\brequire\(['"]([^'"]+)['"]\)/g)].map(match=>match[1]);
- assert.ok(imports.includes('react'));assert.ok(imports.every(name=>name==='react'));
- for(const module of [source,overlay,nativeControls,nativeText]) {
-  assert.doesNotMatch(module,/dangerouslySetInnerHTML|\.innerHTML\b|document\.body|ReactDOM|https?:\/\/cdn/);
-  assert.doesNotMatch(module,/(?:require\(|from\s*)['"]@deepseek-ai\//);
- }
+test('one bundle factory owns UI and asks the module table for Host React and, by name, the app\u2019s own primitives alone',()=>{
+  const bundle=readFileSync(new URL('../lib/client.js',import.meta.url),'utf8');
+  assert.equal((bundle.match(/window\.__ModuleLoader__\.load\(/g)||[]).length,1);
+  // Read as the build's gate reads the built code (build-client.mjs): a name written inside the call, or held in a constant of the bundle's top level.
+  const head='    var exports = module.exports;\n', tail='\n    return module.exports;\n';
+  assert.ok(bundle.includes(head)&&bundle.includes(tail),'the factory the build writes');
+  const imports=runtimeImports(bundle.slice(bundle.indexOf(head)+head.length,bundle.lastIndexOf(tail)));
+  assert.ok(imports.includes('react'));
+  assert.deepEqual([...new Set(imports.filter(name=>name!=='react'))],['@deepseek-ai/dsh-client-ui-primitives/client'],'the one package the page asks the table for by name, for the text of a reply (src/client/native-body.js through src/client/ui-primitives.js)');
+  for(const module of [source,overlay,nativeControls,nativeText,nativeBody]) {
+    assert.doesNotMatch(module,/dangerouslySetInnerHTML|\.innerHTML\b|document\.body|ReactDOM|https?:\/\/cdn/);
+    assert.doesNotMatch(module,/(?:require\(|from\s*)['"]@deepseek-ai\//);
+  }
+  // The app's Markdown is asked for by name while the page runs, never imported; and the plugin's own renderer stays whole as the fallback.
+  assert.match(nativeBody,/import \{uiPrimitives\} from '\.\/ui-primitives\.js';/);
+  assert.match(nativeBody,/Fallback: ui\.MarkdownText, Image: OutputImage, Mention: PathMention, primitives: uiPrimitives/);
  assert.match(source,/createNativeOverlays\(React,\{Button,Icon\}\)/);
  assert.match(source,/createNativeTextControls\(React,\{Button,Icon,CopyButton\}\)/);
  assert.match(overlay,/dialog\.showModal\(\)/);assert.match(overlay,/panel\.showPopover\(\)/);
