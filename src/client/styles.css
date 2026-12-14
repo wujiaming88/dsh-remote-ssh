@@ -1176,8 +1176,10 @@ button.rssh-stat-pill { cursor: pointer; }
 .rssh-native-menu-item-icon > .rssh-agent-mark { width: 100%; height: 100%; }
 [data-rssh-mark="image"] { background: none; opacity: 1; background-image: url('./assets/hermes-logo.png'); background-size: contain; background-position: center; background-repeat: no-repeat; }
 @media (prefers-color-scheme: dark) { [data-rssh-mark="image"] { background-image: url('./assets/hermes-logo-dark.png'); } }
-/* The leading cell the Sidebar gives a Session's row is 16 px wide and 20 px tall, its content centred, in the colour of the app's own leading glyphs; nothing here is wider. The Agent's mark and the plugin's status mark are drawn in that one cell: the mark whole, and the status — the app's own dot or spinner, made small — on a disc of the Sidebar's own fill at the mark's corner, so it reads over the mark. */
+/* The leading cell the Sidebar gives a Session's row is 16 px wide and 20 px tall, its content centred, in the colour of the app's own leading glyphs (its tertiary label colour); nothing here is wider. The Agent's mark and the plugin's status mark are drawn in that one cell: the mark whole, and the status — the app's own dot or spinner, made small — on a disc of the Sidebar's own fill at the mark's corner, so it reads over the mark. */
 .rssh-session-agent { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 20px; }
+/* The mark there keeps the colour and the weight it had beside the title — the row's own text colour at 82 % — and does not take the cell's, which is lighter: installed, the owner found the marks lighter than before. The picture that is not a mask is as it was. */
+.rssh-session-agent > .rssh-agent-mark[data-rssh-mark="mask"] { color: var(--dsw-alias-label-primary); opacity: .82; }
 .rssh-session-agent-dot { position: absolute; right: 0; bottom: 0; border-radius: 50%; background: var(--dsw-specific-sidebar-fill); }
 .rssh-session-status-dot { width: 10px; height: 10px; vertical-align: middle; }
 .rssh-session-status-dot[data-state=ongoing] { width: 14px; height: 14px; }
