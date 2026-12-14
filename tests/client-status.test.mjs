@@ -54,7 +54,7 @@ test('status styles are calm, centered and theme-token only',async()=>{
   // The Sidebar's own fill is the one token added for the session list: the disc under the status at the corner of an Agent's mark is the fill the row rests on (src/client/styles.css, .rssh-session-agent-dot).
   // The ring a control shows the keyboard is the app's own: its width and colour are the theme's (dsh-client-ui-theme/src/styles/focus.css).
   const vars=[...css.matchAll(/var\((--[\w-]+)/g)].map(match=>match[1]);
-  assert.ok(vars.every(name=>['--dsw-alias-','--dsw-radius-','--dsw-focus-ring-','--dsw-specific-input-major','--dsw-specific-selector','--dsw-elevation-soft','--dsw-specific-bubble','--dsw-specific-menu','--dsw-specific-sidebar-fill','--dsw-menu-backdrop-filter','--dsw-elevation-prominent','--dsw-font-','--ds-font-','--dsh-'].some(prefix=>name.startsWith(prefix))));
+  assert.ok(vars.every(name=>['--dsw-alias-','--dsw-radius-','--dsw-focus-ring-','--dsw-specific-input-major','--dsw-specific-selector','--dsw-elevation-soft','--dsw-elevation-panel','--dsw-specific-bubble','--dsw-specific-menu','--dsw-specific-sidebar-fill','--dsw-menu-backdrop-filter','--dsw-elevation-prominent','--dsw-font-','--ds-font-','--dsh-'].some(prefix=>name.startsWith(prefix))));
 });
 
 test('when the original remote owner is gone, the failure offers a separate rebuild that asks for confirmation',()=>{

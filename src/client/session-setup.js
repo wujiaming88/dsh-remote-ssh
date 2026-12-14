@@ -9,7 +9,7 @@ const h = React.createElement;
 export const messages = {
   zh: {
     'session.setup.loading': '正在读取远端会话',
-    'session.setup.loadingHint': '正在确认工作区与会话配置；此步骤不会启动 Agent。',
+    'session.setup.loadingHint': '正在确认工作区与会话配置。',
     'session.setup.loadFailed': '无法读取远端会话配置',
     'session.setup.title': '新建远端会话',
     'session.setup.description': '为此会话选择 Agent 和权限，不会改变工作区或其他会话。',
@@ -41,7 +41,7 @@ export const messages = {
   },
   en: {
     'session.setup.loading': 'Loading remote session',
-    'session.setup.loadingHint': 'Checking workspace and session configuration. This step does not start an Agent.',
+    'session.setup.loadingHint': 'Checking workspace and session configuration.',
     'session.setup.loadFailed': 'Could not load remote session configuration',
     'session.setup.title': 'New remote session',
     'session.setup.description': 'Choose the Agent and permissions for this session without changing the workspace or other sessions.',
