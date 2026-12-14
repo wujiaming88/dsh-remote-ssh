@@ -353,7 +353,10 @@ if (!installed || !uiDeps) {
       await clickOn(page.button('拒绝'));
       assert.equal(clients().at(-1).calls.filter(call => call[0] === 'acpPermission').length, 2, 'a second answer is sent too (the panel does not decide what the Agent does with both)');
       await clickOn(page.button('拒绝回答'));
-      assert.deepEqual(clients().at(-1).calls.filter(call => call[0] === 'acpPermission').at(-1), ['acpPermission', { requestId: 'q1', action: 'decline' }], 'declining the question is an answer too');
+      // A question's answer goes on its own route, as in the main conversation: the Host's acpPermission knows only permission requests and
+      // refuses another request's id (permission_not_found), which is what happened to every answer given here until 3.0.0-rc.151.
+      assert.deepEqual(clients().at(-1).calls.filter(call => call[0] === 'acpElicitation').at(-1), ['acpElicitation', { requestId: 'q1', action: 'decline' }], 'declining the question is an answer too, on the elicitation route');
+      assert.equal(clients().at(-1).calls.filter(call => call[0] === 'acpPermission').length, 2, 'and not a third permission answer');
       assert.equal(page.alert(), '', 'nothing has failed');
     } finally { await page.unmount(); SessionClient.onConnect = null; }
     // Leaving the panel releases the side chat.
