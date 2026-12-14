@@ -6,8 +6,16 @@
 // and is given to the real `api()` through `globalThis.fetch`.
 //
 // Import this module before the client modules are imported: it registers the hooks they are loaded through.
-import {registerHooks} from 'node:module';
+import {registerHooks,createRequire} from 'node:module';
 import assert from 'node:assert/strict';
+
+// The app's interface primitives, which the page asks for by name at run time (src/client/ui-primitives.js) and the real
+// package of which needs a window: under plain node the specifier — the app's table answers the bare package name with the same
+// exports — is given the stand-in of ui-primitives-standin.mjs. Two switches say how the asking goes, read while the test runs:
+// `missing`, set before the page asks, makes the request throw as the app's table does when it has no such module;
+// `renderError` is what every component of the stand-in throws when drawn.
+export const UI_PRIMITIVES='@deepseek-ai/dsh-client-ui-primitives/client';
+const UI_PRIMITIVES_URL=new URL('./ui-primitives-standin.mjs',import.meta.url).href;
 
 const contexts=[],drawn=[];let active=null;
 const newContext=()=>{const context={slots:[],effects:[],cursor:0,changed:false};drawn.push(context);return context;};
@@ -51,9 +59,10 @@ export const nodes=(node,predicate,found=[])=>{
 };
 export const text=node=>typeof node==='string'||typeof node==='number'?String(node):(node?.children||[]).map(text).join('');
 
-globalThis.__ecStandins={react:React,api:null};
+globalThis.__ecStandins={react:React,api:null,primitives:{missing:false,renderError:null,delegate:{}}};
 registerHooks({
-  resolve(specifier,context,next){return specifier==='react'?{url:'dsh-test:react',shortCircuit:true}:next(specifier,context);},
+  resolve(specifier,context,next){return specifier==='react'?{url:'dsh-test:react',shortCircuit:true}
+    :specifier===UI_PRIMITIVES||specifier===UI_PRIMITIVES.slice(0,-'/client'.length)?{url:UI_PRIMITIVES_URL,shortCircuit:true}:next(specifier,context);},
   load(url,context,next){
     if(url==='dsh-test:react')return{format:'module',shortCircuit:true,source:'const R=globalThis.__ecStandins.react;export default R;export const Fragment=R.Fragment,createElement=R.createElement,isValidElement=R.isValidElement,forwardRef=R.forwardRef,memo=R.memo,cloneElement=R.cloneElement,useState=R.useState,useRef=R.useRef,useMemo=R.useMemo,useCallback=R.useCallback,useId=R.useId,useSyncExternalStore=R.useSyncExternalStore,useEffect=R.useEffect,useLayoutEffect=R.useLayoutEffect;'};
     if(url.endsWith('/src/client/api.js')){
@@ -66,6 +75,15 @@ registerHooks({
     return next(url,context);
   },
 });
+
+// The page asks for the primitives with a bare `require(...)`, which in the bundle is the module table's. Under plain node a bare
+// `require` is whatever globalThis.require is, so the tests are given one that answers that name through the hooks above — or, with
+// `missing` set, refuses it as the app's table does — and leaves any other name to node's own require.
+const fromHere=createRequire(import.meta.url);
+globalThis.require??=(name)=>{
+  if(name===UI_PRIMITIVES&&globalThis.__ecStandins.primitives.missing)throw new Error(`require("${name}") missed the module table — not a materialized module, and no registered package factory`);
+  return fromHere(name);
+};
 
 // What a page gives the client: enough of `document` and `window` for what registers listeners and looks for elements.
 export function page(){
