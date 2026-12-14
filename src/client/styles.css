@@ -1171,13 +1171,14 @@ button.rssh-stat-pill { cursor: pointer; }
   gap: 6px;
 }
 /* Sidebar glyphs are plugin-owned, using the shared theme and motion rules. */
-/* The Agent's mark of a Session's row: in the row, before the title, where the leading content of the app's own rows is — never inside the title, whose moving text would run over it. It takes the room it took when it stood inside the title: the app's own gap between a row's leading content and its title before it, and the title's own gap after it. */
-.rssh-agent-title-icon { display: inline-block; width: 14px; height: 14px; margin-left: var(--dsh-sidebar-label-gap); flex: none; background: currentColor; opacity: .82; -webkit-mask-position: center; mask-position: center; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-size: contain; mask-size: contain; }
-/* An agent's own mark where a control of the page names an agent — the trigger of the Agent choice of a new remote conversation, and the start of each row of its open menu: the same mark as the session list's, and, when it is a mask, in the colour of the text about it, which is the theme's own. In the trigger it is the 16 px the app's icon had there; in a menu row it fills the 14 px box the app gives an icon. */
+/* An agent's own mark where a control of the page names an agent — the trigger of the Agent choice of a new remote conversation, the start of each row of its open menu, and the leading cell of the Session's row in the Sidebar: the same mark everywhere, and, when it is a mask, in the colour of the text about it, which is the theme's own. In the trigger and in the Sidebar's cell it is the 16 px the app's icon had there; in a menu row it fills the 14 px box the app gives an icon. */
 .rssh-agent-mark { display: block; flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask-position: center; mask-position: center; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-size: contain; mask-size: contain; }
 .rssh-native-menu-item-icon > .rssh-agent-mark { width: 100%; height: 100%; }
 [data-rssh-mark="image"] { background: none; opacity: 1; background-image: url('./assets/hermes-logo.png'); background-size: contain; background-position: center; background-repeat: no-repeat; }
 @media (prefers-color-scheme: dark) { [data-rssh-mark="image"] { background-image: url('./assets/hermes-logo-dark.png'); } }
+/* The leading cell the Sidebar gives a Session's row is 16 px wide and 20 px tall, its content centred, in the colour of the app's own leading glyphs; nothing here is wider. The Agent's mark and the plugin's status mark are drawn in that one cell: the mark whole, and the status — the app's own dot or spinner, made small — on a disc of the Sidebar's own fill at the mark's corner, so it reads over the mark. */
+.rssh-session-agent { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 20px; }
+.rssh-session-agent-dot { position: absolute; right: 0; bottom: 0; border-radius: 50%; background: var(--dsw-specific-sidebar-fill); }
 .rssh-session-status-dot { width: 10px; height: 10px; vertical-align: middle; }
 .rssh-session-status-dot[data-state=ongoing] { width: 14px; height: 14px; }
 

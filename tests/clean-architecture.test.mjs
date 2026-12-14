@@ -35,7 +35,21 @@ test('no legacy transport, native monkeypatches, or dormant UI implementations r
  const files=[...readdirSync(join(root,'lib')).filter(name=>name.endsWith('.js')).map(name=>'lib/'+name),
   ...readdirSync(join(root,'src/client')).filter(name=>name.endsWith('.js')).map(name=>'src/client/'+name)];
  for(const file of files)assert.doesNotMatch(read(file),/local-wrapper|legacyNativeFsBridge|installFsReadBridge|installFsWriteBridge|dsh-better-sidebar|body:has\(\.ra-acp|RemoteAgentsPanel|AgentFilesModal|syncDown|syncUp|tmux|__DSH_MODULES__/i,file);
- assert.ok(!existsSync(join(root,'src/client-main.js')));assert.ok(!existsSync(join(root,'lib/client-ui.js')));
+  assert.ok(!existsSync(join(root,'src/client-main.js')));assert.ok(!existsSync(join(root,'lib/client-ui.js')));
+});
+test('no client module watches the document or searches the session list\u2019s rows for their titles: a row\u2019s decoration is drawn through the Sidebar\u2019s own seat',()=>{
+  // The plugin's guide (dsh-agent-preset, references/ui-plugin.md): "Do not read another plugin's DOM, stylesheet, or component source to estimate placement;
+  // choose a slot that already allocates space." A mark put in by searching the app's rows for their titles took the page's main thread from the start of
+  // the application (3.0.0-rc.138 to 3.0.0-rc.140). What a row shows is registered for `sidebar.session.row.leading` (src/client/session-status.js).
+  const files=readdirSync(join(root,'src/client')).filter(name=>name.endsWith('.js'));
+  for(const file of files){
+    const source=read('src/client/'+file);
+    assert.doesNotMatch(source,/MutationObserver/,file+': nothing in the page watches the document for changes');
+    assert.doesNotMatch(source,/data-row-key|\[role=["']treeitem["']\]|_title_|previousElementSibling|previousSibling|insertBefore/,file+': nothing is placed by a row\u2019s own structure');
+  }
+  assert.equal(files.includes('session-agent.js'),false,'the module that painted a row\u2019s mark into the app\u2019s DOM is gone');
+  const seats=[...read('src/client/session-status.js').matchAll(/name: '([^']+)'/g)].map(match=>match[1]);
+  assert.deepEqual(seats,['sidebar.session.row.leading'],'the row\u2019s mark and status are offered to the leading cell alone');
 });
 test('local dependencies contain no remote adapter or removed YAML runtime',()=>{
  assert.equal(pkg.dependencies['@agentclientprotocol/claude-agent-acp'],undefined);
