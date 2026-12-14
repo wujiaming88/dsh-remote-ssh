@@ -5,6 +5,7 @@ import {parse} from 'acorn';
 
 const source = await readFile(new URL('../src/client/native-controls.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../src/client/native-controls.css', import.meta.url), 'utf8');
+const clock = await readFile(new URL('../src/client/ongoing-loader-clock.js', import.meta.url), 'utf8');
 const ast = parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
 // Evaluate only the pure adapters selected by AST; never load React, the browser
 // entry, or a renderer. No simulated DOM/component execution is involved.
@@ -25,7 +26,8 @@ function walk(node, visit) {
 }
 
 test('copied control factory exposes five native copies and a local select-shell adapter', () => {
-  assert.deepEqual(ast.body.filter(node => node.type === 'ImportDeclaration').map(node => node.source.value), ['./native-icons.js']);
+  // The icons, and the loader's clock copied whole from the app (ongoingLoaderClock.ts); nothing of the app is loaded at runtime.
+  assert.deepEqual(ast.body.filter(node => node.type === 'ImportDeclaration').map(node => node.source.value), ['./native-icons.js', './ongoing-loader-clock.js']);
   let members;
   walk(ast, node => {
     if (node.type === 'ReturnStatement' && node.argument?.type === 'ObjectExpression' &&
@@ -36,6 +38,11 @@ test('copied control factory exposes five native copies and a local select-shell
   assert.deepEqual(members, ['Button', 'Input', 'SelectField', 'Checkbox', 'Tag', 'StateDot']);
   assert.doesNotMatch(source, /(?:require\(|import\(|document\.|querySelector|innerHTML)/);
   assert.match(source, /Original symbols: Button Pi, Input DH, Checkbox cb, Tag Ep, StateDot zd/);
+  // Which parts follow DSH 0.3.0-rc.1's source, and which are still read from the 0.2.2 release.
+  assert.match(source, /Checkbox, StateDot and Input follow the source of DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\//);
+  assert.match(source, /Button and Tag follow the installed DSH 0\.2\.2-rc\.5 frontend/);
+  assert.match(clock, /COPY: DSH 0\.3\.0-rc\.1 dsh-client-ui-primitives\/src\/client\/ongoingLoaderClock\.ts/);
+  assert.doesNotMatch(clock, /^import /m);
 });
 
 test('button adapter preserves loading, event, form and legacy default contracts', () => {
@@ -71,42 +78,82 @@ test('input adapter retains actual input attributes without leaking custom props
   assert.equal(inputControlProps({'aria-invalid': true})['aria-invalid'], true);
 });
 
-test('checkbox copied structure keeps checked boolean callback and label association', () => {
+test('checkbox draws its own check and dash around the native input, keeping the checked callback and the label', () => {
   const checkbox = source.slice(source.indexOf('function Checkbox('), source.indexOf('function Tag('));
   assert.match(checkbox, /h\('label'/);
   assert.match(checkbox, /h\('input'/);
   assert.match(checkbox, /type: 'checkbox', checked, disabled/);
   assert.match(checkbox, /onChange\?\.\(event\.target\.checked\)/);
   assert.match(checkbox, /h\('span', null, label == null \? children : label\)/);
+  // DSH 0.3.0-rc.1, Checkbox.tsx: a control holds the input, a 12px check and a dash; the input's own
+  // indeterminate state — the mixed state of a group toggle — shows the dash instead of the check.
+  assert.match(checkbox, /h\('span', \{className: 'rssh-native-control'\},\s*h\('input', \{...props, type: 'checkbox', checked, disabled,\s*ref: element => \{ if \(element !== null\) element\.indeterminate = indeterminate; \},/);
+  assert.match(checkbox, /h\('span', \{className: 'rssh-native-mark', 'aria-hidden': 'true'\}, h\(NativeIcon, \{name: 'check-outline', size: 12\}\)\),\s*h\('span', \{className: 'rssh-native-dash', 'aria-hidden': 'true'\}\)\)/);
+  // The checked box is filled with the primary fill, not an accent colour, and the check is the app's own outline check.
+  assert.match(css, /\.rssh-native-checkbox input\s*\{\s*appearance: none;[^}]*width: 16px;[^}]*border: 0\.5px solid var\(--dsw-alias-border-l4\);[^}]*border-radius: var\(--dsw-radius-xs\);[^}]*background: var\(--dsw-alias-bg-layer-1\);/);
+  assert.match(css, /\.rssh-native-checkbox input:checked,\s*\.rssh-native-checkbox input:indeterminate \{\s*border-color: var\(--dsw-alias-button-primary-fill\);\s*background: var\(--dsw-alias-button-primary-fill\);/);
+  assert.match(css, /\.rssh-native-mark \{[^}]*width: 12px;[^}]*height: 12px;[^}]*visibility: hidden;/);
+  assert.match(css, /\.rssh-native-checkbox input:checked:not\(:indeterminate\) \+ \.rssh-native-mark \{\s*visibility: visible;/);
+  assert.match(css, /\.rssh-native-dash \{[^}]*width: 8px;[^}]*height: 2px;/);
+  assert.match(css, /\.rssh-native-checkbox input:indeterminate ~ \.rssh-native-dash \{\s*visibility: visible;/);
+  assert.match(css, /\.rssh-native-checkbox input:focus-visible \{\s*outline: var\(--dsw-focus-ring-width\) solid var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\);/);
+  assert.doesNotMatch(css, /accent-color/);
 });
 
-test('StateDot preserves installed geometry, phases, accessibility and reduced motion', () => {
+test('StateDot draws ongoing as the source\'s CSS loader on a shared clock, other states as dots, and keeps the plugin\'s label', () => {
   assert.equal(stateDotSize('ongoing'), 14);
   assert.equal(stateDotSize('done'), 10);
   assert.equal(stateDotSize('error', 20), 20);
-  assert.match(source, /viewBox: '0 0 24 24'/);
-  assert.equal((source.match(/r: '9\.5'/g) || []).length, 2);
-  assert.match(source, /animation\.startTime = 0/);
-  assert.match(source, /removeEventListener\('animationstart', sync\)/);
-  assert.match(source, /React\.useLayoutEffect\(\(\) => state === 'ongoing' \? synchronizeSpinner\(spinnerRef\.current\) : undefined, \[state\]\)/);
-  assert.match(source, /ref: spinnerRef/);
-  assert.doesNotMatch(source, /ref: synchronizeSpinner/);
+  const loader = source.slice(source.indexOf('function OngoingLoader('), source.indexOf('const Button ='));
+  // DSH 0.3.0-rc.1, StateDot.tsx (OngoingLoader): a track, and a rotor of two half-width clip windows each holding an arc.
+  assert.match(loader, /h\('span', \{className: 'rssh-native-spinner-track'\}\),\s*h\('span', \{className: 'rssh-native-spinner-rotor'\},\s*h\('span', \{className: 'rssh-native-spinner-clip', 'data-side': 'left'\}, h\('span', \{className: 'rssh-native-spinner-arc'\}\)\),\s*h\('span', \{className: 'rssh-native-spinner-clip', 'data-side': 'right'\}, h\('span', \{className: 'rssh-native-spinner-arc'\}\)\)\)\);/);
+  // The stroke and the inset keep the spinner SVG's proportions: 2 and 10.5 of 24 units.
+  assert.match(loader, /'--rssh-state-dot-stroke': `\$\{edge \/ 12\}px`, '--rssh-state-dot-inset': `\$\{edge \/ 16\}px`/);
+  assert.match(loader, /className: join\('rssh-native-spinner', className\),\s*'data-state': 'ongoing'/);
+  // useOngoingLoaderClock.ts: one clock per loader, started when its root is attached and stopped when it goes.
+  assert.match(loader, /useOngoingLoaderClock\(root\)/);
+  assert.match(source, /const clock = new OngoingLoaderClock\(element\);\s*clock\.start\(\);\s*return \(\) => \{ clock\.stop\(\); \};/);
+  assert.match(source, /if \(state === 'ongoing'\) return h\(OngoingLoader, \{edge: pixels, className, style, accessible, title\}\);/);
+  // The plugin's label gives the dot a name; without one it is hidden from assistive technology, as the app's is.
+  assert.match(source, /'aria-hidden': label \? undefined : true, 'aria-label': label/);
   assert.match(source, /role: label \? 'img' : undefined/);
-  assert.match(css, /stroke-dasharray: 12 150/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
-  assert.match(css, /stroke-dasharray: 18 150/);
+  assert.match(source, /appearance === 'step' \? 'rssh-native-step' : 'rssh-native-dot'/);
+  assert.doesNotMatch(source, /viewBox|getAnimations|animation\.startTime/);
+  // The clock's own names are the plugin's; nothing else of it changed on the way from the source.
+  assert.match(clock, /const PHASE_PROPERTY = '--rssh-state-dot-phase';/);
+  assert.match(clock, /const RESTART_ATTRIBUTE = 'data-state-dot-restart';/);
+  assert.match(clock, /const LOADER_PERIOD_MS = 1500/);
+  // StateDot.module.css: the ring's layers, their phase, the restart suspension, forced colors and reduced motion.
+  assert.match(css, /\.rssh-native-spinner \{\s*display: inline-block;\s*flex: none;\s*color: var\(--dsw-alias-label-tertiary\);/);
+  assert.match(css, /:where\(\.rssh-native-spinner\) \{\s*position: relative;/);
+  assert.match(css, /\.rssh-native-spinner-track,\s*\.rssh-native-spinner-arc \{[^}]*border: var\(--rssh-state-dot-stroke\) solid currentColor;/);
+  assert.match(css, /\.rssh-native-spinner-track \{\s*inset: var\(--rssh-state-dot-inset\);\s*opacity: 0\.25;/);
+  assert.match(css, /\.rssh-native-spinner-rotor \{\s*position: absolute;\s*inset: 0;\s*animation: rssh-native-state-dot-rotate 1\.5s linear infinite;\s*animation-delay: var\(--rssh-state-dot-phase, 0ms\);/);
+  assert.match(css, /\.rssh-native-spinner-arc \{\s*top: var\(--rssh-state-dot-inset\);\s*width: calc\(200% - 2 \* var\(--rssh-state-dot-inset\)\);/);
+  assert.match(css, /@keyframes rssh-native-state-dot-breathe-left \{\s*0%, 100% \{ transform: rotate\(99deg\); \}\s*50% \{ transform: rotate\(62\.5deg\); \}\s*\}/);
+  assert.match(css, /@keyframes rssh-native-state-dot-breathe-right \{\s*0%, 100% \{ transform: rotate\(-99deg\); \}\s*50% \{ transform: rotate\(-62\.5deg\); \}\s*\}/);
+  assert.match(css, /\.rssh-native-spinner\[data-state-dot-restart\] \.rssh-native-spinner-rotor,\s*\.rssh-native-spinner\[data-state-dot-restart\] \.rssh-native-spinner-arc \{\s*animation-name: none;/);
+  assert.match(css, /@media \(forced-colors: active\) \{[^@]*\.rssh-native-spinner-clip\[data-side=left\] \.rssh-native-spinner-arc \{\s*border-color: CanvasText transparent transparent CanvasText;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.rssh-native-spinner-rotor,\s*\.rssh-native-spinner-clip\[data-side=left\] \.rssh-native-spinner-arc,\s*\.rssh-native-spinner-clip\[data-side=right\] \.rssh-native-spinner-arc \{\s*animation: none;\s*will-change: auto;/);
+  assert.doesNotMatch(css, /stroke-dasharray|<svg/);
 });
 
 test('copied CSS is namespaced, theme-based and retains original control geometry', () => {
   assert.doesNotMatch(css, /\._\w|var\(--dsh-|#[0-9a-f]{3,8}\b|rgba?\(/i);
-  for (const token of css.matchAll(/var\((--[\w-]+)/g)) assert.match(token[1], /^--dsw-/);
+  // Theme tokens, and the loader's own three variables, which the component sets on its own element (native-controls.js).
+  const own = ['--rssh-state-dot-stroke', '--rssh-state-dot-inset', '--rssh-state-dot-phase'];
+  for (const token of css.matchAll(/var\((--[\w-]+)/g)) assert.ok(token[1].startsWith('--dsw-') || own.includes(token[1]), token[1]);
   assert.match(css, /\.rssh-native-button-md\s*\{\s*height: 36px/);
   assert.match(css, /\.rssh-native-button-sm\s*\{\s*height: 28px/);
   assert.match(css, /\.rssh-native-input-wrap\s*\{[^}]*height: 32px/);
-   assert.match(css, /\.rssh-native-input-wrap\s*\{[^}]*box-sizing: border-box/);
-   assert.match(css, /\.rssh-native-select\s*\{[^}]*width: 100%;[^}]*height: 100%/);
-   assert.match(css, /\.rssh-native-select-chevron\s*\{[^}]*position: absolute;[^}]*pointer-events: none/);
+    assert.match(css, /\.rssh-native-input-wrap\s*\{[^}]*box-sizing: border-box/);
+    assert.match(css, /\.rssh-native-select\s*\{[^}]*width: 100%;[^}]*height: 100%/);
+    assert.match(css, /\.rssh-native-select-chevron\s*\{[^}]*position: absolute;[^}]*pointer-events: none/);
   assert.match(css, /\.rssh-native-checkbox input\s*\{[^}]*width: 16px/);
+  assert.match(css, /\.rssh-native-checkbox\s*\{[^}]*gap: 8px/);
+  // Input.module.css: the placeholder reads as tertiary text, and a coarse pointer gets 16px.
+  assert.match(css, /\.rssh-native-input::placeholder\s*\{\s*color: var\(--dsw-alias-label-tertiary\);/);
+  assert.match(css, /@media \(pointer: coarse\) \{\s*\.rssh-native-input \{\s*font-size: 16px;/);
   for (const tone of ['outline', 'solid', 'neutral', 'quiet', 'success', 'info', 'warning', 'danger']) {
     assert.ok(css.includes(`.rssh-native-tag[data-tone=${tone}]`));
   }

@@ -47,6 +47,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
   const React = await import('react');
@@ -120,7 +124,7 @@ if (!installed || !uiDeps) {
       const said = id => mark(id)?.getAttribute('aria-label');
       // Running: a spinner, named.
       assert.equal(mark('run').tagName, 'SPAN'); assert.equal(mark('run').getAttribute('role'), 'img');
-      assert.equal(mark('run').querySelector('svg.rssh-native-spinner')?.getAttribute('data-state'), 'ongoing'); assert.equal(said('run'), words.running);
+      assert.equal(mark('run').querySelector('span.rssh-native-spinner')?.getAttribute('data-state'), 'ongoing'); assert.equal(said('run'), words.running);
       assert.equal(mark('run').getAttribute('title'), words.running, 'the same words for a pointer passing over it');
       // Waiting: said for what it waits for.
       for (const id of ['permit', 'ask', 'wait']) assert.equal(mark(id).querySelector('.rssh-native-dot')?.getAttribute('data-state'), 'warning', id);
@@ -220,7 +224,8 @@ if (!installed || !uiDeps) {
           assert.equal(english.mark()?.getAttribute('aria-label'), 'Remote session running');
           const dot = english.mark().firstChild;
           assert.equal(dot.getAttribute('class'), 'rssh-native-spinner rssh-session-status-dot', 'no size or look of its own beyond the app\u2019s own mark for something running');
-          assert.equal(dot.hasAttribute('style'), false); assert.equal(dot.hasAttribute('tabindex'), false);
+          // The loader carries only the app's own size and ring geometry as inline style (StateDot.tsx), and nothing to focus or click.
+          assert.equal(dot.style.width, '14px'); assert.equal(dot.style.getPropertyValue('--rssh-state-dot-stroke'), `${14 / 12}px`); assert.equal(dot.hasAttribute('tabindex'), false);
           assert.equal(english.mark().querySelector('[onclick], button'), null, 'nothing to click: the mark only says');
         } finally { await english.unmount(); }
       } finally { language = 'zh'; }

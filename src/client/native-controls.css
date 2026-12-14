@@ -1,9 +1,14 @@
-/* Copied/adapted from installed DSH 0.2.2-rc.5 index-CSAdOBx6.css.
- * SHA256 d487cca8d8a97f1e0cc5eca02343528c873e544eb7ec3a5b323a0f035553551d.
- * Original groups: StateDot 1i3xo, Button 1ulci, Tag brmue,
- * Checkbox 1wz3s, Input 14sgc. Only selectors/keyframes are renamed;
- * outline uses the original .5px default instead of private --dsh overrides.
- * Theme values remain DSW tokens; geometry/interaction match copied source.
+/* Copied/adapted from DeepSeek Harness UI primitives.
+ * StateDot, Checkbox and Input follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/
+ * (StateDot.module.css SHA-256 7c2ad14096b4ecf9792d831c570d3e195e998b3c3e9738315952933688a2a029,
+ * Checkbox.module.css b85b5b4febcd39d62183af69063edce0f0342c13bd1855b136d9d796c057312c,
+ * Input.module.css 9e720c81ec2956e847d663656a78c882b72987bd001140e5656117bcd14a5727): only selectors and
+ * keyframes are renamed, and the loader's own three variables carry the plugin's names
+ * (--rssh-state-dot-stroke, -inset, -phase; the component sets them on its own element).
+ * Button and Tag follow the installed DSH 0.2.2-rc.5 index-CSAdOBx6.css (SHA-256
+ * d487cca8d8a97f1e0cc5eca02343528c873e544eb7ec3a5b323a0f035553551d; groups Button 1ulci, Tag
+ * brmue), not yet re-read against 0.3.0; their outline keeps the original .5px default.
+ * Theme values remain DSW tokens; geometry/interaction match the copied source.
  * This local stylesheet does not depend on the original hashed selectors.
  */
 .rssh-native-dot {
@@ -31,55 +36,150 @@
 .rssh-native-dot[data-state=idle] {
   color: var(--dsw-alias-state-idle-primary);
 }
+/* Ongoing is the sole non-dot state: a quiet full ring sits behind a centered
+ * breathing arc while the complete glyph rotates continuously. All three
+ * animations share one 1.5s period and run as CSS transforms on their own
+ * elements, so the compositor advances them without repainting the document
+ * every frame. The arc's two ends breathe by rotating a half ring inside each
+ * half-width clip window rather than by animating SVG stroke dashes.
+ *
+ * --rssh-state-dot-phase is the delay the component writes when it creates the
+ * element and again whenever the engine restarts an animation; it must stay a
+ * negative offset inside the 1.5s period, which is the same period the
+ * component takes its modulo over. */
 .rssh-native-spinner {
+  display: inline-block;
   flex: none;
   color: var(--dsw-alias-label-tertiary);
 }
-.rssh-native-spinner-motion {
-  transform-origin: center;
-  animation: rssh-native-state-dot-spin 1.5s linear infinite;
+
+/* The positioned box the absolutely placed ring layers resolve against. Its
+ * zero specificity lets a consumer's placement class on the same element, such
+ * as TerminalBlock's absolute `.runState`, win regardless of stylesheet
+ * installation order. */
+:where(.rssh-native-spinner) {
+  position: relative;
 }
+
+/* The ring keeps the spinner SVG's proportions: its stroke is 2 of 24 units and
+ * its outer edge 10.5 of 24, so both lengths derive from the glyph's size. */
 .rssh-native-spinner-track,
 .rssh-native-spinner-arc {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
+  position: absolute;
+  box-sizing: border-box;
+  border: var(--rssh-state-dot-stroke) solid currentColor;
+  border-radius: 50%;
+  corner-shape: round;
 }
+
 .rssh-native-spinner-track {
-  opacity: .25;
+  inset: var(--rssh-state-dot-inset);
+  opacity: 0.25;
 }
+
+.rssh-native-spinner-rotor {
+  position: absolute;
+  inset: 0;
+  animation: rssh-native-state-dot-rotate 1.5s linear infinite;
+  animation-delay: var(--rssh-state-dot-phase, 0ms);
+  will-change: transform;
+}
+
+/* Each clip window shows one half of the ring past its own center line. The
+ * arcs below are full circles centered on the glyph, so the two half rings
+ * only have to rotate against each other to open and close one arc. */
+.rssh-native-spinner-clip {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.rssh-native-spinner-clip[data-side=left] { left: 0; }
+.rssh-native-spinner-clip[data-side=right] { right: 0; }
+
 .rssh-native-spinner-arc {
-  stroke-dasharray: 12 150;
-  animation: rssh-native-state-dot-dash 1.5s ease-in-out infinite;
+  top: var(--rssh-state-dot-inset);
+  width: calc(200% - 2 * var(--rssh-state-dot-inset));
+  height: calc(100% - 2 * var(--rssh-state-dot-inset));
+  /* Forced colors would otherwise repaint the two transparent borders of each
+   * arc and close both clip windows into full rings. Keep the author colours
+   * here; the block below supplies the system foreground they need instead. */
+  forced-color-adjust: none;
+  will-change: transform;
 }
-@keyframes rssh-native-state-dot-spin {
-  to {
-    transform: rotate(360deg);
+
+/* Two adjacent borders paint a half ring between two corner diagonals: top
+ * plus left runs from 7:30 through 9:00 and 12:00 to 1:30, and top plus right
+ * mirrors it from 10:30 to 4:30. Each clip window keeps only the part inside
+ * its own half, so the visible arc is cut at the twelve o'clock center line,
+ * where the two windows meet. With the 45 degrees outside each half clipped
+ * away, one window shows 135 degrees of its ring unrotated. */
+.rssh-native-spinner-clip[data-side=left] .rssh-native-spinner-arc {
+  left: var(--rssh-state-dot-inset);
+  border-color: currentColor transparent transparent currentColor;
+  /* Resting orientation, also shown while a cancelled run is suspended and
+   * under reduced motion. Running keyframes override it. */
+  transform: rotate(81deg);
+  animation: rssh-native-state-dot-breathe-left 1.5s ease-in-out infinite;
+  animation-delay: var(--rssh-state-dot-phase, 0ms);
+}
+
+.rssh-native-spinner-clip[data-side=right] .rssh-native-spinner-arc {
+  right: var(--rssh-state-dot-inset);
+  border-color: currentColor currentColor transparent transparent;
+  transform: rotate(-81deg);
+  animation: rssh-native-state-dot-breathe-right 1.5s ease-in-out infinite;
+  animation-delay: var(--rssh-state-dot-phase, 0ms);
+}
+
+/* The component sets this attribute when a start report proves that the
+ * running animations are out of alignment. Suspending all three lets the next
+ * anchoring frame restore them as a fresh run with the same phase convention. */
+.rssh-native-spinner[data-state-dot-restart] .rssh-native-spinner-rotor,
+.rssh-native-spinner[data-state-dot-restart] .rssh-native-spinner-arc {
+  animation-name: none;
+}
+
+@media (forced-colors: active) {
+  /* With forced colours the arc keeps its two painted borders in the system
+   * foreground and its two unpainted borders transparent, so the rotating,
+   * breathing arc stays visible in high-contrast palettes. The track keeps the
+   * browser's forced colour and its 0.25 opacity behind it. */
+  .rssh-native-spinner-clip[data-side=left] .rssh-native-spinner-arc {
+    border-color: CanvasText transparent transparent CanvasText;
+  }
+
+  .rssh-native-spinner-clip[data-side=right] .rssh-native-spinner-arc {
+    border-color: CanvasText CanvasText transparent transparent;
   }
 }
-@keyframes rssh-native-state-dot-dash {
-  0% {
-    stroke-dasharray: 12 150;
-    stroke-dashoffset: 0;
-  }
-  50% {
-    stroke-dasharray: 24 150;
-    stroke-dashoffset: -6;
-  }
-  to {
-    stroke-dasharray: 12 150;
-    stroke-dashoffset: 0;
-  }
+
+@keyframes rssh-native-state-dot-rotate {
+  to { transform: rotate(360deg); }
 }
+
+/* A window shows 135deg of its ring unrotated; rotating it by 99deg leaves
+ * 36deg and by 62.5deg leaves 72.5deg, so the two windows together sweep 72deg
+ * of the ring at rest and 145deg at the peak, matching the 20%-40% dash range
+ * the SVG animation drew. */
+@keyframes rssh-native-state-dot-breathe-left {
+  0%, 100% { transform: rotate(99deg); }
+  50% { transform: rotate(62.5deg); }
+}
+
+@keyframes rssh-native-state-dot-breathe-right {
+  0%, 100% { transform: rotate(-99deg); }
+  50% { transform: rotate(-62.5deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .rssh-native-spinner-motion,
-  .rssh-native-spinner-arc {
+  .rssh-native-spinner-rotor,
+  .rssh-native-spinner-clip[data-side=left] .rssh-native-spinner-arc,
+  .rssh-native-spinner-clip[data-side=right] .rssh-native-spinner-arc {
     animation: none;
-  }
-  .rssh-native-spinner-arc {
-    stroke-dasharray: 18 150;
-    stroke-dashoffset: -3;
+    will-change: auto;
   }
 }
 .rssh-native-step {
@@ -218,20 +318,79 @@
 .rssh-native-checkbox {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 14px;
   line-height: 20px;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
 }
+.rssh-native-control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+/* The control draws itself: a 16px box with its own check and dash, over the
+ * native input that keeps the keyboard and form semantics (Checkbox.module.css). */
 .rssh-native-checkbox input {
+  appearance: none;
+  box-sizing: border-box;
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: var(--dsw-alias-brand-primary);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-layer-1);
   cursor: inherit;
 }
+.rssh-native-checkbox input:checked,
+.rssh-native-checkbox input:indeterminate {
+  border-color: var(--dsw-alias-button-primary-fill);
+  background: var(--dsw-alias-button-primary-fill);
+}
+.rssh-native-mark {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  width: 12px;
+  height: 12px;
+  visibility: hidden;
+  pointer-events: none;
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.rssh-native-checkbox input:checked:not(:indeterminate) + .rssh-native-mark {
+  visibility: visible;
+}
+
+.rssh-native-dash {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  visibility: hidden;
+  pointer-events: none;
+  background: var(--dsw-alias-label-primary-foreground);
+}
+
+.rssh-native-checkbox input:indeterminate ~ .rssh-native-dash {
+  visibility: visible;
+}
+
+@media (forced-colors: active) {
+  .rssh-native-checkbox input {
+    appearance: auto;
+  }
+
+  .rssh-native-checkbox input:checked:not(:indeterminate) + .rssh-native-mark,
+  .rssh-native-checkbox input:indeterminate ~ .rssh-native-dash {
+    visibility: hidden;
+  }
+}
+
 .rssh-native-checkbox input:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
@@ -274,7 +433,12 @@
   color: var(--dsw-alias-label-primary);
 }
 .rssh-native-input::placeholder {
-  color: var(--dsw-alias-label-dimmed);
+  color: var(--dsw-alias-label-tertiary);
+}
+@media (pointer: coarse) {
+  .rssh-native-input {
+    font-size: 16px;
+  }
 }
 /* Local select adaptation: the real select covers the entire native Input shell,
    including the area below the decorative arrow. No synthetic picker opening. */

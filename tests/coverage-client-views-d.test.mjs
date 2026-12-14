@@ -45,6 +45,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // The menus open with the browser's own popover and the dialogs as its modal dialogs; this DOM has neither, and a
   // menu's items are in the document whether or not it is shown, so the calls are made to do nothing.
@@ -599,7 +603,7 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
     const plain = await mount(ownedDisclosure, { title: 'Working', running: true, children: 'x' });
     try {
-      assert.ok(plain.container.querySelector('svg.rssh-native-spinner.rssh-flow-active-mark'), 'a running disclosure without a status shows it is at work');
+      assert.ok(plain.container.querySelector('span.rssh-native-spinner.rssh-flow-active-mark'), 'a running disclosure without a status shows it is at work');
       assert.equal(plain.container.querySelector('.rssh-flow-status'), null);
     } finally { await plain.unmount(); }
     const active = await mount(ownedDisclosure, { title: 'Working', running: true, status: 'step two', children: 'x' });
@@ -817,8 +821,9 @@ if (!installed || !uiDeps) {
       assert.equal(page.container.firstElementChild, box, 'the same box'); assert.equal(box.querySelector('.rssh-agent-mark'), mark, 'the same mark: nothing of it flickers');
       assert.equal(box.getAttribute('role'), 'img'); assert.equal(box.getAttribute('title'), '远端运行中'); assert.equal(box.getAttribute('aria-label'), '远端运行中');
       const spinner = box.querySelector('.rssh-session-agent-dot');
-      assert.equal(spinner.tagName.toLowerCase(), 'svg'); assert.equal(spinner.getAttribute('data-state'), 'ongoing'); assert.equal(spinner.getAttribute('aria-hidden'), 'true', 'the status is not named twice');
-      assert.equal(spinner.getAttribute('width'), '10', 'the app\u2019s own spinner, small enough for the corner of the mark');
+      // The loader is the app's own CSS loader of 0.3.0 (StateDot.tsx): a span sized by its inline style, not the SVG of the earlier release.
+      assert.equal(spinner.tagName.toLowerCase(), 'span'); assert.equal(spinner.getAttribute('data-state'), 'ongoing'); assert.equal(spinner.getAttribute('aria-hidden'), 'true', 'the status is not named twice');
+      assert.equal(spinner.style.width, '10px', 'the app\u2019s own spinner, small enough for the corner of the mark');
       assert.equal(box.querySelector('[onclick], button'), null, 'nothing to click: the row\u2019s mark only says');
       await said(statuses, { s: entry('s', 'waiting', { agent: 'claude', waitingFor: 'permission' }) });
       assert.equal(box.getAttribute('aria-label'), '远端等待审批');
@@ -843,7 +848,7 @@ if (!installed || !uiDeps) {
       assert.equal(named.tagName, 'SPAN'); assert.equal(named.className, ''); assert.equal(named.getAttribute('role'), 'img');
       assert.equal(named.getAttribute('title'), '远端运行中'); assert.equal(named.getAttribute('aria-label'), '远端运行中');
       assert.equal(named.children.length, 1); assert.equal(named.firstElementChild.getAttribute('class'), 'rssh-native-spinner rssh-session-status-dot');
-      assert.equal(named.firstElementChild.getAttribute('width'), '14', 'the app\u2019s own size for its spinner, as before');
+      assert.equal(named.firstElementChild.style.width, '14px', 'the app\u2019s own size for its spinner, as before');
       assert.equal(page.container.querySelector('.rssh-session-agent, .rssh-agent-mark, .rssh-session-agent-dot'), null, 'no mark, and no box or corner for one');
     } finally { await page.unmount(); }
   });
@@ -1236,7 +1241,8 @@ if (!installed || !uiDeps) {
       assert.equal(page.group('连接配置').querySelector('[role="status"]'), null);
       assert.equal(page.group('Host 运行设置').querySelector('h2').textContent, 'Host 运行设置');
       const checkboxes = [...page.group('Host 运行设置').querySelectorAll('label.rssh-native-checkbox')];
-      assert.deepEqual(checkboxes.map(box => [box.querySelector('input').checked, box.querySelector('span').textContent]), [[true, '开启'], [false, '开启']], 'the Host\'s settings are shown as they are');
+      assert.deepEqual(// The first span of a label is the control (the input, its check and its dash); the text is the one after it.
+      checkboxes.map(box => [box.querySelector('input').checked, box.querySelector(':scope > span:not(.rssh-native-control)').textContent]), [[true, '开启'], [false, '开启']], 'the Host\'s settings are shown as they are');
       assert.deepEqual(asked('getHostPreferences'), [{}], 'the Host\'s settings are read once');
     } finally { await page.unmount(); }
     // A request that fails is said, and the way to try again is there.

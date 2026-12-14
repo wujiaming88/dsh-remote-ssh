@@ -47,6 +47,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // The overwrite dialog opens as a modal dialog of the browser; this DOM has none, and its controls are in the document
   // either way, so the call is made to do nothing.
@@ -247,7 +251,7 @@ if (!installed || !uiDeps) {
       assert.equal(page.files().getAttribute('aria-label'), t('agents.filesTitle'));
       assert.equal(page.files().getAttribute('aria-busy'), 'true');
       assert.equal($('.rssh-files-tree', page.container), null, 'no list before there is anything to list');
-      assert.equal($('.rssh-files-empty svg.rssh-native-spinner', page.container)?.getAttribute('data-state'), 'ongoing', 'that it is loading is what is shown');
+      assert.equal($('.rssh-files-empty span.rssh-native-spinner', page.container)?.getAttribute('data-state'), 'ongoing', 'that it is loading is what is shown');
       assert.equal(text('.rssh-files-empty p', page.container), t('agents.loading'));
       assert.equal(page.footer(), t('agents.loading'));
       assert.equal(page.alert(), '');
@@ -409,7 +413,7 @@ if (!installed || !uiDeps) {
       await clickOn(page.control(t('acp.saveFile')));
       assert.deepEqual(asked('sessionFiles').at(-1), { sessionId: 's1', action: 'write', path: 'a.txt', content: 'edited', expectedVersion: 'sha256:1' });
       assert.equal(page.editor().readOnly, true); assert.equal(page.footer(), t('acp.fileSaving'));
-      assert.ok($('svg.rssh-native-spinner', $('.rssh-files-footer', page.container)), 'and says so with a spinner');
+      assert.ok($('span.rssh-native-spinner', $('.rssh-files-footer', page.container)), 'and says so with a spinner');
       assert.throws(() => closeTab(page), /Save or discard/, 'nor while it is being saved');
       await settle();
       assert.equal(page.alert(), t('acp.unsavedFile'), 'the edit is not saved yet, and that is the reason given');

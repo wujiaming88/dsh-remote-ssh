@@ -41,6 +41,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'location', 'DOMParser']) {
     Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   for (const name of ['showPopover', 'hidePopover', 'togglePopover']) dom.window.HTMLElement.prototype[name] = function () {};
   for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype[name] = function () {};
@@ -596,7 +600,8 @@ if (!installed || !uiDeps) {
     await typeInto(number, '50');
     await click($('input[type="checkbox"]', publicity));
     const choices = $$('input[type="checkbox"]', tags);
-    assert.deepEqual(texts('.rssh-native-checkbox > span > span', tags), ['A', 'B']); assert.deepEqual(texts('.rssh-native-checkbox small', tags), ['first', 'second']);
+    // Each label holds the control (the input, its check and its dash) and then the text; the text is the span that is not the control.
+    assert.deepEqual(texts('.rssh-native-checkbox > span:not(.rssh-native-control) > span', tags), ['A', 'B']); assert.deepEqual(texts('.rssh-native-checkbox small', tags), ['first', 'second']);
     assert.equal(tags.getAttribute('role'), 'group'); assert.equal(tags.getAttribute('aria-label'), 'Tags');
     await click(choices[0]); await click(choices[1]); await click(choices[0]);
     assert.deepEqual(choices.map(choice => choice.checked), [false, true]);

@@ -47,6 +47,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   for (const name of ['showModal', 'close']) dom.window.HTMLDialogElement.prototype[name] = function () {};
   // This DOM lays nothing out: the one call the file view makes to bring a line into view is recorded, in its place.
@@ -432,7 +436,7 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('gitStatus'), [{ sessionId: 's1' }]);
       assert.equal(page.root().getAttribute('aria-busy'), 'true'); assert.equal(text('.rssh-ws-note', page.container).trim(), t('git.loading'));
       assert.equal(page.rows().length, 0, 'nothing is listed before the answer');
-      assert.ok($('.rssh-ws-note svg.rssh-native-spinner', page.container));
+      assert.ok($('.rssh-ws-note span.rssh-native-spinner', page.container));
       pending.resolve({ ok: false, error: { code: 'not_git_repository', message: 'not a repository' } }); await settle();
       assert.equal(page.root().getAttribute('aria-busy'), null);
       assert.equal(text('.rssh-ws-summary', page.container), t('git.notRepository'));
@@ -475,7 +479,7 @@ if (!installed || !uiDeps) {
       assert.deepEqual([page.tabs().map(tab => tab.textContent.trim()), page.summary(), page.rows().map(row => row.title)], [[t('git.all') + ' 1', t('git.unstaged') + ' 1', t('git.staged') + ' 0'], t('git.branch', { branch: 'main' }), ['a.js']], 'the heading and the list stay as they were while it is read again');
       assert.deepEqual([area() !== null, changed(), fileReads], [true, 'old|new 1', readBefore], 'and so does what was open in the list, as it was read: it belongs to the report on hand until another is');
       assert.equal(saying()?.textContent.trim(), t('git.loading'), 'and the list says that it is being read');
-      assert.equal(saying()?.querySelector('svg.rssh-native-spinner')?.getAttribute('data-state'), 'ongoing');
+      assert.equal(saying()?.querySelector('span.rssh-native-spinner')?.getAttribute('data-state'), 'ongoing');
       assert.equal(saying()?.nextElementSibling.classList.contains('rssh-files-row'), true, 'said at the head of the list, over the rows that stay');
       slow.resolve({ ok: true, truncated: true, branch: 'main', unstaged: [{ path: 'a.js', status: 'modified' }, { path: 'b.js', status: 'added' }], staged: [] }); await settle();
       assert.deepEqual([page.root().getAttribute('aria-busy'), saying() !== null], [null, false], 'and stops saying so once the answer is on hand');
@@ -624,7 +628,7 @@ if (!installed || !uiDeps) {
       await clickOn(row('src/a.js'));
       assert.deepEqual(asked('gitFile').at(-1), { sessionId: 's1', path: 'src/a.js', staged: false });
       assert.equal(row('src/a.js').getAttribute('data-selected'), 'true');
-      assert.equal($('.rssh-ws-diff-scroll > p[role="status"] svg.rssh-native-spinner', area())?.getAttribute('data-state'), 'ongoing', 'that the changes are being read');
+      assert.equal($('.rssh-ws-diff-scroll > p[role="status"] span.rssh-native-spinner', area())?.getAttribute('data-state'), 'ongoing', 'that the changes are being read');
       assert.equal(diff(), null, 'and nothing is drawn as the diff before they are');
       assert.equal(text('.rssh-ws-diff-foot button', page.container), t('git.openFile'), 'while the way into the editor is already there, the file being known');
       reading.resolve(diffs['src/a.js']); await settle();

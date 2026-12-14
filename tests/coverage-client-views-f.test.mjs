@@ -45,6 +45,10 @@ if (!installed || !uiDeps) {
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
+  // A loader's clock asks the page for one frame when a loader is drawn (ongoing-loader-clock.js); jsdom paints none,
+  // and no test here needs one painted, so the request is answered with a frame that never runs.
+  globalThis.requestAnimationFrame ??= () => 1;
+  globalThis.cancelAnimationFrame ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   // The menus open with the browser's own popover and the dialogs as its modal dialogs; this DOM has neither, and a
   // menu's items are in the document whether or not it is shown, so the calls are made to do nothing.
@@ -143,7 +147,7 @@ if (!installed || !uiDeps) {
   const text = container => container.textContent;
   const buttonNamed = (container, label) => [...container.querySelectorAll('button')].find(button => button.textContent.trim() === label);
   const buttonLabelled = (container, label) => [...container.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label);
-  const flushFrames = async () => { await act(async () => { for (const callback of frames.splice(0)) callback(); }); };
+  const flushFrames = async () => { await act(async () => { for (const callback of frames.splice(0)) callback(performance.now()); }); }; // each with its timestamp, as a browser gives a frame
   // What the page was told of the reader's intent, in order.
   function readingIntents() {
     const seen = []; document.addEventListener('rssh:reading-intent', event => seen.push(event.detail), true);
