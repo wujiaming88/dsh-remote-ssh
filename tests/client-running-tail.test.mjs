@@ -292,7 +292,20 @@ test('the line keeps the app\'s own rule for its picture, its colour tokens with
   assert.match(block,/min-height: calc\(28px \+ var\(--dsh-content-font-delta, 0px\)\)/);assert.match(block,/font-size: calc\(var\(--dsh-content-font-size, 14px\) - 2px\)/);
   assert.match(block,/\.rssh-running-piece \{ flex: none; white-space: nowrap; \}/,'a number never breaks');assert.match(block,/\.rssh-running-icon \{[^}]*flex: none;/,'the icon does not shrink');
   assert.match(block,/@media \(prefers-reduced-motion: reduce\) \{\s*\.rssh-running-text-decoration \{ display: none; \}/);
-  assert.doesNotMatch(block,/border|state-business-primary|#[\da-f]{3,8}\b|rgb\(\d+,\s*\d+,\s*\d+\)|position: fixed/,'no border, no primary blue, no colour of this plugin\'s own');
+  assert.doesNotMatch(block,/(?:^|[;{\s])(?:border(?:-top|-bottom|-left|-right)?|outline)\s*:|state-business-primary|#[\da-f]{3,8}\b|rgb\(\d+,\s*\d+,\s*\d+\)|position: fixed/,'no border drawn on the row, no primary blue, no colour of this plugin\'s own');
+});
+test('the line carries the app\'s hairline above it, shown when the row above is not a person\'s message and drawn without moving the row',()=>{
+  const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
+  const transcript=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
+  // DSH 0.3.0-rc.1, ChatView.module.css .runningDivider and RunningStatus.tsx: an empty, hidden span before the row's content, 4px above the row.
+  assert.match(transcript,/h\('span',\{className:'rssh-running-divider','aria-hidden':true\}\),\s*h\('span',\{className:'rssh-running-row'\}/);
+  assert.match(css,/\.rssh-running-divider \{\s*position: absolute;\s*top: -4px;\s*left: 0;\s*right: 0;\s*height: \.5px;\s*background: color-mix\(in srgb, var\(--dsw-alias-border-l1\) 75%, var\(--dsw-alias-border-l2\)\);\s*opacity: 0;\s*pointer-events: none;/);
+  assert.match(css,/@media \(prefers-reduced-motion: no-preference\) \{\s*\.rssh-running-divider \{ transition: opacity 160ms ease; \}/);
+  assert.match(css,/\.rssh-transcript-column > :nth-last-child\(2 of :not\(\[hidden\]\)\):not\(\[data-flow-kind=user\]\) ~ \.rssh-running-tail \.rssh-running-divider \{ opacity: 1; \}/,'the hairline shows when the last visible row before the line is anything but a person\'s message');
+  // The row is the hairline's reference box, and — as the app's row — is not selectable by dragging.
+  const tail=css.match(/\.rssh-running-tail \{([^}]*)\}/)[1];
+  assert.match(tail,/position: relative;/);assert.match(tail,/-webkit-user-select: none;\s*user-select: none;/);
+  assert.match(css,/\.rssh-running-tail\[data-holding\] \{ visibility: hidden; opacity: 0; \}/);
 });
 test('the built bundle carries the app\'s picture byte for byte',()=>{
   const picture=readFileSync(new URL('../src/client/assets/running-whale@2x.png',import.meta.url));

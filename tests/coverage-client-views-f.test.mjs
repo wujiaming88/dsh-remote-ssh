@@ -560,7 +560,10 @@ if (!installed || !uiDeps) {
     try {
       const el = row(page);
       assert.equal(el.getAttribute('role'), 'group'); assert.equal(el.getAttribute('aria-label'), '运行状态'); assert.equal(el.getAttribute('data-state'), 'tools');
-      assert.equal(el.children.length, 2, 'the announcement and the row: one line, no foot under a border');
+      assert.equal(el.children.length, 3, 'the announcement, the app\u2019s hairline above the row and the row: one line, no foot under a border');
+      // DSH 0.3.0-rc.1, RunningStatus.tsx: an empty span between them; the sheet shows it as a hairline when the row above is not a person's message.
+      const divider = el.children[1];
+      assert.equal(divider.className, 'rssh-running-divider'); assert.equal(divider.getAttribute('aria-hidden'), 'true'); assert.equal(divider.childElementCount, 0);
       assert.equal(said(page), '正在运行命令，本轮用时 1 分 2 秒 ···', 'the kind of the call, and for how long the turn has run');
       assert.doesNotMatch(text(el), /npm test/, 'the call’s own title stays on its row');
       assert.ok(el.querySelector('time[datetime="PT62S"][role="timer"][aria-live="off"]'), 'the clock is a time the browser can read, and is not announced');

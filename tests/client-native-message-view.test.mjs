@@ -46,11 +46,19 @@ test('message chrome uses native action geometry without invented clocks or capa
   assert.match(view,/h\(ui.CopyButton,\{text,labels,iconOnly/);
   assert.doesNotMatch(view,/Date\.now|onBranch|useSessions|useChat|@deepseek-ai\//);
   assert.match(css,/width: calc\(28px \+ var\(--dsh-content-font-delta, 0px\)\)/);
-  assert.match(css,/\[data-clock='end'\] .rssh-native-message-action svg \{ width: calc\(17px/);
+  // DSH 0.3.0-rc.1, MessageIconActions.module.css: an action's glyph follows the content font delta — 15px, and 16px in the row whose clock is at the end.
+  assert.match(css,/\.rssh-native-message-action svg \{ width: calc\(15px \+ var\(--dsh-content-font-delta, 0px\)\); height: calc\(15px \+ var\(--dsh-content-font-delta, 0px\)\); \}/);
+  assert.match(css,/\[data-clock='end'\] \.rssh-native-message-action svg \{ flex: none; width: calc\(16px \+ var\(--dsh-content-font-delta, 0px\)\); height: calc\(16px \+ var\(--dsh-content-font-delta, 0px\)\); \}/);
+  assert.doesNotMatch(css,/calc\(17px/,'the end-of-reply glyphs are 16px, as the app\u2019s are');
+  // UserMessageBubble.module.css: the bubble wraps its words as the app's does; it carries no overflow-wrap of its own.
+  const bubble=css.match(/\.rssh-native-user-bubble \{([^}]*)\}/)[1];
+  assert.match(bubble,/white-space: pre-wrap; word-break: break-word;/);assert.doesNotMatch(bubble,/overflow-wrap/);
   assert.match(css,/@media \(hover: hover\)/);
-  assert.match(css,/:focus-within .rssh-native-message-actions \{ opacity: 1/);
+  assert.match(css,/:focus-within \.rssh-native-message-actions \{ opacity: 1/);
   assert.match(css,/@media \(prefers-reduced-motion: reduce\)/);
   assert.doesNotMatch(css,/pointer-events:\s*none/);
+  // The plugin's own: the row may wrap its facts in a narrow panel, where the app's is one fixed line.
+  assert.match(css,/\.rssh-native-message-actions \{ display: flex; align-items: center; gap: 8px; min-height: calc\(28px \+ var\(--dsh-content-font-delta, 0px\)\); flex-wrap: wrap; \}/);
 });
 test('native view styles are loaded once after the previous shared layout and remain valid CSS',async()=>{
   const entry=read('index.js');
