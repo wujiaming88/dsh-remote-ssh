@@ -933,20 +933,26 @@ button.rssh-stat-pill { cursor: pointer; }
   font-size: 11px;
   overflow-wrap: anywhere;
 }
-/* COPY/ADAPT: DSH 0.2.2-rc.5 ui-chat ChatView.module.css:218–317 (.running, .runningContent, .runningText,
-   .runningIcon, .runningWhaleAnimated, .runningWhaleStill) and the TextShimmer adaptation of native-tool-row.css.
-   Local adaptations: the row stands in this transcript's column, whose 4px gap and an 8px margin make the app's
-   12px above the row, measured from the row above as the app's flow gap is (so that row keeps no margin of its
-   own below it while the line follows); the words and the time are pieces that break only between them, for a narrow window; the
-   picture is the app's running-whale@2x.png, which build-client.mjs inlines; the row keeps its slot unseen after
-   the Session stops and before its Turn closes (data-holding), and is still while the Session cannot be observed
-   (data-still). A wait for a person takes the approval card's warning dot and the label colour for warnings.
-   Copyright (c) 2026 DeepSeek. MIT: THIRD_PARTY_NOTICES.md. */
+/* COPY/ADAPT: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.module.css (SHA-256
+    cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3): .running, .runningDivider, .runningContent,
+    .runningText, .runningIcon, .runningWhaleAnimated, .runningWhaleStill; the row is built as RunningStatus.tsx
+    (9e3faed8b6244d33ae6d6b8076a11ca05689489dbaf5616acc7bd2aca3543a4f) builds it, and the words travel as the
+    TextShimmer of native-tool-row.css does. Not copied: the entrance animation, which the app ties to its own slot rows.
+    Local adaptations: the row stands in this transcript's column, whose 4px gap and an 8px margin make the app's
+    12px above the row, measured from the row above as the app's flow gap is (so that row keeps no margin of its
+    own below it while the line follows); the words and the time are pieces that break only between them, for a narrow window; the
+    picture is the app's running-whale@2x.png, which build-client.mjs inlines; the row keeps its slot unseen after
+    the Session stops and before its Turn closes (data-holding), and is still while the Session cannot be observed
+    (data-still). A wait for a person takes the approval card's warning dot and the label colour for warnings.
+    The hairline above the row (.runningDivider) shows when the last row before the line is not a person's message —
+    a reply or a group of steps — and is drawn inside the space above the row, so it never moves it.
+    Copyright (c) 2026 DeepSeek. MIT: THIRD_PARTY_NOTICES.md. */
 /* The column gives each kind of row its own margin below it (12px after a person's message, 8px after a reply, none
    after a group); the app's flow rows have none. While the line follows a row it takes that margin away, so the line
    is 12px from every kind of row, as in the app. An engine without :has() keeps the margin, and the line sits lower. */
 .rssh-transcript-column > .rssh-transcript-item:has(+ .rssh-running-tail) { margin-bottom: 0; }
 .rssh-running-tail {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -956,10 +962,27 @@ button.rssh-stat-pill { cursor: pointer; }
   color: var(--dsw-alias-label-deep-diving, color-mix(in srgb, rgb(65 118 230) 70%, rgb(23 37 84)));
   font-size: calc(var(--dsh-content-font-size, 14px) - 2px);
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* After the Session stops running and before its Turn's summary arrives, the row keeps its slot unseen, so the tail does not shrink for that interval. */
-.rssh-running-tail[data-holding] { visibility: hidden; }
+.rssh-running-tail[data-holding] { visibility: hidden; opacity: 0; }
 .rssh-running-tail[data-waiting] { color: var(--dsw-alias-state-warn-label); }
+/* The hairline above the row (ChatView.module.css .runningDivider): drawn inside the 16px above the row's content, 4px
+   above the row itself, so showing or hiding it never changes the tail's height. It is shown by the rule below the picture. */
+.rssh-running-divider {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: .5px;
+  background: color-mix(in srgb, var(--dsw-alias-border-l1) 75%, var(--dsw-alias-border-l2));
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rssh-running-divider { transition: opacity 160ms ease; }
+}
 .rssh-running-row {
   display: inline-flex;
   align-items: center;
@@ -1019,6 +1042,9 @@ button.rssh-stat-pill { cursor: pointer; }
   .rssh-running-text-decoration { display: none; }
   .rssh-running-sweep, .rssh-running-highlight { animation: none; }
 }
+/* The last visible row before the line, when it is not a person's message (a sent message or one waiting to be sent
+   after the running step), is a reply or a group of steps: the hairline is shown, as the app's is (.runningDivider). */
+.rssh-transcript-column > :nth-last-child(2 of :not([hidden])):not([data-flow-kind=user]) ~ .rssh-running-tail .rssh-running-divider { opacity: 1; }
 .rssh-jump-latest {
   position: absolute;
   bottom: 12px;

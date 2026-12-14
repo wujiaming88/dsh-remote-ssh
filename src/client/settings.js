@@ -142,12 +142,12 @@ function ConnectionRow({profile,removeBlocked,onEdit,onDelete}) {
   return h('div',{className:'rssh-settings-row'},
     h('div',{className:'rssh-settings-info'},h('div',{className:'rssh-settings-row-title'},name),
       h('div',{className:'rssh-settings-meta'},h('span',{className:'rssh-settings-muted'},`${profile.user}@${profile.host}:${profile.port}`),
-        h(ui.Tag,null,t(profile.authMethod==='kerberos'?'rssh.settings.kerberos':'rssh.settings.key'))),
+        h(ui.Tag,{tone:'neutral'},t(profile.authMethod==='kerberos'?'rssh.settings.kerberos':'rssh.settings.key'))),
       request.busy?h('div',{className:'rssh-settings-row-result',role:'status'},h(ui.StateDot,{state:'ongoing'}),t('rssh.settings.testing')):null,
       request.error?h('div',{className:'rssh-settings-row-result','data-tone':'error',role:'alert'},request.error):null,
       result&&!request.busy?h('div',{className:'rssh-settings-row-result','data-tone':'success',role:'status'},h(ui.StateDot,{state:'done'}),result):null),
     h('div',{className:'rssh-settings-actions'},h(ui.Button,{size:'sm',variant:'ghost',disabled:request.busy,'aria-label':`${t('rssh.settings.test')}: ${name}`,onClick:test},t('rssh.settings.test')),
-      h(SettingsMore,{name,disabled:request.busy,items:[{id:'edit',label:t('rssh.settings.edit')},{type:'separator'},{id:'delete',label:t('rssh.settings.delete'),disabled:removeBlocked}],onAction:id=>id==='edit'?onEdit():onDelete()})));
+      h(SettingsMore,{name,disabled:request.busy,items:[{id:'edit',label:t('rssh.settings.edit')},{type:'separator'},{id:'delete',label:t('rssh.settings.delete'),disabled:removeBlocked,danger:true}],onAction:id=>id==='edit'?onEdit():onDelete()})));
 }
 function field(label, control, hint) {
   return h('label', { className: 'rssh-settings-field' }, h('span', null, label), control,

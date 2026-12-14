@@ -1,17 +1,24 @@
-/* COPY/ADAPT: DSH 0.2.2-rc.5 ToolRow.module.css (row/summary/fileLink,
-   bodyWrap, ioCard/Section/Label/Divider/Text, terminalBody), and installed
-   native.css TextShimmer _1rdzk 218–301 / DisclosureRow _l4nv8 303–389.
-   Native class hashes are replaced by local names, never imported at runtime.
-   Local adaptations: focus/touch disclosure affordance, compact long titles,
-   retained mounted bodies, safe ACP Markdown inside OUT, and owned scroll state.
-   Native role-button row + child file button preserves click/keyboard isolation. */
+/* COPY/ADAPT: DSH 0.3.0-rc.1 — dsh-client-ui-tool/src/client/tool/components/ToolRow.module.css (SHA-256
+    668b84bd07e9f7ed7de2f40b1afc819bed65f8813f46b1ff84dcfa8c4efe43f1: sep, summary, fileLink, ioCard, ioSection, ioLabel,
+    ioDivider, ioText, the body blocks' indent), dsh-client-ui-primitives/src/client/DisclosureRow.module.css
+    (875472a0fddd9a7a7efdf852b62da1fc25e1b75989db52507813ffd23a0a1e83: header, row, leading, iconIdle, chevronHover, title)
+    and TextShimmer.module.css (2353d6d72be5150aee3b528e7ae081a941f508f4ee3aa17243d6b0cc3b4240c7).
+    Not copied: a row's accessory beside its title (headerAccessory), the leading-button mode, the trailing summary
+    suffix, the diff totals (diffStat) and the interrupted row's colour (stoppedSummary) — the Agent reports none of
+    these over ACP (no added/removed line counts, no interrupted status), and the plugin draws nothing it did not report.
+    Native class hashes are replaced by local names, never imported at runtime.
+    Local adaptations: focus/touch disclosure affordance (a 40px row for a coarse pointer, the chevron on keyboard focus),
+    compact long titles, retained mounted bodies, safe ACP Markdown inside OUT, and owned scroll state.
+    Native role-button row + child file button preserves click/keyboard isolation. */
 .rssh-native-tool-header { display: flex; align-items: center; min-width: 0; }
 .rssh-native-tool-header[hidden] { display: none; }
 .rssh-native-tool-row {
   flex: 1 1 auto; position: relative; overflow: hidden; display: flex; align-items: center;
-  min-height: calc(24px + var(--dsh-content-font-delta, 0px)); min-width: 0;
-  color: var(--dsw-alias-label-tertiary); transition: color .1s ease; cursor: pointer;
+  height: calc(24px + var(--dsh-content-font-delta, 0px)); min-width: 0;
+  color: var(--dsw-alias-label-tertiary); transition: color 100ms ease;
 }
+/* DisclosureRow.module.css: the row is a pointer only where it opens something; every row of the plugin's does. */
+.rssh-native-tool-row[data-expandable] { cursor: pointer; }
 .rssh-native-tool-row:focus-visible,
 .rssh-native-tool-file-link:focus-visible,
 .rssh-native-tool-io-section:focus-visible {
@@ -73,21 +80,25 @@
   .rssh-native-tool-icon-idle { opacity: 0; }
   .rssh-native-tool-leading .rssh-native-tool-chevron-hover { opacity: 1; }
 }
-@media (pointer: coarse) { .rssh-native-tool-row { min-height: 40px; } }
+@media (pointer: coarse) { .rssh-native-tool-row { height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
   .rssh-native-tool-row, .rssh-native-tool-icon-idle, .rssh-native-tool-leading .rssh-native-tool-chevron-hover { transition: none; }
   .rssh-native-tool-decoration { display: none; }
   .rssh-native-tool-sweep, .rssh-native-tool-highlight { animation: none; }
 }
-/* Native body is a column, aligned 4px below the row, not an extra card shell. */
+/* Native body is a column, aligned 4px below the row, not an extra card shell; its 4px inline start is the indent the
+   app gives each expanded block (ToolRow.module.css: margin 4px 0 4px 4px). */
 .rssh-tool-flow > .rssh-flow-body { display: flex; flex-direction: column; padding-inline-start: 4px; margin: 4px 0; }
 .rssh-tool-flow > .rssh-flow-body[hidden] { display: none; }
-.rssh-native-tool-io-card { display: flex; flex-direction: column; min-width: 0; margin: 4px 0; border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-markdown-code-block); font: var(--dsw-font-markdown-code-block-small); }
-.rssh-native-tool-io-section { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; align-items: baseline; padding: 12px 16px; max-height: 150px; overflow-y: auto; }
+/* The IN/OUT card (ToolRow.module.css .ioCard): one grid whose label column is as wide as its widest label, so that
+   every section's payload starts at the same edge; each section takes both columns and lays its own label and payload
+   out on them (subgrid), capped and scrolling alone. */
+.rssh-native-tool-io-card { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; min-width: 0; margin: 4px 0; border: .5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-markdown-code-block); font: var(--dsw-font-markdown-code-block-small); }
+.rssh-native-tool-io-section { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; padding: 12px 16px; max-height: 150px; overflow-y: auto; }
 .rssh-native-tool-io-section::-webkit-scrollbar-thumb { border: 2px solid transparent; background-clip: padding-box; border-radius: var(--dsw-radius-sm); }
 .rssh-native-tool-io-section::-webkit-scrollbar-track { margin: 6px 0; }
 .rssh-native-tool-io-label { position: sticky; top: 0; align-self: start; color: var(--dsw-alias-label-caption); }
-.rssh-native-tool-io-divider { flex: none; height: .5px; background: var(--dsw-alias-border-l2); }
+.rssh-native-tool-io-divider { grid-column: 1 / -1; height: .5px; background: var(--dsw-alias-border-l2); }
 .rssh-native-tool-io-text { min-width: 0; white-space: pre-wrap; word-break: break-word; color: var(--dsw-alias-label-secondary); }
 .rssh-native-tool-io-text[data-error] { color: var(--dsw-alias-state-error-primary); }
 .rssh-native-tool-io-text .rssh-native-markdown { white-space: normal; color: inherit; }

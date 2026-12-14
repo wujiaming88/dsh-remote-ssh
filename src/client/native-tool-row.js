@@ -1,5 +1,9 @@
-// COPY/ADAPT: installed DSH 0.2.2-rc.5 ToolRow.tsx + DisclosureRow dH
-// (native.js 17349–17355), TextShimmer V2 (17340–17348). See native-tool-row.css.
+// COPY/ADAPT: DSH 0.3.0-rc.1 — dsh-client-ui-tool/src/client/tool/components/ToolRow.tsx (SHA-256
+// 7dc388f0c18663bd095231d747f59400d85e70655b91750842ab4a62be1ac321) for what a row shows, and
+// dsh-client-ui-primitives/src/client/DisclosureRow.tsx (a6ca39cd4bd25b4793b61b0aac72af792a22fe2238f099e235f0357936fbc399)
+// and TextShimmer.tsx (cb0b790427903a35f90fef96d1453e36220a0d3054ed0af61202428c3124bbfe) for how it is built.
+// Not drawn, because the Agent reports none of it over ACP: a diff's added/removed line counts (ToolRow's diffStat),
+// an interrupted row's warning colour (stoppedSummary) and a trailing summary suffix. See native-tool-row.css.
 // The native row is a div role=button, NOT a button containing a file button.
 // OwnedDisclosure retains state, lazy mounting and reading/scroll ownership.
 import React from 'react';

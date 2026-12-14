@@ -57,7 +57,10 @@ test('overlay API uses only local transforms and injected React/control instance
   assert.match(source, /return \{Menu, Modal\}/);
   assert.doesNotMatch(source, /require\(|document\.body|createPortal|ReactDOM|appendChild|innerHTML|h\('svg'/);
   assert.match(source, /NOT an instance\/import of a Host control/);
-  assert.match(source, /native\.js zp \(17793\), Zu \(17673\), Ed \(17691\), db \(18335\)/);
+  // Which sources the copies follow: DSH 0.3.0-rc.1's own, read from the installation.
+  assert.match(source, /DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\/: Menu\.tsx \(SHA-256[*\s]+aed56ecc915d604b6b2e43dd976c58b6d2d5591650edc767bb7b68c6550e689a\) with MenuRow\.tsx/);
+  assert.match(source, /Modal\.tsx \(93f81657161f56f789771552462dee152004ec70444566101f3988327891220b\) for the dialog/);
+  assert.doesNotMatch(source, /0\.2\.2-rc\.5/);
 });
 
 test('copied DOM keeps native visual hierarchy and icon sizes', () => {
@@ -76,6 +79,8 @@ test('copied DOM keeps native visual hierarchy and icon sizes', () => {
   assert.match(source, /item\.description \|\| item\.detail/);
   assert.match(source, /item\.trailing \? h\('span', \{className: 'rssh-native-menu-item-trailing'/);
   assert.match(source, /'data-menu-item-id': item\.id == null \? undefined : String\(item\.id\)/);
+  // MenuRow.tsx: a destructive row carries its danger as a state on the row, beside its id; the sheet does the rest.
+  assert.match(source, /'data-danger': item\.danger \? '' : undefined,\s*'data-menu-item-id': item\.id == null \? undefined : String\(item\.id\)/);
   assert.match(source, /\[\!!props\.open, props\.focusKey\]/);
 });
 
@@ -105,19 +110,32 @@ test('Modal executes header actions and its native dialog focus lifecycle', () =
   assert.equal(render({open:false,onClose(){}}),null);assert.equal(layoutEffect(),undefined);
 });
 
-test('CSS uses scoped native classes, native theme tokens and release values', () => {
+test('CSS uses scoped native classes, native theme tokens and the source\'s values', () => {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const classNames = [...clean.matchAll(/\.([a-zA-Z_][\w-]*)/g)].map(match => match[1]);
   assert.ok(classNames.length > 30);
   assert.ok(classNames.every(name => name.startsWith('rssh-native-')));
   assert.doesNotMatch(clean, /#[\da-fA-F]{3,8}\b|\._\w+|\.rsui-/);
+  // The theme's tokens; the app's published frame inset with its fallback; and the list's own row height, under the plugin's name.
+  const own = ['--rssh-menu-row-height'];
   for (const match of clean.matchAll(/var\((--[\w-]+)/g)) {
-    assert.ok(match[1].startsWith('--dsw-') || ['--dsh-frame-overlay-top', '--ds-transition-duration', '--ds-ease-in-out'].includes(match[1]), match[1]);
+    assert.ok(match[1].startsWith('--dsw-') || ['--dsh-frame-overlay-top', '--ds-transition-duration', '--ds-ease-in-out'].includes(match[1]) || own.includes(match[1]), match[1]);
   }
-  for (const declaration of ['padding: 6px 8px', 'min-height: 34px', 'gap: 6px', 'font-size: 13px',
-    'padding: 22px 14px 12px 24px', 'width: min(380px, 100%)', 'gap: 20px', 'height: 28px',
+  for (const declaration of ['--rssh-menu-row-height: 34px', 'padding: 6px 8px', 'min-height: var(--rssh-menu-row-height)', 'gap: 6px', 'font-size: 13px',
+    'padding: 22px 24px 12px', 'width: min(380px, 100%)', 'gap: 20px', 'height: 28px',
     'background: var(--dsw-menu-surface-fill)', 'backdrop-filter: var(--dsw-menu-backdrop-filter)',
     'border-radius: var(--dsw-radius-panel)', 'box-shadow: var(--dsw-elevation-prominent)']) assert.ok(clean.includes(declaration), declaration);
+  // Menu.module.css: the destructive row's text, icon and fills.
+  assert.match(clean, /\.rssh-native-menu-item\[data-danger\] \{ color: var\(--dsw-alias-state-error-primary\); \}/);
+  assert.match(clean, /\.rssh-native-menu-item\[data-danger\] \.rssh-native-menu-item-icon \{ color: var\(--dsw-alias-state-error-primary\); \}/);
+  assert.match(clean, /@media \(hover: hover\) \{\s*\.rssh-native-menu-item\[data-danger\]:hover:not\(:disabled\):not\(\[aria-disabled=true\]\) \{\s*background: var\(--dsw-alias-interactive-bg-hover-danger\);/);
+  assert.match(clean, /\.rssh-native-menu-item\[data-danger\]:focus-visible:not\(:disabled\) \{\s*background: var\(--dsw-alias-interactive-bg-hover-danger\);\s*outline: none;/);
+  assert.doesNotMatch(clean, /\.rssh-native-menu-danger/);
+  // Modal.module.css: the header's controls and the footer's actions share the content column's trailing edge; the close button
+  // has no padding of its own; a body that follows the header directly sits 8px under it, where one under a description keeps 20px.
+  assert.match(clean, /\.rssh-native-modal-close \{[^}]*height: 28px;\s*padding: 0;/);
+  assert.match(clean, /\.rssh-native-modal-body \{[^}]*margin-top: 20px;/);
+  assert.match(clean, /\.rssh-native-modal-header \+ \.rssh-native-modal-body \{ margin-top: 8px; \}/);
   assert.match(clean, /\.rssh-native-menu\[hidden\] \{ display: none; \}/);
   assert.match(clean, /\.rssh-native-modal::backdrop/);
 });

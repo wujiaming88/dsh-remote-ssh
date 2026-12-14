@@ -1,11 +1,18 @@
-/* COPY: DSH 0.2.2-rc.5 MessageItem.module.css userRow/userStack;
-   AssistantMarkdown.module.css root/body/stopped/actions;
-   MessageIconActions.module.css actions/action + hover/focus rules;
-   published UserMessageBubble _bubble_1sgyj (native.css 109-118).
-   ADAPTATION: namespaced selectors, safe plain user text and Markdown slots,
-   local clipboard feedback, hover/focus actions for all assistant messages,
-   per-turn usage/time facts when ACP supplies them.
-   Copyright (c) 2026 DeepSeek. MIT: see THIRD_PARTY_NOTICES.md. */
+/* COPY: DSH 0.3.0-rc.1, dsh-client-ui-chat/src/client/chat/: MessageItem.module.css (SHA-256
+    0f90102ab41429374f3b1ed89f3c954b986e79976a40881dc78d7f02bf9e9665) userRow/userStack;
+    AssistantMarkdown.module.css (0cf666da47d30b8ef88f0cf216277b5e7263813add3879a9bd3082e7a7f1467c)
+    root/body/stopped/actions; MessageIconActions.module.css (59cdf1e4350a1fc2a08a86257c93ff65d878a3770244240d08cb4e83160a0722)
+    actions/action + hover/focus rules, the rows built as MessageIconActions.tsx
+    (16e5c595abd1de2098351182644f7181183daa4ab04f58aae0ba3a38351d9775) builds them; and
+    dsh-client-ui-primitives/src/client/UserMessageBubble.module.css (c86a4623c0d64ade58cbe063129732c93f730d1cf2b892357c1e3dc6ef44871e).
+    Not copied: the branch action with its unavailable state (data-unavailable: an action the plugin cannot do is omitted,
+    not shown dimmed), the ongoing-action reveal (data-action-ongoing: no plugin action runs on), the clocks' own type
+    (the plugin's usage and time facts are its own meta span) and the wide-table rules of the app's Markdown.
+    ADAPTATION: namespaced selectors, safe plain user text and Markdown slots,
+    local clipboard feedback, hover/focus actions for all assistant messages,
+    per-turn usage/time facts when ACP supplies them; the actions row keeps a minimum height and may wrap,
+    where the app's is one fixed 28px line, so that the usage and time facts still fit a narrow side panel.
+    Copyright (c) 2026 DeepSeek. MIT: see THIRD_PARTY_NOTICES.md. */
 .rssh-native-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .rssh-native-user-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 0; max-width: min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%); }
 /* A quiet fill is the app's interactive-bg-hover (InputBar.module.css .notice); 0.3.0 defines no fill-* token. */
@@ -32,7 +39,7 @@
    is longer than the line. */
 .rssh-native-user-referenceOrigin { color: var(--dsw-alias-label-tertiary, inherit); }
 .rssh-native-user-recallOrigin { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-tertiary, inherit); }
-.rssh-native-user-bubble { max-width: 100%; padding: 10px 16px; border-radius: var(--dsw-radius-xl); background: var(--dsw-specific-bubble); color: var(--dsw-alias-label-primary); font-size: var(--dsh-content-font-size, 14px); line-height: calc(22px + var(--dsh-content-font-delta, 0px)); white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+.rssh-native-user-bubble { max-width: 100%; background: var(--dsw-specific-bubble); border-radius: var(--dsw-radius-xl); padding: 10px 16px; font-size: var(--dsh-content-font-size, 14px); line-height: calc(22px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); white-space: pre-wrap; word-break: break-word; }
 .rssh-native-assistant { display: flex; flex-direction: column; font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); }
 .rssh-native-assistant-body { --dsh-assistant-block-gap: 16px; display: flex; flex-direction: column; gap: var(--dsh-assistant-block-gap); min-width: 0; }
 .rssh-native-assistant-stopped { align-self: flex-start; padding: 0 6px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 18px; }
@@ -41,8 +48,9 @@
 /* Native action geometry overrides the reused CopyButton's small-control size.
    Keep its asynchronous clipboard failure/success announcements and lifecycle. */
 .rssh-native-message-actions .rssh-native-message-action { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: none; width: calc(28px + var(--dsh-content-font-delta, 0px)); height: calc(28px + var(--dsh-content-font-delta, 0px)); min-height: 0; padding: 6px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
+/* Action glyphs follow the content font-size delta (MessageIconActions.module.css .action svg). */
 .rssh-native-message-action svg { width: calc(15px + var(--dsh-content-font-delta, 0px)); height: calc(15px + var(--dsh-content-font-delta, 0px)); }
-.rssh-native-message-actions[data-clock='end'] .rssh-native-message-action svg { width: calc(17px + var(--dsh-content-font-delta, 0px)); height: calc(17px + var(--dsh-content-font-delta, 0px)); }
+.rssh-native-message-actions[data-clock='end'] .rssh-native-message-action svg { flex: none; width: calc(16px + var(--dsh-content-font-delta, 0px)); height: calc(16px + var(--dsh-content-font-delta, 0px)); }
 .rssh-native-message-meta { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--dsw-alias-label-tertiary); font-size: calc(11px + var(--dsh-content-font-delta, 0px)); line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rssh-native-message-usage svg { width: 14px; height: 14px; }
 .rssh-native-message-time { padding-left: 2px; }

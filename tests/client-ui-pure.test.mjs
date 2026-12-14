@@ -39,7 +39,9 @@ test('one bundle factory owns UI and asks the module table for Host React and, b
  const typography = new Set(['--ds-font-family-code', '--dsh-font-family-code', '--dsh-font-family-code-default', '--dsh-content-font-size', '--dsh-content-font-size-secondary', '--dsh-content-font-delta', '--dsh-code-font-size', '--dsh-code-font-delta']);
  const local=new Set([...css.matchAll(/(--rssh-[\w-]+)\s*:/g)].map(match=>match[1]));
  const nativeTokens=new Set(['--dsw-focus-ring-width','--dsw-focus-ring-color','--ds-transition-duration','--ds-ease-in-out',
-  '--dsw-elevation-prominent','--dsh-frame-overlay-top','--dsw-menu-surface-fill','--dsw-menu-backdrop-filter','--dsw-mask-blur']);
+  '--dsw-elevation-prominent','--dsh-frame-overlay-top','--dsw-menu-surface-fill','--dsw-menu-backdrop-filter','--dsw-mask-blur',
+ // The outline button's stroke (Button.module.css of DSH 0.3.0-rc.1): the hairline width the theme publishes on the document, and the outline colour; each is written with the app's own fallback.
+ '--dsh-hairline-width','--dsw-button-outline-color']);
  // These copied local override seats are optional and have CSS fallbacks; the
  // row gutter / terminal whitespace are also supplied by the component itself.
  for(const name of ['--rssh-native-terminal-command-whitespace','--rssh-native-terminal-output-max-height','--rssh-native-terminal-line-whitespace','--rssh-native-read-gutter','--rssh-native-code-block-line-number-width'])local.add(name);

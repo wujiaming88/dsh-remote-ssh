@@ -135,6 +135,8 @@ if (!installed || !uiDeps) {
   async function removeForward(container) {
     await clickOn(container.querySelector('button[aria-label^="更多操作"]'));
     await until(() => container.querySelector('[data-menu-item-id="remove"]'), Boolean, "the row's other actions");
+    // Removing a forward is destructive: its row says so, as a destructive row of the app's own menu does (MenuRow.tsx, danger).
+    assert.equal(container.querySelector('[data-menu-item-id="remove"]').getAttribute('data-danger'), '', "the remove row is a destructive one");
     await clickOn(container.querySelector('[data-menu-item-id="remove"]'));
   }
   // A native select is used as a browser lets one be: a value is chosen, and the change is told.

@@ -311,7 +311,7 @@ function sameTranscript(previous,next) {
 // a new items array and render normally.
 export const Transcript=React.memo(TranscriptView,sameTranscript);
 
-// COPY: DSH 0.2.2-rc.5 ui-chat RunningWhaleTail.tsx. The tail at rest is what is drawn wherever its animation
+// COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/RunningWhaleTail.tsx. The tail at rest is what is drawn wherever its animation
 // cannot run (src/client/styles.css): reduced motion, forced colours, no mask support, or a Session out of reach.
 // Its drawing is the app's own, kept in the icon table (native-icons.js, running-tail).
 function RunningWhaleTail() {
@@ -321,8 +321,9 @@ function RunningWhaleTail() {
 }
 const RUNNING_WORDS={approval:'flow.waitingApproval',answer:'flow.waitingAnswer',compaction:'flow.compacting',retry:'flow.retrying',diving:'flow.deepDiving'};
 
-// The last line of the conversation while a Turn runs or waits: DSH's RunningStatus — one row, the whale tail,
-// the Turn's own clock and one sentence — with the sentence saying what was reported (running-tail-model.js).
+// The last line of the conversation while a Turn runs or waits: DSH 0.3.0-rc.1's RunningStatus (ui-chat) — one row,
+// the whale tail, the Turn's own clock and one sentence, under a hairline that shows when the row above is not a
+// person's message (styles.css, .rssh-running-divider) — with the sentence saying what was reported (running-tail-model.js).
 export function RunningTail({state,t}) {
   // `clock` is the clock's last reading from while the Session could be observed. While the Session can be observed
   // the time is read from the wall clock at every rendering (running-tail-model.js), so a Turn that begins after
@@ -356,6 +357,8 @@ export function RunningTail({state,t}) {
       'data-waiting':waiting?'':undefined,'data-still':presentation.unobservable?'':undefined,'data-holding':presentation.holding?'':undefined,
       'aria-hidden':presentation.holding||undefined},
     presentation.holding?null:h('span',{className:'rssh-flow-sr',role:'status','aria-live':'polite','aria-atomic':true},announced),
+    // RunningStatus.tsx: the hairline above the row, shown by the sheet when the row above the line is not a person's message.
+    h('span',{className:'rssh-running-divider','aria-hidden':true}),
     h('span',{className:'rssh-running-row'},
       waiting?h(ui.StateDot,{state:'warning',className:'rssh-running-waiting'}):h(RunningWhaleTail),
       h(RunningText,{shimmer,pieces})));

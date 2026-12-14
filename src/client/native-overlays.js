@@ -1,11 +1,14 @@
 import {text, menuPosition, menuInitialFocus} from './ui-pure.js';
 
 /**
- * DSH 0.2.2-rc.5 published frontend, transcribed from the formatted release:
- * native.js zp (17793), Zu (17673), Ed (17691), db (18335).
- * COPY: Menu surface/material/viewport/itemWrap/icon/label/check DOM; Modal
- * content/header/title/description/body/footer DOM. CSS carries the corresponding
- * native values under owned names. This is NOT an instance/import of a Host control.
+ * DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/: Menu.tsx (SHA-256
+ * aed56ecc915d604b6b2e43dd976c58b6d2d5591650edc767bb7b68c6550e689a) with MenuRow.tsx
+ * (2c6775cdc035efe81367eec9c843275bbf88e0be57631203583f891f12793168) and MenuSurface.tsx for the rows;
+ * Modal.tsx (93f81657161f56f789771552462dee152004ec70444566101f3988327891220b) for the dialog.
+ * COPY: Menu surface/material/viewport/itemWrap/icon/label/check DOM, a row's disabled, selected and
+ * danger states (the danger is the row's data-danger attribute, as MenuRow sets its danger class);
+ * Modal content/header/title/description/body/footer DOM. CSS carries the corresponding values under
+ * owned names. This is NOT an instance/import of a Host control.
  * ADAPTATION: the native Portal, global focus manager, CSS anchor positioning and
  * detached backing are not portable. Keep this plugin's HTML dialog/manual popover
  * boundaries and existing ui.js controller, including its informational-card mode.
@@ -53,7 +56,7 @@ export function createNativeOverlays(React, {Button, Icon}) {
       h('div', {className: 'rssh-native-modal-header'},
         h('h2', {className: 'rssh-native-modal-title', id: uid + '-title'}, props.title),
         props.actions ? h('div', {className: 'rssh-native-modal-actions'}, props.actions) : null,
-        // COPY: db uses a plain 28px close button, not the shared Button primitive.
+        // COPY: Modal.tsx uses a plain 28px close button, not the shared Button primitive.
         // Keep Button in the injection API for compatibility; no Host import needed.
         h('button', {type: 'button', className: 'rssh-native-modal-close',
           'aria-label': props.closeLabel || 'Close', title: props.closeLabel || 'Close',
@@ -169,6 +172,8 @@ export function createNativeOverlays(React, {Button, Icon}) {
         return h('div', {key: item.id == null ? index : item.id, className: 'rssh-native-menu-item-wrap'},
           h('button', {type: 'button', className: classes('rssh-native-menu-item', selected ? 'rssh-native-menu-selected' : ''),
             role: selectable ? 'menuitemradio' : 'menuitem', disabled: !!item.disabled,
+            // MenuRow.tsx: a destructive row carries its danger as a state; the sheet colours its text and icon and fills its hover.
+            'data-danger': item.danger ? '' : undefined,
             'data-menu-item-id': item.id == null ? undefined : String(item.id),
             'aria-checked': selectable ? selected : undefined,
             onClick: function (event) {
