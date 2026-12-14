@@ -53,7 +53,9 @@ test('icon buttons use native geometry, accessibility and cancel wiring without 
   assert.doesNotMatch(controls,/setDraft|setAttachments|dangerouslySetInnerHTML|@deepseek-ai/);
   assert.match(chat,/onStop:\(\)=>action\('acpCancel'\),onSend:\(\)=>send\(\)/);
   assert.doesNotMatch(chat,/state.running \? h\(ui.Button[^\n]+acpCancel/);
-  assert.match(css,/\.rssh-native-composer-primary\s*\{[^}]*width: 34px;[^}]*height: 34px;/);
+  // The send circle has the add control's diameter and shares its centre line (DSH 0.3.0-rc.1, InputBar.module.css .primary): no seat of its own.
+  assert.match(css,/\.rssh-native-composer-primary\s*\{[^}]*width: 32px;[^}]*height: 32px;/);
+  assert.doesNotMatch(css,/\.rssh-native-composer-primary\s*\{[^}]*transform/);
   assert.match(css,/background: var\(--dsw-alias-button-info-fill\)/);
   assert.match(css,/animation: rssh-native-input-sending 800ms linear infinite/);
   assert.match(css,/@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation-duration: 2400ms/);

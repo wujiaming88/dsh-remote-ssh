@@ -96,6 +96,8 @@ test('context meter is a click-open ring below the composer, not a hover icon',(
   assert.match(usage,/~\$\{formatTokens\(details.used\)\} \/ \$\{formatTokens\(details.capacity\)\}/);
   assert.doesNotMatch(usage,/h\('details'|usage.details|usage.path|usage.sessionId/);
   assert.match(css,/\.rssh-meter-trigger\s*\{[^}]*border-radius: var\(--dsw-radius-sm\)/);
+  // A step under the secondary size, as the app's own trigger reads (DSH 0.3.0-rc.1, ContextMeter.module.css .trigger).
+  assert.match(css,/\.rssh-meter-trigger\s*\{[^}]*font-size: calc\(var\(--dsh-content-font-size-secondary, 13px\) - 1px\)/);
   assert.match(css,/\.rssh-meter-track[^}]*stroke: var\(--dsw-alias-border-l3\)/);
   assert.match(css,/\.rssh-meter-panel\s*\{[^}]*width: min\(264px/);
   assert.match(css,/\.rssh-meter-bar/);assert.match(css,/\.rssh-meter-segment/);

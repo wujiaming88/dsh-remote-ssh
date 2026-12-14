@@ -88,7 +88,12 @@ test('combined model seat follows native width, effort priority and two-pane men
 test('native plain buttons avoid generic Button padding and retain local file intake and focus',()=>{
   assert.match(controls,/h\('button',\{type:'button',className:'rssh-native-composer-add'/);
   assert.match(controls,/name:'composer-add',weight:'medium',size:14/);
-  assert.match(rule('add'),/width: 28px/);assert.match(rule('primary'),/width: 34px/);
+  // Both controls are 32px and sit on one centre line (DSH 0.3.0-rc.1, InputBar.module.css .add and .primary).
+  assert.match(rule('add'),/width: 32px/);assert.match(rule('add'),/height: 32px/);
+  assert.match(rule('primary'),/width: 32px/);assert.match(rule('primary'),/height: 32px/);
+  assert.doesNotMatch(rule('primary'),/transform/);
+  // The control row takes the source's padding; the 2px the sheet once moved to its top pad belonged to the 28px/34px pair.
+  assert.match(rule('row'),/padding: 4px 8px 8px/);
   assert.match(chat,/onClick:\(\)=>attachmentInput.current\?\.click\(\)/);
   assert.match(chat,/type:'file',hidden:true,multiple:true,disabled:sending\|\|readingFiles/);
   assert.match(chat,/event.target.value='';receiveFiles\(files\)/);

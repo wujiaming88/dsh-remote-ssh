@@ -1,5 +1,10 @@
-/* COPY: DSH 0.2.2-rc.5 dsh-client-ui-conversation/src/client/skeleton/InputBar.module.css.
- * All source rules retained; only class/keyframe names scoped. Adapter rules follow. */
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/InputBar.module.css
+ * (SHA-256 1723c376dbf666295c52ecf144bc2b8abb1642435d60b865b167cf468f7c6eba), with its seats as the app's
+ * InputBar.tsx fills them (SHA-256 bc481f0ffd6937ca7e68c53ea3ff331407ba9026ea29d8091d52c0c2c975f327).
+ * The presentation rules are kept as the source writes them; only class and keyframe names are scoped, and the
+ * app-internal variables keep their fallbacks. Not copied: the Lexical editor, the Toast that replaces an error
+ * notice, and the Portal-positioned tooltips and panels — the adapter rules at the end of this file keep the
+ * plugin's own textarea and its inline error notice. */
 
 .rssh-native-composer-root {
   display: flex;
@@ -89,7 +94,7 @@
      scrolls once the composer hits its height cap, so the thumb takes the l2
      pair. Declared on the card because the elevation belongs to the surface,
      and the custom properties inherit down to the box that actually scrolls
-     (see ui-theme styles/scrollbar.rssh-native-composer-css for the rebinding contract). */
+     (see ui-theme styles/scrollbar.css for the rebinding contract). */
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
@@ -285,10 +290,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  /* 2px moved from the bottom pad to the top: the whole control row sits 2px
-     lower in the card (it read too high against the textarea) while the
-     controls' own centering stays untouched. */
-  padding: 2px 8px 6px;
+  /* The source's padding (InputBar.module.css .row). Until 3.0.0-rc.144 this
+     sheet moved 2px from the bottom pad to the top, for a row whose add button
+     was 28px and whose send button sat 2px higher than its neighbours; with
+     both controls 32px and on one centre line, the source's value is kept. */
+  padding: 4px 8px 8px;
   min-width: 0;
   /* Size container so the chips inside can collapse to icon-only when the
      card runs out of row width (PermissionSelect @container rule). Anonymous
@@ -341,13 +347,14 @@
   }
 }
 
-/* Attach circle (figma + control): 28px, selector fill, primary glyph. */
+/* The attachment and the send controls share a diameter and a vertical centre
+   (InputBar.module.css .add): 32px, selector fill, primary glyph. */
 .rssh-native-composer-add {
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 999px;
   corner-shape: round;
@@ -401,15 +408,16 @@
   cursor: default;
 }
 
-/* Primary send (figma IconButton 34:10465): 34px circle, #3964FE light /
-   #679EFE dark — the info-fill pair (500→400), NOT button-primary (ink);
-   white glyph; empty text = 0.4 opacity. */
+/* Primary send (figma IconButton 34:10465; InputBar.module.css .primary): the
+   32px circle the add control has, #3964FE light / #679EFE dark — the
+   info-fill pair (500→400), NOT button-primary (ink); white glyph; empty
+   text = 0.4 opacity. */
 .rssh-native-composer-primary {
   display: grid;
   place-items: center;
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 999px;
   corner-shape: round;
@@ -419,10 +427,6 @@
   color: var(--dsw-alias-label-on-color);
   cursor: pointer;
   transition: background-color 100ms ease;
-  /* Opts out of the row's 2px downward shift (.rssh-native-composer-row top pad): the send circle
-     keeps its original seat while the smaller chips sit lower. Transform, not
-     margin, so flex centering math is untouched. */
-  transform: translateY(-2px);
 }
 
 /* Solid artwork uses a smaller footprint than the thin send arrow. */
