@@ -85,6 +85,26 @@ test('native geometry stays intrinsic title + 2px separator + flexible summary',
   assert.match(css,/prefers-reduced-motion: reduce/);
   assert.match(css,/\.rssh-native-tool-row:focus-visible/);
 });
+test('the row and its card follow DSH 0.3.0-rc.1\'s own geometry, and nothing the Agent did not report is drawn',()=>{
+  // DisclosureRow.module.css .row: one line of a fixed height on the app's font axis; a pointer where the row opens something.
+  assert.match(css,/\.rssh-native-tool-row \{\s*flex: 1 1 auto; position: relative; overflow: hidden; display: flex; align-items: center;\s*height: calc\(24px \+ var\(--dsh-content-font-delta, 0px\)\); min-width: 0;\s*color: var\(--dsw-alias-label-tertiary\); transition: color 100ms ease;/);
+  assert.match(css,/\.rssh-native-tool-row\[data-expandable\] \{ cursor: pointer; \}/);
+  assert.match(css,/@media \(pointer: coarse\) \{ \.rssh-native-tool-row \{ height: 40px; \} \}/,'the plugin\'s own: a taller row for a coarse pointer');
+  assert.doesNotMatch(css,/\.rssh-native-tool-row \{[^}]*min-height/);
+  // The row carries the state the sheet keys its pointer on, as every row of the plugin opens (DisclosureRow.tsx: data-expandable).
+  assert.match(row,/'data-disclosure-row':true,'data-expandable':true,'data-compact':compact\?'':undefined/);
+  // ToolRow.module.css .ioCard / .ioSection: one grid, its label column shared by every section through subgrid.
+  assert.match(css,/\.rssh-native-tool-io-card \{ display: grid; grid-template-columns: max-content minmax\(0, 1fr\); column-gap: 14px; min-width: 0; margin: 4px 0;/);
+  assert.match(css,/\.rssh-native-tool-io-section \{ display: grid; grid-column: 1 \/ -1; grid-template-columns: subgrid; align-items: baseline; padding: 12px 16px; max-height: 150px; overflow-y: auto; \}/);
+  assert.match(css,/\.rssh-native-tool-io-divider \{ grid-column: 1 \/ -1; height: \.5px; background: var\(--dsw-alias-border-l2\); \}/);
+  // ToolRow draws a diff's +/− line counts, an interrupted row's warning colour and a trailing summary suffix; ACP reports
+  // none of them (no line counts in a Diff, no interrupted status for a call), so the plugin draws none of them.
+  const code=text=>text.replace(/\/\*[\s\S]*?\*\//g,'').replace(/^\s*\/\/.*$/gm,'');
+  for(const pattern of [/diffStat|diff-stat|diffAdded|diffRemoved/, /stoppedSummary|stopped-summary/, /summarySuffix|summary-suffix/]) {
+    assert.doesNotMatch(code(row),pattern);assert.doesNotMatch(code(css),pattern);
+  }
+  assert.match(row,/Not drawn, because the Agent reports none of it over ACP/);
+});
 test('native body views retain full commands, output, raw errors, sources and children',()=>{
   parse(cards,{ecmaVersion:'latest',sourceType:'module'});
   parse(disclosure,{ecmaVersion:'latest',sourceType:'module'});
