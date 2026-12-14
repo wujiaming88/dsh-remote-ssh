@@ -9,7 +9,7 @@
 .rssh-attachment-placeholder[data-failed] { color: var(--dsw-alias-state-warn-label); }
 .rssh-native-draft-remove:disabled, .rssh-native-file-remove:disabled { cursor: default; }
 .rssh-native-draft-thumbnail:focus-visible, .rssh-native-draft-remove:focus-visible, .rssh-native-file-remove:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 1px;
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px;
 }
 .rssh-image-preview { width: min(960px, calc(100vw - 32px)); }
 .rssh-image-preview .rssh-native-modal-title { overflow-wrap: anywhere; }

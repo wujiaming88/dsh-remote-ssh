@@ -68,7 +68,11 @@ test('native single-seat disclosure swaps icon for chevron with keyboard, hover 
   assert.match(css,/:focus-visible \.rssh-disclosure-chevron \{ opacity: 1/);
   assert.match(css,/:hover \.rssh-disclosure-chevron \{ opacity: 1/);
   assert.match(css,/@media \(hover: none\), \(pointer: coarse\) \{[^}]*\.rssh-disclosure-icon \{ opacity: 0; \}\s*\.rssh-disclosure-chevron \{ opacity: 1/);
-  assert.match(css,/\.rssh-flow-toggle:focus-visible \{[^}]*outline: 2px solid var\(--dsw-alias-state-info-primary\)/);
+  // The ring is written as the app's own controls write it (dsh-client-ui-theme/src/styles/focus.css): the ring width
+  // and ring colour tokens, over the one blue 0.3.0 defines. The older state-info colour is defined by no 0.3.0 sheet,
+  // so a ring that named it painted nothing.
+  assert.match(css,/\.rssh-flow-toggle:focus-visible \{[^}]*outline: var\(--dsw-focus-ring-width\) solid var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\)/);
+  assert.doesNotMatch(css,/state-info-primary/);
   assert.match(css,/\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-chevron \{ transform: rotate\(0deg\)/);
   assert.match(css,/prefers-reduced-motion: reduce/);
   assert.match(css,/\.rssh-flow-title \{[^}]*max-width: 100%/);

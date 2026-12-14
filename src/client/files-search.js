@@ -39,7 +39,8 @@ export const css = `
 .rssh-ws-summary{flex:1;min-width:0;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .rssh-ws-results{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 0 6px 6px}
 .rssh-ws-count{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
-.rssh-ws-line{display:flex;align-items:baseline;gap:8px;width:100%;min-width:0;padding:2px 10px 2px 30px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-family:var(--dsh-font-mono,ui-monospace,monospace);font-size:12px;text-align:left;cursor:pointer}
+/* The app's code font, as the app names it (dsh-client-ui-theme/src/styles/base.css); --dsh-font-mono is defined by no 0.3.0 sheet. */
+.rssh-ws-line{display:flex;align-items:baseline;gap:8px;width:100%;min-width:0;padding:2px 10px 2px 30px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code,var(--dsh-font-family-code,var(--dsh-font-family-code-default,monospace)));font-size:12px;text-align:left;cursor:pointer}
 .rssh-ws-line:hover,.rssh-ws-line[data-selected="true"]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .rssh-ws-line:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
 .rssh-ws-line-number{flex:none;min-width:28px;text-align:right;color:var(--dsw-alias-label-tertiary);user-select:none}

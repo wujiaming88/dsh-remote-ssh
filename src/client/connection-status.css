@@ -63,7 +63,7 @@
   user-select: none;
 }
 .rssh-connection-more > summary:hover { color: var(--dsw-alias-label-primary); }
-.rssh-connection-more > summary:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 2px; border-radius: 4px; }
+.rssh-connection-more > summary:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; border-radius: 4px; }
 .rssh-connection-raw {
   margin: 6px 0 0;
   padding: 8px 12px;

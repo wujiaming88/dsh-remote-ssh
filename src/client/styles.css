@@ -1102,7 +1102,7 @@ button.rssh-stat-pill { cursor: pointer; }
   .rssh-thought-toggle:hover { color: var(--dsw-alias-label-secondary); }
 }
 .rssh-thought-toggle:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-info-primary);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 .rssh-thought-title,
@@ -1214,12 +1214,14 @@ button.rssh-stat-pill { cursor: pointer; }
   border: 0;
   border-radius: 999px;
   overflow: hidden;
-  accent-color: var(--dsw-alias-state-info-primary);
+  /* The app has no <progress> of its own; its accent colour for native controls is the business state
+     (dsh-client-ui-sidebar-files/src/client/FilesBody.module.css:509), so the bar takes the same blue. */
+  accent-color: var(--dsw-alias-state-business-primary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
 .rssh-fork-progress progress::-webkit-progress-bar { background: var(--dsw-alias-interactive-bg-hover); }
-.rssh-fork-progress progress::-webkit-progress-value { background: var(--dsw-alias-state-info-primary); border-radius: 999px; }
-.rssh-fork-progress progress::-moz-progress-bar { background: var(--dsw-alias-state-info-primary); border-radius: 999px; }
+.rssh-fork-progress progress::-webkit-progress-value { background: var(--dsw-alias-state-business-primary); border-radius: 999px; }
+.rssh-fork-progress progress::-moz-progress-bar { background: var(--dsw-alias-state-business-primary); border-radius: 999px; }
 .rssh-fork-progress progress:indeterminate { animation: rssh-fork-progress-pulse 1.2s ease-in-out infinite; }
 .rssh-fork-background-note, .rssh-fork-recovery { color: var(--dsw-alias-label-secondary); font-size: var(--dsh-content-font-size-secondary, 13px); }
 .rssh-fork-recovery { color: var(--dsw-alias-state-warn-label); }
@@ -1249,7 +1251,7 @@ button.rssh-stat-pill { cursor: pointer; }
 @media (hover: hover) {
   .rssh-session-fork-status:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
 }
-.rssh-session-fork-status:focus-visible { outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 1px; }
+.rssh-session-fork-status:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
 
 /* COPY/ADAPT: DSH 0.2.2-rc.5 ui-chat TurnTriggerNodeView.module.css — the row that says what began a Turn
    nobody asked for (transcript.js AgentTurnStart). The app's row is a control that opens onto the notification

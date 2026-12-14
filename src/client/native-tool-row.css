@@ -15,7 +15,7 @@
 .rssh-native-tool-row:focus-visible,
 .rssh-native-tool-file-link:focus-visible,
 .rssh-native-tool-io-section:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-info-primary); outline-offset: 2px; border-radius: 4px;
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; border-radius: 4px;
 }
 .rssh-native-tool-leading {
   position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center;
@@ -45,7 +45,9 @@
 .rssh-tool-unopened { display: flex; align-items: flex-start; gap: 6px; margin: 2px 0; color: var(--dsw-alias-label-secondary); }
 .rssh-tool-unopened > svg { flex: none; width: 14px; height: 14px; margin-top: 5px; color: var(--dsw-alias-state-warn-label); }
 .rssh-tool-unopened > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.rssh-tool-unopened code { font-family: var(--dsw-font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 0.93em; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+/* The app's code font, as the app names it (dsh-client-ui-theme/src/styles/base.css: --ds-font-family-code,
+   over --dsh-font-family-code and its default); the older --dsw-font-family-mono is defined by no 0.3.0 sheet. */
+.rssh-tool-unopened code { font-family: var(--ds-font-family-code, var(--dsh-font-family-code, var(--dsh-font-family-code-default, monospace))); font-size: 0.93em; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 /* Compact mode intentionally retains informative ACP title rather than a bare
    action label. It is the only case allowed to shrink/truncate the title. */
 .rssh-native-tool-row[data-compact] .rssh-native-tool-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
