@@ -38,7 +38,7 @@ export function createUi(React) {
     }
     function icon(name){return props=>h(Icon,{...props,name});}
     const FileTypeIcon=createFileTypeIcon(React);
-    const {Menu,Modal}=createNativeOverlays(React,{Button,Icon});
+    const {Menu,Modal,Tooltip}=createNativeOverlays(React,{Button,Icon});
 
     // Owned safe text controls: no private renderer/module imports.
     function CopyButton(props) {
@@ -70,7 +70,7 @@ export function createUi(React) {
     }
     const {TextBlock,ReadBlock,DiffBlock,TerminalBlock,MarkdownText}=createNativeTextControls(React,{Button,Icon,CopyButton,StateDot});
 
-    Object.assign(exports, { Button: Button, Input: Input, SelectField, Checkbox: Checkbox, Menu: Menu, Modal: Modal, Tag: Tag, StateDot: StateDot, Switch: Switch,
+    Object.assign(exports, { Button: Button, Input: Input, SelectField, Checkbox: Checkbox, Menu: Menu, Modal: Modal, Tag: Tag, StateDot: StateDot, Switch: Switch, Tooltip: Tooltip,
       IconSendOutlineRegular: icon('send'), IconGaugeOutlineRegular: icon('gauge'), IconChevronDownOutlineRegular: icon('chevron'), IconFolderOpenOutline16: icon('folder'), IconSidebarOutlineRegular: icon('sidebar'), FileTypeIcon: FileTypeIcon,
       CopyButton: CopyButton, TextBlock: TextBlock, MarkdownText: MarkdownText, DiffBlock: DiffBlock, ReadBlock: ReadBlock, TerminalBlock: TerminalBlock });
     return exports;

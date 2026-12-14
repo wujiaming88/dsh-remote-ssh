@@ -1,6 +1,8 @@
 export default {
   'acp.queue': '排队发送',
   'acp.queueMessages': '待发送消息',
+  // DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/locales.ts:402, the words of the queue dock's header.
+  'acp.queueCount': '{n} 条排队消息',
   'acp.queueRemove': '移除排队消息',
   'acp.queueRemoving': '正在移除…',
   'acp.queueRemoveFailed': '无法移除消息，队列状态尚未更改；它可能已开始发送。请等待状态刷新后重试。',

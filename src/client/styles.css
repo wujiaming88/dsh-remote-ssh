@@ -1049,7 +1049,7 @@ button.rssh-stat-pill { cursor: pointer; }
   cursor: pointer;
 }
 @media (hover: hover) {
-  .rssh-jump-latest:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+  .rssh-jump-latest:hover { background: var(--dsw-alias-button-floating-hover); }
 }
 /* COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.module.css (SHA-256 cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3),
  * .older and .historyHidden: the top of the history is a centred row, and the states the button is not in are kept hidden in it. The

@@ -447,7 +447,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             // nothing stands in the middle.
             !hasVisibleContent&&!state.running&&!waiting&&state.connected&&!remoteStatus.closed?h(EmptyHero,{backend,state}):null,
             h(RunningTail,{state:tail,t}))),
-        scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
+        // The way back to the latest message is the app's own: one bare icon, a chevron on a floating disc, named for what it does
+        // (DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:317-328, .toBottom) — not an outlined button with words on hover.
+        scroll.showLatest?h('button',{type:'button',className:'rssh-jump-latest','aria-label':t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
         }},h(NativeIcon,{name:'chevron-down',size:16})):null),
       // A question the Agent puts is drawn above the composer, where it was. A permission request takes the composer's place instead, as an

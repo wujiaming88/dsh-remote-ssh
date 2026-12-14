@@ -1,6 +1,64 @@
 // Safe presentation transforms. No React, DOM, or Host dependencies.
 export function text(value) { return value == null ? '' : String(value); }
 
+// COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/tooltip-placement.ts (SHA-256
+// 1bf4e3c58875d3fe653bef762ce5e4dea80825805da7f24cbddd7c691c77b8e5): where a tooltip's bubble goes, from the measured boxes. Prefer the
+// requested side, then its opposite, then the perpendicular sides without covering the anchor; if no side fits, the bubble is bounded by the
+// viewport instead. Copied as it is, for the plugin's copy of the app's Tooltip (native-overlays.js).
+const TOOLTIP_OPPOSITE = { right: 'left', left: 'right', top: 'bottom', bottom: 'top' };
+
+/**
+ * Place a tooltip's bubble beside its anchor.
+ * @param input.anchor  the anchor's box in viewport coordinates
+ * @param input.width   the bubble's width, `input.height` its height
+ * @param input.side    the side asked for; `input.align` is `'center'` or `'end'` for the vertical sides; `input.gap` the distance for them
+ * @returns the bubble's `left` and `top`, its `width` and `height` (bounded by the viewport), the `side` chosen, and whether `overflow` was forced
+ */
+export function placeTooltip(input) {
+  const { anchor, viewportWidth, viewportHeight, side, align, gap } = input;
+  let { width, height } = input;
+  const margin = 12;
+  width = Math.min(width, Math.max(0, viewportWidth - margin * 2));
+  height = Math.min(height, Math.max(0, viewportHeight - margin * 2));
+  const clampX = x => Math.max(margin, Math.min(x, viewportWidth - margin - width));
+  const clampY = y => Math.max(margin, Math.min(y, viewportHeight - margin - height));
+  const horizontal = side === 'right' || side === 'left';
+  const candidates = [side, TOOLTIP_OPPOSITE[side], ...(horizontal ? ['bottom', 'top'] : ['right', 'left'])];
+  const centered = align === 'end' ? anchor.right - width : (anchor.left + anchor.right - width) / 2;
+  const positions = {
+    right: { left: anchor.right + 10, top: clampY((anchor.top + anchor.bottom - height) / 2) },
+    left: { left: anchor.left - 10 - width, top: clampY((anchor.top + anchor.bottom - height) / 2) },
+    bottom: { left: clampX(centered), top: anchor.bottom + gap },
+    top: { left: clampX(centered), top: anchor.top - gap - height },
+  };
+  for (const candidate of candidates) {
+    const position = positions[candidate];
+    if (position.left >= margin && position.top >= margin
+      && position.left + width <= viewportWidth - margin && position.top + height <= viewportHeight - margin) {
+      return { ...position, side: candidate, width, height, overflow: false };
+    }
+  }
+  const position = positions[side];
+  return { left: clampX(position.left), top: clampY(position.top), side, width, height, overflow: true };
+}
+
+// COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/input-modality.ts (SHA-256
+// 7fc2e4cc61c8287933ed4619261c5d860251415bc72242b2c89a2fa7a55fbcc7), reduced to what a tooltip asks of it: whether the last input came
+// from a pointer. A pointer down marks it; any key clears it. The source listens from the module's loading; here the listeners are installed
+// the first time a tooltip asks (the module is loaded before the page's window in the tests), and they live for the document's lifetime; where
+// there is no window nothing is installed and nothing is a pointer.
+let pointerType = null, listening = false;
+
+/** Whether the last input came from a pointer — true after a pointer's press, false after any key, and false where nothing was pressed. */
+export function pointerModality() {
+  if (!listening && typeof window !== 'undefined') {
+    listening = true;
+    window.addEventListener('pointerdown', event => { pointerType = event.pointerType; }, true);
+    window.addEventListener('keydown', () => { pointerType = null; }, true);
+  }
+  return pointerType !== null;
+}
+
 export function menuPosition(anchor, panel, viewport, align) {
   var margin = 8, gap = 4;
   var width = Math.min(panel.width, Math.max(0, viewport.width - margin * 2));

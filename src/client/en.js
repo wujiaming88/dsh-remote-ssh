@@ -1,6 +1,8 @@
 export default {
   'acp.queue': 'Queue message',
   'acp.queueMessages': 'Queued messages',
+  // dsh-client-ui-conversation/src/client/locales.ts:827.
+  'acp.queueCount': '{n} queued messages',
   'acp.queueRemove': 'Remove queued message',
   'acp.queueRemoving': 'Removing…',
   'acp.queueRemoveFailed': 'Could not remove this message; the queue has not been changed locally. It may already be sending. Wait for the queue to refresh, then retry.',

@@ -1,3 +1,41 @@
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/Tooltip.module.css (SHA-256
+ * a9cca5d85551074a9eba78f2803f8917c0cea7efe175dfce7bb0ed71b555fbeb), reduced as the component is (native-overlays.js): the bubble and its label;
+ * not the shortcut keycaps, the pinned bubble and the portal's own z-index (the plugin raises the bubble into the top layer instead). */
+.rssh-native-tooltip {
+  display: inline-flex;
+  align-items: safe center;
+  gap: 8px;
+  position: fixed;
+  z-index: 100;
+  /* Fixed-position shrink-to-fit measures only the space from `left` to the viewport edge, so anchors near the right edge would wrap early;
+   * max-content sizes by the label alone, capped at half the viewport. */
+  width: max-content;
+  box-sizing: border-box;
+  max-width: min(50vw, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  padding: 3px 7px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-tooltip-bg);
+  color: var(--dsw-alias-tooltip-label);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-line;
+  /* Unbreakable tokens (URLs, paths) must not push past max-width. */
+  overflow-wrap: break-word;
+  pointer-events: none;
+  animation: rssh-tooltip-in 150ms var(--ds-ease-in-out);
+}
+.rssh-native-tooltip[data-side='right'],
+.rssh-native-tooltip[data-side='left'] { transform: translateY(-50%); }
+.rssh-native-tooltip[data-side='bottom'] { transform: translateX(-50%); }
+.rssh-native-tooltip[data-side='top'] { transform: translate(-50%, -100%); }
+.rssh-native-tooltip[data-side='bottom'][data-align='end'] { transform: translateX(-100%); }
+.rssh-native-tooltip[data-side='top'][data-align='end'] { transform: translate(-100%, -100%); }
+@keyframes rssh-tooltip-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rssh-native-tooltip { animation: none; } }
+.rssh-native-tooltip-label { min-width: 0; }
+
 /* COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/Menu.module.css (SHA-256
  * d4d8de6b3bfa1e7c99fe58285b958d9050e4670cde77a79be3a144d1f7b77f5c) — list, scrollable, viewport, itemWrap,
  * item (with its disabled and danger states), itemIcon, itemLabel, check, selected, separator — and

@@ -4,8 +4,12 @@
 // atomic edit/remove/promote. Not copied: image thumbnails (.thumb — a queue record
 // carries metadata, not an authorized image resource) and local pending rows
 // (.pendingRow — the plugin queues only what the Host reports).
+// Re-read in 3.0.0-rc.151 (lifecycle batch 3): the header's count is the app's own words (QueueDock.tsx:204, `queue.count`:
+// 「{n} 条排队消息」), and each action of a row is explained by the app's Tooltip — a bubble after 500 ms of hover or a keyboard focus
+// (QueueDock.tsx:263-344), the plugin's copy of it in native-overlays.js — in place of a `title`. As in the app, a hint for a button that
+// cannot be used stays a `title`: a disabled button fires no hover events (QueueDock.tsx:217).
 import React from 'react';
-import {h,NativeIcon} from './shared.js';
+import {h,NativeIcon,ui} from './shared.js';
 import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey,queueSendNowShortKey} from './native-queue-model.js';
 
 // InlineEditor.tsx: an autofocused textarea that grows with its text up to six lines, then
@@ -74,7 +78,7 @@ export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNo
     h('div',{className:'rssh-native-queue-panel'},
       view.header?h('button',{type:'button',className:'rssh-native-queue-header','aria-controls':listId,'aria-expanded':view.expanded,disabled:!!busy,onClick:()=>setCollapsed(value=>!value)},
         h('span',{className:'rssh-native-queue-lead'},h(NativeIcon,{name:'queue',size:14})),
-        h('span',{className:'rssh-native-queue-count'},`${t('acp.queueMessages')} · ${rows.length}`),
+        h('span',{className:'rssh-native-queue-count'},t('acp.queueCount',{n:rows.length})),
         h('span',{className:'rssh-native-queue-chevron','aria-hidden':true},h(NativeIcon,{name:view.expanded?'chevron-down':'chevron-up',size:14}))):null,
       h('ul',{id:listId,className:'rssh-native-queue-list',hidden:!view.listVisible,'aria-label':t('acp.queueMessages')},view.listVisible?rows.map(row=>{
         const rowEditing=editing?.requestId===row.requestId;
@@ -86,22 +90,31 @@ export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNo
               onChange:text=>setEditing(current=>current&&current.requestId===row.requestId?{...current,text}:current),
               onSave:()=>void save(),onCancel:()=>setEditing(null)}),
             h('div',{className:'rssh-native-queue-actions'},
-              h('button',{type:'button',className:'rssh-native-queue-action rssh-native-queue-save',disabled:disabled||!!busy||!editing.text.trim(),
-                title:t(busyKind==='edit'?'acp.queueSaving':'acp.queueSave'),'aria-label':t(busyKind==='edit'?'acp.queueSaving':'acp.queueSave'),onClick:()=>void save()},h(NativeIcon,{name:'check',size:14})),
-              h('button',{type:'button',className:'rssh-native-queue-action',disabled:!!busy,title:t('acp.queueCancelEdit'),'aria-label':t('acp.queueCancelEdit'),onClick:()=>setEditing(null)},h(NativeIcon,{name:'close',size:14})))):
+              h(ui.Tooltip,{label:t(busyKind==='edit'?'acp.queueSaving':'acp.queueSave'),side:'bottom',delayMs:500},
+                h('button',{type:'button',className:'rssh-native-queue-action rssh-native-queue-save',disabled:disabled||!!busy||!editing.text.trim(),
+                  'aria-label':t(busyKind==='edit'?'acp.queueSaving':'acp.queueSave'),onClick:()=>void save()},h(NativeIcon,{name:'check',size:14}))),
+              h(ui.Tooltip,{label:t('acp.queueCancelEdit'),side:'bottom',delayMs:500},
+                h('button',{type:'button',className:'rssh-native-queue-action',disabled:!!busy,'aria-label':t('acp.queueCancelEdit'),onClick:()=>setEditing(null)},h(NativeIcon,{name:'close',size:14}))))):
           h('span',{className:'rssh-native-queue-preview',title:row.textTruncated?t('acp.queueTruncated'):undefined},String(row.text||'').replace(/\s+/g,' ').trim()),
           !rowEditing&&row.textTruncated?h('span',{className:'rssh-native-queue-status',title:t('acp.queueTruncated'),'aria-label':t('acp.queueTruncated')},'…'):null,
           rowEditing?null:h('div',{className:'rssh-native-queue-actions'},
-            onEdit?h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy||row.textTruncated,
-              title:t(row.textTruncated?'acp.queueEditTruncatedUnsupported':'acp.queueEdit'),'aria-label':t(row.textTruncated?'acp.queueEditTruncatedUnsupported':'acp.queueEdit'),
-              onClick:()=>{if(row.textTruncated)return;setError(null);setEditing({requestId:row.requestId,text:String(row.text||'')});}},h(NativeIcon,{name:'edit',size:14})):null,
-            h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy,title:t(busy===row.requestId&&busyKind==='remove'?'acp.queueRemoving':'acp.queueRemove'),'aria-label':t('acp.queueRemove'),onClick:()=>void remove(row.requestId)},h(NativeIcon,{name:'trash',size:14})),
-            onSendNow?h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy||!canSendNow,
-              // A 「立即发送」 that cannot be used says in one sentence what will become of the message and why (queueSendNowShortKey); the full
-              // sentence is the hover text of the failure row once an attempt was made.
-              title:t(canSendNow?(busy===row.requestId&&busyKind==='promote'?'acp.queueSendingNow':'acp.queueSendNow'):queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
-              'aria-label':t(canSendNow?'acp.queueSendNow':queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
-              onClick:()=>void promote(row.requestId)},h(NativeIcon,{name:'upload',size:14})):null));
+            onEdit?h(ui.Tooltip,{label:t('acp.queueEdit'),side:'bottom',delayMs:500,disabled:row.textTruncated},
+              h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy||row.textTruncated,
+                // QueueDock.tsx:217,293-306: the bubble is not raised for a button that cannot be used, and its reason is the button's `title`.
+                title:row.textTruncated?t('acp.queueEditTruncatedUnsupported'):undefined,'aria-label':t('acp.queueEdit'),
+                onClick:()=>{if(row.textTruncated)return;setError(null);setEditing({requestId:row.requestId,text:String(row.text||'')});}},h(NativeIcon,{name:'edit',size:14}))):null,
+            h(ui.Tooltip,{label:t(busy===row.requestId&&busyKind==='remove'?'acp.queueRemoving':'acp.queueRemove'),side:'bottom',delayMs:500},
+              h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy,'aria-label':t(busy===row.requestId&&busyKind==='remove'?'acp.queueRemoving':'acp.queueRemove'),
+                onClick:()=>void remove(row.requestId)},h(NativeIcon,{name:'trash',size:14}))),
+            onSendNow?h(ui.Tooltip,{label:t(canSendNow?(busy===row.requestId&&busyKind==='promote'?'acp.queueSendingNow':'acp.queueSendNow'):queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
+              side:'bottom',delayMs:500,disabled:!canSendNow},
+              h('button',{type:'button',className:'rssh-native-queue-action',disabled:disabled||!!busy||!canSendNow,
+                // A 「立即发送」 that cannot be used says in one sentence what will become of the message and why (queueSendNowShortKey); the full
+                // sentence is the hover text of the failure row once an attempt was made. As the app's steer button, it is a `title`: the bubble
+                // is not raised over a disabled button.
+                title:canSendNow?undefined:t(queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
+                'aria-label':t(canSendNow?'acp.queueSendNow':queueSendNowShortKey(sendNowReason||'acp.queueSendNowUnsupported')),
+                onClick:()=>void promote(row.requestId)},h(NativeIcon,{name:'upload',size:14}))):null));
       }):null),
       error?h('div',{className:'rssh-native-queue-error',role:'alert',title:queueSendNowShortKey(error)!==error?t(error):undefined},t(queueSendNowShortKey(error))):null));
 }

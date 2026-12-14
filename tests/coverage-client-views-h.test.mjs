@@ -576,7 +576,7 @@ if (!installed || !uiDeps) {
       const dock = () => one(page.view(), '.rssh-native-queue-dock'), rows = () => all(dock(), '.rssh-native-queue-row');
       assert.ok(dock(), 'the waiting messages have a place beside the composer');
       assert.equal(rows().length, 0, 'with three waiting, the list is folded into its heading, and no message is drawn');
-      assert.match(text(one(page.view(), '.rssh-native-queue-dock')), /待发送消息 · 3/, 'which says how many');
+      assert.equal(text(one(page.view(), '.rssh-native-queue-count')), '3 条排队消息', 'which says how many, in the app\u2019s own words (QueueDock.tsx:204, queue.count)');
       await clickOn(one(page.view(), '.rssh-native-queue-header'));
       assert.equal(one(page.view(), '.rssh-native-queue-header').getAttribute('aria-expanded'), 'true', 'the heading unfolds the list');
       assert.deepEqual(rows().map(text), ['first, waiting', 'second, waiting', 'third, waiting'], 'each message as it was queued, in order');
