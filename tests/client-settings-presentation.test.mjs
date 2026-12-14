@@ -49,6 +49,8 @@ test('more menus capture the row, remain keyboard accessible and preserve confir
   assert.match(menu,/h\(ui.Menu/);assert.match(menu,/'aria-label':label/);assert.match(menu,/onAction\(id\)/);
   assert.match(menu,/name/);assert.match(source,/onEdit:\(\)=>setDialog\(\{kind:'profile',target:profile\}\)/);
   assert.match(source,/onDelete:\(\)=>setDialog\(\{kind:'deleteProfile',target:profile\}\)/);
+  // Deleting a connection is destructive: its row says so, as a destructive row of the app's own menu does (MenuRow.tsx, danger).
+  assert.match(functionSource('ConnectionRow'),/\{id:'delete',label:t\('rssh\.settings\.delete'\),disabled:removeBlocked,danger:true\}/);
   const confirm=functionSource('DeleteDialog');assert.match(confirm,/if \(blocked \|\| worktree && !confirmed\) return/);
   assert.match(confirm,/confirm: true/);assert.match(source,/workspaces.some\(workspace => workspace.profileId === dialog.target.id\)/);
 });

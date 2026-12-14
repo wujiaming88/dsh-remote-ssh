@@ -1,7 +1,15 @@
-/* COPY: DSH 0.2.2-rc.5 published frontend native.css, Menu _70kcw
- * (592–608, 614–615, 727–738, 752–779, 812–842, 857–863, 886–890),
- * surface/material _1w4el (958–979), Modal _1ytzq (1576–1692).
- * Original values/tokens retained; all class names are plugin-owned.
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/Menu.module.css (SHA-256
+ * d4d8de6b3bfa1e7c99fe58285b958d9050e4670cde77a79be3a144d1f7b77f5c) — list, scrollable, viewport, itemWrap,
+ * item (with its disabled and danger states), itemIcon, itemLabel, check, selected, separator — and
+ * MenuSurface.module.css (9ec1f4b089ac40163475245661d27cc118a73238d3ce5e5fb5dbc4475a6f7589) — surface and
+ * material; the rows are built as MenuRow.tsx (2c6775cdc035efe81367eec9c843275bbf88e0be57631203583f891f12793168)
+ * builds them. Values and tokens are the source's; class names are the plugin's, and the list's private
+ * --dsh-menu-row-height is --rssh-menu-row-height here.
+ * Not copied (they rest on what the plugin's place does not have): the portal list and its CSS anchor
+ * positioning with @position-try, the macOS backing MenuSurface appends to document.body, the submenu
+ * panel, the enter/dismiss fade, the search field, and rows explained by a Tooltip. Not copied for want
+ * of a plugin menu that supplies them: the dense and compact lists, section headings, the fill-style
+ * selection, shortcut keys and a pinned footer.
  * ADAPTATION sections below replace Portal/anchor/focus-manager boundaries,
  * not the visual design. These are copied/adapted controls, not Host instances. */
 .rssh-native-menu-anchor {
@@ -19,6 +27,7 @@
   box-shadow: var(--dsw-elevation-prominent);
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  --rssh-menu-row-height: 34px;
   min-width: min(144px, calc(100vw - 24px));
   max-width: min(360px, calc(100vw - 24px));
   max-height: calc(100vh - 12px - max(12px, var(--dsh-frame-overlay-top, 12px)));
@@ -47,7 +56,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 34px;
+  min-height: var(--rssh-menu-row-height);
   padding: 6px 8px;
   border: none;
   border-radius: var(--dsw-radius-md);
@@ -71,6 +80,18 @@
 .rssh-native-menu-item[aria-disabled=true] {
   opacity: .4;
   cursor: not-allowed;
+}
+/* Destructive row (Menu.module.css .danger): error text and icon, danger hover fill. */
+.rssh-native-menu-item[data-danger] { color: var(--dsw-alias-state-error-primary); }
+.rssh-native-menu-item[data-danger] .rssh-native-menu-item-icon { color: var(--dsw-alias-state-error-primary); }
+@media (hover: hover) {
+  .rssh-native-menu-item[data-danger]:hover:not(:disabled):not([aria-disabled=true]) {
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+  }
+}
+.rssh-native-menu-item[data-danger]:focus-visible:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  outline: none;
 }
 .rssh-native-menu-item-icon {
   display: inline-flex;
@@ -147,7 +168,11 @@
   color: var(--dsw-alias-label-caption);
 }
 
-/* COPY: db dialog/content/header/title/close/description/body/footer. */
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/Modal.module.css (SHA-256
+ * 5e40531bfa5d4abb407f0647d249dbd741e99a9b900e68cea4645d3295c123f8): dialog/content/header/title/close/
+ * description/body/footer, under the plugin's names. Not copied: the full-viewport root and its two-layer
+ * mask (the app portals both to document.body; the HTML dialog's ::backdrop is one layer, below), the
+ * warning tone and the headless mode (no plugin dialog uses either). */
 .rssh-native-modal {
   box-sizing: border-box;
   display: flex;
@@ -173,11 +198,12 @@
   width: 100%;
 }
 .rssh-native-modal-header {
+  /* Header controls and footer actions share the content column's trailing edge (Modal.module.css). */
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 22px 14px 12px 24px;
+  padding: 22px 24px 12px;
 }
 .rssh-native-modal-title {
   margin: 0;
@@ -193,6 +219,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
+  padding: 0;
   border: none;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
@@ -217,6 +244,8 @@
   margin-top: 20px;
   padding: 0 24px;
 }
+/* A body that follows the header directly sits closer than one under a description (Modal.module.css). */
+.rssh-native-modal-header + .rssh-native-modal-body { margin-top: 8px; }
 .rssh-native-modal-footer {
   display: flex;
   align-items: center;

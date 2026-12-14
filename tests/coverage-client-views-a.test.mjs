@@ -1501,6 +1501,7 @@ if (!installed || !uiDeps) {
     const chosen = [], closed = [], own = [];
     const view = await mount(h(ui.Menu, { open: true, onClose: () => closed.push(1), onSelect: id => chosen.push(id), selectedId: 'b', items: [
       { id: 'a', label: 'Alpha' }, { type: 'separator' }, { id: 'b', label: 'Bravo', icon: h('i', { className: 'the-icon' }), description: 'the second', trailing: '\u2318B' }, { id: 'c', label: 'Charlie', disabled: true },
+      { id: 'd', label: 'Delete', danger: true },
     ], anchor: h('button', { className: 'the-anchor' }, 'Open') }));
     const panel = $('.rssh-native-menu', view.container);
     const anchor = $('.the-anchor', view.container);
@@ -1508,13 +1509,20 @@ if (!installed || !uiDeps) {
     assert.equal(panel.getAttribute('role'), 'menu'); assert.equal(panel.hidden, false); assert.equal(panel.getAttribute('aria-labelledby'), anchor.id);
     assert.equal(panel.getAttribute('data-menu-material'), 'translucent');
     const entries = $$('[role^="menuitem"]', panel);
-    assert.equal(entries.length, 3); assert.equal($$('[role="separator"]', panel).length, 1);
+    assert.equal(entries.length, 4); assert.equal($$('[role="separator"]', panel).length, 1);
     assert.equal(entries[0].getAttribute('role'), 'menuitemradio', 'a selected id makes the items choices'); assert.equal(entries[0].getAttribute('aria-checked'), 'false');
     assert.equal(entries[1].getAttribute('aria-checked'), 'true'); assert.ok($('.rssh-native-menu-check', entries[1]));
     assert.ok($('.rssh-native-menu-item-icon .the-icon', entries[1])); assert.equal(textContent('.rssh-native-menu-detail', entries[1]), 'the second'); assert.equal(textContent('.rssh-native-menu-item-trailing', entries[1]), '\u2318B');
     assert.equal(entries[2].disabled, true); assert.equal(entries[2].getAttribute('data-menu-item-id'), 'c');
+    // DSH 0.3.0-rc.1, MenuRow.tsx: a destructive row carries its danger as a state on the row; the sheet colours it.
+    assert.deepEqual(entries.map(entry => entry.getAttribute('data-danger')), [null, null, null, ''], 'only the destructive row says so');
     await click(entries[2]); assert.deepEqual(chosen, [], 'a disabled item does nothing');
     await click(entries[0]); assert.deepEqual(chosen, ['a']); assert.deepEqual(closed, [1], 'a choice closes the menu');
+    const destroyed = [];
+    await view.rerender(h(ui.Menu, { open: true, onClose() {}, onSelect: id => destroyed.push(id), items: [{ id: 'd', label: 'Delete', danger: true }], anchor: h('button', null, 'Open') }));
+    await click($$('[role^="menuitem"]', view.container)[0]); assert.deepEqual(destroyed, ['d'], 'a destructive row is chosen like any other');
+    await view.rerender(h(ui.Menu, { open: true, onClose() {}, onSelect() {}, items: [{ id: 'd', label: 'Delete', danger: false }], anchor: h('button', null, 'Open') }));
+    assert.equal($$('[role^="menuitem"]', view.container)[0].getAttribute('data-danger'), null, 'a row said not to be destructive carries nothing');
 
     await view.rerender(h(ui.Menu, { open: true, onClose() {}, onSelect: id => chosen.push(id), items: [{ id: 'x', label: 'X', onClick: event => event.preventDefault() }, { id: 'y', label: 'Y', onClick: () => own.push(1) }, { label: 'No id' }, { id: 's', separator: true }, null], anchor: h('button', null, 'Open') }));
     const current = $$('[role^="menuitem"]', view.container);
@@ -1522,6 +1530,8 @@ if (!installed || !uiDeps) {
     assert.equal(current.length, 3, 'a null item is skipped, a separator is not an item'); assert.equal(current[2].getAttribute('data-menu-item-id'), null, 'an item without an id carries none');
     await click(current[0]); assert.deepEqual(chosen, ['a'], 'an item that handles its click and says so keeps the menu open'); 
     await click(current[1]); assert.deepEqual(own, [1]); assert.deepEqual(chosen, ['a', 'y'], 'one that does not is chosen');
+    await view.rerender(h(ui.Menu, { open: true, onClose() {}, onSelect() {}, items: [{ id: 'd', label: 'Delete', danger: false }], anchor: h('button', null, 'Open') }));
+    assert.equal($$('[role^="menuitem"]', view.container)[0].getAttribute('data-danger'), null, 'a row said not to be destructive carries nothing');
 
     await view.rerender(h(ui.Menu, { open: true, onClose() {}, items: null, children: h('div', { className: 'the-child' }) }));
     assert.ok($('.rssh-native-menu-viewport .the-child', view.container), 'items that are not a list: the children are the content');
@@ -1596,6 +1606,9 @@ if (!installed || !uiDeps) {
     assert.equal(dialog().getAttribute('aria-labelledby'), $('.rssh-native-modal-title', dialog()).id); assert.equal(dialog().getAttribute('aria-describedby'), $('.rssh-native-modal-description', dialog()).id);
     assert.equal(textContent('.rssh-native-modal-body', dialog()), 'Content'); assert.equal(textContent('.rssh-native-modal-footer', dialog()), 'Done');
     assert.equal($('.rssh-native-modal-close', dialog()).getAttribute('aria-label'), 'Shut');
+    // DSH 0.3.0-rc.1, Modal.module.css: a body that follows the header directly sits closer (`.header + .body`); under a description it does not.
+    assert.equal($('.rssh-native-modal-header + .rssh-native-modal-body', dialog()), null, 'under a description the body does not follow the header');
+    assert.equal($('.rssh-native-modal-header', dialog()).lastElementChild.className, 'rssh-native-modal-close', 'the close button ends the header, at the column\u2019s trailing edge');
     await click($('.the-body', dialog())); assert.deepEqual(closed, [], 'a press on the content is not the backdrop');
     const outside = new window.MouseEvent('click', { bubbles: true, cancelable: true, clientX: -5, clientY: -5 });
     await fire(dialog(), outside); assert.deepEqual(closed, [1], 'a press on the dialog element outside its box is the backdrop');
@@ -1610,6 +1623,7 @@ if (!installed || !uiDeps) {
     await view.rerender(h(ui.Modal, { ...props, title: undefined, description: undefined }, h('p', null, 'Content')));
     assert.equal(dialog().getAttribute('aria-label'), 'Shut', 'no title: the close label names the dialog'); assert.equal(dialog().getAttribute('aria-labelledby'), null); assert.equal(dialog().getAttribute('aria-describedby'), null);
     assert.equal($('.rssh-native-modal-description', dialog()), null);
+    assert.equal($('.rssh-native-modal-header + .rssh-native-modal-body', dialog()), $('.rssh-native-modal-body', dialog()), 'with no description between, the body follows the header directly');
     await view.rerender(h(ui.Modal, { ...props, 'aria-label': 'Named otherwise', closeLabel: undefined }, h('p', null, 'Content')));
     assert.equal(dialog().getAttribute('aria-label'), 'Named otherwise', 'a name of its own wins'); assert.equal($('.rssh-native-modal-close', dialog()).getAttribute('aria-label'), 'Close');
     await view.unmount();

@@ -44,7 +44,7 @@ const isPort = value => /^\d{1,5}$/.test(String(value)) && Number(value) >= 1 &&
 function ForwardMore({ name, disabled, onRemove }) {
   const t = useT(); const [open, setOpen] = React.useState(false);
   const label = t('fw.more', { name });
-  return h(ui.Menu, { open, onClose: () => setOpen(false), align: 'end', 'aria-label': label, items: [{ id: 'remove', label: t('fw.remove') }],
+  return h(ui.Menu, { open, onClose: () => setOpen(false), align: 'end', 'aria-label': label, items: [{ id: 'remove', label: t('fw.remove'), danger: true }],
     onSelect: id => { setOpen(false); if (id === 'remove') onRemove(); },
     anchor: h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-settings-icon-button', disabled, title: label, 'aria-label': label, onClick: () => setOpen(value => !value) }, h(NativeIcon, { name: 'more', size: 14 })) });
 }
@@ -112,7 +112,7 @@ export function ForwardsPanel(props) {
         h('div', { className: 'rssh-settings-row-title rssh-settings-path' }, address(forward)),
         h('div', { className: 'rssh-settings-meta' },
           h('span', { className: 'rssh-settings-muted' }, profiles.find(profile => profile.id === forward.profileId)?.name || forward.profileId),
-          h(ui.Tag, null, t(forward.direction === 'reverse' ? 'fw.reverse' : 'fw.local')),
+          h(ui.Tag, { tone: 'neutral' }, t(forward.direction === 'reverse' ? 'fw.reverse' : 'fw.local')),
           stateOf(forward)),
         forward.error ? h('div', { className: 'rssh-settings-row-result', title: forward.error }, forward.error) : null),
       // One action is in sight: the forward's own. Removing it sits behind the page's "more" mark.
