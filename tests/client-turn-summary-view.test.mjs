@@ -32,20 +32,24 @@ test('the summary is read from DSH 0.3.0-rc.1\u2019s own TurnProcessNodeView she
   assert.match(css,/\.rssh-turn-summary-label \{ min-width: 0; overflow: hidden; font-size: inherit; line-height: calc\(24px \+ var\(--dsh-content-font-delta, 0px\)\); text-overflow: ellipsis; white-space: nowrap; \}/);
   assert.match(css,/\.rssh-turn-summary-number \{ font-family: var\(--ds-font-family-code\); font-variant-numeric: tabular-nums; \}/);
 });
-test('ordinary settled summaries actually render activity text in coordinated and flat modes',()=>{
-  assert.match(adapter,/const activityTitle=policy.showProcessSummary&&!summary.interleaved&&processKeys.size\?processCategoryPresentation\(\{items:processItems\},t,built.map\).title:''/);
-  assert.match(adapter,/summary,t,\.\.\.presentation,activityTitle/);
+test('a settled summary says how the Turn ended and how long it took, and never repeats what it did — the app\u2019s row has no activity title',()=>{
+  // TurnProcessNodeView.tsx (DSH 0.3.0-rc.1) draws the status word and the duration only; the step group\u2019s own heading says what was done.
+  assert.doesNotMatch(adapter,/activityTitle/);
+  assert.doesNotMatch(view,/activityTitle|rssh-turn-summary-activity/);
   const executable=view.replace(/^import .*;\n/gm,'').replace('export function NativeTurnSummary','function NativeTurnSummary');
   const NativeTurnSummary=new Function('h','NativeIcon','turnSummaryText',`${executable};return NativeTurnSummary;`)(
     (type,props,...children)=>({type,props:{...props,children}}),()=>null,turnSummaryText);
-  const t=key=>({'flow.turnCompleted':'已完成','flow.hadFailures':'含失败记录','flow.turnProcessToggle':'展开或收起本轮执行过程','flow.elapsedHint':'实际用时'}[key]||key);
+  const t=key=>({'flow.turnCompleted':'已完成','flow.turnTook':'已完成，用时 ','flow.second':'秒','flow.hadFailures':'含失败记录','flow.turnProcessToggle':'展开或收起本轮执行过程','flow.elapsedHint':'实际用时'}[key]||key);
+  const flat=node=>Array.isArray(node)?node.flatMap(flat):typeof node!=='object'||!node?[]:[node,...(node.props?.children||[]).flatMap(flat)];
   for(const collapsible of [true,false]){
-    const tree=NativeTurnSummary({summary:{status:'completed',seconds:null},t,collapsible,open:false,controls:'process',failedCount:1,activityTitle:'已读取文件'});
+    const tree=NativeTurnSummary({summary:{status:'completed',seconds:12},t,collapsible,open:false,controls:'process',failedCount:1});
     assert.equal(tree.type,collapsible?'button':'div');
     const serialized=JSON.stringify(tree);
-    assert.match(serialized,/已读取文件/);assert.match(serialized,/含失败记录/);
-    assert.match(tree.props.title,/已读取文件/);
-    if(collapsible)assert.match(tree.props['aria-label'],/已读取文件/);
+    assert.match(serialized,/已完成，用时 /);assert.match(serialized,/含失败记录/);
+    assert.doesNotMatch(serialized,/执行了命令|已读取文件/,'no activity title follows the duration');
+    assert.deepEqual(flat(tree).filter(node=>node.type==='span'&&typeof node.props.className==='string').map(node=>node.props.className.split(' ')[0]),['rssh-turn-summary-label','rssh-turn-summary-number','rssh-turn-summary-warning'],'the label, the digits and the failure count; no activity span');
+    assert.match(tree.props.title,/已完成，用时 12秒 · 含失败记录 1/);
+    if(collapsible)assert.equal(tree.props['aria-label'],'已完成，用时 12秒 · 含失败记录 1 · 展开或收起本轮执行过程');
   }
 });
 

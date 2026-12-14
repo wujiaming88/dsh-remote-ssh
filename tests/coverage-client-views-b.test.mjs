@@ -242,8 +242,12 @@ if (!installed || !uiDeps) {
     await open(view);
     card = section(view);
     const terminal = $('.rssh-native-terminal-block', card);
-    assert.equal(textContent('.rssh-native-terminal-command', terminal), 'npm test'); assert.equal(textContent('.rssh-native-terminal-cwd', terminal), '/repo');
-    assert.equal(textContent('.rssh-native-terminal-header [role="status"]', terminal), t('acp.exitCode', { code: 0 }));
+    assert.equal(textContent('.rssh-native-terminal-command', terminal), 'npm test');
+    // TerminalBlock.tsx promptLabel: the directory is named by its last segment, and a reported exit of 0 is the green dot's to say — no pill.
+    assert.equal(textContent('.rssh-native-terminal-cwd', terminal), 'repo');
+    assert.equal($('.rssh-native-terminal-header [role="status"]', terminal), null, 'a reported zero draws no status pill');
+    assert.equal(textContent('.rssh-native-terminal-run-state', terminal), ''); assert.equal($('.rssh-native-terminal-run-state', terminal).getAttribute('data-state'), 'done', 'a green dot instead');
+    assert.equal(textContent('.rssh-native-terminal-run-state-label', terminal), t('acp.done'), 'whose words are there for assistive technology');
     assert.deepEqual(texts('.rssh-native-terminal-line', terminal), ['ok']);
     assert.equal(terminal.getAttribute('data-running'), null);
 
@@ -424,7 +428,7 @@ if (!installed || !uiDeps) {
     assert.equal(textContent('div.rssh-native-tool-io-text', card), 'Error: no script');
     await click(buttonNamed(t('flow.copyCommand'), card));
     assert.deepEqual(copied, ['npm test'], 'the command, not the error, is what is copied');
-    assert.equal(textContent('.rssh-tool-flow > .rssh-flow-body > .rssh-flow-text', card), 'Bash', 'the title stays out of the command\u2019s way');
+    assert.equal($('.rssh-tool-flow > .rssh-flow-body > .rssh-flow-text', card), null, 'the row already says its title; the body does not repeat it');
     await view.unmount();
   });
 
@@ -455,7 +459,10 @@ if (!installed || !uiDeps) {
     card = section(view, 'rssh-tool-flow');
     const blocks = $$('.rssh-native-tool-terminal-body', card);
     assert.equal(blocks.length, 2);
-    assert.equal(textContent('.rssh-native-terminal-header [role="status"]', blocks[0]), t('acp.exitCode', { code: 0 }));
+    assert.equal($('.rssh-native-terminal-header [role="status"]', blocks[0]), null, 'a reported zero is the green dot\u2019s to say');
+    assert.equal($('.rssh-native-terminal-run-state', blocks[0]).getAttribute('data-state'), 'done');
+    assert.equal($('.rssh-native-terminal-run-state', blocks[1]).getAttribute('data-state'), 'ongoing', 'a command still running has the app\u2019s turning loader');
+    assert.equal($('.rssh-native-terminal-run-state-label', blocks[1]).textContent, t('acp.running'));
     assert.equal(blocks[1].getAttribute('data-running'), '', 'the second has not exited yet');
     absent('.rssh-flow-command', card, 'the command lives in its terminals'); absent('.rssh-native-tool-io-card', card, 'no prose output: no input/output card');
     await view.unmount();

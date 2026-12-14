@@ -57,17 +57,18 @@ export function createUi(React) {
         }, function () { if (mounted.current && generation === operation.current) setState('failed'); });
       }
       var caption = label(props.labels, state === 'copied' ? 'copied' : 'copy', state === 'copied' ? 'Copied' : 'Copy');
-      var buttonProps = omit(props, ['text', 'labels', 'iconOnly', 'children']);
+      // `plain`: the word alone, as the app's terminal copy control is (TerminalBlock.module.css .copyButton); the other copy controls keep their icon.
+      var buttonProps = omit(props, ['text', 'labels', 'iconOnly', 'plain', 'children']);
       Object.assign(buttonProps, { size: 'sm', variant: 'ghost', className: classes('rsui-text-action', props.className), onClick: copy,
         disabled: !!props.disabled || state === 'busy', 'data-icon-only': !!props.iconOnly,
         'aria-label': state === 'copied' ? caption : props['aria-label'] || caption,
         title: state === 'copied' ? caption : props.title || caption });
       return h(Fragment, null,
-        h(Button, buttonProps, h(Icon, { name: state === 'copied' ? 'check' : 'copy', size: 16 }), props.iconOnly ? null : caption),
+        h(Button, buttonProps, props.plain ? null : h(Icon, { name: state === 'copied' ? 'check' : 'copy', size: 16 }), props.iconOnly ? null : caption),
         state === 'copied' ? h('span', { className: 'rsui-copy-feedback', role: 'status' }, caption) : null,
         state === 'failed' ? h('span', { className: 'rsui-copy-error', role: 'alert' }, label(props.labels, 'copyFailed', 'Copy unavailable; select the text and copy manually.')) : null);
     }
-    const {TextBlock,ReadBlock,DiffBlock,TerminalBlock,MarkdownText}=createNativeTextControls(React,{Button,Icon,CopyButton});
+    const {TextBlock,ReadBlock,DiffBlock,TerminalBlock,MarkdownText}=createNativeTextControls(React,{Button,Icon,CopyButton,StateDot});
 
     Object.assign(exports, { Button: Button, Input: Input, SelectField, Checkbox: Checkbox, Menu: Menu, Modal: Modal, Tag: Tag, StateDot: StateDot,
       IconSendOutlineRegular: icon('send'), IconGaugeOutlineRegular: icon('gauge'), IconChevronDownOutlineRegular: icon('chevron'), IconFolderOpenOutline16: icon('folder'), IconSidebarOutlineRegular: icon('sidebar'), FileTypeIcon: FileTypeIcon,

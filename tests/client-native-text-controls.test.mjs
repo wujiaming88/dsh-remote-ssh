@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {parse} from 'acorn';
-import {createNativeTextControls, textControlLabel, textControlWindow, textControlStatus, readControlRows, terminalControlState} from '../src/client/native-text-controls.js';
+import {createNativeTextControls, textControlLabel, textControlWindow, textControlStatus, readControlRows, terminalControlState, terminalRunState, terminalStatusText, terminalPromptLabel} from '../src/client/native-text-controls.js';
 import {diffLines, parseMarkdown, inlineTokens} from '../src/client/ui-pure.js';
 
 const source = await readFile(new URL('../src/client/native-text-controls.js', import.meta.url), 'utf8');
@@ -73,16 +73,37 @@ test('read rows retain explicit line numbers, whitespace, blanks and safe text c
   assert.match(source, /copyText: props\.copyText == null[\s\S]*\? props\.text : props\.copyText/);
 });
 
-test('terminal never infers successful exit from missing state or output text', () => {
-  const labels = {noExitCode: 'Unknown exit', exitCode: value => `Exit ${value}`, running: 'Running', signal: value => `Signal ${value}`};
+test('a terminal says nothing of an exit the Agent did not report, and never reads a code from the output\u2019s words; a reported exit is its dot and, when it failed, its words', () => {
+  const labels = {noExitCode: 'Unknown exit', exitCode: value => `Exit ${value}`, signal: value => `Signal ${value}`, running: 'Running', failed: 'Failed', done: 'Done'};
+  // TerminalBlock.tsx statusText / runState: an exit nothing was reported of has no status and no dot; the app would draw a green dot here.
   assert.deepEqual(terminalControlState({output: '\u001b[31mexit code 0\u001b[0m', command: '\u001b[1mls\u001b[0m', labels}),
-    {output: 'exit code 0', command: 'ls', status: 'Unknown exit', failed: false});
-  assert.equal(terminalControlState({exitCode: null, labels}).status, 'Unknown exit');
-  assert.equal(terminalControlState({exitCode: 0, labels}).status, 'Exit 0');
-  assert.equal(terminalControlState({exitCode: 7, labels}).failed, true);
+    {output: 'exit code 0', command: 'ls', status: undefined, failed: false});
+  assert.deepEqual([terminalRunState({exitCode: 0}), terminalRunState({exitCode: 3}), terminalRunState({exitCode: null}), terminalRunState({signal: 'SIGTERM'}),
+    terminalRunState({running: true, exitCode: 7}), terminalRunState({}), terminalRunState({exitCode: undefined, signal: undefined, running: false})],
+  ['done', 'error', 'error', 'error', 'ongoing', undefined, undefined]);
+  // An exit the Agent reported as settled without a code is the app's 「未正常退出」: words, a red dot, a failure — never a success.
+  assert.deepEqual(terminalControlState({exitCode: null, labels}), {output: '', command: '', status: 'Unknown exit', failed: true});
+  assert.equal(terminalControlState({exitCode: 0, labels}).status, undefined, 'a reported zero is the green dot\u2019s to say');
+  assert.equal(terminalControlState({exitCode: 0, labels}).failed, false);
+  assert.deepEqual([terminalControlState({exitCode: 7, labels}).status, terminalControlState({exitCode: 7, labels}).failed], ['Exit 7', true]);
   assert.equal(terminalControlState({signal: 'SIGTERM', labels}).status, 'Signal SIGTERM');
-  assert.equal(terminalControlState({running: true, exitCode: 7, labels}).status, 'Running');
+  assert.equal(terminalControlState({signal: 'SIGTERM', exitCode: 0, labels}).status, 'Signal SIGTERM', 'a signal is said before a code');
+  assert.equal(terminalControlState({running: true, exitCode: 7, labels}).status, undefined, 'a running command has no status words');
   assert.equal(terminalControlState({running: true, exitCode: 7, labels}).failed, false);
+  // The step row's badge takes the same words from the same exit.
+  assert.deepEqual([terminalStatusText({exitCode: 143}, labels), terminalStatusText({exitCode: 0}, labels), terminalStatusText({}, labels), terminalStatusText({running: true}, labels)],
+    ['Exit 143', undefined, undefined, undefined]);
+  assert.equal(terminalStatusText({exitCode: 2}), 'Exit code: 2', 'the words fall back to the block\u2019s own');
+  // TerminalBlock.tsx promptLabel: the directory\u2019s last segment, `~` for a home the caller knows, the path itself when it has no segment.
+  assert.deepEqual([terminalPromptLabel('/Users/bytedance/Workspace'), terminalPromptLabel('/work/'), terminalPromptLabel('C:\\work\\app'), terminalPromptLabel('/home/me', '/home/me'),
+    terminalPromptLabel('/home/me/', '/home/me'), terminalPromptLabel('/x', '/home/me'), terminalPromptLabel('/'), terminalPromptLabel('//'), terminalPromptLabel('relative/dir')],
+  ['Workspace', 'work', 'app', '~', '~', 'x', '/', '//', 'dir']);
+  assert.match(source, /const RECLAIMED_TERMINAL_GUTTER = '12px'/);
+  assert.match(source, /style: run \? undefined : \{'--rssh-native-terminal-gutter': RECLAIMED_TERMINAL_GUTTER\}/);
+  assert.match(source, /index === 0 && run \? h\(StateDot, \{state: run, className: 'rssh-native-terminal-run-state'\}\) : null/);
+  assert.match(source, /run \? h\('span', \{className: 'rssh-native-terminal-run-state-label'\}, stateWords\[run\]\) : null/);
+  assert.doesNotMatch(source, /rssh-native-terminal-line-whitespace': 'pre-wrap'/, 'the output is the app\u2019s pre: it does not wrap');
+  assert.match(source, /terminalPromptLabel\(props\.cwd, props\.home\)/);
 });
 
 test('native diff view preserves full old/new alignment and copies complete new text', () => {
@@ -119,14 +140,29 @@ test('a table fills the column unless it is wide, and a wide one keeps its bar h
   assert.match(css, /\.rssh-native-markdown-table-scroll\.rssh-native-markdown-table-wide:hover \{\s*overflow-x: scroll;/);
 });
 
-test('the terminal\u2019s status is the app\u2019s pill, red for a failure', () => {
+test('the terminal\u2019s status is the app\u2019s pill, drawn for a failure only and red; its copy control is the app\u2019s word alone; its run-state dot sits in the card\u2019s own gutter', () => {
   // Pill.module.css .pill with TerminalBlock.module.css .status over it.
   const pill = css.slice(css.indexOf('.rssh-native-terminal-pill {'), css.indexOf('.rssh-native-terminal-copy {'));
   for (const rule of ['display: inline-flex;', 'align-items: center;', 'gap: 4px;', 'height: var(--rssh-native-terminal-line-height);', 'padding: 0 8px;', 'border: none;',
     'border-radius: 999px;', 'corner-shape: round;', 'font-size: 12px;', 'line-height: 18px;', 'white-space: nowrap;', 'color: var(--dsw-alias-label-secondary);',
     'background: var(--dsw-alias-bg-layer-2);', 'position: sticky;', 'top: 0;', 'flex: none;']) assert.ok(pill.includes(rule), rule);
   assert.match(css, /\.rssh-native-terminal-status \{\s*color: var\(--dsw-alias-state-error-primary\);/);
-  assert.match(source, /className: classes\('rssh-native-terminal-pill', failed && 'rssh-native-terminal-status'\), role: 'status'/);
+  // The pill exists only with its failure colour: the row that draws it names both classes at once, and draws nothing without a status.
+  assert.match(source, /status \? h\('span', \{className: 'rssh-native-terminal-pill rssh-native-terminal-status', role: 'status'\}, status\) : null/);
+  // TerminalBlock.module.css .copyButton: a word alone, no icon, as tall as the terminal\u2019s line; the other copy controls keep their icon.
+  const copy = css.slice(css.indexOf('.rssh-native-terminal-copy {'), css.indexOf('.rssh-native-terminal-output {'));
+  for (const rule of ['flex: none;', 'position: sticky;', 'top: 0;', 'height: auto;', 'border: none;', 'padding: 0;', 'margin: 0;',
+    'font: var(--dsw-font-xs-13);', 'line-height: var(--rssh-native-terminal-line-height);']) assert.ok(copy.includes(rule), rule);
+  assert.match(source, /h\(CopyButton, \{text: output, labels, plain: true, className: 'rssh-native-terminal-copy'\}\)/);
+  assert.match(source, /h\(CopyButton, \{text: copyText, labels, iconOnly: true/);
+  // TerminalBlock.module.css .runState / .runStateLabel: the dot is out of flow in the card's own 30px gutter, its words for assistive technology are hidden.
+  assert.match(css, /\.rssh-native-terminal-run-state \{\s*position: absolute;\s*left: calc\(-1 \* var\(--rssh-native-terminal-gutter\) \+ 8px\);\s*top: calc\(var\(--rssh-native-terminal-line-height\) \/ 2\);\s*transform: translateY\(-50%\);/);
+  assert.match(css, /\.rssh-native-terminal-run-state-label \{\s*position: absolute;\s*width: 1px;\s*height: 1px;\s*overflow: hidden;\s*clip-path: inset\(50%\);\s*white-space: nowrap;/);
+  // The base card keeps the app's own font and line (TerminalBlock.module.css .block); the command's seat rebinds them (native-tool-row.css).
+  assert.match(css, /\.rssh-native-terminal-block \{\s*--rssh-native-terminal-radius: var\(--dsw-radius-lg\);\s*--rssh-native-terminal-line-height: 22px;\s*--rssh-native-terminal-font: var\(--dsw-font-markdown-code-block\);\s*--rssh-native-terminal-gutter: 30px;/);
+  // TerminalBlock.module.css .line: the output is `pre` and scrolls sideways; nothing in this sheet wraps it.
+  assert.match(css, /\.rssh-native-terminal-line \{\s*min-height: var\(--rssh-native-terminal-line-height\);\s*white-space: var\(--rssh-native-terminal-line-whitespace, pre\);/);
+  assert.doesNotMatch(css, /rssh-native-terminal-line-whitespace:\s*pre-wrap/);
   assert.match(source, /'data-terminal-banner': ''/); assert.match(source, /'data-terminal-prompt': ''/); assert.match(source, /'data-terminal-output': ''/);
   assert.match(source, /'data-command-text': ''/);
 });
@@ -172,14 +208,17 @@ test('named text and terminal blocks remain semantic sections', () => {
   }
 });
 
-test('native baseline keeps independent Host body and code font preferences', () => {
+test('native baseline keeps independent Host body and code font preferences for the text views; the terminal takes the app\u2019s own sizes from its seat', () => {
   assert.match(css, /font: var\(--dsw-font-markdown-base\)/);
   assert.match(css, /font: var\(--dsw-font-markdown-code-block\)/);
   assert.match(css, /font-size: var\(--dsh-content-font-size, 14px\)/);
   assert.match(css, /line-height: calc\(24px \+ var\(--dsh-content-font-delta, 0px\)\)/);
   assert.match(css, /font-size: var\(--dsh-code-font-size, 11px\)/);
   assert.match(css, /line-height: calc\(19px \+ var\(--dsh-code-font-delta, 0px\)\)/);
-  assert.match(css, /--rssh-native-terminal-font: var\(--dsh-code-font-size, 11px\)/);
+  // The terminal is no longer bound to the code font axis here: its seat gives it --dsw-font-markdown-code-block-small and an 18px line, as
+  // bash-sample.module.css .terminal does in the app (asserted in client-native-tool-row.test.mjs).
+  assert.doesNotMatch(css, /--rssh-native-terminal-font: var\(--dsh-code-font-size/);
+  assert.doesNotMatch(css, /--rssh-native-terminal-line-height: calc\(19px/);
   assert.match(css, /--dsh-font-family-code-default, monospace/);
   const capped = [...css.matchAll(/([^{}]+)\{([^{}]*max-height:[^{}]*)\}/g)].filter(match => /max-height:\s*\d+(?:px|vh|rem)/.test(match[2]));
   assert.equal(capped.length, 1);
@@ -200,7 +239,7 @@ test('where a way to go to a line is given, the number of each line of a diff th
   // A component is drawn at once, as React draws it, down to the elements it is made of.
   const React = { Fragment: 'Fragment', createElement: (type, props, ...children) => { const drawn = { ...(props || {}), children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false) }; return typeof type === 'function' ? type(drawn) : { type, props: drawn }; },
     useState: initial => [initial, () => {}], useId: () => 'block' };
-  const { DiffBlock, ReadBlock } = createNativeTextControls(React, { Button: 'Button', Icon: 'Icon', CopyButton: 'CopyButton' });
+  const { DiffBlock, ReadBlock } = createNativeTextControls(React, { Button: 'Button', Icon: 'Icon', CopyButton: 'CopyButton', StateDot: 'StateDot' });
   const flat = node => typeof node !== 'object' || !node ? [] : [node, ...(node.props.children || []).flatMap(flat)];
   const rows = block => flat(block).filter(node => typeof node.type === 'string' && node.props.className?.split(' ').includes('rssh-native-diff-line'));
   const numbers = line => line.props.children.filter(node => node.props.className?.split(' ').includes('rssh-native-read-gutter'));
@@ -237,7 +276,7 @@ test('a span of code in back ticks is drawn by the renderCode given for it where
   const React = { Fragment: 'Fragment', createElement: (type, props, ...children) => { const drawn = { ...(props || {}), children: children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false) }; return typeof type === 'function' ? type(drawn) : { type, props: drawn }; },
     useState: initial => [initial, () => {}], useId: () => 'text', useMemo: make => make() };
   const h = React.createElement;
-  const { MarkdownText } = createNativeTextControls(React, { Button: 'Button', Icon: 'Icon', CopyButton: 'CopyButton' });
+  const { MarkdownText } = createNativeTextControls(React, { Button: 'Button', Icon: 'Icon', CopyButton: 'CopyButton', StateDot: 'StateDot' });
   const seen = [];
   const renderCode = (token, index) => { seen.push([token.type, token.text, index]); return token.text.startsWith('/') ? h('mark', { key: index }, token.text) : undefined; };
   const flat = node => typeof node !== 'object' || !node ? [] : [node, ...(node.props?.children || []).flatMap(flat)];

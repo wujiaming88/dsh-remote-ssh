@@ -6,6 +6,7 @@ import {toolFlowModel,toolRowStatus,toolBodyParts,toolDetailTitles,rawDetailEntr
 import {AcpThought} from './thought.js';
 import {thoughtIsStreaming} from './thought-model.js';
 import {toolHeaderPresentation, toolInputPath, locationLine} from './tool-header-model.js';
+import {terminalStatusText} from './native-text-controls.js';
 const UiButton=ui.Button, UiInput=ui.Input;
 function AcpMarkdown(props) { return h(ui.MarkdownText, {text:props.text,labels:props.labels}); }
 function payloadItem(props,type,payload) {
@@ -146,15 +147,17 @@ function AcpResultText({text,labels}) {
   return h('div',{className:'rssh-flow-result'},h(AcpMarkdown,{text,labels:labels.markdown}));
 }
 function AcpToolBody({model,labels,t,rawInput}) {
+  // The app's conversation page caps a read at 8 lines and a diff at 9 (read-card-model.ts CHAT_READ_MAX_LINES, diff-card-model.ts
+  // CHAT_DIFF_MAX_LINES): the head and the tail stay, and the control between them shows the rest.
   const counts={},parts=toolBodyParts(model),generic=model.body==='generic';
   const input=generic&&rawInput!=null?fullPayloadText(rawInput):null;
   const outputs=parts.filter(part=>part.kind==='text');
   return h(React.Fragment,null,parts.filter(part=>part.kind!=='text').map(part=>{
     const key=part.kind+':'+(counts[part.kind]=(counts[part.kind]||0)+1);
     switch(part.kind) {
-      case 'diff':return h(ui.DiffBlock,{key,className:'rssh-native-tool-diff-body',diffs:part.diffs.map(d=>({path:String(d.path||''),oldText:d.oldText==null?null:String(d.oldText),newText:String(d.newText||'')})),labels:labels.diff,maxLines:20});
+      case 'diff':return h(ui.DiffBlock,{key,className:'rssh-native-tool-diff-body',diffs:part.diffs.map(d=>({path:String(d.path||''),oldText:d.oldText==null?null:String(d.oldText),newText:String(d.newText||'')})),labels:labels.diff,maxLines:9});
       case 'terminal':return h(ui.TerminalBlock,{key,...part,className:'rssh-native-tool-terminal-body',labels:labels.terminal,maxLines:Number.MAX_SAFE_INTEGER});
-      case 'read':return h(ui.ReadBlock,{key,className:'rssh-native-tool-read-body',label:part.label,lines:part.text.split('\n').map((text,i)=>({number:i+1,text})),totalLines:part.text.split('\n').length,labels:labels.read,maxLines:20});
+      case 'read':return h(ui.ReadBlock,{key,className:'rssh-native-tool-read-body',label:part.label,lines:part.text.split('\n').map((text,i)=>({number:i+1,text})),totalLines:part.text.split('\n').length,labels:labels.read,maxLines:8});
       default:return null;
     }
   }),input!==null||outputs.length?h('div',{className:'rssh-native-tool-io-card'},
@@ -177,8 +180,12 @@ export function AcpToolCard(props) {
   var header=toolHeaderPresentation({...model,rawInput:tool.rawInput},{subagent:!!sub});
   var compact=props.showProcessSummary===false;
   var title=(compact?model.title:header.labelKey?t(header.labelKey):header.title)||model.title||t('acp.tool');
-  var summary=processRowSummary(header.summary,props.showProcessSummary,model.failed,model.error);
-  var originalTitles=toolDetailTitles(tool,model);
+  // How the command ended, when the Agent reported an exit that failed (terminal-card-model.ts terminalExitLabel): the row then keeps
+  // its description and ends with the badge; a failure no reported exit explains shows the error's first line as its summary.
+  var exitLabel=model.failed?terminalStatusText(model.failureExit,props.labels.terminal)||null:null;
+  var summary=processRowSummary(header.summary,props.showProcessSummary,model.failed,model.error,exitLabel);
+  // What the row already says — its title and its summary — is not said again in the body (bash-sample.tsx draws a description once).
+  var originalTitles=toolDetailTitles(tool,model,{title,summary});
   var fullError=acpContentText(tool.errorMessage||tool.error||'');
   // Both of this row's links carry the proof, so the opener can tell an image
   // the agent read (which may sit outside the workspace) from any other path.
@@ -207,7 +214,7 @@ export function AcpToolCard(props) {
     h('span',null,t('acp.openOutputFailed'),
       h('code',null,openFailure))):null;
   return h(React.Fragment,null,h(Disclosure,{className:'rssh-tool-flow',icon:h(FlowIcon,{kind:header.icon}),title,
-    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,line:header.line,onOpenOutput:props.onOpenOutput&&openOutput,compact},
+    summary,running:model.running,failed:model.failed,status,nativeTool:{path:header.path,pathLabel:header.pathLabel,line:header.line,onOpenOutput:props.onOpenOutput&&openOutput,compact,exitLabel},
     // A notice about opening an output is said inside the tool's details: they are opened for it, and closing them puts the notice away.
     open:opened,onOpenChange:value=>{setOpened(value);if(!value){setUnopened(null);setOpenFailure(null);}},children:()=>h(React.Fragment,null,
       sub?h(AcpSubagentMeta,{...props,subagent:sub}):null,

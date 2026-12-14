@@ -63,7 +63,7 @@ test('native head/tail preview preserves all rows on expansion and complete copy
   assert.match(section('TextBlock'),/row\.number \?\? ''/);
 });
 
-test('terminal status is supplied-only, absent exit is not success, and empty output is metadata rather than payload',()=>{
+test('terminal status is supplied-only, absent exit is said by nothing and drawn as no success, and empty output is metadata rather than payload',()=>{
   const terminal=section('TerminalBlock');
   assert.match(terminal,/terminalControlState\(props\)/);
   assert.match(terminal,/h\(CopyButton, \{text: output/);
@@ -71,14 +71,15 @@ test('terminal status is supplied-only, absent exit is not success, and empty ou
   assert.match(terminal,/rssh-native-terminal-empty/);
   assert.doesNotMatch(terminal,/Number\(props\.exitCode\)|'done'|'failed'|rows = \[\{ text: label/);
   const unknown=terminalControlState({output:'\u001b[31mout\u001b[0m',command:'echo out'});
-  assert.equal(unknown.status,'No exit code');assert.equal(unknown.failed,false);assert.equal(unknown.output,'out');
-  assert.equal(terminalControlState({exitCode:0}).status,'Exit code: 0');
+  assert.equal(unknown.status,undefined);assert.equal(unknown.failed,false);assert.equal(unknown.output,'out');
+  assert.equal(terminalControlState({exitCode:0}).status,undefined,'a reported zero has no words: the green dot says it');
   assert.equal(terminalControlState({exitCode:0}).failed,false);
-  assert.equal(terminalControlState({exitCode:7}).failed,true);
+  assert.equal(terminalControlState({exitCode:7}).status,'Exit code: 7');assert.equal(terminalControlState({exitCode:7}).failed,true);
   assert.equal(terminalControlState({signal:'SIGTERM',exitCode:0}).status,'Signal: SIGTERM');
-  assert.equal(terminalControlState({running:true,signal:'SIGTERM',exitCode:7}).status,'Running');
+  assert.equal(terminalControlState({running:true,signal:'SIGTERM',exitCode:7}).status,undefined);
+  assert.equal(terminalControlState({exitCode:null}).status,'No exit code','an exit reported as settled without a code');
   const empty=terminalControlState({});assert.equal(empty.output,'');assert.equal(empty.command,'');
-  assert.equal(terminalControlState({labels:{noExitCode:'Unknown'}}).status,'Unknown');
+  assert.equal(terminalControlState({exitCode:null,labels:{noExitCode:'Unknown'}}).status,'Unknown');
 });
 
 test('text flow follows Host font axes without fixed vertical scroll cages or wide-table breakout',()=>{

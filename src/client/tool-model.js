@@ -16,8 +16,11 @@ export function rawDetailEntries(payload={}) {
   return entries;
 }
 const firstLine=value=>String(value||'').split(/\r?\n/,1)[0].trim();
-export function processRowSummary(summary,showProcessSummary,failed,error) {
-  if(failed&&error)return firstLine(error);
+// The row's summary. A failed row whose command's exit the Agent reported keeps its description: the row's badge (the app's
+// ExitCodeBadge) says how the command ended, as bash-sample.tsx keeps its description whenever an exit label is drawn. Only a
+// failure that no reported exit explains shows the error's first line instead.
+export function processRowSummary(summary,showProcessSummary,failed,error,exitLabel) {
+  if(failed&&error&&!exitLabel)return firstLine(error);
   return showProcessSummary===false?undefined:firstLine(summary);
 }
 export function toolRowStatus(model,tool={}) {
@@ -25,12 +28,15 @@ export function toolRowStatus(model,tool={}) {
 }
 // ACP adapters may repeat the entire command in title. Keep it once in the
 // native terminal surface, never once more as whitespace-collapsing prose.
-// Distinct descriptions remain visible and original fields remain in raw details.
-export function toolDetailTitles(tool,model) {
+// `row` is what the step row already shows, its title and its summary: the app draws a description once, in the row
+// (bash-sample.tsx), so a title or description that says the same is not repeated in the body. What differs from both — an
+// original tool name such as Read or Bash, whose row was given a localized title — stays once; every original field remains in raw details.
+export function toolDetailTitles(tool,model,row={}) {
   const commands=new Set([model.command,...model.terminals.map(terminal=>terminal.command)]
     .filter(value=>typeof value==='string'&&value.trim()).map(value=>value.trim()));
+  const shown=new Set([row.title,row.summary].filter(value=>typeof value==='string').map(value=>value.trim()));
   return [...new Set([tool.title,model.title,model.description]
-    .filter(value=>typeof value==='string'&&value.trim()&&!commands.has(value.trim())))];
+    .filter(value=>typeof value==='string'&&value.trim()&&!commands.has(value.trim())&&!shown.has(value.trim())))];
 }
 export function toolFlowModel(tool={}) {
   const content=Array.isArray(tool.content)?tool.content:[];
@@ -56,6 +62,8 @@ export function toolFlowModel(tool={}) {
     const result=acpNormalizeExit(status);return result.exitCode!==undefined&&result.exitCode!==0||!!result.signal;
   });
   const failed=tool.status==='failed'||(exit.exitCode!==undefined&&exit.exitCode!==0)||!!exit.signal||!!terminalFailure;
+  // The exit that explains a failure: that of the terminal that failed when one of several did, otherwise the call's own.
+  const failureExit=terminalFailure?acpNormalizeExit(terminalFailure.exitStatus??terminalFailure.exitCode):exit;
   const running=!failed&&['pending','in_progress'].includes(tool.status);
   const resolvedCommand=String(terminal.command||command);
   const resolvedOutput=typeof terminal.output==='string'?terminal.output:output;
@@ -73,7 +81,7 @@ export function toolFlowModel(tool={}) {
   // ACP adapters often use the command/path as the title too. Show it only once.
   const summary=preview===firstLine(title)?'':preview;
   return {title,summary,description,body,diffs,terminals,locations,command:resolvedCommand,cwd:String(terminal.cwd||tool.cwd||''),
-    output:resolvedOutput,textOutput:output,textOutputs,kind,exit,failed,running,name,
+    output:resolvedOutput,textOutput:output,textOutputs,kind,exit,failureExit,failed,running,name,
     error:firstLine(tool.errorMessage||tool.error||terminalFailure?.output|| (failed?resolvedOutput:''))};
 }
 

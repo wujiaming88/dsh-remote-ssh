@@ -5,11 +5,12 @@ import {h,NativeIcon} from './shared.js';
 
 import {turnSummaryText} from './turn-summary-model.js';
 
-export function NativeTurnSummary({summary,t,open,collapsible,controls,onToggle,failedCount=0,activityTitle=''}) {
+// The row says how the Turn ended and how long it took, in the app's words, and nothing of what it did: the app's row has no
+// activity title (TurnProcessNodeView.tsx), the step group's heading beneath it being where that is said.
+export function NativeTurnSummary({summary,t,open,collapsible,controls,onToggle,failedCount=0}) {
   const {label,parts}=turnSummaryText(summary,t);
-  const activity=activityTitle?` · ${activityTitle}`:'';
   const warning=failedCount?` · ${t('flow.hadFailures')} ${failedCount}`:'';
-  const title=label+parts.map(part=>part.text).join('')+activity+warning;
+  const title=label+parts.map(part=>part.text).join('')+warning;
   return h(collapsible?'button':'div',{
     className:'rssh-turn-summary',type:collapsible?'button':undefined,
     'data-open':open?'':undefined,'data-status':summary.status,
@@ -19,7 +20,6 @@ export function NativeTurnSummary({summary,t,open,collapsible,controls,onToggle,
     onClick:collapsible?onToggle:undefined,
   },h('span',{className:'rssh-turn-summary-label'},label,
     parts.length?h('time',{dateTime:`PT${summary.seconds}S`},parts.map((part,index)=>h('span',{key:index,className:part.numeric?'rssh-turn-summary-number':undefined},part.text))):null,
-    activity?h('span',{className:'rssh-turn-summary-activity'},activity):null,
     warning?h('span',{className:'rssh-turn-summary-warning'},warning):null),
     collapsible?h(NativeIcon,{name:'chevron-down',size:14,className:'rssh-turn-summary-chevron','aria-hidden':true}):null);
 }

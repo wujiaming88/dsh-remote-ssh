@@ -53,6 +53,23 @@ test('failure summaries take precedence even when compact hides normal summaries
   const tool={kind:'execute',title:'Long original command title',rawInput:{command:'printf full'},status:'failed',error:'Permission denied\nfull detail'};
   assert.equal(header(tool,true).summary,'Permission denied');
 });
+test('a failing command whose exit the Agent reported keeps its description as the summary; only a failure no reported exit explains shows the error',()=>{
+  // bash-sample.tsx: `settlementLine` gives way to the error only when no exit label is drawn; terminalExitLabel draws one for a reported failing exit.
+  const tool={kind:'execute',title:'List the files',rawInput:{command:'ls'},description:'List the files',status:'failed',error:'Permission denied\nfull detail',exitStatus:{exitCode:2}};
+  const model=toolFlowModel(tool);
+  assert.deepEqual([model.failed,model.failureExit],[true,{exitCode:2,signal:undefined,running:false}]);
+  assert.equal(processRowSummary('List the files',true,true,model.error,'Exit code: 2'),'List the files','with the badge, the description stays');
+  assert.equal(processRowSummary('List the files',true,true,model.error),'Permission denied','without one, the error\u2019s first line');
+  assert.equal(processRowSummary('List the files',false,true,model.error,'Exit code: 2'),undefined,'a compact row still shows no ordinary summary');
+  assert.equal(processRowSummary('List the files',true,false,''),'List the files');
+  // A failure with a reported clean exit (the call failed for a reason the exit does not say) has no badge and shows the error.
+  const clean=toolFlowModel({...tool,exitStatus:{exitCode:0}});
+  assert.deepEqual([clean.failed,clean.failureExit.exitCode],[true,0]);
+  // One failing terminal among several is the exit the badge names.
+  const several=toolFlowModel({kind:'execute',title:'Two',rawInput:{command:'a'},status:'completed',terminals:[{command:'a',exitCode:0},{command:'b',exitCode:9}]});
+  assert.equal(several.failureExit.exitCode,9);
+  assert.equal(toolFlowModel({kind:'execute',title:'Two',status:'completed',terminals:[{command:'a',exitCode:0}]}).failureExit.exitCode,0);
+});
 test('row Enter/Space toggle once; child file keys do not reach row toggle',()=>{
   let toggles=0,prevented=0,stopped=0;
   for(const key of ['Enter',' ']) {
@@ -110,8 +127,13 @@ test('native body views retain full commands, output, raw errors, sources and ch
   parse(disclosure,{ecmaVersion:'latest',sourceType:'module'});
   for(const name of ['DiffBlock','TerminalBlock','ReadBlock'])assert.match(cards,new RegExp('h\\(ui\\.'+name));
   assert.match(cards,/className:'rssh-native-tool-terminal-body',labels:labels\.terminal,maxLines:Number\.MAX_SAFE_INTEGER/);
-  assert.match(cards,/originalTitles=toolDetailTitles\(tool,model\)/);
+  assert.match(cards,/originalTitles=toolDetailTitles\(tool,model,\{title,summary\}\)/);
   assert.match(read('tool-model.js'),/\[tool\.title,model\.title,model\.description\]/);
+  assert.match(cards,/var exitLabel=model\.failed\?terminalStatusText\(model\.failureExit,props\.labels\.terminal\)\|\|null:null/);
+  assert.match(cards,/compact,exitLabel\},/);
+  // The app's conversation page caps a read at 8 lines and a diff at 9 (read-card-model.ts, diff-card-model.ts).
+  assert.match(cards,/labels:labels\.diff,maxLines:9\}/);assert.match(cards,/labels:labels\.read,maxLines:8\}/);
+  assert.match(cards,/CHAT_READ_MAX_LINES/);assert.match(cards,/CHAT_DIFF_MAX_LINES/);
   assert.match(cards,/\['title','name','command','errorMessage','error','exitStatus','exitCode'\]/);
   assert.match(cards,/h\(AcpMarkdown,\{text,labels:labels\.markdown\}\)/);
   assert.doesNotMatch(cards,/lines\.slice\(0,20\)/);
@@ -119,6 +141,37 @@ test('native body views retain full commands, output, raw errors, sources and ch
   assert.match(cards,/h\(AcpSourceFallback,\{item,t,fallback:props\.sourceFallback\}\)/);
   assert.match(css,/max-height: 150px; overflow-y: auto/);
   assert.match(css,/--rssh-native-terminal-output-max-height: 224px/);
+  // bash-sample.module.css .terminal (DSH 0.3.0-rc.1): the command's seat gives the terminal the small code-block font, an 18px line and a wrapped command.
+  assert.match(css,/\.rssh-tool-flow \.rssh-native-tool-terminal-body \{ --rssh-native-terminal-font: var\(--dsw-font-markdown-code-block-small\); --rssh-native-terminal-line-height: 18px; --rssh-native-terminal-command-whitespace: pre-wrap; --rssh-native-terminal-output-max-height: 224px; border: \.5px solid var\(--dsw-alias-border-l1\); \}/);
+  // ExitCodeBadge.module.css: a neutral tag with a 4px failure dot at the end of the row.
+  assert.match(css,/\.rssh-native-tool-exit-badge \{ flex: none; margin-left: 8px; gap: 5px; \}/);
+  assert.match(css,/\.rssh-native-tool-exit-dot \{ flex: none; width: 4px; height: 4px; border-radius: 50%; corner-shape: round; background: var\(--dsw-alias-state-error-primary\); \}/);
+  // ExitCodeBadge.tsx: the badge is a Tag of the neutral tone with an aria-hidden dot before the label, drawn once (not in the shimmering copy).
+  assert.match(row,/!decoration&&exitLabel\?h\(ui\.Tag,\{tone:'neutral',className:'rssh-native-tool-exit-badge'\},\s*h\('span',\{className:'rssh-native-tool-exit-dot','aria-hidden':true\}\),exitLabel\):null/);
+  assert.match(row,/failed&&!exitLabel\?' rssh-native-tool-error-summary':''/,'the summary is red only when no badge says how the command ended');
+  assert.match(row,/ExitCodeBadge\.tsx \(cd3285d1d3caab3cf463ed64827e3aeebca3374ec54030e3f3d87a14d0e551b5\)/);
+});
+test('the exit badge is drawn as the app draws it, once, from a reported failing exit only',()=>{
+  // Drawn with just enough React to hold the tree, as the text controls' tests are: the row's own source, with its free names handed to it.
+  const React={Fragment:'Fragment',createElement:(type,props,...children)=>{const drawn={...(props||{}),children:children.flat(Infinity).filter(child=>child!==null&&child!==undefined&&child!==false)};return typeof type==='function'?type(drawn):{type,props:drawn};}};
+  const h=React.createElement,ui={Tag:'Tag'};
+  const node=ast.body.find(node=>node.type==='ExportNamedDeclaration'&&node.declaration?.id?.name==='NativeToolRow').declaration;
+  const NativeToolRow=new Function('h','React','NativeIcon','ui','nativeToolFileTarget','nativeToolFileKeyDown','nativeToolRowKeyDown','return ('+row.slice(node.start,node.end)+')')(h,React,()=>null,ui,fileTarget,fileKey,rowKey);
+  const flat=tree=>typeof tree!=='object'||!tree?[]:[tree,...(tree.props?.children||[]).flatMap(flat)];
+  const badges=tree=>flat(tree).filter(node=>node.type==='Tag');
+  const summaries=tree=>flat(tree).filter(node=>node.type==='span'&&node.props.className.split(' ').includes('rssh-native-tool-summary'));
+  const draw=props=>NativeToolRow({title:'运行命令',summary:'List the files',icon:'icon',open:false,id:'id',trigger:()=>{},toggle:()=>{},...props});
+  const failed=draw({failed:true,exitLabel:'退出码 2'});
+  assert.deepEqual(badges(failed).map(node=>[node.props.tone,node.props.className,node.props.children.map(child=>typeof child==='object'?[child.type,child.props.className,child.props['aria-hidden']]:child)]),
+    [['neutral','rssh-native-tool-exit-badge',[['span','rssh-native-tool-exit-dot',true],'退出码 2']]],'a neutral tag: a hidden dot, then the words');
+  assert.deepEqual(summaries(failed).map(node=>[node.props.className,node.props.children]),[['rssh-native-tool-summary',['List the files']]],'the description stays, not in the error colour');
+  assert.deepEqual(summaries(draw({failed:true})).map(node=>node.props.className),['rssh-native-tool-summary rssh-native-tool-error-summary'],'a failure no badge explains keeps the red error line');
+  assert.deepEqual(badges(draw({failed:true})),[],'no reported exit, no badge');
+  // The row draws the label it is given; the card gives one for a failure only (cards.js: `model.failed?…||null:null`, client-command-display.test.mjs).
+  assert.equal(badges(draw({exitLabel:'退出码 2'})).length,1);
+  assert.deepEqual(badges(draw({running:true})),[]);
+  assert.equal(badges(draw({failed:true,summary:'',exitLabel:'信号 SIGTERM'})).length,1,'without a summary the badge follows the title alone');
+  assert.equal(flat(draw({failed:true,exitLabel:'退出码 2',running:true})).filter(node=>node.type==='Tag').length,1,'the shimmering copy of the row carries no second badge');
 });
 test('native CSS parses without warnings and bounded process owns the scrollport',async()=>{
   assert.equal((await transform(css,{loader:'css'})).warnings.length,0);
