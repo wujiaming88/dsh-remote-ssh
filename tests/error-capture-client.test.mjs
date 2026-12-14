@@ -105,18 +105,18 @@ test('a Host setting the Host refuses to save is put back, and said with the plu
   mount(SettingsSection,{},hooks);await settle();let tree=mount(SettingsSection,{},hooks);
   const box=label=>nodes(tree,node=>node.props?.label===label&&typeof node.props?.onChange==='function')[0];
   const alerts=()=>byRole(tree,'alert').map(text).filter(Boolean);
-  assert.ok(box('rssh.settings.preventSleepEnable')&&box('rssh.settings.kerberosEnable'),'both settings are offered');
+  assert.ok(box('rssh.settings.preventSleepTitle')&&box('rssh.settings.kerberosTitle'),'both settings are offered');
   // A refusal that the Host signs without a word.
-  box('rssh.settings.preventSleepEnable').props.onChange(false);await settle();tree=mount(SettingsSection,{},hooks);
+  box('rssh.settings.preventSleepTitle').props.onChange(false);await settle();tree=mount(SettingsSection,{},hooks);
   assert.deepEqual(alerts(),['rssh.settings.preventSleepFailed'],'the plugin\u2019s sentence is shown — not "HTTP 200"');
-  assert.equal(box('rssh.settings.preventSleepEnable').props.checked,true,'and the setting is put back');
+  assert.equal(box('rssh.settings.preventSleepTitle').props.checked,true,'and the setting is put back');
   // A refusal in the Host's words.
   refusal={ok:false,error:{code:'asleep',message:'the Host cannot stay awake'}};
-  box('rssh.settings.kerberosEnable').props.onChange(false);await settle();tree=mount(SettingsSection,{},hooks);
-  assert.equal(alerts().at(-1),'the Host cannot stay awake');assert.equal(box('rssh.settings.kerberosEnable').props.checked,true);
+  box('rssh.settings.kerberosTitle').props.onChange(false);await settle();tree=mount(SettingsSection,{},hooks);
+  assert.equal(alerts().at(-1),'the Host cannot stay awake');assert.equal(box('rssh.settings.kerberosTitle').props.checked,true);
   // A request that was not answered at all.
   status=503;refusal=undefined;
-  box('rssh.settings.preventSleepEnable').props.onChange(false);await settle();tree=mount(SettingsSection,{},hooks);
+  box('rssh.settings.preventSleepTitle').props.onChange(false);await settle();tree=mount(SettingsSection,{},hooks);
   assert.equal(alerts()[0],'HTTP 503','the status is what there is to say then');
   await none();
 });

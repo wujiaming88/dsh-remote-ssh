@@ -18,6 +18,7 @@ import {personTurnRunning} from './events.js';
 import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
 import {ConnectionStatusBar,useConnectionGrace} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog,slowStartNote} from './status.js';
+import {EmptyHero} from './empty-hero.js';
 import {AttachmentList, ToolImagePreview} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
 import {toolImageSource} from './output-image-model.js';
@@ -440,7 +441,11 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 [['more',t('acp.historyLoadOlder')],['loading',t('acp.historyLoadingOlder')],['error',t('acp.historyRetryOlder')],['start',t('acp.historyStart')]]
                   .map(([kind,label])=>h('span',{key:kind,'aria-hidden':kind===historyState?undefined:true,className:kind===historyState?undefined:'rssh-history-hidden'},label)))):null,
             hasVisibleContent?h(Transcript,{guardItems:true,items:withQuestionAnswers(state.items,answers),running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
-            !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
+            // A conversation without a message yet is not told what it could do (rc.150 and before wrote 「发送消息，或从命令面板…」 here): as the app's
+            // new-session page has its hero in the middle of the page, what was settled when this conversation was started stands here — its Agent, its
+            // directory and its permission, and nothing that was not (src/client/empty-hero.js). A Session that has ended runs nothing: the bar says so, and
+            // nothing stands in the middle.
+            !hasVisibleContent&&!state.running&&!waiting&&state.connected&&!remoteStatus.closed?h(EmptyHero,{backend,state}):null,
             h(RunningTail,{state:tail,t}))),
         scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});

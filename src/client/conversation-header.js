@@ -5,7 +5,8 @@
  * The title at the left, in the app's own title style, as wide as it is and no
  * wider than a long title needs. One small gap after it, what the Session, its
  * Agent and its host report, in three groups parted by one thin rule: the
- * Session's state as the app's own mark for it, with what it has running; the
+ * Session's state as the app's own mark for it when it has one — a Session at
+ * rest has none, as in the app's own header — with what it has running; the
  * use of its host, one item for each part that was read; and how long ago it
  * was last active. Then what can be done, as the app's own header does it:
  * icon controls of one size and one kind, in one order — a terminal, the files,

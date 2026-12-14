@@ -134,7 +134,6 @@ export default {
   "acp.pathOutsideWorkspace": "无法在这里打开：",
   "acp.openOutputFailed": "输出没有打开：",
   "acp.pathOutsideWorkspaceWhy": "　它在远端工作区之外，侧边栏只能浏览工作区内的文件。",
-  "acp.emptyHint": "发送消息，或从命令面板插入 /命令、/skills。",
   "acp.contextLabel": "上下文用量",
   "acp.close": "关闭",
   "acp.stop": "停止",

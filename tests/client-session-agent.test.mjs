@@ -19,7 +19,7 @@ registerHooks({resolve(specifier,context,next){
   if(url==='dsh-test:agent-shared')return{format:'module',source:"const s=globalThis.__dshClientAgentTest;export const h=s.h,ui=s.ui,NAMESPACE=s.NAMESPACE;",shortCircuit:true};
   return next(url,context);
 }});
-const {RemoteSessionStatus,installSessionStatus,sessionAgentPresentation}=await import('../src/client/session-status.js?agent-tests');
+const {RemoteSessionStatus,RemoteSessionHoverStatus,installSessionStatus,sessionAgentPresentation}=await import('../src/client/session-status.js?agent-tests');
 const source=readFileSync(new URL('../src/client/session-status.js',import.meta.url),'utf8');
 
 // The row's component as the Sidebar's seat hands it the row: the row's Session, a Hook reading the plugin's one overview, and the plugin's words.
@@ -74,6 +74,25 @@ test('a state without a known mark draws the status alone, as it always did: the
   for(const status of ['idle','stopped','unknown','disconnected'])assert.equal(row(entry(status,'claude')).props.role,undefined,status);
 });
 
+test('the hover card of a row gets one line for the remote Session\u2019s state — the app\u2019s dot and the words the row\u2019s own mark stands for — and none while the remote Session is at rest',()=>{
+  const line=(entry,sessionId='s')=>drawn(RemoteSessionHoverStatus({sessionId,useRemoteSessionStatuses:read=>read({byId:{[sessionId]:entry}}),t:key=>key}));
+  // The app's own card says 「空闲」 over a remote Session whose turn runs (its statuses know no remote Session); this line says what the Host says.
+  const tree=line(entry('running'));
+  assert.equal(tree.type,'div');assert.equal(tree.props.className,'rssh-hover-status','a line of the card, in the app\u2019s own style for its status lines');assert.equal(tree.props['data-remote-status'],'ongoing');
+  assert.deepEqual(tree.children,[{type:StateDot,props:{state:'ongoing'},children:[]},{type:'span',props:{},children:['sessionStatus.running']}]);
+  for(const [status,extra,state,label] of [['waiting',{waitingFor:'permission'},'warning','sessionStatus.permission'],['waiting',{waitingFor:'elicitation'},'warning','sessionStatus.elicitation'],
+    ['waiting',{},'warning','sessionStatus.waiting'],['completed',{completionUnread:true},'done','sessionStatus.completed'],['error',{},'error','sessionStatus.error']]){
+    const drawnLine=line({sessionId:'s',status,...extra});
+    assert.deepEqual([drawnLine.children[0].props.state,drawnLine.children[1].children],[state,[label]],status);
+  }
+  // At rest, as at the head of the row: nothing — no line, no dot, no word. Nor for a Session the Host has not confirmed.
+  for(const status of ['idle','stopped','unknown','disconnected'])assert.equal(line(entry(status)),null,status);
+  assert.equal(line({sessionId:'s',status:'completed'}),null,'a completion that was seen');
+  assert.equal(line(entry('running','claude','other')),null,'an entry of another Session');
+  assert.equal(line(undefined),null,'no entry');
+  assert.equal(line(entry('running'),''),null,'no Session named');
+});
+
 test('nothing is drawn for a row the Host has not confirmed: no entry, or an entry of another Session',()=>{
   for(const none of [undefined,null,false,{},entry('running','claude','other')])assert.equal(row(none),null);
   assert.equal(row(entry('running','claude'), ''),null,'no Session named');
@@ -81,13 +100,16 @@ test('nothing is drawn for a row the Host has not confirmed: no entry, or an ent
 
 test('the row\u2019s mark is offered to the app in the Sidebar\u2019s leading cell only, once, under the plugin\u2019s own name, with the one overview it reads',()=>{
   const calls=[],registrations=[];const store={getSnapshot:()=>({byId:{}}),subscribe:()=>()=>{}};
-  const dispose=installSessionStatus({slots:{inject(name,fn){calls.push(name);return fn();},register(options,component){registrations.push({options,component});return()=>{};}}},store);
-  assert.deepEqual(calls,['sidebar.session.row.leading']);assert.equal(registrations.length,1,'one registration for every row: none per row');
+  const disposed=installSessionStatus({slots:{inject(name,fn){calls.push(name);return fn();},register(options,component){registrations.push({options,component});return()=>{};}}},store);
+  assert.deepEqual(calls,['sidebar.session.row.leading','sidebar.session.row.hover']);assert.equal(registrations.length,2,'one registration for every row and one for its hover card: none per row');
+  assert.equal(disposed.length,2,'each declaration gives back its own disposal');
   const [registered]=registrations;
   assert.equal(registered.options.name,'sidebar.session.row.leading');assert.equal(registered.options.id,'remote-ssh.status');assert.equal(registered.options.order,0);
   assert.equal(registered.options.locale,'namespace');assert.equal(registered.options.inject().hooks.remoteSessionStatuses,store);
   const offered=registered.component({});assert.equal(offered.type,RemoteSessionStatus,'what is registered is the row\u2019s component itself, through the guard');assert.deepEqual(offered.props,{});
-  assert.equal(typeof dispose,'function');
+  assert.equal(registrations[1].options.name,'sidebar.session.row.hover');assert.equal(registrations[1].options.id,'remote-ssh.hover-status');
+  assert.equal(registrations[1].options.inject().hooks.remoteSessionStatuses,store,'the hover card reads the same overview');
+  assert.equal(registrations[1].component({}).type,RemoteSessionHoverStatus);
   // Nothing is registered beside the row's time any more for the mark, and nothing in the page looks for the app's rows.
   assert.doesNotMatch(source,/sidebar\.session\.row\.trailing|MutationObserver|querySelector|closest\(|data-row-key|_title_|insertBefore|previousSibling/);
   assert.equal(readFileSync(new URL('../src/client/index.js',import.meta.url),'utf8').includes('session-agent'),false,'no module of the mark\u2019s own is loaded any more');

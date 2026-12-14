@@ -28,7 +28,7 @@ export function createUi(React) {
     
     
 
-    const {Button,Input,SelectField,Checkbox,Tag,StateDot}=createNativeControls(React);
+    const {Button,Input,SelectField,Checkbox,Tag,StateDot,Switch}=createNativeControls(React);
     function Icon(props) {
       const {path,children,...rest}=props;
       const aliases={gauge:'usage',chevron:'chevron-down',folder:'folder-open'};
@@ -70,7 +70,7 @@ export function createUi(React) {
     }
     const {TextBlock,ReadBlock,DiffBlock,TerminalBlock,MarkdownText}=createNativeTextControls(React,{Button,Icon,CopyButton,StateDot});
 
-    Object.assign(exports, { Button: Button, Input: Input, SelectField, Checkbox: Checkbox, Menu: Menu, Modal: Modal, Tag: Tag, StateDot: StateDot,
+    Object.assign(exports, { Button: Button, Input: Input, SelectField, Checkbox: Checkbox, Menu: Menu, Modal: Modal, Tag: Tag, StateDot: StateDot, Switch: Switch,
       IconSendOutlineRegular: icon('send'), IconGaugeOutlineRegular: icon('gauge'), IconChevronDownOutlineRegular: icon('chevron'), IconFolderOpenOutline16: icon('folder'), IconSidebarOutlineRegular: icon('sidebar'), FileTypeIcon: FileTypeIcon,
       CopyButton: CopyButton, TextBlock: TextBlock, MarkdownText: MarkdownText, DiffBlock: DiffBlock, ReadBlock: ReadBlock, TerminalBlock: TerminalBlock });
     return exports;

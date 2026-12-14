@@ -538,6 +538,59 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('a conversation without a message yet shows in the middle of its area what was settled when it was started — its Agent, its directory and its permission — and no longer the sentence about what could be done there; the first message takes it away', async t => {
+    const config = { modes: { currentModeId: 'acceptEdits', availableModes: [{ id: 'plan', name: 'Plan' }, { id: 'acceptEdits', name: 'Accept edits' }] },
+      models: { configId: 'model', currentValue: 'm1', options: [{ value: 'm1', name: 'Model One' }] } };
+    const page = await up(t, { snapshot: agent({ config }) });
+    try {
+      const hero = () => one(page.view(), '[data-empty-hero]');
+      assert.ok(hero(), 'the block stands in the transcript, as the sentence did');
+      assert.ok(hero().closest('.rssh-transcript-column'), 'inside the transcript column');
+      assert.equal(text(one(hero(), '.rssh-hero-headline')), 'Claude Code', 'the Agent the conversation runs, by its name');
+      assert.ok(one(hero(), '.rssh-hero-mark .rssh-agent-mark'), 'with its own mark');
+      assert.deepEqual(all(hero(), '.rssh-hero-chip').map(text), ['/work/app', 'Accept edits'], 'and under it the directory it works in and the permission, as the Agent names the mode it is in');
+      assert.deepEqual(all(hero(), '.rssh-hero-chip').map(node => node.getAttribute('aria-label')), ['远端工作区: /work/app', '权限: Accept edits'], 'each named for what cannot see its glyph');
+      assert.deepEqual(all(hero(), 'button'), [], 'and nothing in it is a control: the workspace and the Agent are fixed once the conversation is started');
+      const said = text(hero());
+      for (const word of ['Model One', '发送消息', '命令面板', '预览版', '探索未至之境']) assert.ok(!said.includes(word), `neither the model nor 「${word}」: nothing is drawn that was not settled for this conversation`);
+      assert.equal(one(page.view(), '.ra-acp-empty-state'), null, 'and the sentence that stood here is gone');
+      // The composer's own seat names the same mode, as the control that changes it.
+      assert.equal(one(page.view(), '.rssh-permission-select').getAttribute('aria-label'), '模式: Accept edits');
+      // The mode the Agent reports is the one drawn: a change of mode changes the block with the seat.
+      page.the.answer('acpSetMode', () => ({ ok: true, session: agent({ config: { ...config, modes: { ...config.modes, currentModeId: 'plan' } } }) }));
+      await clickOn(one(page.view(), '.rssh-permission-select')); await clickOn(one(page.container, '[data-menu-item-id="plan"]')); await settle();
+      assert.equal(all(hero(), '.rssh-hero-chip').map(text)[1], 'Plan', 'the block follows what the Agent then reports');
+      // The first message takes the block away.
+      await typeInto(page.editor(), 'Hello'); await keyOn(page.editor(), 'Enter'); await answerTurn(page, 'Hello', 'Hi there');
+      assert.equal(hero(), null, 'once the conversation has a message');
+    } finally { await page.unmount(); }
+    // An Agent that reports no mode keeps a policy of its own: named as the start form named the permission chosen for it.
+    const pi = await up(t, { backend: session({ backend: { type: 'pi', permission: 'default' } }), snapshot: agent({ agent: 'pi' }) });
+    try {
+      assert.equal(text(one(pi.view(), '.rssh-hero-headline')), 'Pi');
+      assert.deepEqual(all(pi.view(), '.rssh-hero-chip').map(text), ['/work/app', 'Pi 自主工具策略']);
+      assert.equal(one(pi.view(), '.rssh-permission-select'), null, 'while the composer, as before, offers no mode for it');
+    } finally { await pi.unmount(); }
+    // Nothing is drawn in the middle before the conversation is connected, nor while a turn runs without a message on the page.
+    const waiting = await open(t);
+    try {
+      await settle();
+      assert.equal(connected(waiting), false, 'the subscription has not answered yet');
+      assert.equal(one(waiting.view(), '[data-empty-hero]'), null, 'and nothing stands in the middle');
+      await untilConnected(waiting);
+      assert.ok(one(waiting.view(), '[data-empty-hero]'), 'until it has');
+    } finally { await waiting.unmount(); }
+    const running = await up(t, { snapshot: agent({ busy: true }) });
+    try { assert.equal(one(running.view(), '[data-empty-hero]'), null, 'a running turn has no block, as it had no sentence'); }
+    finally { await running.unmount(); }
+    // A Session that ended elsewhere with no message runs nothing, and the block names nothing.
+    const ended = await up(t);
+    try {
+      await ended.the.live(event(1, { type: 'session', session: { status: 'closed' } }));
+      assert.equal(one(ended.view(), '[data-empty-hero]'), null, 'the bar alone says what became of it');
+    } finally { await ended.unmount(); }
+  });
+
   test('text selected in the conversation can be quoted into the composer or asked about in the side chat, from one toolbar that stays inside the window', async t => {
     const earlier = [event(1, { type: 'user_message', requestId: 'r0', text: 'Why?' }), event(2, { type: 'text', messageId: 'm0', text: 'The login page is in src/login.js' }), event(3, { type: 'stop', stopReason: 'end_turn', busy: false })];
     let accepts = true;
@@ -823,7 +876,7 @@ if (!installed || !uiDeps) {
       await ended.the.live(event(1, { type: 'session', session: { status: 'closed' } }));
       assert.match(text(one(ended.view(), '.rssh-connection-bar')), /远端会话已结束，历史记录为只读。/, 'the bar says the Session has ended');
       assert.ok(one(ended.view(), 'textarea.rssh-native-composer-input') === null && one(ended.view(), '.rssh-native-queue-dock') === null, 'and there is nothing left to write or queue with');
-      assert.match(text(ended.view()), /发送消息，或从命令面板插入/, 'while what was said stays');
+      assert.equal(one(ended.view(), '[data-empty-hero]'), null, 'and nothing stands in the middle of an empty conversation that has ended: nothing runs in it to be named');
     } finally { await ended.unmount(); }
     const failed = await up(t);
     try {

@@ -1,0 +1,100 @@
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/HeroShell.module.css
+ * (SHA-256 ffdbd0005ff295ce8d1e0ac586e52cd796fdbf239284d8937242e269ee95e528): .root (the 24px at the sides), .stack (the column), .headline (the mark and the
+ * title on one centred line, 26px/32px at weight 500), .fishHitbox (the mark's box), .workspace (the chip: 16px glyph, 4px, label, 28px high, 13px/20px at
+ * weight 500, as wide as 360px), .folder / .seatIcon (the glyph in the primary label colour), .workspaceLabel / .seatLabel (the label gives way with an ellipsis);
+ * dsh-client-ui-conversation/src/client/skeleton/ConversationRoot.module.css
+ * (SHA-256 6cb7ba6f9a2abfd616561708c2a0fdffb07961d81a649e6bd33aef8494350674): .composerHero (the stack as wide as the input card, 8px between its rows),
+ * .heroWorkspaceRow (the row under the headline: 2px between its chips, 4px above, 16px at the right and 20px at the left);
+ * dsh-client-ui-agent-preset/src/client/AgentPresetSeat.module.css
+ * (SHA-256 f682bfaeb6fb7de202ae160b4581981dff7ad5c01def8adc341aa389723d6a64): .seat (the second chip, as wide as 240px).
+ * The values are kept as the sources write them; only the class names are the plugin's. The sources' modules are hashed classes; these are the plugin's own
+ * names, as every copied sheet of the plugin's is.
+ * Not copied: .previewBadge (the app's 「预览版」 badge names the app's release, not this conversation), the hover swim of the fish, .body / .workspaceRow /
+ * .workspaceRow's z-index (the app's composer card and its picker are not in this block), the chips' hover and pressed fills and their chevrons (the chips
+ * here state and are not controls), the modal fields, and .composerHero's 32px foot and centring (the app's composer travels with its hero; this block stands
+ * in the transcript's area, where the column's own centring places it — styles.css, .rssh-transcript-column). */
+
+/* The stack: as wide as the composer's card below it (the column plus the card's clearance on each side), so the chips keep the card's lines; centred in
+   the transcript's column by its own auto margins. */
+.rssh-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: calc(100% + 2 * var(--dsh-composer-side-clearance, 16px));
+  margin: auto calc(-1 * var(--dsh-composer-side-clearance, 16px));
+}
+
+/* The headline: the Agent's mark (34px, where the app keeps its fish) and its name, centred, wrapping when they no longer fit on one line. */
+.rssh-hero-headline {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  row-gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 24px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 500;
+}
+
+.rssh-hero-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The Agent's mark is the same one the Session's row and the start form show (styles.css, .rssh-agent-mark), at the size the app gives its hero mark. */
+.rssh-hero-mark > .rssh-agent-mark {
+  width: 34px;
+  height: 34px;
+}
+
+.rssh-hero-title {
+  min-width: 0;
+}
+
+/* The row of what else was settled: the directory at the left, the permission beside it, as the app keeps its chips. */
+.rssh-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-top: 4px;
+  padding: 0 16px 0 20px;
+}
+
+.rssh-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(100%, 360px);
+  min-height: 28px;
+  padding: 0 8px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rssh-hero-chip[data-hero='permission'] {
+  max-width: min(100%, 240px);
+}
+
+.rssh-hero-chip > svg {
+  flex: none;
+  color: var(--dsw-alias-label-primary);
+}
+
+.rssh-hero-chipLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

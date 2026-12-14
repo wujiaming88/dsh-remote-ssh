@@ -86,29 +86,39 @@ test('every status has distinct Chinese and English remote-specific accessible c
   assert.equal(new Set(Object.values(messages.en)).size, labels.size);
 });
 
-test('registration is declaration-aware, leading-only and shares the supplied observable', () => {
+test('registration is declaration-aware, reads the one overview, and offers the row\u2019s head and its hover card each one seat', () => {
   const store = { getSnapshot: () => ({ byId: {} }), subscribe: () => () => {} };
-  const component = () => { throw Error('No renderer is invoked by these tests'); };
-  const install = new Function('NAMESPACE', 'RemoteSessionStatus', 'guarded',
-    `${exported('installSessionStatus')}\nreturn installSessionStatus;`)('namespace', component, value => value);
-  let callback, options, registeredComponent, disposed = 0;
+  const components = { RemoteSessionStatus: () => { throw Error('No renderer is invoked by these tests'); }, RemoteSessionHoverStatus: () => { throw Error('No renderer is invoked by these tests'); } };
+  const install = new Function('NAMESPACE', 'RemoteSessionStatus', 'RemoteSessionHoverStatus', 'guarded',
+    `${exported('installSessionStatus')}\nreturn installSessionStatus;`)('namespace', components.RemoteSessionStatus, components.RemoteSessionHoverStatus, value => value);
+  const callbacks = {}, options = {}, registered = {}; let disposed = 0;
   const unregister = () => { disposed++; };
   const ctx = { slots: {
-    inject(name, run) { assert.equal(name, 'sidebar.session.row.leading'); callback = run; return 'declaration-lifetime'; },
-    register(value, implementation) { options = value; registeredComponent = implementation; return unregister; },
+    inject(name, run) { assert.ok(['sidebar.session.row.leading', 'sidebar.session.row.hover'].includes(name), name); callbacks[name] = run; return `declaration-lifetime:${name}`; },
+    register(value, implementation) { assert.ok(value.name in callbacks, 'registered under a declaration that was made: ' + value.name); options[value.name] = value; registered[value.name] = implementation; return unregister; },
   } };
-  assert.equal(install(ctx, store), 'declaration-lifetime');
-  assert.equal(options, undefined); // Wait for the owner's public slot declaration.
-  const dispose = callback();
-  assert.equal(options.name, 'sidebar.session.row.leading');
-  assert.equal(options.id, 'remote-ssh.status');
-  assert.equal(options.locale, 'namespace');
-  assert.equal(registeredComponent, component);
-  assert.equal(options.inject().hooks.remoteSessionStatuses, store);
-  assert.equal(options.inject().hooks.remoteSessionStatuses, store);
-  assert.equal(dispose, unregister);
-  dispose(); assert.equal(disposed, 1);
-  assert.equal(callback(), unregister); // Re-register when the owner declaration returns.
+  assert.deepEqual(install(ctx, store), ['declaration-lifetime:sidebar.session.row.leading', 'declaration-lifetime:sidebar.session.row.hover']);
+  assert.deepEqual(Object.keys(options), [], 'Wait for the owner\u2019s public slot declarations.');
+  assert.equal(registered['sidebar.session.row.leading'], undefined, 'nothing is registered before its declaration is run');
+  const disposes = Object.values(callbacks).map(callback => callback());
+  // The head of the row: the mark and the status, as before.
+  assert.equal(options['sidebar.session.row.leading'].name, 'sidebar.session.row.leading');
+  assert.equal(options['sidebar.session.row.leading'].id, 'remote-ssh.status');
+  // The row's hover card: one line with the remote Session's state, in the seat the app's card keeps between its time and its own status lines
+  // (DSH 0.3.0-rc.1 dsh-client-ui-workspace/src/client/rows/Rows.tsx:405).
+  assert.equal(options['sidebar.session.row.hover'].name, 'sidebar.session.row.hover');
+  assert.equal(options['sidebar.session.row.hover'].id, 'remote-ssh.hover-status');
+  for (const name of Object.keys(options)) {
+    assert.equal(options[name].order, 0);
+    assert.equal(options[name].locale, 'namespace');
+    assert.equal(options[name].inject().hooks.remoteSessionStatuses, store, name + ' reads the one overview');
+    assert.equal(options[name].inject().hooks.remoteSessionStatuses, store);
+  }
+  assert.equal(registered['sidebar.session.row.leading'], components.RemoteSessionStatus);
+  assert.equal(registered['sidebar.session.row.hover'], components.RemoteSessionHoverStatus);
+  assert.deepEqual(disposes, [unregister, unregister]);
+  disposes.forEach(dispose => dispose()); assert.equal(disposed, 2);
+  assert.deepEqual(Object.values(callbacks).map(callback => callback()), [unregister, unregister], 'Re-register when the owner declaration returns.');
 });
 
 test('component uses owned themed status glyphs with textual accessible status', () => {
@@ -126,6 +136,16 @@ test('component uses owned themed status glyphs with textual accessible status',
   assert.ok(corner,'the status at the corner of a mark has a rule of its own');
   assert.match(corner[1],/position: absolute; right: 0; bottom: 0;/);assert.doesNotMatch(corner[1],/width|height|left|top/,'its size is the dot\u2019s own, and it stays inside the cell');
   assert.doesNotMatch(css,/\.rssh-agent-title-icon|_title_|data-row-key/,'nothing is styled by the app\u2019s row or title any more');
+  // The line the hover card adds is styled by the app's own rule for its status lines (Rows.module.css .hoverStatus), by value.
+  const hoverLine=/^\.rssh-hover-status \{([^}]*)\}$/m.exec(css);
+  assert.ok(hoverLine,'the hover card\u2019s line has a rule of its own');
+  assert.match(hoverLine[1],/display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 20px; color: var\(--dsw-alias-hovercard-label-tertiary\);/);
+  assert.match(css,/COPY: DSH 0\.3\.0-rc\.1 dsh-client-ui-workspace\/src\/client\/rows\/Rows\.module\.css \(SHA-256 60baf8d434011aa1916bed90c8e6fd2d6972a12410eeada55181008c2cf8045b\), \.hoverStatus:/);
+  const hover = exported('RemoteSessionHoverStatus');
+  assert.match(hover,/useRemoteSessionStatuses\(snapshot => snapshot\.byId\[sessionId\]\)/,'reads the one overview, as the head does');
+  assert.match(hover,/const presentation = sessionStatusPresentation\(entry, sessionId\);\n  if \(!presentation\) return null;/,'and states what the head states, or nothing');
+  assert.match(hover,/h\('div', \{ className: 'rssh-hover-status', 'data-remote-status': presentation\.state \}, h\(ui\.StateDot, \{ state: presentation\.state \}\), h\('span', null, t\(presentation\.label\)\)\)/,'the app\u2019s dot, then its word as text — as the app\u2019s own lines are drawn');
+  assert.doesNotMatch(hover,/style:|onClick:|tabIndex:|role:/,'nothing to act on: a line of a card');
   const component = exported('RemoteSessionStatus');
   assert.match(component, /useRemoteSessionStatuses\(snapshot => snapshot\.byId\[sessionId\]\)/);
   assert.match(component, /const agent = sessionAgentPresentation\(entry, sessionId\)/);

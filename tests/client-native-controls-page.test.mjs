@@ -18,9 +18,13 @@ import { pathToFileURL } from 'node:url';
 // jsdom, which gives none).
 
 const uiDeps = process.env.DSH_UI_DEPS ? realpathSync(process.env.DSH_UI_DEPS) : '';
-if (uiDeps) registerHooks({ resolve(specifier, context, next) {
-  return /^(react|react-dom|scheduler)(\/|$)/.test(specifier) ? next(specifier, { ...context, parentURL: pathToFileURL(join(uiDeps, 'package.json')).href }) : next(specifier, context);
-} });
+if (uiDeps) registerHooks({
+  resolve(specifier, context, next) {
+    return /^(react|react-dom|scheduler)(\/|$)/.test(specifier) ? next(specifier, { ...context, parentURL: pathToFileURL(join(uiDeps, 'package.json')).href }) : next(specifier, context);
+  },
+  // A stylesheet is empty to jsdom, which computes nothing from a sheet; what the settings rows look like is read from the sheet's text elsewhere.
+  load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
+});
 const needs = uiDeps ? {} : { skip: 'needs DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' };
 
 const PERIOD = 1500;
@@ -74,6 +78,100 @@ test('a checkbox draws its own control around a native input, reports each chang
     assert.equal(box().className, 'rssh-native-checkbox extra'); assert.equal(box().style.opacity, '0.9');
   } finally {
     await act(async () => { root.unmount(); });
+  }
+});
+
+test('a switch is the app’s own toggle: one button with role=switch and a thumb, named by its label, that reports the state a click asks for and shows what its owner says', needs, async t => {
+  const { JSDOM } = createRequire(join(uiDeps, 'package.json'))('jsdom');
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://127.0.0.1/' });
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLButtonElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent']) {
+    Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const React = await import('react');
+  const { act } = React, { createRoot } = await import('react-dom/client');
+  const { h, ui } = await import('../src/client/shared.js');
+  const changes = [];
+  const container = document.createElement('div'); document.body.append(container); const root = createRoot(container);
+  const toggle = () => container.querySelector('button.rssh-native-switch');
+  try {
+    // DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/Switch.tsx: a button with role=switch, aria-checked for its state, aria-label for its name, and one thumb.
+    await act(async () => { root.render(h(ui.Switch, { checked: false, onChange: next => changes.push(next), label: '运行时防止系统休眠', title: '锁屏后仍会继续执行', className: 'extra' })); });
+    const button = toggle();
+    assert.equal(button.tagName, 'BUTTON'); assert.equal(button.type, 'button'); assert.equal(button.className, 'rssh-native-switch extra');
+    assert.equal(button.getAttribute('role'), 'switch'); assert.equal(button.getAttribute('aria-checked'), 'false', 'the state assistive technology reads is the one the sheet draws from');
+    assert.equal(button.getAttribute('aria-label'), '运行时防止系统休眠', 'named by its label, as the app requires'); assert.equal(button.getAttribute('title'), '锁屏后仍会继续执行');
+    assert.deepEqual([...button.children].map(child => [child.tagName, child.className]), [['SPAN', 'rssh-native-switch-thumb']], 'one thumb and no words: the row beside it carries the title');
+    assert.equal(button.textContent, '', 'no word for "on" of its own');
+    // Controlled: a click reports the other state, and the look follows only what the owner then says.
+    await act(async () => { button.click(); });
+    assert.deepEqual(changes, [true], 'a click asks for the other state'); assert.equal(toggle().getAttribute('aria-checked'), 'false', 'and the switch keeps showing its owner’s state meanwhile');
+    await act(async () => { root.render(h(ui.Switch, { checked: changes[0], onChange: next => changes.push(next), label: '运行时防止系统休眠' })); });
+    assert.equal(toggle().getAttribute('aria-checked'), 'true', 'what the owner says is what is drawn');
+    await act(async () => { toggle().click(); });
+    assert.deepEqual(changes, [true, false], 'a click on a checked switch asks to turn it off');
+    // The keyboard: a button, so Enter and Space are its own; each is one report.
+    await act(async () => { toggle().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+    assert.deepEqual(changes, [true, false], 'the key itself is not a second control: the browser’s own Enter on a button is a click, and jsdom makes none');
+    // Disabled while its owner writes: nothing is reported.
+    await act(async () => { root.render(h(ui.Switch, { checked: true, onChange: next => changes.push(next), label: '运行时防止系统休眠', disabled: true })); });
+    assert.equal(toggle().disabled, true);
+    await act(async () => { toggle().click(); });
+    assert.deepEqual(changes, [true, false], 'a disabled switch reports nothing');
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test('in the settings a boolean setting is the app’s own row, drawn: the title and its description at the left, the app’s switch at the right named by the title, and no box and no second word for "on"', needs, async t => {
+  const { JSDOM } = createRequire(join(uiDeps, 'package.json'))('jsdom');
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://127.0.0.1/' });
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent']) {
+    Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const React = await import('react');
+  const { act } = React, { createRoot } = await import('react-dom/client');
+  // The Host, answered through the client's own api(): the two settings as it holds them, and nothing else to list.
+  const calls = [], nativeFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(url).split('/').pop(); calls.push({ method, args: init.body ? JSON.parse(init.body) : {} });
+    const value = method === 'getHostPreferences' ? { ok: true, preventHostSleep: true, kerberosAutoRefresh: false, kerberos: { enabled: false, managed: false, supported: true, phase: 'idle' } }
+      : method === 'listForwards' ? { ok: true, forwards: [] } : { ok: true, profiles: [], workspaces: [] };
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => value };
+  };
+  t.after(() => { globalThis.fetch = nativeFetch; });
+  const { SettingsSection, messages } = await import('../src/client/settings.js');
+  const { locale, h } = await import('../src/client/shared.js');
+  const words = { ...messages.zh, 'rssh.flow.cancel': '取消', 'rssh.flow.close': '关闭' };
+  locale.t = (key, params = {}) => String(words[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
+  const container = document.createElement('div'); document.body.append(container); const root = createRoot(container);
+  try {
+    await act(async () => { root.render(h(SettingsSection, {})); });
+    await act(async () => { root.render(h(SettingsSection, {})); });
+    const rows = [...container.querySelectorAll('.rssh-settings-row')];
+    const rowOf = title => rows.find(row => row.querySelector('.rssh-settings-row-title')?.textContent === title);
+    // DSH 0.3.0-rc.1 dsh-client-ui-settings-general/src/client/DeveloperToolsRow.tsx:29-37: <div> title + description (+ alert) </div> <Switch label=title />.
+    for (const [title, checked] of [['运行时防止系统休眠', 'true'], ['自动刷新 Kerberos 凭据', 'false']]) {
+      const row = rowOf(title); assert.ok(row, title);
+      const info = row.querySelector('.rssh-settings-info'), actions = row.querySelector('.rssh-settings-actions');
+      assert.equal(info.querySelector('.rssh-settings-row-title').textContent, title); assert.ok(info.querySelector('.rssh-settings-muted'), 'the description under the title');
+      const toggle = actions.querySelector('[role="switch"]');
+      assert.ok(toggle, 'the app’s switch is the one control of the row'); assert.equal(actions.children.length, 1, 'and the only thing at the right');
+      assert.equal(toggle.getAttribute('aria-label'), title, 'named by the title, so the row says it once');
+      assert.equal(toggle.getAttribute('aria-checked'), checked, 'the state the Host holds');
+      assert.equal(row.querySelector('input[type="checkbox"]'), null, 'no box any more');
+      assert.equal(actions.textContent, '', 'and no second word for "on": the switch itself says nothing, and the title beside it is its name');
+      assert.equal(info.querySelector('[role="alert"]'), null);
+    }
+    // Turning the first one off asks the Host, with the setting as it is then; while the answer is waited for the switch cannot be pressed.
+    const sleep = rowOf('运行时防止系统休眠').querySelector('[role="switch"]');
+    await act(async () => { sleep.click(); });
+    assert.deepEqual(calls.filter(call => call.method === 'saveHostPreferences').map(call => call.args), [{ preventHostSleep: false }], 'the change is the Host’s to keep');
+    assert.equal(sleep.getAttribute('aria-checked'), 'true', 'and the switch keeps the Host’s state until it answers');
+  } finally {
+    await act(async () => { root.unmount(); });
+    locale.t = key => key;
   }
 });
 

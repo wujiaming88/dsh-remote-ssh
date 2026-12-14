@@ -38,15 +38,16 @@ export function subagentName(item) {
  * The mark is the one the app's own Session list draws for that state, so that
  * the two cannot disagree: its `StateDot`, spinning for a Session that is
  * running, amber for one waiting for the person, green for a completion not yet
- * seen, red for an error, and grey (`idle`) for a Session at rest — the dot the
- * app's list draws on a Session's hover card; in the row itself it leaves the
- * slot to leading indicators. The app has no mark for two states this plugin
- * knows, a Session whose Agent is detached and a turn that was cancelled: each
- * takes an icon of the app's own icon set that stands for it, an `x` and the
- * app's stop mark.
+ * seen, red for an error. A Session at rest is not stated: no grey dot, no word
+ * — the app's own header draws no state at all, and its list keeps the grey dot
+ * for a row's hover card and leaves the row itself bare (DSH 0.3.0-rc.1
+ * dsh-client-ui-workspace/src/client/rows/Rows.tsx:551,646-650). The app has no
+ * mark for two states this plugin knows, a Session whose Agent is detached and a
+ * turn that was cancelled: each takes an icon of the app's own icon set that
+ * stands for it, an `x` and the app's stop mark.
  * @returns `{ dot, icon, label }` — `dot` is one of the app's StateDot states
  * or null, `icon` an icon of the app's icon set or null, never both — or null
- * when nothing is reported.
+ * when nothing is reported, or when the Session is at rest.
  */
 export function headerStatus(entry, sessionId) {
   if (!sessionId || !entry || entry.sessionId !== sessionId) return null;
@@ -55,10 +56,10 @@ export function headerStatus(entry, sessionId) {
     case 'running': return mark('ongoing', 'header.status.running');
     case 'waiting': return mark('warning', entry.waitingFor === 'permission' ? 'header.status.permission'
       : entry.waitingFor === 'elicitation' ? 'header.status.input' : 'header.status.waiting');
-    // A completion that was seen is a Session at rest.
-    case 'completed': return entry.completionUnread === true ? mark('done', 'header.status.completed') : mark('idle', 'header.status.idle');
+    // A completion that was seen, like a Session that never ran, is a Session at rest: nothing is drawn for it.
+    case 'completed': return entry.completionUnread === true ? mark('done', 'header.status.completed') : null;
     case 'error': return mark('error', 'header.status.error');
-    case 'idle': return mark('idle', 'header.status.idle');
+    case 'idle': return null;
     // Said with an icon, not a dot: the app's Session list draws none for these, as an overview of a connection is not
     // proof that a turn failed.
     case 'disconnected': return mark(null, 'header.status.disconnected', 'close');
@@ -284,7 +285,7 @@ export function moment(at, now = Date.now()) {
 export const headerMessages = {
   zh: {
     'header.status.running': '运行中', 'header.status.permission': '等待确认', 'header.status.input': '等待输入', 'header.status.waiting': '等待中',
-    'header.status.idle': '空闲', 'header.status.completed': '已完成', 'header.status.error': '出错', 'header.status.disconnected': '未连接', 'header.status.stopped': '已停止',
+    'header.status.completed': '已完成', 'header.status.error': '出错', 'header.status.disconnected': '未连接', 'header.status.stopped': '已停止',
     'header.subagents': '{count} 个子 Agent', 'header.subagentsOne': '1 个子 Agent',
     'header.backgroundTasks': '{count} 个后台任务', 'header.backgroundTasksOne': '1 个后台任务',
     'header.runningList': '运行中：{names}', 'header.nameSeparator': '、',
@@ -297,7 +298,7 @@ export const headerMessages = {
   },
   en: {
     'header.status.running': 'Running', 'header.status.permission': 'Waiting for approval', 'header.status.input': 'Waiting for input', 'header.status.waiting': 'Waiting',
-    'header.status.idle': 'Idle', 'header.status.completed': 'Completed', 'header.status.error': 'Error', 'header.status.disconnected': 'Not connected', 'header.status.stopped': 'Stopped',
+    'header.status.completed': 'Completed', 'header.status.error': 'Error', 'header.status.disconnected': 'Not connected', 'header.status.stopped': 'Stopped',
     'header.subagents': '{count} sub-agents', 'header.subagentsOne': '1 sub-agent',
     'header.backgroundTasks': '{count} background tasks', 'header.backgroundTasksOne': '1 background task',
     'header.runningList': 'Running: {names}', 'header.nameSeparator': ', ',
