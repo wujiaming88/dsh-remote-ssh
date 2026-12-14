@@ -23,6 +23,9 @@ if (installed && uiDeps) registerHooks({
   },
   load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
 });
+// The app's interface primitives, which the page asks for by name while it runs (src/client/ui-primitives.js): answered with the
+// real package, after the hooks above so that it answers first (tests/helpers/ui-primitives.mjs). Nothing is loaded until a module asks.
+if (installed && uiDeps) (await import('./helpers/ui-primitives.mjs')).installUiPrimitives();
 
 if (!installed || !uiDeps) {
   test('the conversation\u2019s flow cards are read as a person reads them, rendered into a page', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs the DSH\u2019s Electron as the runtime (ELECTRON_RUN_AS_NODE=1), DSH_INSTALL_DIR and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
@@ -35,7 +38,7 @@ if (!installed || !uiDeps) {
   const requireDeps = createRequire(join(uiDeps, 'package.json'));
   const { JSDOM } = requireDeps('jsdom');
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' });
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'location']) {
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'location', 'DOMParser']) {
     Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;

@@ -37,14 +37,24 @@ test('a span of code in back ticks names a file only when it is exactly a path t
 test('the text of a reply is given the way only from the paths the conversation\u2019s own items reported, and only a span of code that is one of them is drawn as a way; what a tool prints is not looked at for paths',()=>{
   // The conversation keeps no list of reported paths of its own: what it has is what its tools named, taken from its items again whenever they change.
   assert.match(transcript,/const reported=React\.useMemo\(\(\)=>reportedToolPaths\(items\),\[items\]\);/);
-  // The way is handed to the text of a reply only where something was reported, and it draws a way only for a span of code that is exactly a reported path.
-  assert.match(transcript,/\.\.\.reported\.size\?\{renderCode:\(token,index\)=>\{const path=reportedPath\(token\.text,reported\);\s*return path===undefined\?undefined:h\(PathMention,\{key:index,path,openFile,t\}\);\}\}:\{\}/);
-  // It is handed in one place alone: the body of a reply. The body of a tool — what the tool printed — is not looked at.
-  assert.equal((transcript.match(/renderCode/g)||[]).length,1);
-  assert.equal((transcript.match(/PathMention/g)||[]).length,2,'taken from its module, and drawn in that one place');
+  // The way is handed to the text of a reply alone (native-body.js draws it), with what the conversation reported; the body of a tool — what the tool printed — is not looked at.
+  assert.match(transcript,/body:h\(MarkdownBody,\{text:item\.text,labels:labels\.markdown,streaming,imageRequest,reported,openFile,t\}\),/);
+  assert.equal((transcript.match(/PathMention/g)||[]).length,0,'the way itself is drawn by the body, not by the transcript');
+  const body=readFileSync(new URL('../src/client/native-body.js',import.meta.url),'utf8');
+  // To the plugin's own renderer only where something was reported, and it draws a way only for a span of code that is exactly a reported path.
+  assert.match(body,/\.\.\.\(reported\?\.size \? \{renderCode: \(token, index\) => \{\s*const path = reportedPath\(token\.text, reported\);\s*return path === undefined \? undefined : h\(Mention, \{key: index, path, openFile, t\}\);\s*\}\} : \{\}\)\}\);/);
+  // To the app's own component as its file mentions, resolved by the same rule: a span of code that is not exactly a reported path names no file.
+  assert.match(body,/const mentions = React\.useMemo\(\(\) => \(\{resolve\(value\) \{\s*const path = reportedPath\(value, reported\);\s*if \(path === undefined\) return undefined;/);
+  assert.equal((body.match(/reportedPath\(/g)||[]).length,2,'the one rule, for both renderers');
+  // The app's component is given no way to open a file of the workspace through a link in the text: only a reported path, in back ticks, is a way.
+  assert.match(body,/h\(app\.MarkdownDelegateProvider, \{fileImages: images\},\s*h\(app\.MarkdownText, \{text, labels, streaming, pathImages: images, fileMentions: mentions\}\)/,'the app\u2019s component is given the images and the reported paths alone: no way to open a file of the workspace through a link in the text, and no fence renderer');
   // Where the file lies outside the workspace, or the opening fails, that is said beside the path, where it was clicked.
   assert.match(source,/if \(outcome === 'outside'\) setUnopened\(true\);/);
   assert.match(source,/className: 'rssh-path-mention-note', role: 'status'\}, t\('acp\.pathOutsideWorkspace'\) \+ t\('acp\.pathOutsideWorkspaceWhy'\)\)/);
   assert.match(source,/catch \(error\) \{ setFailure\(String\(error\?\.message \|\| error\)\); return; \}/);
   assert.match(source,/className: 'rssh-path-mention-note', role: 'alert'\}, t\('acp\.openOutputFailed'\) \+ failure\)/);
+  // And said, in the same words, under a reply the app's component draws: it has no place beside the path.
+  assert.match(body,/if \(outcome === 'outside'\) setNote\(\{kind: 'status', text: t\('acp\.pathOutsideWorkspace'\) \+ t\('acp\.pathOutsideWorkspaceWhy'\)\}\);/);
+  assert.match(body,/catch \(error\) \{ setNote\(\{kind: 'alert', text: t\('acp\.openOutputFailed'\) \+ String\(error\?\.message \|\| error\)\}\); return; \}/);
+  assert.match(body,/note \? h\('span', \{className: 'rssh-path-mention-note', role: note\.kind\}, note\.text\) : null/);
 });

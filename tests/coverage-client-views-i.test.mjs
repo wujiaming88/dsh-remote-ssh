@@ -29,6 +29,9 @@ if (installed && uiDeps) registerHooks({
   },
   load(url, context, next) { return url.endsWith('.css') ? { format: 'module', source: 'export default "";', shortCircuit: true } : next(url, context); },
 });
+// The app's interface primitives, which the page asks for by name while it runs (src/client/ui-primitives.js): answered with the
+// real package, after the hooks above so that it answers first (tests/helpers/ui-primitives.mjs). Nothing is loaded until a module asks.
+if (installed && uiDeps) (await import('./helpers/ui-primitives.mjs')).installUiPrimitives();
 
 if (!installed || !uiDeps) {
   test('the conversation pane of a remote Session is drawn into a real DOM and used as a person uses it', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\'s Electron) and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
@@ -45,7 +48,7 @@ if (!installed || !uiDeps) {
   // bytes can be read and which a page can copy. This DOM's File has neither, and a page that reads one refuses it.
   const StandardFile = globalThis.File;
   // What a React root and the plugin's controls read from the page.
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'File', 'DataTransfer', 'DragEvent', 'FocusEvent', 'location']) {
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'HTMLDialogElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'CustomEvent', 'MutationObserver', 'getComputedStyle', 'Range', 'DOMRect', 'File', 'DataTransfer', 'DragEvent', 'FocusEvent', 'location', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -1254,29 +1257,35 @@ if (!installed || !uiDeps) {
   });
 
   test('a path the Agent writes in back ticks in the text of a reply is a way to the file only when it is exactly a path a tool of this conversation reported: one that only ends like it, or lies in a folder of it, or that nothing reported, stays text', async t => {
+    // The text of a reply is drawn by the app's own Markdown (src/client/native-body.js): a reported path is the app's own file mention, a button inside
+    // the code; what is said of one that cannot be opened is drawn under the reply, as the app's component has no place beside the path.
     const reply = 'Changed `/work/app/lib/b.js` and `/etc/hosts`; not `lib/b.js`, `app/lib/b.js`, `b.js`, `/work/app/lib/`, `/work/app/lib/c.js` or `notes.md`.';
     const events = [event(1, { type: 'turn_start' }), tool(2, '/work/app/lib/b.js'), tool(3, '/etc/hosts'), event(4, { type: 'text', messageId: 'm1', text: reply }), event(5, { type: 'stop', stopReason: 'end_turn', busy: false })];
     const { page, opened } = await withJournal(t, events, () => 'opened');
     try {
-      const replyText = one(page.view(), '.rssh-native-assistant .rssh-native-markdown');
+      const replyText = one(page.view(), '.rssh-native-assistant');
+      assert.equal(one(replyText, '.rssh-native-markdown'), null, 'drawn by the app’s own Markdown, not the plugin’s own renderer');
       // Exactly the two paths tools reported — nothing that merely looks like them.
-      assert.deepEqual(all(replyText, '.rssh-path-mention-link').map(button => button.textContent), ['/work/app/lib/b.js', '/etc/hosts']);
-      assert.deepEqual(all(replyText, 'code').map(code => code.textContent), ['/work/app/lib/b.js', '/etc/hosts', 'lib/b.js', 'app/lib/b.js', 'b.js', '/work/app/lib/', '/work/app/lib/c.js', 'notes.md'], 'the rest is code, as it was');
+      const ways = all(replyText, 'code button');
+      assert.deepEqual(ways.map(button => button.textContent), ['/work/app/lib/b.js', '/etc/hosts'], 'the two reported paths are ways; the button carries the app’s link glyph before the path');
+      assert.deepEqual(ways.map(button => [button.getAttribute('title'), button.getAttribute('aria-label')]), [['/work/app/lib/b.js', '/work/app/lib/b.js'], ['/etc/hosts', '/etc/hosts']], 'and the whole path is said to whoever rests on it or listens');
+      assert.deepEqual(all(replyText, 'p code').map(code => code.textContent), ['/work/app/lib/b.js', '/etc/hosts', 'lib/b.js', 'app/lib/b.js', 'b.js', '/work/app/lib/', '/work/app/lib/c.js', 'notes.md'], 'the rest is code, as it was');
       assert.equal(all(replyText, 'a').length, 0, 'it is not a link of the web');
-      assert.equal(one(replyText, '.rssh-path-mention-link').title, '/work/app/lib/b.js', 'and the whole path is said to whoever rests on it');
+      assert.equal(all(replyText, '.rssh-path-mention-note').length, 0, 'nothing is said against any of them yet');
       // The file of the workspace opens, by its path in the workspace.
-      await clickOn(all(replyText, '.rssh-path-mention-link')[0]);
-      assert.deepEqual([opened, one(replyText, '.rssh-path-mention-note')], [[['lib/b.js', undefined]], null], 'nothing is said against it');
-      // A path outside the workspace is said to be that, where it was clicked.
-      await clickOn(all(replyText, '.rssh-path-mention-link')[1]);
+      await clickOn(ways[0]);
+      assert.deepEqual([opened, all(replyText, '.rssh-path-mention-note').length], [[['lib/b.js', undefined]], 0], 'nothing is said against it');
+      // A path outside the workspace is said to be that, under the reply.
+      await clickOn(all(replyText, 'code button')[1]);
       assert.deepEqual([opened.length, all(replyText, '.rssh-path-mention-note').map(note => [note.getAttribute('role'), note.textContent])], [1, [['status', '无法在这里打开：　它在远端工作区之外，侧边栏只能浏览工作区内的文件。']]], 'nothing is asked of the files for it');
+      assert.ok(one(replyText, '.rssh-native-assistant-body').contains(one(replyText, '.rssh-path-mention-note')), 'said within the reply');
       // Only the text of a reply: the same path in the body of a tool is not a way anywhere.
-      assert.equal(all(page.view(), '.rssh-path-mention-link').length, 2);
+      assert.equal(all(page.view(), 'code button').length, 2);
     } finally { await page.unmount(); }
-    // A way to the file that itself fails is said beside the path, with why; one that lies outside the workspace is said to be that.
+    // A way to the file that itself fails is said, with why.
     const thrown = await withJournal(t, events, () => { throw new Error('The panel is away'); });
     try {
-      await clickOn(all(thrown.page.view(), '.rssh-path-mention-link')[0]);
+      await clickOn(all(thrown.page.view(), '.rssh-native-assistant code button')[0]);
       assert.deepEqual(all(thrown.page.view(), '.rssh-path-mention-note').map(note => [note.getAttribute('role'), note.textContent]), [['alert', '输出没有打开：The panel is away']]);
     } finally { await thrown.page.unmount(); }
   });

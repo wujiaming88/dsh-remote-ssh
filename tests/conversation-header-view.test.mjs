@@ -31,7 +31,7 @@ const OWNER_HOST = ['CPU 1%', '内存 9%', '磁盘 10%'];
 async function open(t) {
   const { JSDOM } = createRequire(join(uiDeps, 'package.json'))('jsdom');
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'http://127.0.0.1/' });
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent']) {
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'DOMParser']) {
     if (dom.window[key] !== undefined) Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -113,6 +113,9 @@ test('a reading of the host is drawn from the moment the host has answered, and 
     assert.deepEqual(page.answered, page.asked.map(at => at + ROUND_TRIP_MS));
   } finally { await page.close(); }
 });
+// The app's interface primitives, which the page asks for by name while it runs (src/client/ui-primitives.js): answered with the
+// real package, after the hooks above so that it answers first (tests/helpers/ui-primitives.mjs). Nothing is loaded until a module asks.
+if (uiDeps) (await import('./helpers/ui-primitives.mjs')).installUiPrimitives();
 
 test('the defect: a reading that arrives between two of the header\u2019s quarter-minute looks — 12 s after the last one, as readings do on the owner\u2019s host — is drawn at once, not only at the next look', needs, async t => {
   const page = await open(t);

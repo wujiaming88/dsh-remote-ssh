@@ -263,10 +263,16 @@ test('MarkdownText sends the actual image token to the scoped renderer instead o
 
 test('transcript and Host wiring carry the current message proof to the scoped output-image route', () => {
   const transcript=readFileSync(new URL('../src/client/transcript.js',import.meta.url),'utf8');
+  // The proof is handed to the body of the reply (src/client/native-body.js), which gives it to the plugin's own image where the
+  // plugin's own renderer draws, and builds the app's component the same address where the app's draws.
+  const body=readFileSync(new URL('../src/client/native-body.js',import.meta.url),'utf8');
   const host=readFileSync(new URL('../lib/index.js',import.meta.url),'utf8');
   assert.match(transcript,/fromSeq:item\.seq,throughSeq:item\.lastSeq\|\|item\.seq/);
   assert.match(transcript,/sourceSessionId:item\.sessionId/);
-  assert.match(transcript,/renderImage:\(token,index\)=>h\(OutputImage/);
+  assert.match(transcript,/body:h\(MarkdownBody,\{text:item\.text,labels:labels\.markdown,streaming,imageRequest,reported,openFile,t\}\),/);
+  assert.match(body,/renderImage: \(token, index\) => h\(Image, \{key: `\$\{index\}:\$\{token\.href\}`, href: token\.href, alt: markdownImageAlt\(token\), title: token\.title, request: imageRequest, t\}\)/);
+  assert.match(body,/const source = outputImageSource\(imageRequest, value\); return source \? absolute\(source\.src\) : undefined;/);
+  assert.match(body,/Image: OutputImage, Mention: PathMention, primitives: uiPrimitives/);
   assert.match(host,/createOutputImages\(\{ record, runtime, configuration, ssh \}\)/);
   assert.match(host,/HTTP_BASE \+ '\/output-image'/);
   assert.match(host,/outputImageHandler\(\{ authorize, images: host\.outputImages \}\)/);
