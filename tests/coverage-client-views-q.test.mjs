@@ -207,9 +207,13 @@ if (!installed || !uiDeps) {
     const store = overview([session('run', 'running')]);
     const { entries } = slotFor(store);
     try {
-      assert.equal(entries.length, 1, 'one registration, for every row: none per row');
-      const [entry] = entries;
+      // Two registrations since 3.0.0-rc.151, one per place in the app's row and none per row: the mark at the row's start, and the line the
+      // row's hover card adds under the app's own status (the app writes 「空闲」 over a remote Session whose turn is running).
+      assert.equal(entries.length, 2, 'one registration per place, for every row: none per row');
+      const entry = entries.find(value => value.options.name === 'sidebar.session.row.leading'), hover = entries.find(value => value.options.name === 'sidebar.session.row.hover');
       assert.equal(entry.options.name, 'sidebar.session.row.leading'); assert.equal(entry.options.id, 'remote-ssh.status');
+      assert.ok(hover, 'the hover card has its line'); assert.equal(hover.options.id, 'remote-ssh.hover-status'); assert.equal(hover.options.locale, NAMESPACE);
+      assert.deepEqual(Object.keys(hover.face), ['hooks']); assert.equal(hover.face.hooks.remoteSessionStatuses, store, 'reading the same overview');
       assert.equal(entry.options.order, 0, 'before anything else the app or another plugin puts there'); assert.equal(entry.options.locale, NAMESPACE);
       assert.deepEqual(Object.keys(entry.face), ['hooks'], 'the row is given nothing but the overview to read');
       assert.equal(entry.face.hooks.remoteSessionStatuses, store, 'the one overview of remote sessions, not a stream of its own');

@@ -484,9 +484,11 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q1', action: 'accept', content: { name: 'notes.md', keep: true } }], 'the answer carries what was filled in');
       assert.equal(one(page.view(), '.ra-acp-perm'), null, 'and no card remains once both are settled');
       assert.ok(page.notice() === null, 'nothing failed on the way');
-      // The Host records the answer as it always did, without what was answered; while this conversation is on screen that record is drawn as the
-      // user\u2019s own message — the answer in the user\u2019s bubble, from what was submitted and nothing else (DSH 0.3.0-rc.1 QuestionReplyView.tsx).
-      await page.the.live(event(1, { type: 'elicitation_resolved', requestId: 'q1', action: 'accept' }));
+      // Until the Host's record of the answer arrives, the page holds nothing of it: the bubble is drawn from the journal alone since 3.0.0-rc.151.
+      assert.equal(one(page.view(), '.rssh-question-answer'), null, 'no bubble from what the page submitted');
+      // The Host records the answer with the fields its journal keeps — never a password field, never one of unknown type (lib/acp.js) — and the
+      // record is drawn as the user\u2019s own message, in the user\u2019s bubble, from the record and nothing else (DSH 0.3.0-rc.1 QuestionReplyView.tsx).
+      await page.the.live(event(1, { type: 'elicitation_resolved', requestId: 'q1', action: 'accept', content: { name: 'notes.md', keep: true } }));
       const answered = one(page.view(), '.rssh-question-answer');
       assert.ok(answered, 'the answer is drawn in the transcript, where the record of it stands');
       assert.ok(one(answered, '.rssh-native-user-bubble[data-message-bubble]'), 'in the bubble of the user\u2019s own message');

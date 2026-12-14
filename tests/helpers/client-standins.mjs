@@ -34,6 +34,8 @@ export const React={
   useMemo(factory,deps){const i=active.cursor++;const old=active.slots[i];if(!old||changedDeps(old.deps,deps))active.slots[i]={deps,value:factory()};return active.slots[i].value;},
   useCallback(callback,deps){return React.useMemo(()=>callback,deps);},
   useId(){const i=active.cursor++;active.slots[i]??={value:'r'+i};return active.slots[i].value;},
+  // A context reads as its default value: the stand-in draws no provider tree, and a tooltip drawn under this React has no ancestor to suppress.
+  createContext:defaultValue=>({defaultValue,Provider:'Provider',Consumer:'Consumer'}),useContext:context=>context?.defaultValue,
   useSyncExternalStore(subscribe,getSnapshot){const i=active.cursor++,context=active;context.slots[i]??={off:null};if(!context.slots[i].off)context.slots[i].off=subscribe(()=>{context.changed=true;});return getSnapshot();},
 };
 for(const name of ['useEffect','useLayoutEffect'])React[name]=(fn,deps)=>{const i=active.cursor++;const old=active.slots[i];

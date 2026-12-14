@@ -69,6 +69,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const ledger=useTurnLedger(state,sid);
   const dock=dockState(state,ledger);
   const tail=tailState(state,ledger);
+  // The items with the answers drawn into them change only when the items do: the transcript is not drawn again for another reason.
+  const answeredItems=React.useMemo(() => withQuestionAnswers(state.items), [state.items]);
   // A silent grace window must not stay silent forever: when it lapses with the
   // stream still down, the bar has to appear. State does not change on its own
   // at that moment, so the page is drawn once more at the deadline.
@@ -435,7 +437,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 onClick:()=>{if(state.hasEarlier)scroll.loadEarlier();}},
                 [['more',t('acp.historyLoadOlder')],['loading',t('acp.historyLoadingOlder')],['error',t('acp.historyRetryOlder')],['start',t('acp.historyStart')]]
                   .map(([kind,label])=>h('span',{key:kind,'aria-hidden':kind===historyState?undefined:true,className:kind===historyState?undefined:'rssh-history-hidden'},label)))):null,
-            hasVisibleContent?h(Transcript,{guardItems:true,items:withQuestionAnswers(state.items),running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:answeredItems,running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             // A conversation without a message yet is not told what it could do (rc.150 and before wrote 「发送消息，或从命令面板…」 here): as the app's
             // new-session page has its hero in the middle of the page, what was settled when this conversation was started stands here — its Agent, its
             // directory and its permission, and nothing that was not (src/client/empty-hero.js). A Session that has ended runs nothing: the bar says so, and

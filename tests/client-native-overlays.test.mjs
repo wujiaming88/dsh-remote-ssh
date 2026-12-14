@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {runInThisContext} from 'node:vm';
-import {menuPosition, menuInitialFocus, text} from '../src/client/ui-pure.js';
+import {menuPosition, menuInitialFocus, placeTooltip, pointerModality, text} from '../src/client/ui-pure.js';
 
 const source = readFileSync(new URL('../src/client/native-overlays.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/client/native-overlays.css', import.meta.url), 'utf8');
 const ast = parse(source, {ecmaVersion: 'latest', sourceType: 'module'});
-Object.assign(globalThis, {text, menuPosition, menuInitialFocus});
+Object.assign(globalThis, {text, menuPosition, menuInitialFocus, placeTooltip, pointerModality});
 const nativeExecutable = source.replace(/^import .*;$/gm, row => ' '.repeat(row.length)).replace(/^export /gm, '       ') + '\ncreateNativeOverlays;';
 const createOverlays = runInThisContext(nativeExecutable, {filename: new URL('../src/client/native-overlays.js', import.meta.url).href});
 function collect(node, predicate, result = []) {
@@ -54,12 +54,15 @@ test('overlay API uses only local transforms and injected React/control instance
   assert.equal(exported.declaration.id.name, 'createNativeOverlays');
   assert.deepEqual(exported.declaration.params[1].properties.map(node => node.key.name), ['Button', 'Icon']);
   assert.deepEqual(ast.body.filter(node => node.type === 'ImportDeclaration').map(node => node.source.value), ['./ui-pure.js']);
-  assert.match(source, /return \{Menu, Modal\}/);
+  assert.match(source, /return \{Menu, Modal, Tooltip\}/);
   assert.doesNotMatch(source, /require\(|document\.body|createPortal|ReactDOM|appendChild|innerHTML|h\('svg'/);
   assert.match(source, /NOT an instance\/import of a Host control/);
   // Which sources the copies follow: DSH 0.3.0-rc.1's own, read from the installation.
   assert.match(source, /DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\/: Menu\.tsx \(SHA-256[*\s]+aed56ecc915d604b6b2e43dd976c58b6d2d5591650edc767bb7b68c6550e689a\) with MenuRow\.tsx/);
   assert.match(source, /Modal\.tsx \(93f81657161f56f789771552462dee152004ec70444566101f3988327891220b\) for the dialog/);
+  assert.match(source, /Tooltip\.tsx \(SHA-256[*\s]+307694298b234aaf661d2a81372cdb6a48c6444c69d6ed8b098dc3028ebe0556\)/);
+  // The bubble leaves the queue panel's clipping by the page's own popover, never by a portal: no react-dom is reachable from the bundle.
+  assert.match(source, /popover: 'manual'/);assert.match(source, /typeof el\.showPopover === 'function'/);
   assert.doesNotMatch(source, /0\.2\.2-rc\.5/);
 });
 
@@ -90,7 +93,7 @@ test('Modal executes header actions and its native dialog focus lifecycle', () =
   const preferred={focus(){preferredFocus++;}};
   const dialog={open:false,ownerDocument:{activeElement:previous},showModal(){this.open=true;shows++;},close(){this.open=false;closes++;},
     querySelector(selector){assert.match(selector,/data-modal-autofocus/);return preferred;},getBoundingClientRect(){return {left:0,right:100,top:0,bottom:100};}};
-  const React={Fragment:'Fragment',useId:()=> 'modal-id',useRef(initial){const index=refIndex++;if(!(index in refs))refs[index]={current:initial};return refs[index];},
+  const React={Fragment:'Fragment',createContext:()=>null,useContext:()=>null,useId:()=> 'modal-id',useRef(initial){const index=refIndex++;if(!(index in refs))refs[index]={current:initial};return refs[index];},
     useLayoutEffect(effect){layoutEffect=effect;},createElement(type,props,...children){if(props?.ref)props.ref.current=dialog;
       return {type,props:{...props,...(children.length?{children:children.length===1?children[0]:children}:{})}};}};
   const {Modal}=createOverlays(React,{Button:'Button',Icon:'Icon'});

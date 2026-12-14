@@ -36,17 +36,20 @@ test('the state of the Session is the mark the app\u2019s own Session list draws
   assert.deepEqual(headerStatus({ ...entry, status: 'waiting', waitingFor: 'elicitation' }, 's1'), mark('warning', 'header.status.input'));
   assert.deepEqual(headerStatus({ ...entry, status: 'waiting', waitingFor: 'other' }, 's1'), mark('warning', 'header.status.waiting'));
   assert.deepEqual(headerStatus({ ...entry, status: 'completed', completionUnread: true }, 's1'), mark('done', 'header.status.completed'));
-  // A completion that was seen is a Session at rest: the app's hover card draws it with its grey `idle` dot.
-  assert.deepEqual(headerStatus({ ...entry, status: 'completed' }, 's1'), mark('idle', 'header.status.idle'), 'a completion that was seen is an idle Session');
+  // A completion that was seen, like a Session that never ran, is a Session at rest: the header draws nothing for it since 3.0.0-rc.151
+  // (the app's own header draws no state; its list keeps the grey dot for the hover card, which the plugin's hover line now answers).
+  assert.equal(headerStatus({ ...entry, status: 'completed' }, 's1'), null, 'a completion that was seen is a Session at rest');
   assert.deepEqual(headerStatus({ ...entry, status: 'error' }, 's1'), mark('error', 'header.status.error'));
-  assert.deepEqual(headerStatus({ ...entry, status: 'idle' }, 's1'), mark('idle', 'header.status.idle'));
+  assert.equal(headerStatus({ ...entry, status: 'idle' }, 's1'), null, 'and so is an idle one');
   // The app's list draws nothing for a detached Agent or a cancelled turn: each takes an icon, and never a dot as well.
   assert.deepEqual(headerStatus({ ...entry, status: 'disconnected' }, 's1'), mark(null, 'header.status.disconnected', 'close'));
   assert.deepEqual(headerStatus({ ...entry, status: 'stopped' }, 's1'), mark(null, 'header.status.stopped', 'stop'));
-  for (const state of ['running', 'waiting', 'completed', 'error', 'idle', 'disconnected', 'stopped']) {
+  for (const state of ['running', 'waiting', 'error', 'disconnected', 'stopped']) {
     const status = headerStatus({ ...entry, status: state }, 's1');
     assert.equal(Number(status.dot !== null) + Number(status.icon !== null), 1, state + ': one mark, not both and not none');
   }
+  // An idle Session, and a completion that was seen, have none: the app's header draws no state for a Session at rest (since 3.0.0-rc.151).
+  assert.equal(headerStatus({ ...entry, status: 'idle' }, 's1'), null);
   // Nothing reported is nothing shown.
   assert.equal(headerStatus({ ...entry, status: 'unknown' }, 's1'), null);
   assert.equal(headerStatus(null, 's1'), null);
