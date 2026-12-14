@@ -1,6 +1,9 @@
-/* COPY/ADAPT: DSH 0.2.2-rc.5 ui-conversation QueueDock.module.css (MIT).
+/* COPY/ADAPT: DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/queue/QueueDock.module.css,
+ * with dsh-client-ui-primitives/src/client/InlineEditor.module.css for the row's editor (MIT).
  * Scoped native rules; remote metadata cards omit image URLs and unsupported actions.
- * Stack is outside NativeComposerView to avoid applying its side clearance twice. */
+ * Stack is outside NativeComposerView to avoid applying its side clearance twice.
+ * Not copied: .thumb (image thumbnails — a queue record carries no authorized image resource) and
+ * .pendingRow (local rows not yet queued — the plugin queues only what the Host reports). */
 .rssh-native-composer-stack { --dsh-composer-stack-gap: 6px; display: flex; flex-direction: column; gap: var(--dsh-composer-stack-gap); }
 .rssh-native-queue-dock {
   box-sizing: border-box; flex: none;
@@ -27,10 +30,13 @@
 .rssh-native-queue-fileName { min-width: 0; overflow: hidden; color: var(--dsw-alias-label-primary-dimmed); font: var(--dsw-font-xs-13); text-overflow: ellipsis; white-space: nowrap; }
 .rssh-native-queue-fileSize { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 10px; white-space: nowrap; }
 .rssh-native-queue-preview { flex: 1 1 auto; min-width: 0; font: var(--dsw-font-xs-13); font-family: Inter, var(--dsw-font-family); color: var(--dsw-alias-label-primary-dimmed); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rssh-native-queue-row[data-editing] { align-items: flex-start; }
-.rssh-native-queue-editor { display: flex; flex: 1 1 auto; align-items: flex-start; gap: 8px; min-width: 0; }
-.rssh-native-queue-editor-input { box-sizing: border-box; flex: 1 1 auto; min-width: 0; min-height: 44px; max-height: 132px; padding: 6px 8px; resize: vertical; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-sm); outline: none; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: var(--dsw-font-xs-13); font-family: Inter, var(--dsw-font-family); line-height: 20px; }
-.rssh-native-queue-editor-input:focus { border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 1px var(--dsw-alias-state-business-primary); }
+/* The row stays centred while its editor grows with the text (QueueDock.module.css .row, 0.3.0): the editor and its actions are the row's own
+   children there, 10px apart as its gap says; the plugin keeps them in one box, centred and 10px apart the same way. */
+.rssh-native-queue-editor { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; }
+/* InlineEditor.module.css: six 20px text lines plus padding and border, then the editor scrolls; it grows with its text and is not resized by hand. */
+.rssh-native-queue-editor-input { box-sizing: border-box; flex: 1 1 auto; min-width: 0; min-height: 28px; max-height: 127px; margin: 0; padding: 3px 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm); outline: none; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: var(--dsw-font-xs-13); font-family: Inter, var(--dsw-font-family); overflow-y: auto; resize: none; }
+.rssh-native-queue-editor-input:focus { border-color: var(--dsw-alias-state-business-primary); }
+/* The app's editor is never disabled; the plugin's is, while its row is busy. */
 .rssh-native-queue-editor-input:disabled { opacity: 0.6; }
 .rssh-native-queue-save:not(:disabled) { color: var(--dsw-alias-state-business-primary); }
 .rssh-native-queue-actions { display: flex; flex: none; align-items: center; gap: 8px; }

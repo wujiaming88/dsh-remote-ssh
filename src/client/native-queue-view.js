@@ -1,8 +1,38 @@
-// COPY/ADAPT: DSH 0.2.2-rc.5 ui-conversation QueueDock.tsx:100–195,
-// 210–234,283–299 (MIT). Props-only remote snapshot; atomic edit/remove/promote.
+// COPY/ADAPT: DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/queue/QueueDock.tsx
+// and QueueDock.module.css, with dsh-client-ui-primitives/src/client/InlineEditor.tsx
+// and InlineEditor.module.css for the row's editor (MIT). Props-only remote snapshot;
+// atomic edit/remove/promote. Not copied: image thumbnails (.thumb — a queue record
+// carries metadata, not an authorized image resource) and local pending rows
+// (.pendingRow — the plugin queues only what the Host reports).
 import React from 'react';
 import {h,NativeIcon} from './shared.js';
 import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey} from './native-queue-model.js';
+
+// InlineEditor.tsx: an autofocused textarea that grows with its text up to six lines, then
+// scrolls. Enter saves, Shift+Enter breaks the line, Enter during IME composition does
+// nothing, and Escape cancels. The plugin keeps the field disabled while a row is busy.
+function InlineEditor({value,label,onChange,onSave,onCancel,disabled,className}) {
+  const ref=React.useRef(null);
+  React.useLayoutEffect(()=>{
+    const node=ref.current;
+    // The textarea mounts before layout effects run.
+    const fit=()=>{node.style.height='auto';node.style.height=`${node.scrollHeight+node.offsetHeight-node.clientHeight}px`;};
+    fit();
+    // A width change rewraps the text; the refit height leaves the width unchanged.
+    const observer=typeof ResizeObserver==='undefined'?undefined:new ResizeObserver(fit);
+    observer?.observe(node);
+    return ()=>observer?.disconnect();
+  },[value]);
+  return h('textarea',{ref,autoFocus:true,rows:1,className,'aria-label':label,value,disabled,
+    onChange:event=>onChange(event.currentTarget.value),
+    onKeyDown:event=>{
+      if(event.key==='Escape'){if(!disabled)onCancel();return;}
+      // keyCode 229 is the legacy IME-composition signal engines emit without isComposing.
+      const composing=event.nativeEvent.isComposing||Reflect.get(event.nativeEvent,'keyCode')===229;
+      if(event.key!=='Enter'||event.shiftKey||composing)return;
+      event.preventDefault();onSave();
+    }});
+}
 
 function QueueAttachment({file,t}) {
   const view=queueAttachment(file),name=view.name||t(view.image?'acp.imageAttachment':'acp.fileAttachment');
@@ -47,13 +77,9 @@ export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNo
           rows.length===1?h('span',{className:'rssh-native-queue-lead'},h(NativeIcon,{name:'queue',size:14})):null,
           Array.isArray(row.attachments)&&row.attachments.length?h('span',{className:'rssh-native-queue-attachments'},row.attachments.map((file,index)=>h(QueueAttachment,{key:index,file,t}))):null,
           rowEditing?h('div',{className:'rssh-native-queue-editor'},
-            h('textarea',{className:'rssh-native-queue-editor-input',value:editing.text,rows:2,autoFocus:true,
-              'aria-label':t('acp.queueEdit'),disabled:disabled||!!busy,
-              onChange:event=>setEditing(current=>current&&current.requestId===row.requestId?{...current,text:event.target.value}:current),
-              onKeyDown:event=>{
-                if(event.key==='Escape'){event.preventDefault();if(!busy)setEditing(null);return;}
-                if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)){event.preventDefault();void save();}
-              }}),
+            h(InlineEditor,{className:'rssh-native-queue-editor-input',value:editing.text,label:t('acp.queueEdit'),disabled:disabled||!!busy,
+              onChange:text=>setEditing(current=>current&&current.requestId===row.requestId?{...current,text}:current),
+              onSave:()=>void save(),onCancel:()=>setEditing(null)}),
             h('div',{className:'rssh-native-queue-actions'},
               h('button',{type:'button',className:'rssh-native-queue-action rssh-native-queue-save',disabled:disabled||!!busy||!editing.text.trim(),
                 title:t(busyKind==='edit'?'acp.queueSaving':'acp.queueSave'),'aria-label':t(busyKind==='edit'?'acp.queueSaving':'acp.queueSave'),onClick:()=>void save()},h(NativeIcon,{name:'check',size:14})),
