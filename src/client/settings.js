@@ -48,6 +48,25 @@ export const messages = {
     'rssh.settings.kerberosAuthRequiredValid': '当前票据仍有效至 {expiry}，但下一次刷新需要重新认证。',
     'rssh.settings.kerberosRefreshFailed': '自动刷新失败；SSH 仍将使用现有认证流程。',
     'rssh.settings.kerberosRefreshFailedValid': '自动刷新失败；当前票据仍有效至 {expiry}。',
+    'rssh.settings.remoteSubagents': '远端子代理',
+    'rssh.settings.remoteSubagentsDescription': '把一次性任务交给远端主机上的 Agent。每次委派新建会话，看不到本地对话、不能追问，也收不到中间进度；遇到提问会取消并说明。运行中收到权限请求会自动允许。',
+    'rssh.settings.remoteDefaultWorkspace': '默认远端工作区', 'rssh.settings.remoteDefaultWorkspaceNone': '未选择',
+    'rssh.settings.remoteDefaultWorkspaceRemoved': '（已移除的工作区）',
+    'rssh.settings.remotePermission': '权限',
+    'rssh.settings.remotePermissionPlan': '只读（plan）',
+    'rssh.settings.remotePermissionAcceptEdits': '接受文件修改（acceptEdits）',
+    'rssh.settings.remotePermissionBypass': '完全权限（bypass）',
+    'rssh.settings.remotePiPolicy': 'Pi 的工具权限由 Pi 自身策略决定，插件不设置。',
+    'rssh.settings.remoteMaxDuration': '最长等待（分钟，0 = 不限）',
+    'rssh.settings.remoteMaxResult': '结果上限（KiB，0 = 不限）',
+    'rssh.settings.remoteMaxConcurrent': '并发上限（0 = 不限）',
+    'rssh.settings.remoteStartTimeout': '启动超时（秒）',
+    'rssh.settings.remoteNumberInvalid': '请输入范围内的整数：前三项与并发不小于 0，启动超时至少 1 秒。',
+    'rssh.settings.remoteSaveFailed': '无法保存远端子代理设置，请重试。',
+    'rssh.settings.remoteBypassTitle': '确认启用「{mode}」？',
+    'rssh.settings.remoteBypassWarning': '启用后，Agent 的审批请求由插件自动允许，不再向你确认，高风险操作也会直接执行。仅对可信工作区使用。',
+    'rssh.settings.remoteBypassAck': '我理解风险，确认启用 {mode}',
+    'rssh.settings.remoteBypassConfirm': '确认启用',
   },
   en: {
     'rssh.settings.more': 'More actions', 'rssh.settings.testing': 'Testing connection…',
@@ -92,6 +111,25 @@ export const messages = {
     'rssh.settings.kerberosAuthRequiredValid': 'The current ticket remains valid until {expiry}, but its next refresh requires authentication.',
     'rssh.settings.kerberosRefreshFailed': 'Automatic refresh failed; SSH will still use the existing authentication flow.',
     'rssh.settings.kerberosRefreshFailedValid': 'Automatic refresh failed; the current ticket remains valid until {expiry}.',
+    'rssh.settings.remoteSubagents': 'Remote subagents',
+    'rssh.settings.remoteSubagentsDescription': 'Hand one-off tasks to an Agent on a remote host. Every delegation starts a new session; it cannot see this conversation, accept follow-ups or send progress, and a question cancels it with a note. Permission requests during a run are allowed automatically.',
+    'rssh.settings.remoteDefaultWorkspace': 'Default remote workspace', 'rssh.settings.remoteDefaultWorkspaceNone': 'Not selected',
+    'rssh.settings.remoteDefaultWorkspaceRemoved': '(removed workspace)',
+    'rssh.settings.remotePermission': 'Permission',
+    'rssh.settings.remotePermissionPlan': 'Read-only (plan)',
+    'rssh.settings.remotePermissionAcceptEdits': 'Accept file edits (acceptEdits)',
+    'rssh.settings.remotePermissionBypass': 'Full permissions (bypass)',
+    'rssh.settings.remotePiPolicy': 'Pi uses its own tool policy; the plugin does not set a mode.',
+    'rssh.settings.remoteMaxDuration': 'Longest wait (minutes, 0 = unlimited)',
+    'rssh.settings.remoteMaxResult': 'Result limit (KiB, 0 = unlimited)',
+    'rssh.settings.remoteMaxConcurrent': 'Concurrency limit (0 = unlimited)',
+    'rssh.settings.remoteStartTimeout': 'Start timeout (seconds)',
+    'rssh.settings.remoteNumberInvalid': 'Enter whole numbers in range: the first three and concurrency at least 0, start timeout at least 1 second.',
+    'rssh.settings.remoteSaveFailed': 'Could not save the remote subagent settings. Please retry.',
+    'rssh.settings.remoteBypassTitle': 'Enable "{mode}"?',
+    'rssh.settings.remoteBypassWarning': 'Once enabled, approval requests from the Agent are allowed by the plugin without asking you, and high-risk operations run as they are. Use only in trusted workspaces.',
+    'rssh.settings.remoteBypassAck': 'I understand the risks and want to enable {mode}',
+    'rssh.settings.remoteBypassConfirm': 'Enable',
   },
 };
 
@@ -240,6 +278,19 @@ function kerberosStatusText(value, t) {
   return t('rssh.settings.kerberosChecking');
 }
 
+const REMOTE_SUBAGENT_DEFAULTS = Object.freeze({
+  claude: { enabled: true, permission: 'bypass' }, codex: { enabled: true, permission: 'bypass' }, pi: { enabled: true },
+  defaultWorkspaceId: '', maxDurationMinutes: 0, maxResultKiB: 0, maxConcurrent: 0, startTimeoutSeconds: 90,
+});
+const REMOTE_AGENT_LABELS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi']];
+const REMOTE_PERMISSION_OPTIONS = [['plan', 'remotePermissionPlan'], ['acceptEdits', 'remotePermissionAcceptEdits'], ['bypass', 'remotePermissionBypass']];
+const REMOTE_NUMBERS = [['maxDurationMinutes', 'remoteMaxDuration', 0], ['maxResultKiB', 'remoteMaxResult', 0], ['maxConcurrent', 'remoteMaxConcurrent', 0], ['startTimeoutSeconds', 'remoteStartTimeout', 1]];
+function remoteSubagentSettings(value) {
+  const base = REMOTE_SUBAGENT_DEFAULTS;
+  const source = value && typeof value === 'object' ? value : {};
+  return { ...base, ...source, claude: { ...base.claude, ...source.claude }, codex: { ...base.codex, ...source.codex }, pi: { ...base.pi, ...source.pi } };
+}
+
 export function SettingsSection(props) {
   const t = useT();
   const [profiles, setProfiles] = React.useState([]); const [workspaces, setWorkspaces] = React.useState([]);
@@ -247,6 +298,10 @@ export function SettingsSection(props) {
   const [sleepSaving, setSleepSaving] = React.useState(false); const [sleepError, setSleepError] = React.useState('');
   const [kerberosAutoRefresh, setKerberosAutoRefresh] = React.useState(false); const [kerberos, setKerberos] = React.useState(null);
   const [kerberosSaving, setKerberosSaving] = React.useState(false); const [kerberosError, setKerberosError] = React.useState('');
+  const [remoteSubagents, setRemoteSubagents] = React.useState(() => remoteSubagentSettings());
+  const [remoteDrafts, setRemoteDrafts] = React.useState({});
+  const [remoteSaving, setRemoteSaving] = React.useState(false); const [remoteError, setRemoteError] = React.useState('');
+  const [bypassAck, setBypassAck] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false); const [dialog, setDialog] = React.useState(null); const [status, setStatus] = React.useState('');
   // Independent load generation also covers the three-request snapshot and StrictMode replay.
   const loadGeneration = React.useRef(0); const live = React.useRef(false);
@@ -259,6 +314,7 @@ export function SettingsSection(props) {
       if (!p?.ok || !w?.ok || !pref?.ok) { setLoadError(formatError(!p?.ok ? p : !w?.ok ? w : pref)); return; }
       setProfiles(p.profiles); setWorkspaces(w.workspaces); setPreventHostSleep(pref.preventHostSleep !== false);
       setKerberosAutoRefresh(pref.kerberosAutoRefresh === true); setKerberos(pref.kerberos || null); setLoaded(true);
+      setRemoteSubagents(remoteSubagentSettings(pref.remoteSubagents)); setRemoteDrafts({}); setRemoteError('');
     } catch (error) { if (live.current && token === loadGeneration.current) setLoadError(formatError(error)); }
     finally { if (live.current && token === loadGeneration.current) setLoading(false); }
   }
@@ -287,11 +343,56 @@ export function SettingsSection(props) {
       if (live.current) { setKerberosAutoRefresh(previous); setKerberosError(formatError(error, '') || t('rssh.settings.kerberosFailed')); }
     } finally { if (live.current) setKerberosSaving(false); }
   }
+  async function saveRemote(next, confirmBypass = false) {
+    if (remoteSaving) return false;
+    const previous = remoteSubagents;
+    setRemoteSubagents(next); setRemoteSaving(true); setRemoteError('');
+    try {
+      const result = await api('saveRemoteSubagents', { ...next, ...(confirmBypass ? { confirmBypass: true } : {}) });
+      if (!result?.ok) throw result;
+      if (live.current) { setRemoteSubagents(remoteSubagentSettings(result.remoteSubagents)); setRemoteDrafts({}); }
+      return true;
+    } catch (error) {
+      if (live.current) { setRemoteSubagents(previous); setRemoteDrafts({}); setRemoteError(formatError(error, '') || t('rssh.settings.remoteSaveFailed')); }
+      return false;
+    } finally { if (live.current) setRemoteSaving(false); }
+  }
+  function toggleRemoteAgent(agent, enabled) {
+    void saveRemote({ ...remoteSubagents, [agent]: { ...remoteSubagents[agent], enabled } });
+  }
+  function changeRemotePermission(agent, permission) {
+    if (permission === 'bypass' && remoteSubagents[agent].permission !== 'bypass') { setBypassAck(false); setDialog({ kind: 'remoteBypass', agent }); return; }
+    void saveRemote({ ...remoteSubagents, [agent]: { ...remoteSubagents[agent], permission } });
+  }
+  function confirmRemoteBypass() {
+    if (!bypassAck || remoteSaving || dialog?.kind !== 'remoteBypass') return;
+    const agent = dialog.agent; setDialog(null); setBypassAck(false);
+    void saveRemote({ ...remoteSubagents, [agent]: { ...remoteSubagents[agent], permission: 'bypass' } }, true);
+  }
+  function changeRemoteWorkspace(value) {
+    void saveRemote({ ...remoteSubagents, defaultWorkspaceId: value });
+  }
+  function setRemoteDraft(key, value) { setRemoteDrafts(current => ({ ...current, [key]: value })); }
+  function commitRemoteNumber(key, minimum) {
+    if (!Object.hasOwn(remoteDrafts, key)) return;
+    const raw = String(remoteDrafts[key]).trim();
+    const value = raw === '' ? NaN : Number(raw);
+    if (!Number.isInteger(value) || value < minimum) {
+      setRemoteDrafts(current => { const next = { ...current }; delete next[key]; return next; });
+      setRemoteError(t('rssh.settings.remoteNumberInvalid')); return;
+    }
+    if (value === remoteSubagents[key]) {
+      setRemoteDrafts(current => { const next = { ...current }; delete next[key]; return next; }); return;
+    }
+    void saveRemote({ ...remoteSubagents, [key]: value });
+  }
   React.useLayoutEffect(() => { live.current = true; return () => { live.current = false; loadGeneration.current++; }; }, []);
   React.useEffect(() => { load(); }, []);
   function saved(result) { setDialog(null); setStatus(t('rssh.settings.saved')); void load(); props.onBackendChanged?.(result); }
   const close = () => setDialog(null);
   const kerberosStatus = kerberosStatusText(kerberos,t), lastRefresh = localTime(kerberos?.lastRefreshedAt);
+  const remoteWorkspaceChoices = [['', t('rssh.settings.remoteDefaultWorkspaceNone')], ...workspaces.map(workspace => [workspace.id, `${workspace.title} · ${workspace.remotePath}`])];
+  if (remoteSubagents.defaultWorkspaceId && !workspaces.some(workspace => workspace.id === remoteSubagents.defaultWorkspaceId)) remoteWorkspaceChoices.push([remoteSubagents.defaultWorkspaceId, t('rssh.settings.remoteDefaultWorkspaceRemoved')]);
   // What cannot be read is not shown as an empty slot: a refresh time that is no date is left out.
   return h('section', { className: 'rssh-settings', 'aria-label': t('rssh.settings.title') }, h('style', null, css),
     h('section', {className:'rssh-settings-group','aria-label':t('rssh.settings.profiles')},
@@ -326,6 +427,27 @@ export function SettingsSection(props) {
           kerberosError?h('div',{className:'rssh-settings-row-result','data-tone':'error',role:'alert'},kerberosError):null),
         h('div',{className:'rssh-settings-actions'},h(ui.Switch,{checked:kerberosAutoRefresh,disabled:loading||kerberosSaving,
           onChange:toggleKerberos,label:t('rssh.settings.kerberosTitle')})))),
+    h('section', { className: 'rssh-settings-group', 'aria-label': t('rssh.settings.remoteSubagents') },
+      h('div', { className: 'rssh-settings-header' }, h('div', { className: 'rssh-settings-heading' }, h('h2', null, t('rssh.settings.remoteSubagents')), h('p', { className: 'rssh-settings-description' }, t('rssh.settings.remoteSubagentsDescription')))),
+      remoteError ? h('div', { className: 'rssh-settings-row-result', 'data-tone': 'error', role: 'alert' }, remoteError) : null,
+      h('label', { className: 'rssh-settings-field rssh-settings-remote-workspace' }, h('span', null, t('rssh.settings.remoteDefaultWorkspace')),
+        h(ui.SelectField, { className: 'rssh-settings-select', value: remoteSubagents.defaultWorkspaceId, disabled: loading || remoteSaving, onChange: event => changeRemoteWorkspace(event.target.value) },
+          remoteWorkspaceChoices.map(([id, label]) => h('option', { key: id, value: id }, label)))),
+      REMOTE_AGENT_LABELS.map(([agent, title]) => h('div', { key: agent, className: 'rssh-settings-row' },
+        h('div', { className: 'rssh-settings-info' },
+          h('div', { className: 'rssh-settings-row-title' }, title),
+          agent === 'pi' ? h('div', { className: 'rssh-settings-muted' }, t('rssh.settings.remotePiPolicy'))
+            : h('label', { className: 'rssh-settings-field rssh-settings-remote-permission' }, h('span', null, t('rssh.settings.remotePermission')),
+              h(ui.SelectField, { className: 'rssh-settings-select', 'aria-label': `${title} ${t('rssh.settings.remotePermission')}`, value: remoteSubagents[agent].permission, disabled: loading || remoteSaving, onChange: event => changeRemotePermission(agent, event.target.value) },
+                REMOTE_PERMISSION_OPTIONS.map(([id, key]) => h('option', { key: id, value: id }, t('rssh.settings.' + key)))))),
+        h('div', { className: 'rssh-settings-actions' }, h(ui.Switch, { checked: remoteSubagents[agent].enabled, disabled: loading || remoteSaving, onChange: value => toggleRemoteAgent(agent, value), label: title })))),
+      h('div', { className: 'rssh-settings-numbers' }, REMOTE_NUMBERS.map(([key, labelKey, minimum]) => {
+        const label = t('rssh.settings.' + labelKey);
+        return h('label', { key, className: 'rssh-settings-field' }, h('span', null, label),
+          h(ui.Input, { type: 'number', min: minimum, step: 1, 'aria-label': label, value: remoteDrafts[key] ?? String(remoteSubagents[key]), disabled: loading || remoteSaving,
+            onChange: event => setRemoteDraft(key, event.target.value), onBlur: () => commitRemoteNumber(key, minimum),
+            onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); commitRemoteNumber(key, minimum); } } }));
+      }))),
     h('section', {className:'rssh-settings-group','aria-label':t('rssh.settings.workspaces')},
       h('div',{className:'rssh-settings-header'},h('div',{className:'rssh-settings-heading'},h('h2',null,t('rssh.settings.workspaces')),h('p',{className:'rssh-settings-description'},t('rssh.settings.workspacesDescription')))),
       loaded&&!workspaces.length?h('p',{className:'rssh-settings-muted rssh-settings-empty'},t('rssh.settings.emptyWorkspaces')):null,
@@ -338,6 +460,11 @@ export function SettingsSection(props) {
             onAction:id=>setDialog({kind:id==='worktree'?'worktree':'workspace',target:workspace})}))))):null),
     // The port forwards group carries its own header: its one action opens the form the group holds.
     h(ForwardsPanel, { profiles }),
+    dialog?.kind === 'remoteBypass' ? h(ui.Modal, { open: true, className: 'rssh-settings-dialog', title: t('rssh.settings.remoteBypassTitle', { mode: t('rssh.settings.remotePermissionBypass') }), description: t('rssh.settings.remoteBypassWarning'), closeLabel: t('rssh.settings.close'), onClose: () => { setDialog(null); setBypassAck(false); },
+      footer: h(React.Fragment, null,
+        h(ui.Button, { variant: 'ghost', disabled: remoteSaving, onClick: () => { setDialog(null); setBypassAck(false); } }, t('rssh.settings.cancel')),
+        h(ui.Button, { variant: 'primary', disabled: !bypassAck || remoteSaving, onClick: confirmRemoteBypass }, t('rssh.settings.remoteBypassConfirm'))) },
+      h(ui.Checkbox, { checked: bypassAck, disabled: remoteSaving, onChange: setBypassAck, label: t('rssh.settings.remoteBypassAck', { mode: t('rssh.settings.remotePermissionBypass') }) })) : null,
     dialog?.kind === 'profile' ? h(ProfileEditor, { key: dialog.target?.id || 'new', profile: dialog.target, onClose: close, onSaved: saved }) : null,
     dialog?.kind === 'import' ? h(SshImporter, { onClose: close, onChoose: profile => setDialog({ kind: 'profile', target: profile }) }) : null,
     dialog && ['deleteProfile', 'workspace', 'worktree'].includes(dialog.kind) ? h(DeleteDialog, { key: dialog.kind + dialog.target.id, target: dialog.target, kind: dialog.kind === 'deleteProfile' ? 'profile' : dialog.kind,

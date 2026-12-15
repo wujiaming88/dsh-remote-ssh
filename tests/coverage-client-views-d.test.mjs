@@ -1512,6 +1512,88 @@ if (!installed || !uiDeps) {
       assert.equal([...race.group('连接配置').querySelectorAll('[role="status"]')].some(node => node.textContent.includes('加载中')), false, 'and the page is not left saying it loads');
     } finally { await race.unmount(); }
   });
+  test('the remote subagent settings save each switch, permission, workspace and number; bypass asks for confirmation and failures roll back', async () => {
+    const remote = { claude: { enabled: true, permission: 'plan' }, codex: { enabled: true, permission: 'bypass' }, pi: { enabled: true }, defaultWorkspaceId: 'w1', maxDurationMinutes: 0, maxResultKiB: 0, maxConcurrent: 0, startTimeoutSeconds: 90 };
+    const workspaces = [{ id: 'w1', profileId: 'p1', title: 'Repo', remotePath: '/srv/repo', mirrorPath: '/m' }];
+    answer('saveRemoteSubagents', args => { const { confirmBypass, ...values } = args; return { ok: true, remoteSubagents: values }; });
+    const page = await openSettings({}, answered([profile('p1')], workspaces, prefs({ remoteSubagents: remote })));
+    const blur = input => use(input, new window.FocusEvent('focusout', { bubbles: true }));
+    try {
+      await act(async () => { await sleep(5); });
+      const group = () => page.group('远端子代理');
+      assert.equal(group().querySelector('h2').textContent, '远端子代理');
+      assert.match(group().querySelector('.rssh-settings-description').textContent, /看不到本地对话/);
+      const workspaceSelect = group().querySelector('.rssh-settings-remote-workspace select');
+      assert.equal(workspaceSelect.value, 'w1');
+      assert.deepEqual([...workspaceSelect.options].map(option => option.textContent), ['未选择', 'Repo · /srv/repo']);
+      await choose(workspaceSelect, '');
+      assert.equal(asked('saveRemoteSubagents').at(-1).defaultWorkspaceId, '');
+      const switches = () => [...group().querySelectorAll('button[role="switch"]')];
+      assert.deepEqual(switches().map(button => [button.getAttribute('aria-label'), button.getAttribute('aria-checked')]), [['Claude Code', 'true'], ['Codex', 'true'], ['Pi', 'true']]);
+      await clickOn(switches()[0]);
+      assert.equal(asked('saveRemoteSubagents').at(-1).claude.enabled, false);
+      assert.equal(switches()[0].getAttribute('aria-checked'), 'false');
+      const claudePermission = () => group().querySelector('select[aria-label="Claude Code 权限"]');
+      await choose(claudePermission(), 'acceptEdits');
+      assert.equal(asked('saveRemoteSubagents').at(-1).claude.permission, 'acceptEdits');
+      const before = asked('saveRemoteSubagents').length;
+      await choose(claudePermission(), 'bypass');
+      assert.equal(asked('saveRemoteSubagents').length, before, 'choosing bypass sends nothing until confirmed');
+      assert.equal(page.title(), '确认启用「完全权限（bypass）」？');
+      assert.match(page.dialog().textContent, /自动允许/);
+      await clickOn(page.button('取消')); assert.equal(page.dialog(), null); assert.equal(claudePermission().value, 'acceptEdits');
+      await choose(claudePermission(), 'bypass');
+      assert.equal(page.button('确认启用').disabled, true);
+      await clickOn(page.dialog().querySelector('.rssh-native-checkbox input'));
+      assert.equal(page.button('确认启用').disabled, false);
+      await clickOn(page.button('确认启用')); await act(async () => { await sleep(5); });
+      assert.equal(page.dialog(), null);
+      assert.equal(asked('saveRemoteSubagents').at(-1).confirmBypass, true);
+      assert.equal(asked('saveRemoteSubagents').at(-1).claude.permission, 'bypass');
+      assert.equal(claudePermission().value, 'bypass');
+      assert.equal(group().querySelector('select[aria-label="Pi 权限"]'), null);
+      assert.match(group().textContent, /Pi 的工具权限由 Pi 自身策略决定/);
+      const number = () => group().querySelector('input[aria-label="最长等待（分钟，0 = 不限）"]');
+      await typeInto(number(), '5'); await blur(number()); await act(async () => { await sleep(5); });
+      assert.equal(asked('saveRemoteSubagents').at(-1).maxDurationMinutes, 5);
+      assert.equal(number().value, '5');
+      const count = asked('saveRemoteSubagents').length;
+      await typeInto(number(), '6'); await typeInto(number(), '5'); await keyOn(number(), 'Enter');
+      assert.equal(asked('saveRemoteSubagents').length, count, 'an unchanged number sends nothing');
+      await typeInto(number(), '-1'); await keyOn(number(), 'Enter');
+      assert.equal(asked('saveRemoteSubagents').length, count);
+      assert.equal(group().querySelector('[role="alert"]').textContent, '请输入范围内的整数：前三项与并发不小于 0，启动超时至少 1 秒。');
+      assert.equal(number().value, '5');
+      const timeout = () => group().querySelector('input[aria-label="启动超时（秒）"]');
+      await typeInto(timeout(), '0'); await keyOn(timeout(), 'Enter');
+      assert.equal(group().querySelector('[role="alert"]').textContent, '请输入范围内的整数：前三项与并发不小于 0，启动超时至少 1 秒。');
+      answer('saveRemoteSubagents', { ok: false, error: { code: 'refused', message: 'the Host refused it' } });
+      await clickOn(switches()[1]); await act(async () => { await sleep(5); });
+      assert.equal(switches()[1].getAttribute('aria-checked'), 'true', 'a refused change is put back');
+      assert.equal(group().querySelector('[role="alert"]').textContent, 'the Host refused it');
+      answer('saveRemoteSubagents', { ok: false, error: { message: '' } });
+      await clickOn(switches()[1]); await act(async () => { await sleep(5); });
+      assert.equal(group().querySelector('[role="alert"]').textContent, '无法保存远端子代理设置，请重试。');
+    } finally { await page.unmount(); }
+  });
+  test('the remote subagent group opens on the documented defaults and names a default workspace that is gone', async () => {
+    const page = await openSettings({}, answered([profile('p1')]));
+    try {
+      await act(async () => { await sleep(5); });
+      const group = () => page.group('远端子代理');
+      assert.deepEqual([...group().querySelectorAll('button[role="switch"]')].map(button => button.getAttribute('aria-checked')), ['true', 'true', 'true']);
+      assert.equal(group().querySelector('select[aria-label="Claude Code 权限"]').value, 'bypass');
+      assert.equal(group().querySelector('input[aria-label="启动超时（秒）"]').value, '90');
+    } finally { await page.unmount(); }
+    const remote = { claude: { enabled: true, permission: 'bypass' }, codex: { enabled: true, permission: 'bypass' }, pi: { enabled: true }, defaultWorkspaceId: 'gone', maxDurationMinutes: 0, maxResultKiB: 0, maxConcurrent: 0, startTimeoutSeconds: 90 };
+    const stale = await openSettings({}, answered([profile('p1')], [], prefs({ remoteSubagents: remote })));
+    try {
+      await act(async () => { await sleep(5); });
+      const select = stale.group('远端子代理').querySelector('.rssh-settings-remote-workspace select');
+      assert.equal(select.value, 'gone');
+      assert.deepEqual([...select.options].map(option => option.textContent), ['未选择', '（已移除的工作区）']);
+    } finally { await stale.unmount(); }
+  });
   // ---- transcript-scroll.js: the one scrollport of a conversation ----
   const { useTranscriptScroll } = await import('../src/client/transcript-scroll.js');
   const settle = () => act(async () => { await sleep(5); });

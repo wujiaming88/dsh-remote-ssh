@@ -71,7 +71,7 @@ function runtimeFixture() {
   };
   return { runtime, calls };
 }
-async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory } = {}) {
+async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory, subagents } = {}) {
   const directory = await local(); const mirror = join(directory, 'mirror'); await mkdir(mirror);
   const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
   const list = await nativeProjections(root);
@@ -81,6 +81,7 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
   let writes = 0;
   const { runtime, calls } = runtimeFixture();
   root.provide('profileContext', { dir: directory });
+  if (subagents) root.provide('subagents', subagents);
   root.provide('attachments', { admitPromptContent: async parts => parts });
   root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
   root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpath(path), title, setTitle: async () => {} }), delete: async () => true });
@@ -203,16 +204,18 @@ test('a failure the Host answers carries the Agent\'s reason as a field of its o
 
 test('modern Config consists only of current volatile fields', { skip: !installed }, () => {
   const value = configModule.Config({});
-  assert.deepEqual(Object.keys(value).sort(), ['kerberosAutoRefresh', 'preventHostSleep', 'profiles', 'schemaVersion', 'workspacesV3']);
+  assert.deepEqual(Object.keys(value).sort(), ['kerberosAutoRefresh', 'preventHostSleep', 'profiles', 'remoteSubagents', 'schemaVersion', 'workspacesV3']);
   for (const reference of Object.values(value)) assert.equal(typeof reference.get, 'function');
   assert.equal(value.schemaVersion.get(), 3); assert.deepEqual(value.workspacesV3.get(), []); assert.equal(value.preventHostSleep.get(), true);
   assert.equal(value.kerberosAutoRefresh.get(), false);
+  assert.deepEqual(value.remoteSubagents.get(), configModule.remoteSubagentDefaults());
 });
 test('Host preferences persist independently and synchronize the Kerberos manager', { skip: !installed }, async () => {
   const f = await fixture();
   try {
     const initial = await f.host.api.getHostPreferences({});
     assert.equal(initial.preventHostSleep, true); assert.equal(initial.kerberosAutoRefresh, false); assert.equal(initial.kerberos.phase, 'disabled');
+    assert.deepEqual(initial.remoteSubagents, configModule.remoteSubagentDefaults());
     assert.equal(f.sleepCalls[0], true);
     assert.equal((await f.host.api.saveHostPreferences({ preventHostSleep: false })).preventHostSleep, false);
     assert.equal(f.sleepCalls.at(-1), false); assert.equal(f.raw.preventHostSleep, false); assert.equal(f.raw.kerberosAutoRefresh, false);
@@ -246,6 +249,44 @@ test('existing connection targets are immutable and deleted ids cannot be reused
     await f.host.api.deleteProfile({ id: created.id }); const writes = f.writes();
     await assert.rejects(f.host.api.saveProfile({ ...profile, id: created.id }), { code: 'profile_not_found' });
     assert.equal(f.writes(), writes); assert.equal(f.calls.probe, 0); assert.equal(f.calls.create, 0);
+  } finally { await f.close(); }
+});
+test('remote subagents register with the subagent runtime, follow saved switches, and unregister on disable and Host disposal', { skip: !installed }, async () => {
+  const providers = new Map(), changes = [];
+  const service = { registerProvider(provider) {
+    assert.equal(providers.has(provider.name), false, 'a provider name is registered once');
+    providers.set(provider.name, provider); changes.push('+' + provider.name);
+    return () => { providers.delete(provider.name); changes.push('-' + provider.name); };
+  } };
+  const f = await fixture({ subagents: service });
+  try {
+    assert.deepEqual([...providers.keys()], ['remote-ssh-claude', 'remote-ssh-codex', 'remote-ssh-pi']);
+    for (const provider of providers.values()) {
+      assert.equal(provider.inheritsParentContext, false);
+      assert.deepEqual(provider.capabilities, { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false });
+    }
+    const initial = (await f.host.api.getHostPreferences({})).remoteSubagents;
+    assert.equal(initial.claude.permission, 'bypass'); assert.equal(initial.startTimeoutSeconds, 90);
+    const off = await f.host.api.saveRemoteSubagents({ ...initial, codex: { enabled: false, permission: 'bypass' } });
+    assert.equal(off.ok, true); assert.equal(off.remoteSubagents.codex.enabled, false);
+    assert.deepEqual([...providers.keys()], ['remote-ssh-claude', 'remote-ssh-pi']);
+    const on = await f.host.api.saveRemoteSubagents({ ...off.remoteSubagents, codex: { enabled: true, permission: 'plan' } });
+    assert.equal(providers.has('remote-ssh-codex'), true);
+    // bypass confirmation is required when an Agent moves to bypass, and not otherwise
+    const plans = await f.host.api.saveRemoteSubagents({ ...on.remoteSubagents, claude: { enabled: true, permission: 'plan' } });
+    assert.equal(plans.remoteSubagents.claude.permission, 'plan'); assert.equal(f.raw.remoteSubagents.claude.permission, 'plan');
+    await assert.rejects(f.host.api.saveRemoteSubagents({ ...plans.remoteSubagents, claude: { enabled: true, permission: 'bypass' }, confirmBypass: false }), { code: 'confirmation_required' });
+    const bypassed = await f.host.api.saveRemoteSubagents({ ...plans.remoteSubagents, claude: { enabled: true, permission: 'bypass' }, confirmBypass: true });
+    assert.equal(bypassed.remoteSubagents.claude.permission, 'bypass');
+    await assert.rejects(f.host.api.saveRemoteSubagents({ ...bypassed.remoteSubagents, defaultWorkspaceId: 'missing' }), { code: 'workspace_not_found' });
+    for (const bad of [[], { ...bypassed.remoteSubagents, confirmBypass: 'yes' }, { ...bypassed.remoteSubagents, maxConcurrent: -1 }, { ...bypassed.remoteSubagents, unknown: true }]) {
+      await assert.rejects(f.host.api.saveRemoteSubagents(bad), { code: 'invalid_remote_subagents' });
+    }
+    const chosen = await f.host.api.saveRemoteSubagents({ ...bypassed.remoteSubagents, defaultWorkspaceId: 'w1' });
+    assert.equal(chosen.remoteSubagents.defaultWorkspaceId, 'w1');
+    await f.host.dispose();
+    assert.deepEqual([...providers.keys()], []);
+    assert.ok(changes.includes('-remote-ssh-claude'));
   } finally { await f.close(); }
 });
 test('remote workspaces omit backend and reject workspace-level selection without side effects', { skip: !installed }, async () => {
