@@ -597,20 +597,23 @@ test('the remote path follows the reference form and the captured remote root', 
   await assert.rejects(createOutputImages(escaped).read(base), code('image_reference_mismatch'));
 });
 
-test('journal pages are followed until the requested range is complete', async () => {
+test('the requested journal window is read backwards in tail pages until it is complete', async () => {
+  // Each page ends at the earliest event it returned; a short page therefore narrows `beforeSeq`
+  // instead of advancing a forward cursor out of the window (the old loop's 25 s walk).
   const pages = [
-    { events: [{ type: 'text', seq: 'x' }, null, textEvent(1, '![x](/tmp/qr.png)')], hasMore: true, cursor: { generation: 'g', seq: 1 } },
-    { events: [textEvent(1, 'ignored duplicate'), { type: 'text', sessionId: 'remote-1', turnId: 'other', seq: 3, text: 'outside the range' }, textEvent(2, '')], hasMore: true, cursor: { seq: 2 } },
-    { events: [], hasMore: false },
+    { events: [{ type: 'text', seq: 'x' }, null, textEvent(2, '')], hasMore: true, cursor: { generation: 'g', seq: 2 } },
+    { events: [textEvent(1, '![x](/tmp/qr.png)'), textEvent(1, 'ignored duplicate'), { type: 'text', sessionId: 'remote-1', turnId: 'other', seq: 3, text: 'outside the range' }], hasMore: true, cursor: { seq: 1 } },
   ];
-  const cursors = [];
+  const cursors = [], reads = [];
   const f = imageFixture();
-  f.runtime.events = async (_id, cursor) => { cursors.push(cursor); return pages.shift(); };
+  f.runtime.events = async (_id, cursor, opts) => { cursors.push(cursor); reads.push(opts); return pages.shift(); };
   assert.equal((await createOutputImages(f).read(base)).mimeType, 'image/png');
-  assert.deepEqual(cursors, [{ generation: 'gen-1', seq: 0 }, { generation: 'g', seq: 1 }, { generation: 'gen-1', seq: 2 }]);
-  // A page that does not advance its cursor ends the read instead of looping.
+  assert.deepEqual(cursors, [{ generation: 'gen-1', seq: 0 }, { generation: 'gen-1', seq: 0 }]);
+  assert.deepEqual(reads, [{ limit: 2, beforeSeq: 3 }, { limit: 2, beforeSeq: 2 }]);
+  // A runtime that ignores `beforeSeq` and repeats an event after fromSeq makes no progress toward
+  // the start of the window; the read stops and the missing sequence is reported as a gap.
   const stuck = imageFixture();
-  stuck.runtime.events = async () => ({ events: [textEvent(1, '![x](/tmp/qr.png)')], hasMore: true, cursor: { seq: 0 } });
+  stuck.runtime.events = async () => ({ events: [textEvent(2, '')], hasMore: true, cursor: { seq: 2 } });
   await assert.rejects(createOutputImages(stuck).read(base), code('event_gap'));
   // Only the last full message of a position counts (append:false replaces earlier chunks).
   const replaced = imageFixture({ events: [textEvent(1, '![x](/tmp/other.png)', { messageId: 'm1' }), textEvent(2, '![x](/tmp/qr.png)', { append: false, messageId: 'm2' })] });
