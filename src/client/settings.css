@@ -38,6 +38,9 @@
 .rssh-settings-warning { padding: 10px 12px; border: .5px solid var(--dsw-alias-border-l2); border-radius: 8px; color: var(--dsw-alias-state-warn-label); font-size: 12px; line-height: 18px; white-space: pre-wrap; }
 .rssh-settings-warning p { margin: 0 0 8px; }
 .rssh-settings-path { overflow-wrap: anywhere; }
+.rssh-settings-remote-workspace { margin-top: 12px; }
+.rssh-settings-remote-permission { margin-top: 6px; max-width: 360px; }
+.rssh-settings-numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 4px; }
 /* Native Modal/Checkbox/Input typography is deliberately not overridden.
    Remote deletion retains its semantic danger extension using DSW state tokens;
    native ConfirmModal itself has no danger Button variant. */
@@ -51,6 +54,7 @@
   .rssh-settings-row { gap: 12px; align-items: flex-start; }
   .rssh-settings-row > .rssh-settings-actions { padding-top: 0; }
   .rssh-settings-toolbar { flex-wrap: wrap; }
+  .rssh-settings-numbers { grid-template-columns: minmax(0, 1fr); }
 }
 @container rssh-settings (max-width: 300px) {
   .rssh-settings-row { flex-wrap: wrap; }

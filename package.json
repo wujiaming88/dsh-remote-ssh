@@ -1,6 +1,6 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.153",
+  "version": "3.0.0-rc.154",
   "description": "Remote-only Claude Code, Codex, Pi, TRAE CLI and Hermes sessions over SSH, with Host-owned workspaces, durable lifecycle, human input and session-scoped files.",
   "keywords": [
     "dsh",
@@ -84,6 +84,7 @@
     "docs/MESSAGE_DELIVERY.md",
     "docs/SESSION_CONTEXT_COPY.md",
     "docs/KERBEROS.md",
+    "docs/REMOTE_SUBAGENT.md",
     "CHANGELOG.md"
   ],
   "publishConfig": {

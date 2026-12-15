@@ -2,3 +2,21 @@
 - insert:
     - id: remote-ssh
       name: '@wujiaming88/dsh-remote-ssh'
+    - id: remote-subagent-tool-claude
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: remote-ssh-claude
+        toolName: remote_claude
+        maxDepth: provider-managed
+    - id: remote-subagent-tool-codex
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: remote-ssh-codex
+        toolName: remote_codex
+        maxDepth: provider-managed
+    - id: remote-subagent-tool-pi
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: remote-ssh-pi
+        toolName: remote_pi
+        maxDepth: provider-managed

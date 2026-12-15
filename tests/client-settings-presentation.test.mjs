@@ -96,3 +96,15 @@ test('primary action and modal styling stay scoped to SSH settings',()=>{
   assert.doesNotMatch(source,/function BackendEditor|workspace\.backend|kind:'backend'/);
   assert.doesNotMatch(source,/require\(|@deepseek-ai\/dsh-client-ui-primitives|document\.querySelector|window\.fetch\s*=/);
 });
+test('remote subagents are a settings group with switches, permissions, a default workspace and numeric limits',()=>{
+  for(const key of ['remoteSubagents','remoteSubagentsDescription','remoteDefaultWorkspace','remoteDefaultWorkspaceNone','remoteDefaultWorkspaceRemoved','remotePermission','remotePermissionPlan','remotePermissionAcceptEdits','remotePermissionBypass','remotePiPolicy','remoteMaxDuration','remoteMaxResult','remoteMaxConcurrent','remoteStartTimeout','remoteNumberInvalid','remoteSaveFailed','remoteBypassTitle','remoteBypassWarning','remoteBypassAck','remoteBypassConfirm']){
+    assert.ok(source.includes(`rssh.settings.${key}`),key);
+    assert.equal((source.match(new RegExp(`'rssh\\.settings\\.${key}':`,'g'))||[]).length,2,'Chinese and English text: '+key);
+  }
+  assert.match(source,/api\('saveRemoteSubagents'/);
+  assert.match(source,/ui\.Switch,\s*\{ checked: remoteSubagents\[agent\]\.enabled/);
+  assert.match(source,/type: 'number', min: minimum, step: 1/);
+  assert.match(source,/ui\.Checkbox,\s*\{ checked: bypassAck/);
+  assert.match(source,/dialog\?\.kind === 'remoteBypass'/);
+  assert.match(css,/\.rssh-settings-numbers\s*\{[^}]*display: grid/);
+});
