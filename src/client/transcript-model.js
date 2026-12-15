@@ -7,7 +7,9 @@ export function transcriptScope(item) {
 }
 export function transcriptPolicy(preferences={},defaultMode='detailed') {
   const mode=['compact','standard','detailed','verbose'].includes(preferences.transcriptView)?preferences.transcriptView:defaultMode;
-  return {mode,stepGrouping:mode==='verbose'?'none':mode==='detailed'?'history':'collapsed',foldCompleted:mode!=='verbose',showProcessSummary:mode!=='compact',showSettledReasoning:mode==='detailed'||mode==='verbose',
+  // A settled thought previews its first line in every view but the compact one, as the app's own
+  // presentation policy does (DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/presentation-policy.ts:27-60).
+  return {mode,stepGrouping:mode==='verbose'?'none':mode==='detailed'?'history':'collapsed',foldCompleted:mode!=='verbose',showProcessSummary:mode!=='compact',showSettledReasoning:mode!=='compact',
     collapseTiming:preferences.collapseTiming==='next-input'?'next-input':'completion',
     foldedReplies:preferences.foldedReplies==='final'?'final':'all'};
 }
