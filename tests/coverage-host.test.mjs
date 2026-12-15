@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable, Readable } from 'node:stream';
+import { createHash } from 'node:crypto';
 import { Script, constants as vmConstants } from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -541,7 +542,21 @@ function imageFixture({ events = [textEvent(1, '![授权二维码](/tmp/qr.png)'
     record: record || (async () => found),
     runtime: { events: async (_id, cursor) => ({ events: events.filter(event => event.seq > cursor.seq), hasMore: false }) },
     configuration: { profile: id => ({ id, host: 'example.invalid' }) },
-    ssh: { run: async (_profile, command, options) => { sshCommands.push({ command, options }); return result ? result(command) : { stdout: JSON.stringify(remote) }; } },
+    ssh: {
+      run: async (_profile, command, options) => { sshCommands.push({ command, options }); return result ? result(command) : { stdout: JSON.stringify(remote) }; },
+      // The image is read as raw bytes (lib/output-images.js): a JSON header line, the file, a digest line.
+      open: async (_profile, command, options) => {
+        sshCommands.push({ command, options });
+        const frames = [];
+        if (remote.ok === false) frames.push(Buffer.from(JSON.stringify({ ok: false, code: remote.code, error: remote.error }) + '\n'));
+        else {
+          const data = Buffer.from(remote.data || '', 'base64');
+          frames.push(Buffer.from(JSON.stringify({ ok: true, size: data.length, version: 'v1' }) + '\n'), data,
+            Buffer.from(JSON.stringify({ ok: true, version: 'v1', digest: 'sha256:' + createHash('sha256').update(data).digest('hex') }) + '\n'));
+        }
+        return { stdout: Readable.from(frames), cancel() {}, done: Promise.resolve({ ok: true }) };
+      },
+    },
   };
 }
 
@@ -552,10 +567,9 @@ test('an assistant image reference is proven from the journal before the remote 
   assert.equal(f.sshCommands.length, 1);
   const command = f.sshCommands[0].command;
   assert.match(command, /python3 -c/);
-  assert.match(command, /'read' '\/tmp\/qr\.png' '8388608'$/);
+  assert.match(command, /'read' '\/tmp\/qr\.png' '8388608' '-'$/);
   assert.match(command, /remote_python_missing/);
-  assert.equal(f.sshCommands[0].options.timeoutMs, 30000);
-  assert.equal(f.sshCommands[0].options.maxBytes, Math.ceil(OUTPUT_IMAGE_LIMIT * 1.4) + 1024 * 1024);
+  assert.equal(f.sshCommands[0].options.idleMs, 30000, 'a raw read is bounded by idle time, not by an aggregated byte budget');
 });
 
 test('output image requests are validated and must match the source Session, its journal and a unique reference', async () => {
@@ -583,7 +597,7 @@ test('the remote path follows the reference form and the captured remote root', 
     const f = imageFixture({ events: [textEvent(1, `![x](<${href}>)`), textEvent(2, '')] });
     if (resolved) f.found.resolved = resolved;
     await createOutputImages(f).read({ ...base, href });
-    return f.sshCommands[0].command.match(/'read' '(.*)' '8388608'$/)[1];
+    return f.sshCommands[0].command.match(/'read' '(.*)' '8388608' '-'$/)[1];
   };
   assert.equal(await read('~/Pictures/a.png'), '~/Pictures/a.png');
   assert.equal(await read('docs/a.png'), '/remote/canonical/docs/a.png');
@@ -623,13 +637,16 @@ test('the requested journal window is read backwards in tail pages until it is c
 test('remote read failures, oversized or unsupported bytes and a changed binding are reported by code', async () => {
   const read = (remote, events) => createOutputImages(imageFixture({ remote, events })).read(base);
   await assert.rejects(read({ ok: false, code: 'file_too_large', error: 'file_too_large' }), error => error.code === 'file_too_large' && error.message === 'file_too_large');
-  await assert.rejects(read({ ok: true }), code('remote_protocol_error'));
-  const raw = (value, codeValue) => { const f = imageFixture(); f.ssh.run = async () => ({ stdout: value, ...(codeValue ? { code: codeValue } : {}) }); return createOutputImages(f).read(base); };
+  await assert.rejects(read({ ok: true }), code('unsupported_image_type'), 'an answer with no bytes is no image');
+  // A raw read whose first line is not a frame: the connection's own code names a failed command, the parse names what was wrong with the answer.
+  const raw = (value, codeValue) => { const f = imageFixture(); f.ssh.open = async () => ({ stdout: Readable.from([Buffer.from(value)]), cancel() {}, done: Promise.resolve(codeValue ? { ok: false, code: codeValue } : { ok: true }) }); return createOutputImages(f).read(base); };
   await assert.rejects(raw('', 'ssh_failed'), error => error.code === 'ssh_failed' && error.message === 'Remote command did not return a valid bounded JSON result');
   await assert.rejects(raw('garbage'), error => error.code === 'remote_protocol_error' && /valid bounded JSON/.test(error.message));
   await assert.rejects(raw('garbage', 'ssh_exit'), error => error.code === 'ssh_exit' && /valid bounded JSON/.test(error.message));
   await assert.rejects(raw(JSON.stringify({ ok: 'yes' })), code('remote_protocol_error'));
-  await assert.rejects(read({ ok: true, data: Buffer.alloc(OUTPUT_IMAGE_LIMIT + 1).toString('base64') }), code('image_too_large'));
+  // The remote program refuses a file past the limit before its header; a header that claims more than the limit is a protocol fault.
+  await assert.rejects(read({ ok: true, data: Buffer.alloc(OUTPUT_IMAGE_LIMIT + 1).toString('base64') }), code('remote_protocol_error'));
+  await assert.rejects(read({ ok: false, code: 'file_too_large', error: 'The image is larger than 8 MiB' }), code('file_too_large'));
   await assert.rejects(read({ ok: true, data: Buffer.from('not an image').toString('base64') }), code('unsupported_image_type'));
   assert.equal((await read({ ok: true, data: Buffer.from('ffd8ffe00000', 'hex').toString('base64') })).mimeType, 'image/jpeg');
   assert.equal((await read({ ok: true, data: Buffer.from('GIF89a....', 'ascii').toString('base64') })).mimeType, 'image/gif');
@@ -739,8 +756,8 @@ test('createToolImages reads a file only after the journal proves the agent read
   await assert.rejects(createToolImages(reset).read(toolArgs), code('generation_mismatch'));
   await assert.rejects(createToolImages(imageFixture({ events: [] })).read({ ...toolArgs, seq: 5 }), code('event_gap'));
   await assert.rejects(createToolImages(toolFixture({ remote: { ok: false, code: 'not_regular_file', error: 'not_regular_file' } })).read(toolArgs), code('not_regular_file'));
-  await assert.rejects(createToolImages(toolFixture({ remote: { ok: true } })).read(toolArgs), code('remote_protocol_error'));
-  await assert.rejects(createToolImages(toolFixture({ remote: { ok: true, data: Buffer.alloc(OUTPUT_IMAGE_LIMIT + 1).toString('base64') } })).read(toolArgs), code('image_too_large'));
+  await assert.rejects(createToolImages(toolFixture({ remote: { ok: true } })).read(toolArgs), code('unsupported_image_type'), 'an answer with no bytes is no image');
+  await assert.rejects(createToolImages(toolFixture({ remote: { ok: true, data: Buffer.alloc(OUTPUT_IMAGE_LIMIT + 1).toString('base64') } })).read(toolArgs), code('remote_protocol_error'), 'a header past the limit is a protocol fault; the remote program refuses such a file before its header');
   await assert.rejects(createToolImages(toolFixture({ remote: { ok: true, data: Buffer.from('text').toString('base64') } })).read(toolArgs), code('unsupported_image_type'));
   const changed = imageFixture(); changed.runtime.events = async () => ({ events: [readCall] }); let reads = 0;
   changed.record = async () => (++reads === 1 ? changed.found : { ...changed.found, state: { sessionId: 'remote-2' } });

@@ -147,9 +147,14 @@ test('streamEvents skips the sealed blocks outside its range and stops past befo
   const { store, id, sealed, segments, minBlock, maxBlock } = multiBlockJournal(t);
   store.resetReadStats();
   assert.deepEqual(seqs(await collect(store.streamEvents(id, { beforeSeq: 31 }))), range(1, 30));
-  assert.equal(store.readStats.eventsRead, 31);
-  assert.ok(store.readStats.segmentsRead >= Math.ceil(31 / maxBlock) && store.readStats.segmentsRead <= Math.ceil(31 / minBlock));
-  assert.equal(store.readStats.segmentsSkipped, segmentsOutside(sealed, 0, 31));
+  // A sealed block that begins at or past beforeSeq ends the stream before it is pinned or parsed: the event at 31 is
+  // parsed only when it lies in the unindexed hot tail. The blocks after such a one are never visited, so — like the
+  // segments past an early stop above — they count as neither read nor skipped.
+  const stopBlock = sealed.findIndex(segment => segment.firstSeq >= 31);
+  const read = stopBlock >= 0 ? 30 : 31;
+  assert.equal(store.readStats.eventsRead, read);
+  assert.ok(store.readStats.segmentsRead >= Math.ceil(read / maxBlock) && store.readStats.segmentsRead <= Math.ceil(read / minBlock));
+  assert.equal(store.readStats.segmentsSkipped, stopBlock >= 0 ? 1 : segmentsOutside(sealed, 0, 31));
 
   store.resetReadStats();
   assert.deepEqual(seqs(await collect(store.streamEvents(id, { sinceSeq: 290 }))), range(291, 300));
@@ -158,7 +163,10 @@ test('streamEvents skips the sealed blocks outside its range and stops past befo
 
   store.resetReadStats();
   assert.deepEqual(seqs(await collect(store.streamEvents(id, { sinceSeq: 100, beforeSeq: 111 }))), range(101, 110));
-  assert.equal(store.readStats.segmentsSkipped, segmentsOutside(sealed, 100, 111));
+  // Every block before sinceSeq is skipped on its own; the first block at or past beforeSeq is the one that ends the
+  // stream, and the blocks after it are never visited.
+  assert.equal(store.readStats.segmentsSkipped, sealed.filter(segment => segment.lastSeq <= 100).length + Math.min(1, sealed.filter(segment => segment.firstSeq >= 111).length));
+  assert.ok(store.readStats.segmentsRead <= Math.ceil(10 / minBlock) + 2, 'nothing after the block that ends the stream is read');
 
   store.resetReadStats();
   assert.deepEqual(seqs(await collect(store.streamEvents(id))), range(1, 300));

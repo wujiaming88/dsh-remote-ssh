@@ -1,4 +1,9 @@
 import test from 'node:test';
+import { realHostTest, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
+
+// The test itself works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs); the wrapper
+// that runs it on the installed runtime does not hold the host while it waits for that lock.
+const hostTest = realHostTest(test);
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -40,7 +45,7 @@ if (!installed && target) {
   test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
-    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 280000, killSignal: 'SIGKILL' });
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 280000 + REAL_HOST_LOCK_WAIT_MS, killSignal: 'SIGKILL' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     process.stdout.write(result.stdout);
   });
@@ -72,7 +77,7 @@ if (!installed && target) {
     return { root, config, mirror };
   }
 
-  test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', { timeout: 240000 }, async t => {
+  hostTest('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', { timeout: 240000 }, async t => {
     const directory = mkdtempSync(join(tmpdir(), 'real-host-rebuild-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
     const world = await startWorld(directory);
     // Every remote step says how long it took, and says so while one is still

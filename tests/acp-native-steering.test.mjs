@@ -89,6 +89,14 @@ test('Claude blob support follows audited MIME conversion while Codex rejects ba
   assert.throws(() => prepareSteeringPrompt([blob('IMAGE/JPG; name=x')], capabilities, 'codex'), { code: 'steer_content_unsupported' });
 });
 
+test('TRAE CLI is refused every embedded blob: it acknowledges one and then fails the whole Session', () => {
+  // Measured on the real host with traecli 0.221.0 (06-agent-matrix-evidence.md): an injected image blob is answered
+  // injected, then every model request of that Session fails with 3003. Text and links still go through.
+  for (const mime of ['image/png', 'application/pdf', 'text/plain']) assert.throws(() => prepareSteeringPrompt([blob(mime)], capabilities, 'traecli'), { code: 'steer_content_unsupported' });
+  assert.equal(prepareSteeringPrompt([{ type: 'text', text: 'look here' }, { type: 'resource_link', uri: 'file:///w/a.txt', name: 'a.txt' }], capabilities, 'traecli').length, 2);
+  assert.doesNotThrow(() => prepareSteeringPrompt([blob('image/png')], capabilities, 'pi'));
+});
+
 test('steer validation rejects malformed blocks without echoing payloads', () => {
   for (const prompt of [null, {}, []]) assert.throws(() => prepareSteeringPrompt(prompt, capabilities, 'claude'), { code: 'bad_prompt' });
   for (const block of [null, [], { type: 'text', text: 42 }, { type: 'resource_link', uri: 'file:///private' }, { type: 'resource', resource: { uri: 'attachment:x', text: 'x', blob: 'eA==' } }, blob(undefined), { type: 'resource', resource: { uri: 'attachment:x', blob: 'not base64', mimeType: 'text/plain' } }, { type: 'image', mimeType: 'image/png', data: 'not base64' }]) {

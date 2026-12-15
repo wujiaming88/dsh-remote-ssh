@@ -9,7 +9,8 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { parse } from 'acorn';
 import { createFiles, TRANSFER_LIMIT } from '../lib/files.js';
-import { attachmentIdentity, attachmentCommand, attachmentText, BATCH_ATTACHMENT_LIMIT, REFERENCE_TEXT_LIMIT } from '../lib/file-attachments.js';
+import { attachmentIdentity, attachmentCommand, attachmentText, streamAttachmentUpload, BATCH_ATTACHMENT_LIMIT, REFERENCE_TEXT_LIMIT } from '../lib/file-attachments.js';
+import { parsePublication } from '../lib/session-files.js';
 import { createSshExecutor, error } from '../lib/ssh.js';
 import { normalizeAttachments } from '../lib/workspace-backend.js';
 import { AcpSession } from '../lib/acp.js';
@@ -74,9 +75,11 @@ test('concurrent retries publish once and differing content never overwrites', a
 
 test('independent Python publishers serialize same UUID retries without relying on Host queue', async t => {
   const f = await fixture(t), identity = attachmentIdentity(f.args()), bytes = Buffer.alloc(1024 * 1024, 31);
-  const command = attachmentCommand({ action: 'upload', root: f.remote, identity });
-  const results = await Promise.all([f.ssh.run(profile, command, { input: bytes }), f.ssh.run(profile, command, { input: bytes })]);
-  for (const result of results) { const publication = JSON.parse(result.stdout); assert.equal(publication.ok, true, result.stdout); assert.equal(publication.version, hash(bytes)); }
+  // Two publishers outside the Host's own queue, each streaming the same bytes under the same UUID.
+  const command = attachmentCommand({ action: 'upload', root: f.remote, identity, size: bytes.length });
+  const publish = () => streamAttachmentUpload({ ssh: f.ssh, profile, command, source: Readable.from([bytes]), size: bytes.length });
+  const results = await Promise.all([publish(), publish()]);
+  for (const result of results) { assert.equal(result.ok, true, result.error); assert.equal(result.version, hash(bytes)); }
   assert.deepEqual(await readFile(join(f.remote, ...identity.parts)), bytes);
 });
 
@@ -144,6 +147,23 @@ test('attachment text preview uses one bounded SSH read and rejects paths outsid
   assert.ok(home.remotePath.startsWith(f.remote + '/')); assert.equal(homePreview.content, bytes.toString('utf8'));
 });
 
+test('the file service answers a directory listing in one bounded read, and refuses an answer that is not JSON or a connection that was lost', async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.remote, 'listed.txt'), 'x'); await mkdir(join(f.remote, 'listed-dir'));
+  const before = f.calls.length;
+  const listed = await f.files.listDir({ profileId: 'p', path: f.remote });
+  assert.equal(listed.ok, true); assert.equal(f.calls.length, before + 1, 'one command, read as one bounded answer');
+  assert.deepEqual(listed.entries.map(entry => [entry.name, entry.type]), [['listed-dir', 'directory'], ['listed.txt', 'file']], 'directories first, by name');
+  // What the remote side said that is not the JSON the Host bounded is not taken for an answer.
+  const stub = outcome => createFiles({ ssh: { run: async () => outcome }, configuration: { profile: () => profile }, resolveSession: async () => f.binding });
+  await assert.rejects(stub({ ok: true, stdout: 'garbage from the shell' }).listDir({ profileId: 'p', path: f.remote }), { code: 'remote_protocol_error' });
+  // A publication whose connection was lost before its answer is the connection's refusal, never a publication.
+  const request = { sessionId: 'A', uploadId: randomUUID(), name: 'x.bin', type: 'remote_file', version: hash('x'), size: 1 };
+  await assert.rejects(stub({ ok: false, exitCode: 255, stdout: '', stderr: 'ssh: connect to host never-connect.invalid port 22: Connection closed', code: 'ssh_connection_failed' }).verifyAttachment(request), { code: 'ssh_connection_failed' });
+  await assert.rejects(stub({ ok: false, exitCode: 255, stdout: '', stderr: '' }).verifyAttachment(request), { code: 'file_write_failed' });
+  assert.equal(parsePublication({ stdout: 'not json' }).code, 'file_write_failed'); assert.equal(parsePublication({}).code, 'file_write_failed');
+});
+
 test('real Python refuses symlink directories, symlink files and non-regular files', async t => {
   const f = await fixture(t), outside = join(f.root, 'outside'); await mkdir(outside);
   const storage = join(f.remote, '.dsh-attachments'); await symlink(outside, storage);
@@ -163,9 +183,10 @@ test('empty files and exact 64 MiB succeed; JS and real Python independently rej
   assert.equal(a.size, TRANSFER_LIMIT); assert.equal(a.version, hash(bytes)); await f.reference(a);
   const before = f.calls.length;
   await assert.rejects(f.upload(Buffer.alloc(TRANSFER_LIMIT + 1)), { code: 'file_too_large' }); assert.equal(f.calls.length, before);
+  // The remote program refuses a size beyond the limit on its own, before it takes the lock or reads a byte.
   const identity = attachmentIdentity(f.args('overflow.bin'));
-  const result = await f.ssh.run(profile, attachmentCommand({ action: 'upload', root: f.remote, identity }), { input: Buffer.alloc(TRANSFER_LIMIT + 1), timeoutMs: 120000 });
-  assert.equal(JSON.parse(result.stdout).code, 'file_too_large');
+  const result = await f.ssh.run(profile, attachmentCommand({ action: 'upload', root: f.remote, identity, size: TRANSFER_LIMIT + 1 }), { input: Buffer.alloc(0) });
+  assert.equal(JSON.parse(result.stdout).code, 'file_too_large'); assert.equal(f.calls.length, before + 1);
   await assert.rejects(stat(join(f.remote, ...identity.parts)), { code: 'ENOENT' });
 });
 
@@ -263,6 +284,6 @@ test('Host enforces 256 MiB batch before remote reads and accepts the exact boun
   assert.equal(reads, 0); assert.equal(admissions, 0);
   await prepare({ attachments: [...attachments, { text: 'a'.repeat(1048576) }] });
   assert.equal(reads, 4); assert.equal(admissions, 1);
-  const capabilities = new Function('TRANSFER_LIMIT', 'BATCH_ATTACHMENT_LIMIT', `${functionCode('capabilities')} return capabilities;`)(TRANSFER_LIMIT, BATCH_ATTACHMENT_LIMIT)();
+  const capabilities = new Function('TRANSFER_LIMIT', 'BATCH_ATTACHMENT_LIMIT', 'configuration', `${functionCode('capabilities')} return capabilities;`)(TRANSFER_LIMIT, BATCH_ATTACHMENT_LIMIT, { snapshot: () => ({ ownerSleep: { autoAgents: [] } }) })();
   assert.equal(capabilities.attachments.maxBatchFileBytes, 268435456);
 });

@@ -204,7 +204,7 @@ test('a failure the Host answers carries the Agent\'s reason as a field of its o
 
 test('modern Config consists only of current volatile fields', { skip: !installed }, () => {
   const value = configModule.Config({});
-  assert.deepEqual(Object.keys(value).sort(), ['kerberosAutoRefresh', 'preventHostSleep', 'profiles', 'remoteSubagents', 'schemaVersion', 'workspacesV3']);
+  assert.deepEqual(Object.keys(value).sort(), ['connectionReuse', 'kerberosAutoRefresh', 'ownerSleep', 'preventHostSleep', 'profiles', 'remoteSubagents', 'schemaVersion', 'workspacesV3']);
   for (const reference of Object.values(value)) assert.equal(typeof reference.get, 'function');
   assert.equal(value.schemaVersion.get(), 3); assert.deepEqual(value.workspacesV3.get(), []); assert.equal(value.preventHostSleep.get(), true);
   assert.equal(value.kerberosAutoRefresh.get(), false);

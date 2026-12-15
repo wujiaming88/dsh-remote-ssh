@@ -460,15 +460,14 @@ if (!installed) {
       f.access.allowed = f.access.decisions + 3;
       const revokedAfterBody = await f.call(attachmentPath(randomUUID()), { bytes: Buffer.from('never written') });
       assert.deepEqual([revokedAfterBody.status, revokedAfterBody.payload.error.code, revokedAfterBody.payload.error.message], [403, 'remote_access_denied', 'Session upload access was revoked']);
-      f.access.allowed = f.access.decisions + 5;
-      const revokedBeforeWrite = await f.call(attachmentPath(randomUUID()), { bytes: Buffer.from('never written') });
-      assert.deepEqual([revokedBeforeWrite.status, revokedBeforeWrite.payload.error.code], [403, 'remote_access_denied']);
-      f.access.allowed = f.access.decisions + 7;
-      const writtenThenRefused = randomUUID();
-      const revokedAfterWrite = await f.call(attachmentPath(writtenThenRefused), { bytes: Buffer.from('written, then refused') });
-      assert.deepEqual([revokedAfterWrite.status, revokedAfterWrite.payload.error.code, revokedAfterWrite.payload.error.message], [403, 'remote_access_denied', 'Session upload access was revoked']);
-      f.access.allowed = Infinity;
-      assert.deepEqual(await stored(), [...before, writtenThenRefused].sort(), 'only the upload that had already been written is there');
+      // The body is forwarded as it arrives, so the check after the body is the one before publication: a refused
+    // upload publishes nothing, and its staging file goes with the refusal.
+    f.access.allowed = f.access.decisions + 3;
+    const stagedThenRefused = randomUUID();
+    const revokedBeforePublication = await f.call(attachmentPath(stagedThenRefused), { bytes: Buffer.from('staged, then refused') });
+    assert.deepEqual([revokedBeforePublication.status, revokedBeforePublication.payload.error.code, revokedBeforePublication.payload.error.message], [403, 'remote_access_denied', 'Session upload access was revoked']);
+    f.access.allowed = Infinity;
+    assert.deepEqual(await stored(), before, 'an upload refused after its body publishes nothing and leaves no staging file');
       // A file of the workspace goes with the message by its path, read as it is now.
       await writeFile(join(remote, 'note.txt'), 'a note from the workspace');
       const sent = await f.post('acpQueue', { ...base, text: 'see these', requestId: 'r1', attachments: [descriptor, { path: 'note.txt' }] });

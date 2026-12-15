@@ -2,9 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {createDurableLink} from '../lib/durable-link.js';
 const gate=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return {promise,resolve};};
+// The owner's digest of an operation, as the link computes it: a keyed hash of the canonical arguments.
+const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);
+const digestOf=(token,method,args)=>createHmac('sha256',createHmac('sha256',token).update('dsh-acp-broker/1 operation digest').digest()).update(canonical({method,args})).digest('hex');
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function harness(t,{onFrame,onSpawn,...options}={}){
   const identity={id:randomUUID(),epoch:randomUUID(),token:randomBytes(32).toString('hex'),binding:{generation:'g'}};
   const children=[];
@@ -92,5 +96,90 @@ test('a first attach given a wait of its own gives up after that wait',{timeout:
   const began=Date.now();
   await assert.rejects(silent.link.start(),error=>error.code==='remote_attach_timeout');
   assert.ok(Date.now()-began<2500,'it waited for that wait, not for the usual 75 s');
+});
+
+// A stand-in reconnect gate (lib/reconnect-gate.js): each wait is recorded, and granted when the test says so.
+function gateHarness(){const turns=[];return {turns,reconnectGate:{waitForTurn(key,retry,{retryDelays,signal}){const turn={key,retry,retryDelays,signal,released:false};turns.push(turn);return new Promise(resolve=>{turn.grant=()=>resolve(()=>{turn.released=true;});});}}};}
+
+test('with a reconnect gate a dropped link attaches again only once the host grants its turn, and holds it until that attach answers',{timeout:5000},async t=>{
+  const {turns,reconnectGate}=gateHarness();
+  const {link,children}=harness(t,{reconnectGate,reconnectKey:'host|user|22'});
+  await link.start();
+  children[0].stdout.emit('error',Error('network reset'));
+  await tick();
+  assert.equal(turns.length,1);assert.equal(turns[0].retry,0);assert.equal(turns[0].key,'host|user|22');assert.deepEqual(turns[0].retryDelays,[5]);assert.equal(turns[0].signal.aborted,false);
+  assert.equal(children.length,1,'nothing attaches before the turn is granted');
+  turns[0].grant();await tick();
+  assert.equal(children.length,2,'the link attached again once the turn was granted');
+  await tick();
+  assert.equal(turns[0].released,true,'the turn went back once the new attach answered');
+});
+
+test('a turn the host grants after the link closed is given back at once, and nothing attaches', { timeout: 5000 }, async t => {
+  const { turns, reconnectGate } = gateHarness();
+  const { link, children } = harness(t, { reconnectGate, reconnectKey: 'h' });
+  await link.start();
+  children[0].stdout.emit('error', Error('network reset'));
+  await tick();
+  await link.close();
+  turns[0].grant(); await tick();
+  assert.equal(turns[0].released, true, 'the turn is not held by a link that closed');
+  assert.equal(children.length, 1, 'no attach was started for it');
+});
+
+test('a reconnect wait ended by the gate itself fails the link; one ended by closing the link does not', { timeout: 5000 }, async t => {
+  let waits = 0;
+  const reconnectGate = { waitForTurn(_key, _retry, { signal }) { waits++; return new Promise((_resolve, reject) => {
+    if (waits === 1) signal.addEventListener('abort', () => reject(Object.assign(Error('reconnect cancelled'), { code: 'reconnect_cancelled' })), { once: true });
+    else reject(Object.assign(Error('no attempt left'), { code: 'reconnect_exhausted' }));
+  }); } };
+  const states = [];
+  const { link, children } = harness(t, { reconnectGate, reconnectKey: 'h', onConnection: value => states.push(value.state) });
+  await link.start();
+  children[0].stdout.emit('error', Error('network reset'));
+  await tick(); await link.close();
+  assert.equal(waits, 1); assert.ok(!states.includes('error'), 'closing the link while it waits is not a failure of the link');
+  const other = harness(t, { reconnectGate, reconnectKey: 'h', onConnection: value => states.push(value.state) });
+  await other.link.start();
+  other.children[0].stdout.emit('error', Error('network reset'));
+  await tick(); await tick();
+  assert.equal(waits, 2); assert.ok(states.includes('error'), 'a gate that gives up fails the link');
+  await assert.rejects(other.link.call('prompt', { text: 'late', requestId: 'late' }, { opId: 'late' }), { code: 'remote_detached' });
+});
+
+test('after a reconnect, an operation whose outcome the owner no longer knows is rejected as unknown, and one it still holds is answered by its later result', { timeout: 5000 }, async t => {
+  const { link, children, identity } = harness(t, { onFrame(frame, child, index) {
+    if (index !== 1 || frame.type !== 'query') return;
+    const digest = opId => digestOf(identity.token, 'prompt', { text: opId, requestId: opId });
+    queueMicrotask(() => child.send({ type: 'operations', operations: [{ opId: 'unknown', status: 'unknown', digest: digest('unknown') }, { opId: 'held', status: 'pending', digest: digest('held') }] }));
+    return false;
+  } });
+  await link.start();
+  const unknown = link.call('prompt', { text: 'unknown', requestId: 'unknown' }, { opId: 'unknown' });
+  const held = link.call('prompt', { text: 'held', requestId: 'held' }, { opId: 'held' });
+  children[0].stdout.emit('error', Error('network reset'));
+  for (let tries = 0; children.length < 2 && tries < 100; tries++) await new Promise(resolve => setTimeout(resolve, 5));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await assert.rejects(unknown, { code: 'remote_outcome_unknown', message: /was not resent/ });
+  children[1].send({ type: 'result', opId: 'held', ok: true, value: 'kept', digest: digestOf(identity.token, 'prompt', { text: 'held', requestId: 'held' }) });
+  assert.equal(await held, 'kept', 'the operation the owner still held was neither resent nor dropped');
+});
+
+test('a stdio that refuses one operation fails that operation alone, and the link goes on', { timeout: 5000 }, async t => {
+  let refuse = true;
+  const { link, children, identity } = harness(t, { onSpawn(child) { const write = child.stdin.write.bind(child.stdin); child.stdin.write = (chunk, callback) => { if (refuse && String(chunk).includes('"type":"call"')) throw Error('stdio refused the write'); return write(chunk, callback); }; } });
+  await link.start();
+  await assert.rejects(link.call('prompt', { text: 'one', requestId: 'one' }, { opId: 'one' }), /^Error: stdio refused the write$/);
+  refuse = false;
+  const two = link.call('prompt', { text: 'two', requestId: 'two' }, { opId: 'two' });
+  children[0].send({ type: 'result', opId: 'two', ok: true, value: 'two', digest: digestOf(identity.token, 'prompt', { text: 'two', requestId: 'two' }) });
+  assert.equal(await two, 'two', 'the link is still attached, and the refused operation is not retried behind the caller');
+});
+
+test('a spawn that fails ends the link with that failure and starts nothing', { timeout: 5000 }, async t => {
+  const { link, children } = harness(t, { spawn() { throw Error('ssh could not be started'); } });
+  await assert.rejects(link.start(), /^Error: ssh could not be started$/);
+  assert.equal(children.length, 0);
+  await assert.rejects(link.call('prompt', { text: 'late', requestId: 'late' }, { opId: 'late' }), { code: 'remote_detached' });
 });
 

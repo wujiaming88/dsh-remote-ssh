@@ -73,7 +73,7 @@ async function startHost(f, locatorPath = f.locatorPath) {
   };
   f.hosts.push(host);
   const ready = await host.next(m => m.type === 'ready' || m.type === 'fatal');
-  assert.equal(ready.type, 'ready', JSON.stringify(ready)); host.ready = ready.attached;
+  assert.equal(ready.type, 'ready', JSON.stringify(ready) + stderr); host.ready = ready.attached;
   return host;
 }
 function ownedKill(pid, expectedCommand) {
@@ -406,4 +406,103 @@ test('work the Agent sends with no prompt in flight is a turn it began on the ow
   assert.equal(ownEntries.some(entry => entry.kind === 'item' && entry.item.type === 'user'), false);
   assert.equal(turnSummaryText(settledTurnSummaries(entries, page.turns).get(scope), key => key).label, 'flow.turnSuperseded');
   assert.equal(turnSummaryText(settledTurnSummaries(entries, page.turns).get(JSON.stringify(['same-remote-session', turnId])), key => key).label, 'flow.stopped');
+});
+
+test('an idle owner hibernates on request, publishes sleep.json and exits; a replacement Host is told it sleeps, and a wake resumes the Agent session once under a new epoch', { timeout: 90000 }, async t => {
+  const f = await fixture(t), first = await startHost(f);
+  assert.equal(first.ready.state.status, 'ready', first.ready.state.lastError || JSON.stringify(first.ready.state));
+  assert.equal(first.ready.sleeping, undefined);
+  writeFileSync(join(f.workspace, 'fast-prompt'), '', { mode: 0o600 });
+  const done = await first.request({ action: 'call', correlation: 'prompt', opId: 'prompt-1', method: 'prompt', args: { text: 'Remember the word HARBOR-WALNUT. Reply with only OK.', requestId: 'prompt-1' } });
+  assert.equal(done.value.stopReason, 'end_turn');
+  await first.next(m => m.type === 'state' && m.state.status === 'ready' && !m.state.busy);
+  const ownerPid = readJson(join(f.directory, 'broker-owner.json')).pid;
+  assert.equal(typeof ownerPid, 'number');
+  const before = readJson(f.locatorPath).cursor;
+  // The owner judges itself idle, releases its Agent session and answers with its receipt.
+  const hibernated = await first.request({ action: 'call', correlation: 'hibernate', opId: 'hibernate-1', method: 'hibernate', args: {} });
+  assert.deepEqual(Object.keys(hibernated.value).sort(), ['headSeq', 'ok', 'pid', 'sessionId']);
+  assert.equal(hibernated.value.ok, true); assert.equal(hibernated.value.pid, ownerPid); assert.equal(hibernated.value.sessionId, 'same-remote-session');
+  assert.equal(hibernated.value.headSeq, before + 1, 'one lifecycle event');
+  // The owner stops serving and exits; the link's reconnect reaches the standalone helper, which answers from sleep.json
+  // and says the process is gone.
+  const sleeping = await first.next(m => m.type === 'attached' && m.sleeping === true && m.terminal === false);
+  assert.equal(sleeping.ownerAlive, false); assert.equal(sleeping.state.status, 'detached'); assert.equal(sleeping.headSeq, hibernated.value.headSeq);
+  assert.equal(typeof sleeping.sleptAt, 'number');
+  const sleep = readJson(join(f.directory, 'sleep.json'));
+  assert.equal(sleep.v, 1); assert.equal(sleep.id, f.id); assert.equal(sleep.pid, ownerPid); assert.equal(sleep.epoch, readJson(f.locatorPath).identity.epoch);
+  assert.equal(sleep.headSeq, hibernated.value.headSeq); assert.equal(sleep.sessionId, 'same-remote-session'); assert.equal(sleep.resumeSessionId, 'same-remote-session');
+  assert.equal(sleep.agent, 'claude'); assert.equal(sleep.state.status, 'detached');
+  // The retained request identities travel with the record: a prompt retried after the wake is recognised, not repeated.
+  assert.deepEqual(sleep.requests.map(request => [request.requestId, request.kind, request.status]), [['prompt-1', 'prompt', 'completed']]); assert.equal(sleep.forkReservation, null);
+  assert.equal(statSync(join(f.directory, 'sleep.json')).mode & 0o777, 0o600);
+  assert.throws(() => process.kill(ownerPid, 0), error => error.code === 'ESRCH', 'the owner process is gone');
+  assert.deepEqual(readdirSync(f.directory).filter(name => /^\.sleep-/.test(name)), [], 'no temporary record is left behind');
+  // Through the helper the record is queryable and nothing else is accepted; the Host's cursor carries the lifecycle event.
+  const refused = await first.request({ action: 'call', correlation: 'late', opId: 'late-prompt', method: 'prompt', args: { text: 'too late', requestId: 'late' } });
+  assert.equal(refused.error.code, 'owner_hibernated');
+  const status = await first.request({ action: 'call', correlation: 'status', opId: 'status-after', method: 'status' });
+  assert.equal(status.value.sleeping, true); assert.equal(status.value.terminal, false); assert.equal(status.value.state.status, 'detached');
+  assert.equal(readJson(f.locatorPath).cursor, sleep.headSeq);
+  const events = readLines(join(f.root, 'host-events.ndjson'));
+  assert.deepEqual(events.slice(-1).map(event => [event.seq, event.type, event.status]), [[sleep.headSeq, 'lifecycle', 'detached']]);
+  await first.detach();
+  assert.equal(readLines(f.tracePath).filter(e => e.type === 'resume').length, 0, 'a sleeping attach is not a resume');
+  // The wake: the launcher proves the record and the gone process, sets the directory aside and starts an owner that
+  // resumes the Agent session; the Host adopts its new epoch and its events continue the same cursor.
+  writeFileSync(join(f.workspace, 'allow-resume'), '', { mode: 0o600 });
+  const locator = readJson(f.locatorPath); locator.wake = { epoch: sleep.epoch, headSeq: sleep.headSeq }; locator.exitWaitMs = 3000;
+  writeFileSync(f.locatorPath, JSON.stringify(locator), { mode: 0o600 });
+  const second = await startHost(f);
+  assert.equal(second.ready.sleeping, undefined); assert.equal(second.ready.state.status, 'ready', second.ready.state.lastError || JSON.stringify(second.ready.state));
+  const woken = readJson(f.locatorPath).identity.epoch;
+  assert.equal(typeof woken, 'string'); assert.notEqual(woken, sleep.epoch);
+  assert.equal(readJson(join(f.directory, 'broker-owner.json')).epoch, woken);
+  assert.notEqual(readJson(join(f.directory, 'broker-owner.json')).pid, ownerPid);
+  assert.deepEqual(readdirSync(join(f.runtime, 'durable-runs')).filter(name => name !== f.id).map(name => name.replace(/-\d+$/, '')), [f.id + '.slept'], 'the sleeping owner is archived beside the new one');
+  assert.equal(existsSync(join(f.directory, 'sleep.json')), false, 'the new owner directory is a fresh one');
+  const trace = readLines(f.tracePath);
+  assert.equal(trace.filter(e => e.type === 'resume').length, 1, 'the Agent session is resumed exactly once');
+  assert.equal(trace.filter(e => e.type === 'new').length, 1, 'and never started anew');
+  assert.deepEqual(trace.filter(e => e.type === 'set_mode').map(e => e.modeId), ['default', 'default'], 'the mode is set again after the resume');
+  const again = await second.request({ action: 'call', correlation: 'prompt-2', opId: 'prompt-2', method: 'prompt', args: { text: 'What word did I ask you to remember?', requestId: 'prompt-2' } });
+  assert.equal(again.value.stopReason, 'end_turn');
+  await second.next(m => m.type === 'state' && m.state.status === 'ready' && !m.state.busy);
+  const all = readLines(join(f.root, 'host-events.ndjson'));
+  assert.deepEqual(all.map(event => event.seq), all.map((_, index) => index + 1), 'one canonical sequence across sleep and wake');
+  assert.equal(all.filter(event => event.type === 'turn_start').length, 2);
+  assert.equal(all.filter(event => event.type === 'lifecycle').length, 1);
+});
+
+test('a sleeping record that cannot be written keeps its owner reachable and says so; nothing on the host calls it sleeping', { timeout: 60000 }, async t => {
+  const f = await fixture(t), first = await startHost(f);
+  writeFileSync(join(f.workspace, 'fast-prompt'), '', { mode: 0o600 });
+  const done = await first.request({ action: 'call', correlation: 'prompt', opId: 'prompt-1', method: 'prompt', args: { text: 'Reply with only OK.', requestId: 'prompt-1' } });
+  assert.equal(done.value.stopReason, 'end_turn');
+  await first.next(m => m.type === 'state' && m.state.status === 'ready' && !m.state.busy);
+  const ownerPid = readJson(join(f.directory, 'broker-owner.json')).pid;
+  // The record the helper would rely on cannot take its name: a directory is already there. (The broker's own
+  // persistence still works, so the hibernate itself is admitted; publishing the record is what fails.)
+  mkdirSync(join(f.directory, 'sleep.json'), { mode: 0o700 });
+  try {
+    const hibernated = await first.request({ action: 'call', correlation: 'hibernate', opId: 'hibernate-1', method: 'hibernate', args: {} });
+    assert.equal(hibernated.value?.ok, true, 'the broker released the Agent and answered; publishing the record is the worker\'s next step: ' + JSON.stringify(hibernated));
+    await untilFile(f.directory, () => (readFileSync(join(f.directory, 'worker.log'), 'utf8').match(/remote_sleep_failed[^\n]*/) || [])[0], 'the owner reporting the failed record');
+    const report = JSON.parse(readFileSync(join(f.directory, 'worker.log'), 'utf8').split('\n').find(line => line.includes('remote_sleep_failed')));
+    assert.equal(report.code, 'remote_sleep_failed'); assert.ok(/EISDIR|ENOTEMPTY|EEXIST/.test(report.message), report.message);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(statSync(join(f.directory, 'sleep.json')).isDirectory(), true, 'no record was published: the name is still the directory the test put there, empty');
+    assert.deepEqual(readdirSync(join(f.directory, 'sleep.json')), []);
+    assert.deepEqual(readdirSync(f.directory).filter(name => /^\.sleep-/.test(name)), [], 'no temporary record is left behind');
+    assert.doesNotThrow(() => process.kill(ownerPid, 0), 'the owner is still there, hibernating: it is not lost behind a record that does not exist');
+    // It serves nothing but its refusal and its status, which says it is hibernating, not sleeping.
+    const refused = await first.request({ action: 'call', correlation: 'late', opId: 'late-prompt', method: 'prompt', args: { text: 'too late', requestId: 'late' } });
+    assert.equal(refused.error.code, 'owner_hibernating');
+    const status = await first.request({ action: 'call', correlation: 'status', opId: 'status-after', method: 'status' });
+    // A live owner that is hibernating says so (the Host waits for it to go); it is not the helper's sleeping answer.
+    assert.equal(status.value.sleeping, true); assert.equal(status.value.terminal, undefined); assert.equal(status.value.state.status, 'detached');
+    // What ends it is the person's explicit close, as for any owner: it is admitted although the owner hibernates.
+    const closed = await first.request({ action: 'call', correlation: 'close', opId: 'close-1', method: 'close', args: {} });
+    assert.deepEqual(closed.value, { closed: true }, 'admitted and durable, with no reservation or outcome caveat');
+  } finally { rmSync(join(f.directory, 'sleep.json'), { recursive: true, force: true }); }
 });

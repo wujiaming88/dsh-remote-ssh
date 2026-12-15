@@ -4,6 +4,7 @@
 //   DSH_REAL_HOST='{"name":"devbox-krb","host":"...","user":"...","authMethod":"kerberos"}' \
 //   node --test tests/remote-subagent-real-host.test.mjs
 import test from 'node:test';
+import { realHostTest } from './helpers/real-host-lock.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,9 @@ import { createSshExecutor, quote } from '../lib/ssh.js';
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 
 if (target) {
-  test('on a real host: Claude Code, Codex and Pi each run a one-shot delegation through the remote subagent runner', { timeout: 360000 }, async t => {
+  // The real-host cases below hold the host one at a time (tests/helpers/real-host-lock.mjs).
+  const hostTest = realHostTest(test);
+  hostTest('on a real host: Claude Code, Codex and Pi each run a one-shot delegation through the remote subagent runner', { timeout: 360000 }, async t => {
     const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22,
       authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: target.remotePath || '~' };
     const ssh = createSshExecutor();

@@ -142,7 +142,9 @@ test('a remembered node the remote shell could not run sends the same link throu
     const f = link(t, { onSpawn(entry, index) { if (index === 0) setImmediate(() => entry.child.emit('close', code, null)); else attached(entry)(); }, retryDelays: [60000] });
     await f.link.start();
     assert.deepEqual(f.spawned.map(entry => entry.args), [['direct'], ['shell']], 'exit ' + code);
-    assert.equal(f.spawned[0].child.killed, true);
+    // The first process closed by itself (that is what 126/127 looked like); a process that already
+    // closed and owns no group is let go without a signal.
+    assert.equal(f.spawned[0].child.killed, undefined);
   }
 });
 

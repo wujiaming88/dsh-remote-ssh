@@ -6,7 +6,11 @@
 // the end. What it leaves behind is Hermes' own: its record of these Sessions in its session store, and the
 // background service it starts for them, which retires by itself after about eleven minutes. Nothing of it
 // is stopped here. What each Session recorded is written to a directory of this machine, named in the output.
-import test from 'node:test';
+import nodeTest from 'node:test';
+import { realHostTest } from './helpers/real-host-lock.mjs';
+
+// Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
+const test = realHostTest(nodeTest);
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
