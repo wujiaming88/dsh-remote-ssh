@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.157 — Run the complete test gate once after integration, with four test files in parallel and a parallel-safe end-to-end cleanup
+
+**Symptom.** Every subagent ran the full suite and the lead ran it again after integration, so a batch of independent fixes paid the same several-minute cost repeatedly. The serial integrated run took 456.2 seconds with coverage; running four files concurrently exposed one real cleanup race in `tests/e2e-open.test.mjs` instead of a production failure.
+
+**Changes.** `package.json` adds `test:full` (`node --test --test-concurrency=4 tests/*.test.mjs`) and `test:full:serial` for a deliberate serial comparison; ordinary `npm test` is unchanged. `AGENTS.md` now requires subagents to run only targeted tests and the lead to run one integrated full suite; after a failure, the failing files and related targeted cases are rerun, with another full run only when the shared impact expands. `README.md` and `README_EN.md` document the same workflow and the real-host/zero-skip requirement. The e2e cleanup waits for fixture child processes to exit and allows up to ten seconds for delayed journal seals before removing a temporary directory, replacing the old 1.8-second race window.
+
+**Trade-offs.** Parallelism is at file granularity, so the existing per-file Electron integration path and test assertions stay unchanged. The direct-Electron-for-everything experiment was not adopted: a representative subset passed, but the full exploration hit runtime-assumption failures in agent-launch and fork tests. No production source or runtime behavior changed.
+
+**Verification.** On the same 12-core machine with real `devbox-krb` (Kerberos, Pi), the final `npm run test:full` with `NODE_V8_COVERAGE` completed in **149.50 seconds**, versus **456.2 seconds** serially — **67.2% less wall time, about 3.05× faster**. The final result was **203 files, 2125 tests, 2125 pass, 0 fail, 0 skipped**. A four-file cleanup stress run (`e2e-open`, `session-reference-performance`, `acp-fork-streaming`, `durable-attach-node`) passed **25/25**. The earlier parallel run's only failure was the e2e temporary-directory `ENOTEMPTY`; it was fixed and the final full run passed. No changed production lines needed coverage; the existing rc.156 source coverage is unchanged.
+
+**Not confirmed.** Timing varies with SSH, host load and the real ledger; the 3.05× figure is this machine's measurement, not a guarantee. The direct-Electron approach remains unverified as a full-suite replacement. This release changes test tooling and contributor instructions only and does not require reinstalling the plugin for runtime behavior.
+
 ## 3.0.0-rc.156 — Native question cards, bounded remote-image journal reads, and crash-safe remote-session resume
 
 **Symptoms.** Three owner-visible problems remained in the devbox Claude conversation. An ACP `AskUserQuestion` elicitation still used the old amber form above an editable composer instead of DSH's native question card. A reply containing two remote PNGs stayed blank while each image request scanned the journal for about 25 seconds. After an unclean Host restart, DSH's `session-auto-resume` continued the remote conversation with a local native Agent; opening it then failed with 「无法启动远端会话 — Native turn ownership is incomplete; refusing to synthesize a user message」. Tool-row image proofs also paid a full journal scan for each forward page after rc.155 made their proof correct.
