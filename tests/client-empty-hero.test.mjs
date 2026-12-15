@@ -53,7 +53,7 @@ test('the block draws only what is known, in the app\u2019s hero shape: the Agen
   assert.ok(!zhKeys.has('acp.emptyHint')&&!enKeys.has('acp.emptyHint'),'in both languages');
   assert.doesNotMatch(styles,/ra-acp-empty-state/);
   assert.match(entry,/import emptyHeroCss from '\.\/empty-hero\.css';\n/);
-  assert.match(entry,/approvalCardCss \+ "\\n" \+ emptyHeroCss \+ "\\n" \+ queueCss/,'the sheet is installed with the others');
+  assert.match(entry,/approvalCardCss \+ "\\n" \+ questionCardCss \+ "\\n" \+ emptyHeroCss \+ "\\n" \+ queueCss/,'the sheet is installed with the others');
   // Nothing the Agent did not report is drawn: no model, no suggested prompts, no slogan, no badge of the app's release.
   assert.doesNotMatch(hero,/suggestions|resolvedModel|hero\.headline|hero\.preview|brand\.mark/);
 

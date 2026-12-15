@@ -597,20 +597,23 @@ test('the remote path follows the reference form and the captured remote root', 
   await assert.rejects(createOutputImages(escaped).read(base), code('image_reference_mismatch'));
 });
 
-test('journal pages are followed until the requested range is complete', async () => {
+test('the requested journal window is read backwards in tail pages until it is complete', async () => {
+  // Each page ends at the earliest event it returned; a short page therefore narrows `beforeSeq`
+  // instead of advancing a forward cursor out of the window (the old loop's 25 s walk).
   const pages = [
-    { events: [{ type: 'text', seq: 'x' }, null, textEvent(1, '![x](/tmp/qr.png)')], hasMore: true, cursor: { generation: 'g', seq: 1 } },
-    { events: [textEvent(1, 'ignored duplicate'), { type: 'text', sessionId: 'remote-1', turnId: 'other', seq: 3, text: 'outside the range' }, textEvent(2, '')], hasMore: true, cursor: { seq: 2 } },
-    { events: [], hasMore: false },
+    { events: [{ type: 'text', seq: 'x' }, null, textEvent(2, '')], hasMore: true, cursor: { generation: 'g', seq: 2 } },
+    { events: [textEvent(1, '![x](/tmp/qr.png)'), textEvent(1, 'ignored duplicate'), { type: 'text', sessionId: 'remote-1', turnId: 'other', seq: 3, text: 'outside the range' }], hasMore: true, cursor: { seq: 1 } },
   ];
-  const cursors = [];
+  const cursors = [], reads = [];
   const f = imageFixture();
-  f.runtime.events = async (_id, cursor) => { cursors.push(cursor); return pages.shift(); };
+  f.runtime.events = async (_id, cursor, opts) => { cursors.push(cursor); reads.push(opts); return pages.shift(); };
   assert.equal((await createOutputImages(f).read(base)).mimeType, 'image/png');
-  assert.deepEqual(cursors, [{ generation: 'gen-1', seq: 0 }, { generation: 'g', seq: 1 }, { generation: 'gen-1', seq: 2 }]);
-  // A page that does not advance its cursor ends the read instead of looping.
+  assert.deepEqual(cursors, [{ generation: 'gen-1', seq: 0 }, { generation: 'gen-1', seq: 0 }]);
+  assert.deepEqual(reads, [{ limit: 2, beforeSeq: 3 }, { limit: 2, beforeSeq: 2 }]);
+  // A runtime that ignores `beforeSeq` and repeats an event after fromSeq makes no progress toward
+  // the start of the window; the read stops and the missing sequence is reported as a gap.
   const stuck = imageFixture();
-  stuck.runtime.events = async () => ({ events: [textEvent(1, '![x](/tmp/qr.png)')], hasMore: true, cursor: { seq: 0 } });
+  stuck.runtime.events = async () => ({ events: [textEvent(2, '')], hasMore: true, cursor: { seq: 2 } });
   await assert.rejects(createOutputImages(stuck).read(base), code('event_gap'));
   // Only the last full message of a position counts (append:false replaces earlier chunks).
   const replaced = imageFixture({ events: [textEvent(1, '![x](/tmp/other.png)', { messageId: 'm1' }), textEvent(2, '![x](/tmp/qr.png)', { append: false, messageId: 'm2' })] });
@@ -704,6 +707,7 @@ test('outputImageHandler refuses other methods, revoked access and failed reads'
 
 const toolArgs = { id: 'acp-1', dshSessionId: 'dsh-1', generation: 'gen-1', seq: 4, toolCallId: 'call-1', sourceSessionId: 'remote-1', href: '/remote/a.png' };
 const readCall = { type: 'tool_call', seq: 4, generation: 'gen-1', sessionId: 'remote-1', toolCallId: 'call-1', kind: 'read', locations: [{ path: '/remote/b.png' }, { path: '/remote/a.png' }] };
+const updateCall = (seq, patch = {}) => ({ type: 'tool_call_update', seq, generation: 'gen-1', sessionId: 'remote-1', toolCallId: 'call-1', ...patch });
 
 test('proveToolRead accepts exactly the recorded read tool call that lists the requested path', () => {
   assert.equal(proveToolRead([readCall, { type: 'text', seq: 4 }], toolArgs), '/remote/a.png');
@@ -744,6 +748,71 @@ test('createToolImages reads a file only after the journal proves the agent read
   const rebound = imageFixture(); rebound.runtime.events = async () => ({ events: [readCall] }); reads = 0;
   rebound.record = async () => (++reads === 1 ? rebound.found : { ...rebound.found, resolved: { ...rebound.found.resolved, binding: { id: 'acp-2' } } });
   await assert.rejects(createToolImages(rebound).read(toolArgs), code('binding_mismatch'));
+});
+
+test('createToolImages follows later tool_call_update pages for this call and ignores other calls', async () => {
+  const opening = { ...readCall, locations: [], status: 'pending' };
+  const pages = [
+    { events: [opening], hasMore: true, cursor: { generation: 'gen-1', seq: 4 } },
+    { events: [updateCall(5, { toolCallId: 'other', locations: [{ path: '/remote/a.png' }] }),
+               updateCall(6, { sessionId: 'other', locations: [{ path: '/remote/a.png' }] }),
+               updateCall(7, { generation: 'other', locations: [{ path: '/remote/a.png' }] })], hasMore: true, cursor: { generation: 'gen-1', seq: 7 } },
+    { events: [updateCall(8, { toolCallId: 'other' }), updateCall(9, { locations: [{ path: '/remote/a.png' }] }), updateCall(10, { status: 'completed' })], hasMore: false, cursor: { generation: 'gen-1', seq: 10 } },
+  ];
+  const calls = [];
+  const f = imageFixture();
+  f.runtime.events = async (id, cursor, opts) => { calls.push([id, cursor, opts]); return pages.shift() || { events: [], hasMore: false }; };
+  assert.deepEqual(await createToolImages(f).read(toolArgs), { data: PNG, mimeType: 'image/png', name: 'a.png' });
+  assert.deepEqual(calls, [
+    ['acp-1', { generation: 'gen-1', seq: 3 }, { limit: 1, beforeSeq: 5 }],
+    ['acp-1', { generation: 'gen-1', seq: 4 }, { limit: 256, beforeSeq: 261 }],
+    ['acp-1', { generation: 'gen-1', seq: 7 }, { limit: 256, beforeSeq: 264 }],
+  ], 'the opening call, then bounded tail windows until the matching update lists the path');
+  assert.match(f.sshCommands[0].command, /'read' '\/remote\/a\.png'/);
+});
+
+test('createToolImages stops the update scan at this call\'s end, a bound, or a page that cannot advance', async () => {
+  let terminalCalls = 0;
+  const terminal = imageFixture();
+  terminal.runtime.events = async () => (++terminalCalls === 1
+    ? { events: [{ ...readCall, locations: [], status: 'pending' }], hasMore: true, cursor: { generation: 'gen-1', seq: 4 } }
+    : { events: [updateCall(5, { status: 'completed' })], hasMore: true, cursor: { generation: 'gen-1', seq: 5 } });
+  await assert.rejects(createToolImages(terminal).read(toolArgs), code('location_mismatch'));
+  assert.equal(terminalCalls, 2, 'no page is read after this call\'s terminal update');
+
+  let resetCalls = 0;
+  const reset = imageFixture();
+  reset.runtime.events = async () => (++resetCalls === 1
+    ? { events: [{ ...readCall, locations: [], status: 'pending' }], hasMore: true }
+    : { reset: true });
+  await assert.rejects(createToolImages(reset).read(toolArgs), code('generation_mismatch'));
+  assert.equal(resetCalls, 2);
+
+  let stuckCalls = 0;
+  const stuck = imageFixture();
+  stuck.runtime.events = async () => (++stuckCalls === 1
+    ? { events: [{ ...readCall, locations: [], status: 'pending' }], hasMore: true, cursor: { generation: 'gen-1', seq: 4 } }
+    : { events: [], hasMore: true, cursor: { generation: 'gen-1', seq: 4 } });
+  await assert.rejects(createToolImages(stuck).read(toolArgs), code('location_mismatch'));
+  assert.equal(stuckCalls, 2, 'a page whose cursor cannot advance ends the scan');
+
+  let lostCalls = 0;
+  const lost = imageFixture();
+  lost.runtime.events = async () => (++lostCalls === 1
+    ? { events: [{ ...readCall, locations: [], status: 'pending' }], hasMore: true }
+    : { events: [], hasMore: true });
+  await assert.rejects(createToolImages(lost).read(toolArgs), code('location_mismatch'));
+  assert.equal(lostCalls, 2, 'a page with neither a sequence nor a cursor ends the scan');
+
+  let boundedCalls = 0;
+  const bounded = imageFixture();
+  bounded.runtime.events = async (_id, cursor) => {
+    boundedCalls++;
+    if (cursor.seq === 3) return { events: [{ ...readCall, locations: [], status: 'pending' }], hasMore: true, cursor: { generation: 'gen-1', seq: 4 } };
+    return { events: [updateCall(cursor.seq + 1, { toolCallId: 'other' })], hasMore: true, cursor: { generation: 'gen-1', seq: cursor.seq + 1 } };
+  };
+  await assert.rejects(createToolImages(bounded).read(toolArgs), code('location_mismatch'));
+  assert.equal(boundedCalls, 17, 'the opening call and at most 16 update pages are read');
 });
 
 test('toolImageHandler shares the output image response contract', async () => {

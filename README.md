@@ -19,7 +19,7 @@
 - **远端子代理**：本地 DSH 会话里的模型可通过 `remote_claude` / `remote_codex` / `remote_pi` 把一次性、自包含的任务交给远端已登录的 Claude Code / Codex / Pi。每次委派新建一条 SSH/ACP 一次性会话，不进 `sessions.json`/journal，最终回答以 DSH 原生子代理完成通知回到父会话。三个工具默认全开、Claude/Codex 默认完全权限（bypass，可选 acceptEdits / plan）；运行中权限请求自动允许，提问则取消并说明。设置、边界与诊断见[远端子代理](docs/REMOTE_SUBAGENT.md)。
 - **真实状态反馈**：显示本轮运行状态、用时、上下文占用和完成未读提示，不虚构协议未提供的统计。
 
-当前版本 **3.0.0-rc.154** 已通过 **2097 项自动化测试**（200 个文件，含真实主机上的用例，没有跳过）、**132 个客户端模块构建**与 **14 个远端 worker 模块构建**。本次新增远端子代理（`remote_claude` / `remote_codex` / `remote_pi`）：25 项离线单测覆盖 prompt、目标解析、文本收集、UTF-8 截断与诊断限长、stopReason 映射、权限自动允许/无允许选项、elicitation 取消、启动失败与模式不支持、启动超时、总时长、并发上限、启动期/运行期中止、dispose 幂等与有界等待、运行时释放、提供方注册同步及配置默认/校验/持久化；设置页的开关、权限（含 bypass 确认）、默认工作区、数字校验与失败回滚，以及 Host 的 `saveRemoteSubagents`、bypass 确认和开关注册/注销有页面测试与 Host 测试覆盖。真实主机（devbox）上自动测试跑通 Claude Code 的 `plan` 与 `acceptEdits` 委派（远端文件写入已核对）、Codex 的真实 `bypass` 委派与 Pi 的真实自身策略委派（均返回 PONG）；另手工验证 Claude 默认 `bypass` 模式；临时 `DSH_HOME` 的真实 DSH 启动确认第三方 bundle patch 挂出了三个工具与提供方。变更源码文件的语句覆盖率为 100% / 100% / 100% / 99.58%（旧文件的两行既有未覆盖），改动语句 646/646 = 100%。真实权限请求自动允许与提问取消未在真实 Agent 上触发；真实 GUI 视觉与交互验收仍待完成。
+当前版本 **3.0.0-rc.155** 已通过 **2102 项自动化测试**（200 个文件，含真实主机上的用例，没有跳过）、**132 个客户端模块构建**与 **14 个远端 worker 模块构建**。本次修复远端会话中点击「读取」工具行上的图片路径打不开预览的问题：真实 Claude Code 的 `Read` 把路径放在后续 `tool_call_update` 的 `locations`，客户端证明因此改用开启该调用的 `tool_call` 的 `callSeq` / `callGeneration`，服务端在严格校验同一调用的后续更新后接受其 `locations`，分页有界（16 页 × 256 条，遇到本调用终点或无法前进即停）。新增 5 项自动化测试，并在页面测试中覆盖「`tool_call` 的 `locations` 为空、路径只在更新里」的点击预览（`/tool-image?...seq=2...`）；真实日志片段回放证明 `line-a.png` 与并行的 `line-b.png`。改动源码文件的行覆盖率为 100% / 98.92%（旧文件既有未覆盖行）/ 100%，改动语句行 94/94 = 100%。真实 GUI 窗口中的点击未验收。
 
 [版本记录](./CHANGELOG.md) · [原生 UI 来源与适配边界](./docs/NATIVE_UI.md) · [侧边聊天设计](./docs/SIDE_CHAT.md)
 

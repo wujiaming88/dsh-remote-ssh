@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
 import { toolImageSource, toolImageCandidate, isToolImageSource } from '../src/client/output-image-model.js';
 import { safeImagePreviewURL } from '../src/client/attachments-model.js';
+import { initialState, reduceEvent } from '../src/client/events.js';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
 
@@ -158,8 +159,33 @@ test('the pane opens an image first, and otherwise does exactly what it did befo
 
 test('a proof is assembled only for a root Session\'s own read tool, never a nested agent\'s or a write', () => {
   const src = read('transcript.js');
-  assert.match(src, /attachmentContext&&item\.tool\?\.kind==='read'&&!ancestors\.length&&\(!item\.rootSessionId\|\|item\.rootSessionId===item\.sessionId\)\?\{/);
-  assert.match(src, /generation: *item\.tool\.generation, *seq: *item\.tool\.seq, *toolCallId: *item\.tool\.toolCallId, *sourceSessionId: *item\.tool\.sessionId\}:null/);
+  assert.match(src, /attachmentContext&&item\.tool\?\.kind==='read'&&!ancestors\.length&&\(!item\.rootSessionId\|\|item\.rootSessionId===item\.sessionId\)&&item\.callSeq&&item\.callGeneration\?\{/);
+  assert.match(src, /generation: *item\.callGeneration, *seq: *item\.callSeq, *toolCallId: *item\.tool\.toolCallId, *sourceSessionId: *item\.tool\.sessionId\}:null/);
+  assert.doesNotMatch(src, /seq: *item\.tool\.seq/, 'the last update\'s seq is not the proof');
+});
+
+test('the proof names the opening tool_call even when tool.seq is the last update\'s, so an update\'s locations yield a preview URL', () => {
+  const step = (state, event) => reduceEvent(state, event);
+  const base = { generation: 'g1', sessionId: 'agent-1', toolCallId: 'call-a' };
+  let state = step(initialState(), { ...base, seq: 10, type: 'tool_call', kind: 'read', title: 'Read File', status: 'pending', locations: [] });
+  state = step(state, { ...base, seq: 11, type: 'tool_call_update', title: 'Read /tmp/diagram/line-a.png', locations: [{ path: '/tmp/diagram/line-a.png', line: 1 }] });
+  state = step(state, { ...base, seq: 12, type: 'tool_call_update', status: 'completed' });
+  const [item] = state.items;
+  assert.equal(item.tool.seq, 12, 'tool.seq still follows the last frame, as the rest of the row reads it');
+  assert.equal(item.callSeq, 10, 'the opening call keeps its own seq');
+  assert.equal(item.callGeneration, 'g1');
+  assert.deepEqual(item.tool.locations, [{ path: '/tmp/diagram/line-a.png', line: 1 }], 'the merged locations are the update\'s');
+  // What transcript.js builds for this item: generation from callGeneration, seq from callSeq.
+  const source = toolImageSource({ id: 'acp-1', dshSessionId: 'dsh-1', generation: item.callGeneration, seq: item.callSeq,
+    toolCallId: item.tool.toolCallId, sourceSessionId: item.tool.sessionId }, item.tool.locations[0].path);
+  assert.ok(source, 'the update\'s path yields a preview URL');
+  assert.equal(new URL(source.src, 'http://x').searchParams.get('seq'), '10', 'naming the opening tool_call, not the update');
+  assert.equal(new URL(source.src, 'http://x').searchParams.get('generation'), 'g1');
+  // An item first seen at an update (a history page starting mid-call) has no opening call to name.
+  const mid = step(initialState(), { ...base, seq: 20, type: 'tool_call_update', locations: [{ path: '/tmp/diagram/line-a.png' }] });
+  assert.equal(mid.items[0].tool.seq, 20);
+  assert.equal(mid.items[0].callSeq, undefined, 'no proof is assembled without the opening tool_call');
+  assert.equal(mid.items[0].callGeneration, undefined);
 });
 
 test('a path outside the workspace is said beside the row, in code, as a status — and the banner string is gone', () => {

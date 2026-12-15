@@ -6,7 +6,8 @@ import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, symlink } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSshExecutor } from '../lib/ssh.js';
-import { createOutputImages, outputImageHandler, OUTPUT_IMAGE_LIMIT } from '../lib/output-images.js';
+import { createOutputImages, outputImageHandler, createToolImages, OUTPUT_IMAGE_LIMIT } from '../lib/output-images.js';
+import { AcpStore } from '../lib/acp-store.js';
 
 const code = expected => error => { assert.equal(error.code, expected); return true; };
 const PROFILE = { id: 'profile-1', name: 'Fixture', host: 'remote.invalid', user: 'fixture', authMethod: 'key' };
@@ -23,13 +24,13 @@ function textEvent(seq, text, overrides = {}) {
 }
 
 /** Every process is synthetic or local; ssh and user Git/SSH config are never opened. */
-async function fixture(t, { events = [], resolved = {}, state = {}, recordImpl = null } = {}) {
+async function fixture(t, { events = [], resolved = {}, state = {}, recordImpl = null, runtimeImpl = null } = {}) {
   const parent = await realpath(tmpdir());
   const base = await realpath(await mkdtemp(join(parent, 'dsh-output-image-')));
   const home = join(base, 'home');
   await mkdir(home);
   t.after(async () => { await rm(base, { recursive: true, force: true }); });
-  const calls = { record: 0, events: 0, profile: 0, ssh: 0 };
+  const calls = { record: 0, events: 0, eventCalls: [], profile: 0, ssh: 0 };
   const commands = [];
   const ssh = createSshExecutor({
     executable: 'output-image-fixture',
@@ -51,10 +52,19 @@ async function fixture(t, { events = [], resolved = {}, state = {}, recordImpl =
     if (args.id !== 'acp' || args.dshSessionId !== 'dsh') throw Object.assign(Error('binding mismatch'), { code: 'binding_mismatch' });
     return { session: { id: 'acp' }, state: defaultState, resolved: defaultResolved };
   });
-  const runtime = { events: async (id, cursor, opts) => {
+  const runtime = runtimeImpl ? runtimeImpl(events, calls) : { events: async (id, cursor, opts) => {
     calls.events++;
+    calls.eventCalls.push({ id, cursor: { ...cursor }, opts: { ...opts } });
     const since = cursor.seq, limit = opts.limit;
     const all = events.filter(e => e.seq > since).sort((a, b) => a.seq - b.seq);
+    // Mirrors AcpStore.readEvents: a forward page reports hasMore while ANY event later than it
+    // exists (even past the requested window), while a tail page (`beforeSeq`) reads only the
+    // events before it, last `limit` first.
+    if (opts.beforeSeq != null) {
+      const before = all.filter(e => e.seq < opts.beforeSeq);
+      const page = before.slice(-limit);
+      return { events: page, reset: false, hasMore: false, hasEarlier: before.length > page.length, cursor: { generation: cursor.generation, seq: page.at(-1)?.seq ?? since } };
+    }
     const page = all.slice(0, limit);
     return { events: page, reset: false, hasMore: all.length > page.length, cursor: { generation: cursor.generation, seq: page.at(-1)?.seq ?? since } };
   } };
@@ -108,6 +118,141 @@ test('seq gaps, cross-turn, and cross-source text are rejected as non-contiguous
   await assert.rejects(crossSource.service.read({ ...baseArgs(), fromSeq: 1, throughSeq: 2 }), code('event_gap'));
 
   assert.equal(gap.calls.ssh, 0); assert.equal(crossTurn.calls.ssh, 0); assert.equal(crossSource.calls.ssh, 0);
+});
+
+test('the proof window is one bounded tail read, never a forward walk past throughSeq', async t => {
+  // The shape of the reported reply: 604 contiguous text chunks (a long reply) followed by the
+  // events of later turns. A forward read's hasMore stays true while those later events exist,
+  // so the old loop advanced 604 events at a time to the end of the journal (12 whole-journal
+  // scans, ~25 s of synchronous CPU per image; the page showed blank meanwhile).
+  const events = [];
+  for (let seq = 1; seq <= 604; seq++) events.push(textEvent(seq, seq === 1 ? '![x](/tmp/lark-auth-qr.png)' : ''));
+  for (let seq = 605; seq <= 5000; seq++) events.push({ seq, type: 'tool_call', generation: 'gen-1' });
+  const f = await fixture(t, { events });
+  const path = join(f.base, 'lark-auth-qr.png'); await writeFile(path, PNG);
+  events[0].text = '![x](' + path + ')';
+  const result = await f.service.read({ ...baseArgs(), fromSeq: 1, throughSeq: 604, href: path });
+  assert.deepEqual(result.data, PNG);
+  assert.equal(f.calls.events, 1, 'one read of the window, not one page per later event');
+  assert.equal(f.calls.eventCalls[0].cursor.seq, 0);
+  assert.equal(f.calls.eventCalls[0].cursor.generation, 'gen-1');
+  assert.equal(f.calls.eventCalls[0].opts.beforeSeq, 605);
+  assert.equal(f.calls.eventCalls[0].opts.limit, 604);
+});
+
+test('a real multi-block journal reads only the blocks of the proof window, never the events after it', async t => {
+  const f = await fixture(t);
+  const path = join(f.base, 'qr.png'); await writeFile(path, PNG);
+  const dir = await realpath(await mkdtemp(join(await realpath(tmpdir()), 'dsh-output-image-journal-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // Small blocks so the reply's 604 events already span several sealed blocks and the later
+  // events dozens more; the hot tail after the window holds the newest events.
+  const store = new AcpStore({ storePath: join(dir, 'sessions.json'), journalBlockBytes: 4096, journalMaxSealBytes: 32768 });
+  const id = 'acp';
+  for (let seq = 1; seq <= 604; seq++) {
+    store.appendEvent(id, { eventVersion: 1, generation: 'gen-1', seq, type: 'text', text: seq === 1 ? '![x](' + path + ')' : '',
+      sessionId: 'remote-session', turnId: 'turn-1', append: true, messageId: 'm1' });
+  }
+  for (let seq = 605; seq <= 6604; seq++) {
+    store.appendEvent(id, { eventVersion: 1, generation: 'gen-1', seq, type: 'tool_call', text: 'x'.repeat(120), sessionId: 'remote-session', turnId: 'turn-1' });
+  }
+  const journal = store._journal(id);
+  const blocks = journal.segments().filter(segment => segment.compressed);
+  assert.ok(blocks.length >= 8, 'the fixture journal must span many sealed blocks');
+  const decompressed = [];
+  const readSegment = journal.readSegment.bind(journal);
+  journal.readSegment = segment => { decompressed.push(segment); return readSegment(segment); };
+  let calls = 0, beforeSeq = null;
+  const runtime = { events: (rid, cursor, opts) => {
+    calls++; beforeSeq = opts.beforeSeq;
+    const page = store.readEvents(rid, { sinceSeq: Number(cursor?.seq) || 0, limit: opts.limit, tail: !!opts.tail || opts.beforeSeq != null, beforeSeq: opts.beforeSeq });
+    return { events: page.events, reset: false, hasMore: page.hasMore, hasEarlier: page.hasEarlier, oldestSeq: page.oldestSeq, cursor: { generation: 'gen-1', seq: page.events.at(-1)?.seq ?? (Number(cursor?.seq) || 0) } };
+  } };
+  const service = createOutputImages({ record: f.record, runtime, configuration: f.configuration, ssh: f.ssh });
+  const result = await service.read({ ...baseArgs(), fromSeq: 1, throughSeq: 604, href: path });
+  assert.deepEqual(result.data, PNG);
+  assert.equal(calls, 1);
+  assert.equal(beforeSeq, 605);
+  assert.ok(decompressed.length > 0, 'the window blocks are read');
+  assert.deepEqual(decompressed.filter(segment => segment.compressed && segment.firstSeq > 604), [], 'no sealed block after the window is decompressed');
+  assert.ok(decompressed.length < blocks.length, 'the read must not touch every block of the journal');
+});
+
+test('a real multi-block journal proves a tool read from bounded tail windows, never the events after them', async t => {
+  const f = await fixture(t);
+  const path = join(f.base, 'qr.png'); await writeFile(path, PNG);
+  const dir = await realpath(await mkdtemp(join(await realpath(tmpdir()), 'dsh-tool-image-journal-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new AcpStore({ storePath: join(dir, 'sessions.json'), journalBlockBytes: 4096, journalMaxSealBytes: 32768 });
+  const id = 'acp';
+  const common = { eventVersion: 1, generation: 'gen-1', sessionId: 'remote-session' };
+  for (let seq = 1; seq <= 4; seq++) store.appendEvent(id, { ...common, seq, type: 'text', text: 'filler' });
+  store.appendEvent(id, { ...common, seq: 5, type: 'tool_call', toolCallId: 'call-1', kind: 'read', status: 'pending', locations: [] });
+  for (let seq = 6; seq <= 99; seq++) store.appendEvent(id, { ...common, seq, type: 'text', text: 'filler' });
+  store.appendEvent(id, { ...common, seq: 100, type: 'tool_call_update', toolCallId: 'call-1', status: 'completed', locations: [{ path, line: 1 }] });
+  for (let seq = 101; seq <= 6600; seq++) store.appendEvent(id, { ...common, seq, type: 'text', text: 'x'.repeat(120) });
+  const journal = store._journal(id);
+  const blocks = journal.segments().filter(segment => segment.compressed);
+  assert.ok(blocks.length >= 8, 'the fixture journal must span many sealed blocks');
+  const decompressed = [];
+  const readSegment = journal.readSegment.bind(journal);
+  journal.readSegment = segment => { decompressed.push(segment); return readSegment(segment); };
+  let calls = 0; const windows = [];
+  const runtime = { events: (rid, cursor, opts) => {
+    calls++; windows.push({ cursor: { ...cursor }, opts: { ...opts } });
+    const page = store.readEvents(rid, { sinceSeq: Number(cursor?.seq) || 0, limit: opts.limit, tail: !!opts.tail || opts.beforeSeq != null, beforeSeq: opts.beforeSeq });
+    return { events: page.events, reset: false, hasMore: page.hasMore, hasEarlier: page.hasEarlier, oldestSeq: page.oldestSeq, cursor: { generation: 'gen-1', seq: page.events.at(-1)?.seq ?? (Number(cursor?.seq) || 0) } };
+  } };
+  const service = createToolImages({ record: f.record, runtime, configuration: f.configuration, ssh: f.ssh });
+  const result = await service.read({ ...baseArgs(), seq: 5, toolCallId: 'call-1', href: path });
+  assert.deepEqual(result.data, PNG);
+  assert.equal(result.name, 'qr.png');
+  assert.equal(calls, 2, 'the opening event and one update window');
+  assert.deepEqual(windows.map(window => window.opts.beforeSeq), [6, 262]);
+  assert.deepEqual(windows.map(window => window.opts.limit), [1, 256]);
+  assert.ok(decompressed.length > 0);
+  assert.deepEqual(decompressed.filter(segment => segment.compressed && segment.firstSeq > 262), [], 'no sealed block after the first update window is decompressed');
+  assert.ok(decompressed.length < blocks.length, 'the read must not touch every block of the journal');
+});
+
+test('a tail page shorter than the window is walked backwards to fromSeq only', async t => {
+  const events = [textEvent(1, '![x](')];
+  const f = await fixture(t, { events, runtimeImpl: (all, calls) => ({ events: async (id, cursor, opts) => {
+    calls.events++;
+    calls.eventCalls.push({ id, cursor: { ...cursor }, opts: { ...opts } });
+    const pool = all.filter(e => e.seq > cursor.seq && (opts.beforeSeq == null || e.seq < opts.beforeSeq)).sort((a, b) => a.seq - b.seq);
+    const page = pool.slice(-2);
+    return { events: page, reset: false, hasMore: false, hasEarlier: pool.length > page.length, cursor: { generation: cursor.generation, seq: page.at(-1)?.seq ?? cursor.seq } };
+  } }) });
+  const path = join(f.base, 'qr.png'); await writeFile(path, PNG);
+  events.push(textEvent(2, path + ')'), textEvent(3, ''), textEvent(4, ''), textEvent(5, ''));
+  const result = await f.service.read({ ...baseArgs(), fromSeq: 1, throughSeq: 5, href: path });
+  assert.deepEqual(result.data, PNG);
+  assert.deepEqual(f.calls.eventCalls.map(call => call.opts.beforeSeq), [6, 4, 2]);
+  assert.equal(f.calls.events, 3);
+});
+
+test('a runtime ignoring beforeSeq cannot walk the read out of the window', async t => {
+  // It returns the same later event whatever beforeSeq asks for: the second call makes no
+  // progress toward fromSeq and the loop stops instead of spinning to its guard.
+  const events = [textEvent(1, '![x](/tmp/lark-auth-qr.png)'), textEvent(2, '')];
+  const f = await fixture(t, { events, runtimeImpl: (_all, calls) => ({ events: async (_id, cursor) => {
+    calls.events++;
+    return { events: [events[1]], reset: false, hasMore: true, cursor: { generation: cursor.generation, seq: 2 } };
+  } }) });
+  await assert.rejects(f.service.read({ ...baseArgs(), fromSeq: 1, throughSeq: 2 }), code('event_gap'));
+  assert.equal(f.calls.events, 2);
+  assert.equal(f.calls.ssh, 0);
+});
+
+test('a page with no event inside the window stops the proof read', async t => {
+  const f = await fixture(t, { events: [textEvent(1, 'x')], runtimeImpl: (_all, calls) => ({ events: async () => {
+    calls.events++;
+    return { events: [{ seq: 99, type: 'text', generation: 'gen-1' }], reset: false, hasMore: true, cursor: { generation: 'gen-1', seq: 99 } };
+  } }) });
+  await assert.rejects(f.service.read({ ...baseArgs(), fromSeq: 1, throughSeq: 2 }), code('event_gap'));
+  assert.equal(f.calls.events, 1);
+  assert.equal(f.calls.ssh, 0);
 });
 
 test('reconstructed text must contain the exact href; a non-matching or missing reference is rejected', async t => {
