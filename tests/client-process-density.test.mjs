@@ -42,9 +42,9 @@ test('a reader of flat content is not cropped on completion; close and reopen re
   assert.deepEqual(processGroupPresentation(ended,policy('detailed'),{open:false}),{flat:false,open:false,scrollBody:true});
   assert.deepEqual(processGroupPresentation(ended,policy('detailed'),{open:true}),{flat:false,open:true,scrollBody:true});
 });
-test('only detailed and verbose show settled thought excerpts',()=>{
-  for(const mode of ['compact','standard'])assert.equal(policy(mode).showSettledReasoning,false);
-  for(const mode of ['detailed','verbose'])assert.equal(policy(mode).showSettledReasoning,true);
+test('every view but the compact one shows a settled thought excerpt, as the app does',()=>{
+  assert.equal(policy('compact').showSettledReasoning,false);
+  for(const mode of ['standard','detailed','verbose'])assert.equal(policy(mode).showSettledReasoning,true);
 });
 test('a supplied action title wins and the full command remains in the tool body',()=>{
   const command='git grep -n RoleName origin/main -- src';
