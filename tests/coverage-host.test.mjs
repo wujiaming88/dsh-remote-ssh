@@ -764,10 +764,10 @@ test('createToolImages follows later tool_call_update pages for this call and ig
   f.runtime.events = async (id, cursor, opts) => { calls.push([id, cursor, opts]); return pages.shift() || { events: [], hasMore: false }; };
   assert.deepEqual(await createToolImages(f).read(toolArgs), { data: PNG, mimeType: 'image/png', name: 'a.png' });
   assert.deepEqual(calls, [
-    ['acp-1', { generation: 'gen-1', seq: 3 }, { limit: 1 }],
-    ['acp-1', { generation: 'gen-1', seq: 4 }, { limit: 256 }],
-    ['acp-1', { generation: 'gen-1', seq: 7 }, { limit: 256 }],
-  ], 'the opening call, then forward pages until the matching update lists the path');
+    ['acp-1', { generation: 'gen-1', seq: 3 }, { limit: 1, beforeSeq: 5 }],
+    ['acp-1', { generation: 'gen-1', seq: 4 }, { limit: 256, beforeSeq: 261 }],
+    ['acp-1', { generation: 'gen-1', seq: 7 }, { limit: 256, beforeSeq: 264 }],
+  ], 'the opening call, then bounded tail windows until the matching update lists the path');
   assert.match(f.sshCommands[0].command, /'read' '\/remote\/a\.png'/);
 });
 

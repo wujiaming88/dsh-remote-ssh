@@ -6,7 +6,7 @@ import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, symlink } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSshExecutor } from '../lib/ssh.js';
-import { createOutputImages, outputImageHandler, OUTPUT_IMAGE_LIMIT } from '../lib/output-images.js';
+import { createOutputImages, outputImageHandler, createToolImages, OUTPUT_IMAGE_LIMIT } from '../lib/output-images.js';
 import { AcpStore } from '../lib/acp-store.js';
 
 const code = expected => error => { assert.equal(error.code, expected); return true; };
@@ -175,6 +175,43 @@ test('a real multi-block journal reads only the blocks of the proof window, neve
   assert.equal(beforeSeq, 605);
   assert.ok(decompressed.length > 0, 'the window blocks are read');
   assert.deepEqual(decompressed.filter(segment => segment.compressed && segment.firstSeq > 604), [], 'no sealed block after the window is decompressed');
+  assert.ok(decompressed.length < blocks.length, 'the read must not touch every block of the journal');
+});
+
+test('a real multi-block journal proves a tool read from bounded tail windows, never the events after them', async t => {
+  const f = await fixture(t);
+  const path = join(f.base, 'qr.png'); await writeFile(path, PNG);
+  const dir = await realpath(await mkdtemp(join(await realpath(tmpdir()), 'dsh-tool-image-journal-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new AcpStore({ storePath: join(dir, 'sessions.json'), journalBlockBytes: 4096, journalMaxSealBytes: 32768 });
+  const id = 'acp';
+  const common = { eventVersion: 1, generation: 'gen-1', sessionId: 'remote-session' };
+  for (let seq = 1; seq <= 4; seq++) store.appendEvent(id, { ...common, seq, type: 'text', text: 'filler' });
+  store.appendEvent(id, { ...common, seq: 5, type: 'tool_call', toolCallId: 'call-1', kind: 'read', status: 'pending', locations: [] });
+  for (let seq = 6; seq <= 99; seq++) store.appendEvent(id, { ...common, seq, type: 'text', text: 'filler' });
+  store.appendEvent(id, { ...common, seq: 100, type: 'tool_call_update', toolCallId: 'call-1', status: 'completed', locations: [{ path, line: 1 }] });
+  for (let seq = 101; seq <= 6600; seq++) store.appendEvent(id, { ...common, seq, type: 'text', text: 'x'.repeat(120) });
+  const journal = store._journal(id);
+  const blocks = journal.segments().filter(segment => segment.compressed);
+  assert.ok(blocks.length >= 8, 'the fixture journal must span many sealed blocks');
+  const decompressed = [];
+  const readSegment = journal.readSegment.bind(journal);
+  journal.readSegment = segment => { decompressed.push(segment); return readSegment(segment); };
+  let calls = 0; const windows = [];
+  const runtime = { events: (rid, cursor, opts) => {
+    calls++; windows.push({ cursor: { ...cursor }, opts: { ...opts } });
+    const page = store.readEvents(rid, { sinceSeq: Number(cursor?.seq) || 0, limit: opts.limit, tail: !!opts.tail || opts.beforeSeq != null, beforeSeq: opts.beforeSeq });
+    return { events: page.events, reset: false, hasMore: page.hasMore, hasEarlier: page.hasEarlier, oldestSeq: page.oldestSeq, cursor: { generation: 'gen-1', seq: page.events.at(-1)?.seq ?? (Number(cursor?.seq) || 0) } };
+  } };
+  const service = createToolImages({ record: f.record, runtime, configuration: f.configuration, ssh: f.ssh });
+  const result = await service.read({ ...baseArgs(), seq: 5, toolCallId: 'call-1', href: path });
+  assert.deepEqual(result.data, PNG);
+  assert.equal(result.name, 'qr.png');
+  assert.equal(calls, 2, 'the opening event and one update window');
+  assert.deepEqual(windows.map(window => window.opts.beforeSeq), [6, 262]);
+  assert.deepEqual(windows.map(window => window.opts.limit), [1, 256]);
+  assert.ok(decompressed.length > 0);
+  assert.deepEqual(decompressed.filter(segment => segment.compressed && segment.firstSeq > 262), [], 'no sealed block after the first update window is decompressed');
   assert.ok(decompressed.length < blocks.length, 'the read must not touch every block of the journal');
 });
 
