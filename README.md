@@ -183,6 +183,18 @@ npm run build
 npm test
 ```
 
+主会话整合所有改动后，完整门禁只跑一次。`test:full` 默认并发执行 4 个测试文件，避免每个子代理各自重复全量；需要对照共享资源竞态时再使用串行命令：
+
+```bash
+DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' \
+DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps \
+npm run test:full
+# 仅在需要串行对照时：
+# DSH_REAL_HOST=… DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps npm run test:full:serial
+```
+
+全量发现问题后，只重跑失败文件和相关定向用例；不要把每个子代理的全量运行当作必要的集体验证。完整门禁仍要求真实主机用例执行且 `skipped` 为 0。
+
 `tests/real-host-rebuild.test.mjs` 默认跳过。指定一台真实主机后，它会用真实的 Host、运行时、SSH 和 Agent 在该主机上启动一个会话、结束其 owner、再重建，最后清除自己创建的内容：
 
 ```bash

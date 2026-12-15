@@ -37,12 +37,22 @@ const { visibleTranscriptItem } = await import('../src/client/transcript-model.j
 const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // A Host that has just stopped may still be writing derived files beside its
-// journals; a removal that collides with one is tried again.
+// journals; a removal that collides with one is tried again. Four concurrent
+// files can leave a gzip seal pending for longer than the old 1.8 s budget.
 async function removeDirectory(directory) {
   for (let attempt = 0; ; attempt++) {
     try { return await rm(directory, { recursive: true, force: true }); }
-    catch (error) { if (attempt >= 9 || error.code !== 'ENOTEMPTY') throw error; await sleep(200); }
+    catch (error) { if (attempt >= 39 || error.code !== 'ENOTEMPTY') throw error; await sleep(250); }
   }
+}
+// A killed fixture can still have a journal flush in flight. Waiting for its exit before removing
+// the temporary store matters when several test files share the machine and the OS schedules the
+// child later; otherwise rm races the last segment write and fails with ENOTEMPTY.
+async function stopChildren(children) {
+  const exits = [...children].filter(child => child.exitCode === null && child.signalCode === null)
+    .map(child => new Promise(resolve => child.once('exit', resolve)));
+  for (const child of children) child.kill('SIGKILL');
+  await Promise.race([Promise.all(exits), sleep(5000)]);
 }
 async function until(predicate, label, timeout = 15000) {
   const started = performance.now();
@@ -210,7 +220,7 @@ if (!installed) {
       assert.equal(opened.client.state.everConnected, true); assert.equal(served(log, 'acpAttach').length, 2);
     } finally {
       for (const close of closers.reverse()) await Promise.resolve().then(close).catch(() => {});
-      for (const child of children) child.kill('SIGKILL');
+      await stopChildren(children);
       await removeDirectory(directory);
     }
   });
@@ -250,7 +260,7 @@ if (!installed) {
     const children = new Set(), log = [], closers = [], behavior = join(directory, 'agent.json');
     t.after(async () => {
       for (const close of closers.reverse()) await Promise.resolve().then(close).catch(() => {});
-      for (const child of children) child.kill('SIGKILL');
+      await stopChildren(children);
       await removeDirectory(directory);
     });
     return { directory, children, log, closers, behavior };

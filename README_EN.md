@@ -147,6 +147,18 @@ npm run build
 npm test
 ```
 
+Run the complete gate once, after the lead has integrated all changes. `test:full` runs four test files concurrently so each subagent does not need its own full run; use the serial command only when checking a shared-resource race:
+
+```bash
+DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' \
+DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps \
+npm run test:full
+# For a serial comparison only:
+# DSH_REAL_HOST=… DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps npm run test:full:serial
+```
+
+After a failure, rerun the failing files and related targeted cases rather than repeating the full suite for every branch. The complete gate still requires the real-host cases and zero skipped tests.
+
 `tests/real-host-rebuild.test.mjs` is skipped unless a real host is named. It then starts a Session on that host with the real Host, runtime, SSH and Agent, ends its owner, rebuilds it, and removes what it created:
 
 ```bash
