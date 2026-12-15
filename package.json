@@ -1,6 +1,6 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.156",
+  "version": "3.0.0-rc.157",
   "description": "Remote-only Claude Code, Codex, Pi, TRAE CLI and Hermes sessions over SSH, with Host-owned workspaces, durable lifecycle, human input and session-scoped files.",
   "keywords": [
     "dsh",
@@ -28,7 +28,9 @@
     "build:client": "node build-client.mjs",
     "build:remote": "node build-remote.mjs",
     "build": "node build-remote.mjs && node build-client.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:full": "node --test --test-concurrency=4 tests/*.test.mjs",
+    "test:full:serial": "node --test --test-concurrency=1 tests/*.test.mjs"
   },
   "main": "lib/index.js",
   "exports": {
