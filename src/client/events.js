@@ -218,7 +218,16 @@ function reduceReplayEvent(previous, event, context) {
     }
     case 'tool_call': case 'tool_call_update':
       return { ...state, items: upsertTool(items,event,
-        item => ({ key: item?.key || key, type: 'tool', tool: defined(item?.tool, event) }),context) };
+        item => {
+          // An image opened from a tool row is proven by the tool_call that
+          // OPENED the call: keep that event's seq and generation before a
+          // later update overwrites `tool.seq` with its own position. An item
+          // first seen mid-call (a history page starting at an update) has no
+          // opening event to name until its tool_call is recorded.
+          const call = item?.callSeq ? { callSeq: item.callSeq, callGeneration: item.callGeneration }
+            : event.type === 'tool_call' ? { callSeq: event.seq, callGeneration: event.generation || '' } : {};
+          return { ...call, key: item?.key || key, type: 'tool', tool: defined(item?.tool, event) };
+        },context) };
     case 'permission': {
       if (event.autoResolved) return state;
       // A request that does not say where it acts is about a call the

@@ -224,12 +224,14 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
       case 'thought': return h(React.Fragment,{key:item.key},fallback?h(AcpSourceFallback,{item,fallback,t}):null,
         h(AcpThought,{...common,showPreview:policy.showSettledReasoning,running:thoughtIsStreaming(item,items,running)}));
       // The proof an image-open request needs: the session-level identity plus
-      // this tool call's own position. Root Session only, as for output images —
-      // a nested agent's reads stay closed. Only a read can prove anything.
+      // the position of the tool_call that OPENED this call (not the last
+      // update's, which is what `tool.seq` holds) in its own generation. Root
+      // Session only, as for output images — a nested agent's reads stay
+      // closed. Only a read can prove anything, and no opening is no proof.
       case 'tool': return h(AcpToolCard,{...common,tool:item.tool,toolProof:
-        attachmentContext&&item.tool?.kind==='read'&&!ancestors.length&&(!item.rootSessionId||item.rootSessionId===item.sessionId)?{
+        attachmentContext&&item.tool?.kind==='read'&&!ancestors.length&&(!item.rootSessionId||item.rootSessionId===item.sessionId)&&item.callSeq&&item.callGeneration?{
           id:attachmentContext.id,dshSessionId:attachmentContext.dshSessionId,
-          generation:item.tool.generation,seq:item.tool.seq,toolCallId:item.tool.toolCallId,sourceSessionId:item.tool.sessionId}:null});
+          generation:item.callGeneration,seq:item.callSeq,toolCallId:item.tool.toolCallId,sourceSessionId:item.tool.sessionId}:null});
       case 'subagent': return h(AcpSubagentCard,{...common,subagent:item.subagent,_key:item._key});
       case 'plan': return h(AcpPlanCard,{...common,...item});
       case 'state': return h(AcpStateCard,common);

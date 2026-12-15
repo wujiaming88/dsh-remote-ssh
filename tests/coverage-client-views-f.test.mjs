@@ -176,7 +176,8 @@ if (!installed || !uiDeps) {
   const base = { sessionId: 'root', turnId: 'turn', generation: 'g' };
   const item = (type, key, patch = {}) => ({ ...base, type, key, ...patch });
   const thought = (key, seq, patch = {}) => item('thought', key, { text: 'Thinking about ' + key, seq, ...patch });
-  const tool = (key, seq, patch = {}) => item('tool', key, { seq, tool: { kind: 'read', name: 'Read', title: 'src/index.js', sessionId: 'root', turnId: 'turn', toolCallId: 'call-' + key, status: 'completed', locations: [{ path: 'src/index.js' }], ...patch } });
+  // The opening tool_call's own position, as src/client/events.js records it (`tool.seq` may be a later update's).
+  const tool = (key, seq, patch = {}) => item('tool', key, { seq, callSeq: seq, callGeneration: 'g', tool: { kind: 'read', name: 'Read', title: 'src/index.js', sessionId: 'root', turnId: 'turn', toolCallId: 'call-' + key, status: 'completed', locations: [{ path: 'src/index.js' }], ...patch } });
   const reply = (key, seq, text, patch = {}) => item('assistant', key, { seq, lastSeq: seq, text, ...patch });
   const completed = { [scope]: { status: 'completed', startSeq: 1, endSeq: 9, startedAt: 1000, endedAt: 4000 } };
   const running = { [scope]: { status: 'running', startSeq: 1, startedAt: 1000 } };

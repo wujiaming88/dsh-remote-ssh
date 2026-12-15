@@ -938,6 +938,33 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('an image path that arrives only in a later update of a read call opens with the seq of its opening tool_call', async t => {
+    const path = '/tmp/agentkit-recon/diagram/line-a.png';
+    const events = [
+      event(1, { type: 'turn_start' }),
+      event(2, { type: 'tool_call', toolCallId: 'c2', name: 'Read', kind: 'read', title: 'Read File', status: 'pending', locations: [] }),
+      event(3, { type: 'tool_call_update', toolCallId: 'c2', title: 'Read ' + path, locations: [{ path, line: 1 }] }),
+      event(4, { type: 'tool_call_update', toolCallId: 'c2', status: 'completed' }),
+      event(5, { type: 'stop', stopReason: 'end_turn', busy: false }),
+    ];
+    const page = await up(t, { answered: { acpEvents: { ok: true, events, cursor: { generation: 'g1', seq: 5 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 5 } }) } } });
+    try {
+      await clickOn(one(page.view(), '.rssh-process-disclosure .rssh-flow-toggle')); await settle(20);
+      const location = buttonNamed(page.view(), path + ':1');
+      assert.ok(location, 'the row shows the update\'s location with its line');
+      await clickOn(location);
+      const preview = one(page.container, 'dialog.rssh-tool-image-preview');
+      assert.ok(preview, 'the image opens in a preview');
+      const source = new URL(one(preview, 'img').getAttribute('src'), 'http://127.0.0.1');
+      assert.equal(source.pathname, '/remote-ssh/v3/tool-image');
+      assert.deepEqual(Object.fromEntries([...source.searchParams].filter(([key]) => key !== 'id')),
+        { dshSessionId: 'dsh-1', generation: 'g1', seq: '2', toolCallId: 'c2', sourceSessionId: 'native-acp', href: path },
+        'the proof names the opening tool_call at seq 2, whose own locations were empty');
+      await clickOn(buttonLabelled(preview, '关闭'));
+      assert.ok(one(page.container, 'dialog.rssh-tool-image-preview') === null);
+    } finally { await page.unmount(); }
+  });
+
   test('the composer\'s seats change what the conversation runs with — its permission mode and its model — by asking the Host; a running turn is stopped from the composer', async t => {
     const config = { modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }, { id: 'plan', name: 'Plan' }] },
       models: { configId: 'model', currentValue: 'm1', options: [{ value: 'm1', name: 'Model One' }, { value: 'm2', name: 'Model Two' }] } };

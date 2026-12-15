@@ -25,12 +25,59 @@ function request(overrides = {}) {
     ...overrides,
   };
 }
+function update(overrides = {}) {
+  return {
+    type: 'tool_call_update', toolCallId: 'call_ug315f9jjg7e0fvq9jbv9sv3', sessionUpdate: 'tool_call_update',
+    locations: [{ path: '/tmp/v2_card2.png', line: 1 }], sessionId: AGENT_SESSION,
+    seq: 666514, generation: GEN, turnId: GEN + ':20:ba09', eventVersion: 1,
+    ...overrides,
+  };
+}
 const rejects = (events, args, expected) => assert.throws(() => proveToolRead(events, args), e => e.code === expected, expected);
 
 test('the recorded read of /tmp/v2_card2.png is proven, and returns that exact path', () => {
   assert.equal(proveToolRead([call()], request()), '/tmp/v2_card2.png');
   // other events around it do not matter
   assert.equal(proveToolRead([{ type: 'text', seq: 666512 }, call(), { type: 'thought', seq: 666514 }], request()), '/tmp/v2_card2.png');
+});
+
+test('a read whose locations are empty on the tool_call is proven by the later updates of that same call', () => {
+  // Claude Code's Read: tool_call carries locations: [], the following update names the path.
+  const open = call({ locations: [], status: 'pending' });
+  assert.equal(proveToolRead([open, update()], request()), '/tmp/v2_card2.png');
+  // updates without locations before the terminal frame do not erase the earlier one
+  assert.equal(proveToolRead([open, update({ seq: 666514, locations: undefined }), update({ seq: 666515 })], request()), '/tmp/v2_card2.png');
+  // real parallel calls interleave: another tool call's events in between are ignored
+  const otherCall = { type: 'tool_call', seq: 666515, generation: GEN, sessionId: AGENT_SESSION, toolCallId: 'call_other', kind: 'read', status: 'pending', locations: [] };
+  const otherUpdate = update({ seq: 666516, toolCallId: 'call_other', locations: [{ path: '/tmp/v2_card2.png' }] });
+  assert.equal(proveToolRead([open, otherCall, otherUpdate, update({ seq: 666517, locations: [] }), update({ seq: 666518 })], request()), '/tmp/v2_card2.png');
+});
+
+test('only later updates of this call, before its end, can add a location', () => {
+  const open = call({ locations: [], status: 'pending' });
+  const rejectsUpdate = (events, expected = 'location_mismatch') => rejects([open, ...events], request(), expected);
+  // another tool call, Session or generation cannot prove this call's path
+  rejectsUpdate([update({ toolCallId: 'call_other' })]);
+  rejectsUpdate([update({ sessionId: 'some-other-agent-session' })]);
+  rejectsUpdate([update({ generation: 'older-generation' })]);
+  rejectsUpdate([update({ generation: undefined })]);
+  // only a tool_call_update counts: another event type carrying the same locations does not
+  rejectsUpdate([{ ...update(), type: 'tool_call' }]);
+  rejectsUpdate([{ ...update(), type: 'thought' }]);
+  // an update at or before the opening is not a later update
+  rejectsUpdate([update({ seq: 666513 })]);
+  rejectsUpdate([update({ seq: 666512 })]);
+  // this call's terminal update ends the scan: a location arriving after it does not count
+  rejectsUpdate([update({ seq: 666514, locations: [], status: 'completed' }), update({ seq: 666515 })]);
+  rejectsUpdate([update({ seq: 666514, locations: [], status: 'failed' }), update({ seq: 666515 })]);
+  // an opening call that already ended cannot gain a location from a later update
+  rejects([call({ locations: [], status: 'completed' }), update()], request(), 'location_mismatch');
+  // an update listing a sibling path does not prove the requested one, and locations must be objects with a path
+  rejectsUpdate([update({ locations: [{ path: '/tmp/v2_card1.png' }] })]);
+  rejectsUpdate([update({ locations: undefined })]);
+  rejectsUpdate([update({ locations: [{ path: null }] })]);
+  // a traversing path in an update is refused just as on the opening call
+  rejects([open, update({ locations: [{ path: '/tmp/../x.png' }] })], request({ href: '/tmp/../x.png' }), 'invalid_image_href');
 });
 
 test('the toolCallId only locates: it is checked against the event, never trusted alone', () => {
