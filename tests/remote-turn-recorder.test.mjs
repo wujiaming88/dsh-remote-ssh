@@ -289,6 +289,13 @@ if (!process.versions.electron) {
     assert.deepEqual({ foreign: running.foreign, open: running.open }, { foreign: false, open: { turn: 3, messageId: null, application: true } });
   });
 
+  test('an application turn refused before its first step leaves the conversation remote', () => {
+    const refused = fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['turn/end', { turn: 3, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'remote turn: refused' } } }]]);
+    assert.deepEqual({ foreign: refused.foreign, lastTurn: refused.lastTurn, open: refused.open }, { foreign: false, lastTurn: 3, open: null });
+    const stepped = fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['step/start', { turn: 3, step: 1 }], ['step/end', { turn: 3, step: 1 }], ['turn/end', { turn: 3, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'remote turn: refused' } } }]]);
+    assert.equal(stepped.foreign, true, 'a step without a message is still a foreign history');
+  });
+
   test('a native turn a person started is still a foreign history, wherever its steps stand', () => {
     assert.equal(fold([...remoteTurns(2), ...applicationTurn(3, 'user')]).foreign, true, 'its first message is a person’');
     assert.equal(fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['step/start', { turn: 3, step: 1 }], ['step/end', { turn: 3, step: 1 }], ['turn/end', { turn: 3, reason: { kind: 'completed' } }]]).foreign, true, 'steps, then no message');
@@ -297,18 +304,78 @@ if (!process.versions.electron) {
     assert.equal(fold([...remoteTurns(2), ['turn/start', { turn: 3 }], ['user/message', { id: remoteMessageId('session-fold', 'acp-fold', 'turn-2'), role: 'user', source: { kind: 'user' }, content: [] }], ['step/start', { turn: 3, step: 1 }]]).foreign, true, 'a step beside a remote message');
   });
 
-  test('a bound conversation in which the application ran a turn attaches again to its remote Agent; while that turn runs it does not', async t => {
+  test('a bound conversation in which the application ran a turn attaches again to its remote Agent, running or ended', async t => {
     const f = await fixture(t), native = await f.native('application-turn'), remote = await f.acp('acp-application-turn', native.session.id), recorder = await f.recorder();
     const detach = recorder.attach(remote.session, native.session);
     const first = remote.session.prompt('remote work'); await recorder.flush(); remote.pending[0].resolve({ stopReason: 'end_turn' }); await first; await recorder.flush();
     await detach();
     native.session.append(applicationTurn(2, 'session-auto-resume', null).filter(event => event));
     const next = await f.recorder();
-    assert.throws(() => next.attach(remote.session, native.session), { code: 'incomplete_native_turn' });
+    const during = next.attach(remote.session, native.session); await next.flush();
+    assert.equal(next.stateOf(native.session).foreign, false);
+    assert.deepEqual(next.stateOf(native.session).open, { turn: 2, messageId: null, application: true });
     native.session.append([['turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'disposed' } } }]]);
+    await during();
     const again = await f.recorder(), detached = again.attach(remote.session, native.session); await again.flush();
     assert.equal(again.stateOf(native.session).foreign, false); assert.equal(Object.keys(again.stateOf(native.session).messages).length, 1);
     await detached();
+  });
+
+  test('an attached recorder cancels a running application turn by hook and then records the remote turn that takes over', async t => {
+    const f = await fixture(t), native = await f.native('application-takeover'), remote = await f.acp('acp-application-takeover', native.session.id);
+    let agent;
+    const recorder = await f.recorder({ agents: { get: id => id === native.session.id ? agent : undefined } });
+    const detach = recorder.attach(remote.session, native.session);
+    const first = remote.session.prompt('remote work'); await recorder.flush(); remote.pending[0].resolve({ stopReason: 'end_turn' }); await first; await recorder.flush();
+    native.session.append(applicationTurn(2, 'session-auto-resume', null).filter(event => event));
+    const causes = [];
+    agent = {
+      session: native.session, status: 'running', inbox: { nextTurn: [], nextStep: [] },
+      cancel(cause) {
+        causes.push(cause); agent.status = 'idle';
+        native.session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: cause } });
+      },
+      async whenIdle() {},
+    };
+    const pending = remote.session.prompt('remote take over'); await recorder.flush();
+    assert.deepEqual(causes, [{ kind: 'hook', reason: 'remote turn: superseded by the remote Agent' }]);
+    assert.equal(recorder.stateOf(native.session).foreign, false);
+    remote.pending[1].resolve({ stopReason: 'end_turn' }); await pending; await recorder.flush();
+    assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2, 3]);
+    assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/end').map(event => event.data.reason), [
+      { kind: 'completed' }, { kind: 'aborted', reason: { kind: 'hook', reason: 'remote turn: superseded by the remote Agent' } }, { kind: 'completed' },
+    ]);
+    assert.equal(recorder.stateOf(native.session).open, null);
+    await detach();
+  });
+
+  test('attaching while the application turn runs cancels its native activity; an uncancellable application turn still conflicts', async t => {
+    const f = await fixture(t), native = await f.native('application-cancel'), remote = await f.acp('acp-application-cancel', native.session.id);
+    let agent, agentError;
+    const recorder = await f.recorder({ agents: { get: id => id === native.session.id ? agent : undefined } });
+    const detach = recorder.attach(remote.session, native.session);
+    const first = remote.session.prompt('remote work'); await recorder.flush(); remote.pending[0].resolve({ stopReason: 'end_turn' }); await first; await recorder.flush();
+    await detach();
+    native.session.append(applicationTurn(2, 'session-auto-resume', null).filter(event => event));
+    const causes = [];
+    agent = {
+      session: native.session, status: 'running', inbox: { nextTurn: [], nextStep: [] },
+      cancel(cause) { causes.push(cause); agent.status = 'idle'; native.session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: cause } }); },
+      async whenIdle() {},
+    };
+    const attached = recorder.attach(remote.session, native.session); await recorder.flush();
+    assert.deepEqual(causes, [{ kind: 'hook', reason: 'remote turn: the remote conversation was attached' }]);
+    assert.equal(recorder.stateOf(native.session).open, null);
+    await attached();
+    // The application turn runs again but its agent is no longer cancelable: the remote turn must fail closed.
+    native.session.append(applicationTurn(3, 'session-auto-resume', null).filter(event => event));
+    agent = undefined;
+    const failed = await f.recorder({ agents: { get: () => undefined }, onError: error => { agentError = error; } });
+    const off = failed.attach(remote.session, native.session); await failed.flush();
+    const pendingError = remote.session.prompt('cannot record beside it'); pendingError.catch(() => {});
+    await assert.rejects(failed.flush(), { code: 'native_turn_conflict' });
+    assert.equal(agentError.code, 'native_turn_conflict');
+    await off().catch(() => {});
   });
 
   test('a Session in which only the application ran a turn is still not blank for a new remote conversation', async t => {
