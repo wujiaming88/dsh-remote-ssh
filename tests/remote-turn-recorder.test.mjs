@@ -185,6 +185,58 @@ if (!process.versions.electron) {
     assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['original', 'actual injected request']);
   });
 
+  test('steering after Host shutdown continues a durable remote turn without a native conflict', async t => {
+    const f = await fixture(t), native = await f.native('steering-after-host-stop'), remote = await f.acp('acp-steering-after-host-stop', native.session.id);
+    const failures = [];
+    const first = await f.recorder({ onError: error => failures.push(error.code) });
+    first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('original before Host stop'); await first.flush();
+    await first.dispose();
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    const restored = await f.recorder({ onError: error => failures.push(error.code) });
+    restored.attach(remote.session, native.session); await restored.flush();
+    await remote.session.steer('steered after Host restart', { requestId: 'steer-after-host-restart' }); await restored.flush();
+    assert.deepEqual(failures, []);
+    assert.equal(remote.session.busy, true);
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['original before Host stop', 'steered after Host restart']);
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await restored.flush();
+    const events = native.session.snapshotEvents();
+    assert.deepEqual(events.map(event => event.type), ['turn/start', 'user/message', 'turn/end', 'turn/start', 'user/message', 'turn/end']);
+    assert.equal(events.at(-1).data.reason.kind, 'completed');
+    assert.equal(restored.inspect(native.session).foreign, false);
+  });
+
+  test('a continuation survives another Host restart and closes with the original ACP turn', async t => {
+    const f = await fixture(t), native = await f.native('steering-twice-after-host-stop'), remote = await f.acp('acp-steering-twice-after-host-stop', native.session.id);
+    const failures = [];
+    const first = await f.recorder({ onError: error => failures.push(error.code) });
+    first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('base'); await first.flush(); await first.dispose();
+    const second = await f.recorder({ onError: error => failures.push(error.code) });
+    second.attach(remote.session, native.session);
+    await remote.session.steer('first continuation', { requestId: 'continuation-one' }); await second.flush(); await second.dispose();
+    const third = await f.recorder({ onError: error => failures.push(error.code) });
+    third.attach(remote.session, native.session);
+    await remote.session.steer('second continuation', { requestId: 'continuation-two' }); await third.flush();
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['base', 'first continuation', 'second continuation']);
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await third.flush();
+    assert.deepEqual(failures, []);
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end', 'turn/start', 'user/message', 'turn/end', 'turn/start', 'user/message', 'turn/end']);
+    assert.equal(native.session.snapshotEvents().at(-1).data.reason.kind, 'completed');
+    assert.equal(remote.calls.length, 1, 'recovery never resubmits the original remote prompt');
+  });
+
+  test('a genuinely completed base turn is not reopened for a late steered event', async t => {
+    const f = await fixture(t), native = await f.native('late-steering-after-completion'), remote = await f.acp('acp-late-steering-after-completion', native.session.id);
+    const recorder = await f.recorder(); recorder.attach(remote.session, native.session);
+    const pending = remote.session.prompt('completed base');
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await recorder.flush();
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'late-after-completion', delivery: 'steered', text: 'must not reopen' });
+    await assert.rejects(recorder.flush(), { code: 'native_turn_conflict' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+  });
+
   test('late steering ACK records Host-admitted attachment content before ending its original native turn', async t => {
     const f = await fixture(t), native = await f.native('late-steering'), remote = await f.acp('acp-late-steering', native.session.id), recorder = await f.recorder();
     const ack = gate(), requestId = 'late-steer', admitted = [{type:'text',text:'consider this'}, {type:'text',text:'Host-admitted file reference: /remote/work/report.pdf'}];
