@@ -90,7 +90,8 @@ if (!installed || !uiDeps) {
   const event = (type, init = {}) => new window.Event(type, { bubbles: true, cancelable: true, ...init });
   // A value typed into a controlled field as a browser does: through the field's own value, then the input event.
   async function typeInto(field, value) {
-    await act(async () => { Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(field, value); field.dispatchEvent(event('input')); });
+    const prototype = field.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    await act(async () => { Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, value); field.dispatchEvent(event('input')); });
   }
   async function choose(select, value) {
     await act(async () => { select.value = value; select.dispatchEvent(event('change')); });
@@ -683,8 +684,9 @@ if (!installed || !uiDeps) {
     assert.ok($$('button, input, select', group()).every(control => control.disabled), 'busy: every control is held');
     await view.unmount();
 
-    // Choices offered as one-of are read the same way; a number that is not an integer is refused.
-    const oneOf = { requestedSchema: { properties: { pick: { oneOf: [{ const: 'x', title: 'Ex' }, { const: 'y', title: 'Why', description: 'because' }] } } } };
+    // Choices offered as one-of are read the same way by the generic form (a second field a number keeps this form out
+    // of the native question card, which has its own tests below); a number that is not an integer is refused.
+    const oneOf = { requestedSchema: { properties: { pick: { oneOf: [{ const: 'x', title: 'Ex' }, { const: 'y', title: 'Why', description: 'because' }] }, count: { type: 'integer' } } } };
     const choice = await mount(h(cards.AcpElicitationCard, { request: oneOf, t, onAnswer() {} }));
     assert.equal(textContent('.ra-acp-perm-head', choice.container), t('acp.question'), 'no message: the generic question');
     assert.equal($('.ra-acp-perm', choice.container).getAttribute('aria-label'), t('acp.question'));
@@ -700,6 +702,174 @@ if (!installed || !uiDeps) {
     assert.equal($$('.ra-acp-question-field', view.container).length, 0, 'no field is drawn for a question that cannot be asked');
     assert.equal(buttonNamed(t('acp.answerQuestion'), view.container).disabled, true);
     await view.unmount();
+  });
+
+  test('a question shaped like Claude Code\u2019s AskUserQuestion is the app\u2019s own question card: recommended option preselected and badged, custom row, paging 1 / N, next / submit, skip declines', async () => {
+    const answered = [];
+    const request = { requestId: 'q-claude', message: '终端里显示不了本地图片。两张新的能力全图（深色终端风、地铁线路图风）用哪种方式给你看？', requestedSchema: { type: 'object', required: ['question_0', 'question_1'], properties: {
+      question_0: { type: 'string', title: '查看方式', oneOf: [
+        { const: 'feishu', title: '飞书新文档 (Recommended)', description: '在飞书里新建一篇文档' },
+        { const: 'self', title: '我自己打开文件', description: '直接打开本地文件' } ] },
+      question_0_custom: { type: 'string', title: 'Other', description: 'Type your own answer, or add a note to the option you chose above (optional).' },
+      question_1: { type: 'array', title: '还要什么', items: { anyOf: [
+        { const: 'dark', title: '深色终端风' }, { const: 'metro', title: '地铁线路图风 （推荐）' }, { const: 'none', title: '都不要' } ] } },
+      question_1_custom: { type: 'string', title: 'Other' },
+    } } };
+    const view = await mount(h(cards.AcpElicitationCard, { request, t, busy: false, pending: false, onAnswer: (...args) => answered.push(args) }));
+    const card = () => $('.rssh-question-card', view.container);
+    const options = () => $$('.rssh-question-option', card());
+    const footer = label => $$('.rssh-question-footerActions button', card()).find(button => button.textContent.trim() === label);
+    const pager = label => $$('.rssh-question-pager button', card()).find(button => button.getAttribute('aria-label') === label);
+    const title = () => $('[id="' + card().getAttribute('aria-labelledby') + '"]', card());
+    try {
+      assert.equal($('.ra-acp-perm', view.container), null, 'the old orange bordered form is not drawn');
+      assert.equal(card().getAttribute('data-question-key'), 'q-claude');
+      assert.equal(title().tagName, 'H2'); assert.equal(title().textContent, request.message, 'the Agent\u2019s message is the question title');
+      assert.equal(textContent('.rssh-question-eyebrow', card()), '查看方式', 'the field\u2019s title is the eyebrow, as the app\u2019s header is');
+      assert.deepEqual(texts('.rssh-question-optionLabel', card()), ['飞书新文档', '我自己打开文件'], 'the recommended suffix is stripped from the label');
+      assert.deepEqual(options().map(option => option.getAttribute('role')), ['radio', 'radio']);
+      assert.deepEqual(options().map(option => option.getAttribute('aria-checked')), ['true', 'false'], 'the recommended first option starts selected, as the app preselects it');
+      assert.deepEqual(texts('.rssh-question-badge', card()), [t('acp.questionRecommended')]);
+      assert.deepEqual(texts('.rssh-question-option .rssh-question-number', card()), ['1', '2']);
+      assert.deepEqual(texts('.rssh-question-description', card()), ['在飞书里新建一篇文档', '直接打开本地文件']);
+      assert.equal(options()[0].getAttribute('aria-describedby'), $('.rssh-question-description', card()).getAttribute('id'));
+      assert.ok(options().every(option => option.textContent.includes(option.getAttribute('aria-label'))), 'each option is named by its display label');
+      const other = $('textarea', card());
+      assert.equal(other.placeholder, t('acp.questionCustomPlaceholder')); assert.equal(other.getAttribute('aria-label'), t('acp.questionCustomAnswer'));
+      assert.doesNotMatch(card().textContent, /Other|Recommended/, 'the schema\u2019s English "Other" is not a field of its own, and the suffix is not shown');
+      assert.deepEqual($$('.rssh-question-headerActions button', card()).map(button => button.getAttribute('aria-label')), [t('acp.questionMinimize'), t('acp.questionCancel')]);
+      assert.equal(textContent('.rssh-question-progress', card()), '1 / 2');
+      assert.equal(pager(t('acp.questionPrev')).disabled, true); assert.equal(pager(t('acp.questionNext')).disabled, false);
+      assert.equal(footer(t('acp.questionSkip')).disabled, false);
+      assert.equal(footer(t('acp.questionNextAction')).disabled, false, 'the preselected recommended answer can move on');
+      // Long copy has the app\u2019s expand toggles.
+      const descriptionToggle = $('.rssh-question-descriptionToggle', card());
+      assert.equal(descriptionToggle.getAttribute('aria-label'), t('acp.questionExpand')); assert.equal(descriptionToggle.getAttribute('aria-expanded'), 'false');
+      await click(descriptionToggle);
+      assert.equal(descriptionToggle.getAttribute('aria-expanded'), 'true'); assert.equal(descriptionToggle.getAttribute('aria-label'), t('acp.questionCollapse'));
+      assert.equal(descriptionToggle.closest('[data-option-row]').hasAttribute('data-expanded'), true);
+      await click(descriptionToggle);
+      const titleToggle = $('.rssh-question-questionToggle', card());
+      await click(titleToggle);
+      assert.equal(titleToggle.getAttribute('aria-expanded'), 'true'); assert.equal(titleToggle.closest('.rssh-question-questionTitle').hasAttribute('data-expanded'), true);
+      await click(titleToggle);
+      // The header collapses the card to its header strip and brings it back.
+      const minimize = buttonNamed(t('acp.questionMinimize'), card());
+      await click(minimize);
+      assert.ok(card().classList.contains('rssh-question-cardMinimized')); assert.equal($('.rssh-question-body', card()), null);
+      assert.equal(title().textContent, request.message, 'the collapsed header still names the question');
+      const maximize = buttonNamed(t('acp.questionMaximize'), card());
+      assert.equal(maximize.getAttribute('aria-expanded'), 'false');
+      await click(maximize);
+      assert.ok($('.rssh-question-body', card()), 'the card opens again');
+      // Choosing a single-select option moves to the next question by itself.
+      await click(options()[1]);
+      assert.equal(textContent('.rssh-question-progress', card()), '2 / 2');
+      assert.equal(textContent('.rssh-question-eyebrow', card()), '还要什么');
+      assert.equal(title().textContent, request.message);
+      assert.deepEqual(options().map(option => option.getAttribute('role')), ['checkbox', 'checkbox', 'checkbox']);
+      assert.deepEqual(options().map(option => option.getAttribute('aria-checked')), ['false', 'true', 'false'], 'the recommended multi-select options start selected');
+      assert.deepEqual(texts('.rssh-question-badge', card()), [t('acp.questionRecommended')], 'only the genuinely recommended option is badged');
+      assert.deepEqual(texts('.rssh-question-optionLabel', card()), ['深色终端风', '地铁线路图风', '都不要']);
+      assert.equal(footer(t('acp.questionSubmit')).disabled, false);
+      await click(options()[0]);
+      assert.equal(options()[0].getAttribute('aria-checked'), 'true');
+      await click(options()[0]);
+      assert.equal(options()[0].getAttribute('aria-checked'), 'false');
+      await click(options()[0]);
+      const custom = $('textarea', card());
+      await typeInto(custom, '多给我一张');
+      assert.ok($('.rssh-question-customRow', card()).classList.contains('rssh-question-customRowActive'));
+      assert.ok($('.rssh-question-customRow .rssh-question-checkboxChecked', card()), 'typing custom text checks the custom row\u2019s marker on a multi-select');
+      assert.equal(custom.value, '多给我一张');
+      await click(footer(t('acp.questionSubmit')));
+      assert.deepEqual(answered, [[request, { action: 'accept', content: { question_0: 'self', question_1: ['metro', 'dark'], question_1_custom: '多给我一张' } }]], 'each answer goes under the Agent\u2019s own field name');
+      // In flight: every control waits and the primary button says so.
+      await view.rerender(h(cards.AcpElicitationCard, { request, t, busy: true, pending: true, onAnswer: (...args) => answered.push(args) }));
+      assert.ok($$('button:not(.rssh-question-copyToggle), textarea', card()).every(control => control.disabled), 'busy: every answering control is held');
+      assert.equal(footer(t('acp.questionSubmitting')).disabled, true, 'the primary button says the answer is on its way');
+      await view.unmount();
+      // 跳过 and the dismiss button both send the ACP decline, with no answers.
+      const skipped = [];
+      const fresh = await mount(h(cards.AcpElicitationCard, { request, t, busy: false, onAnswer: (...args) => skipped.push(args) }));
+      await click(buttonNamed(t('acp.questionSkip'), fresh.container));
+      await click(buttonNamed(t('acp.questionCancel'), fresh.container));
+      assert.deepEqual(skipped, [[request, { action: 'decline' }], [request, { action: 'decline' }]]);
+      await fresh.unmount();
+    } finally { await view.unmount().catch(() => {}); }
+  });
+
+  test('the native question card holds an unanswered question back, pages with the arrows, answers a custom field by Enter under its own key and jumps to what is still required', async () => {
+    const answered = [];
+    const request = { requestId: 'q-key', requestedSchema: { type: 'object', required: ['question_0', 'question_1'], properties: {
+      question_0: { type: 'string', title: '第一题', enum: ['a', 'b'] },
+      question_0_custom: { type: 'string', title: 'Other' },
+      question_1: { type: 'string', title: '第二题', oneOf: [{ const: 'c', title: 'C' }, { const: 'd', title: 'D' }] },
+      question_1_custom: { type: 'string', title: 'Other' },
+    } } };
+    const view = await mount(h(cards.AcpElicitationCard, { request, t, busy: false, onAnswer: (...args) => answered.push(args) }));
+    const card = () => $('.rssh-question-card', view.container);
+    const options = () => $$('.rssh-question-option', card());
+    const footer = label => $$('.rssh-question-footerActions button', card()).find(button => button.textContent.trim() === label);
+    const pager = label => $$('.rssh-question-pager button', card()).find(button => button.getAttribute('aria-label') === label);
+    const progress = () => textContent('.rssh-question-progress', card());
+    const feedback = () => $('.rssh-question-feedback', card()).textContent;
+    const key = (target, init) => fire(target, new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }));
+    try {
+      assert.equal(textContent('.rssh-question-title', card()), '第一题', 'without a message the field\u2019s title is the question');
+      assert.equal($('.rssh-question-eyebrow', card()), null, 'and nothing is said twice');
+      assert.deepEqual(options().map(option => option.getAttribute('aria-label')), ['a', 'b']);
+      assert.equal(texts('.rssh-question-badge', card()).length, 0, 'no option is marked recommended');
+      assert.equal(footer(t('acp.questionNextAction')).disabled, true, 'nothing chosen: the way forward waits');
+      assert.equal(footer(t('acp.questionSkip')).disabled, false, 'skipping is always possible');
+      await click(pager(t('acp.questionNext')));
+      assert.equal(progress(), '2 / 2'); assert.equal(textContent('.rssh-question-title', card()), '第二题');
+      assert.equal(footer(t('acp.questionSubmit')).disabled, true, 'a question not answered holds the submit button');
+      await click(pager(t('acp.questionPrev')));
+      assert.equal(progress(), '1 / 2');
+      // Shift+Enter breaks a line and an IME composition is not an answer; Enter itself moves on.
+      const first = $('textarea', card());
+      await typeInto(first, '我的答案');
+      assert.equal(footer(t('acp.questionNextAction')).disabled, false);
+      await key(first, { shiftKey: true }); assert.equal(progress(), '1 / 2');
+      await key(first, { isComposing: true }); assert.equal(progress(), '1 / 2');
+      await key(first, {}); assert.equal(progress(), '2 / 2');
+      assert.equal($('textarea', card()).value, '', 'each question has its own draft');
+      const second = $('textarea', card());
+      assert.equal(footer(t('acp.questionSubmit')).disabled, true, 'an empty required choice still holds submit even with a custom field');
+      await key(second, {});
+      assert.equal(feedback(), t('acp.questionUnanswered'), 'Enter on an unanswered question says what is missing');
+      await typeInto(second, '补充');
+      await key(second, {});
+      assert.equal(progress(), '1 / 2', 'an incomplete draft jumps back to the first required question');
+      assert.equal(feedback(), t('acp.questionIncomplete'));
+      assert.equal($('textarea', card()).value, '我的答案', 'the typed custom answer is kept across pages');
+      await click(options()[0]);
+      assert.equal(progress(), '2 / 2', 'a single-select choice moves on');
+      await click(options()[0]);
+      assert.equal(footer(t('acp.questionSubmit')).disabled, false);
+      await click(footer(t('acp.questionSubmit')));
+      assert.deepEqual(answered, [[request, { action: 'accept', content: { question_0: 'a', question_1: 'c', question_0_custom: '我的答案', question_1_custom: '补充' } }]]);
+      await view.unmount();
+      // One question, no custom field, no message: everything the native card needs is still there, and dead pager arrows are disabled.
+      const single = [];
+      const only = { requestId: 'q-one', requestedSchema: { properties: { only: { type: 'string', title: 'Pick', enum: ['x', 'y'] } } } };
+      const lone = await mount(h(cards.AcpElicitationCard, { request: only, t, busy: false, onAnswer: (...args) => single.push(args) }));
+      const loneCard = () => $('.rssh-question-card', lone.container);
+      assert.equal(textContent('.rssh-question-title', loneCard()), 'Pick');
+      assert.equal($('textarea', loneCard()), null, 'no schema custom field: no custom row is invented');
+      assert.equal(textContent('.rssh-question-progress', loneCard()), '1 / 1');
+      assert.ok($$('.rssh-question-pager button', loneCard()).every(button => button.disabled), 'both pager arrows are disabled for one question');
+      const loneSubmit = buttonNamed(t('acp.questionSubmit'), loneCard());
+      assert.equal(loneSubmit.disabled, true);
+      await click($$('.rssh-question-option', loneCard())[0]);
+      assert.equal(loneSubmit.disabled, false);
+      await click(loneSubmit);
+      assert.deepEqual(single, [[only, { action: 'accept', content: { only: 'x' } }]]);
+      await click(buttonNamed(t('acp.questionCancel'), loneCard()));
+      assert.deepEqual(single[1], [only, { action: 'decline' }]);
+      await lone.unmount();
+    } finally { await view.unmount().catch(() => {}); }
   });
 
   test('a permission request is the app\u2019s waiting-for-approval card: a strip that says it waits, one headline, the places and the command, the Agent\u2019s options with the refusals on the left and the way forward last, Enter and Escape, and a way to dismiss', async () => {

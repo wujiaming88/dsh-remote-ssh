@@ -1,6 +1,8 @@
 import React from "react";
 import {ui, h, NativeIcon} from "./shared.js";
 import {acpNativeName, acpContentText, acpNormalizeExit, acpNativeState, acpSubagentFromTool, acpItemId, acpChildrenFor, acpQuestionField, acpQuestionAnswersValid} from "./presentation.js";
+import {questionFlowModel} from "./question-model.js";
+import {NativeQuestionCard} from "./question-card.js";
 import {ownedDisclosure as Disclosure,FlowIcon} from './disclosure.js';
 import {toolFlowModel,toolRowStatus,toolBodyParts,toolDetailTitles,rawDetailEntries,fullPayloadText,processRowSummary} from './tool-model.js';
 import {AcpThought} from './thought.js';
@@ -248,7 +250,10 @@ export function AcpInteractionReceipt({item,t}) {
   return h('div',{className:'rssh-flow-notice'},h(FlowIcon,{kind:'state'}),h('span',{className:'rssh-flow-notice-body'},t(key)));
 }
 
-export function AcpElicitationCard(props) {
+// The generic form: any ACP elicitation the native question flow cannot express (numbers, booleans, arrays without
+// choices, plain text fields, mixed or unsupported fields, an ambiguous shape). Kept as it was: every field the Host
+// supports is drawn, what is required holds the submit button, and an unsupported field is said so and cannot be sent.
+export function AcpElicitationForm(props) {
   var t = props.t;
   var request = props.request || {};
   var schema = request.requestedSchema || request.schema || {};
@@ -314,6 +319,14 @@ export function AcpElicitationCard(props) {
       h(UiButton, { variant: "outline", size: "sm", disabled: props.busy,
         onClick: function () { props.onAnswer(request, { action: "decline" }); } }, t("acp.declineQuestion")))
   );
+}
+
+// An ACP elicitation whose every field is a choice (oneOf/enum, or an array of string choices) or the paired custom
+// text field goes to the native question card (question-model.js says which shapes qualify). Everything else keeps
+// the generic form above.
+export function AcpElicitationCard(props) {
+  const flow = React.useMemo(() => questionFlowModel(props.request), [props.request]);
+  return flow ? h(NativeQuestionCard, {...props, flow}) : h(AcpElicitationForm, props);
 }
 
 // COPY: DSH 0.3.0-rc.1 dsh-client-ui-approval/src/client/ApprovalCard.tsx:44-106 (MIT): the strip that says the request waits, the

@@ -300,7 +300,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
         pending: pendingAnswers.has(request.requestId),
         onAnswer: (request, optionId) => answer(request, { optionId }), onDismiss: request => answer(request, { cancelled: true }) })),
       state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: !!action || pendingAnswers.has(request.requestId),
-        onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
+        pending: pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
     state ? h(ConnectionStatusBar, { presentation: connectionPresentation(state, { now: Date.now }), onRetry: mode => client.connect(mode), busy: state.connecting,
       onReturnFocus: () => editorRef.current?.focus({ preventScroll: true }), t }) : null,
     h('div', { className: 'rssh-side-chat-composer' },

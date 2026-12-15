@@ -10,6 +10,7 @@ import { ComposerControls, AttachmentButton } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
+import {questionFlowModel} from './question-model.js';
 import {withQuestionAnswers} from './question-answer.js';
 import {Transcript,RunningTail} from './transcript.js';
 import {useTranscriptScroll} from './transcript-scroll.js';
@@ -375,6 +376,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // Built the one way every composer of the plugin builds them.
   const {controls: configs, modes: permission} = composerSeats(configuration, action);
   const waiting = state.permissions.length || state.elicitations.length;
+  // An elicitation whose schema reads as the app's own question flow takes the composer's place, as an approval does;
+  // a form that cannot be read as questions keeps the generic form above the composer, where it always was.
+  const nativeQuestions = state.elicitations.filter(request => questionFlowModel(request) !== null);
+  const formQuestions = state.elicitations.filter(request => questionFlowModel(request) === null);
   const hasVisibleContent=state.items.some(visibleTranscriptItem);
   // Whether this conversation has been known to have earlier pages than the newest (read while drawing, as the app's `historyWasPartial` is).
   const historyPartial=React.useRef(false);
@@ -449,11 +454,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         scroll.showLatest?h('button',{type:'button',className:'rssh-jump-latest','aria-label':t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
         }},h(NativeIcon,{name:'chevron-down',size:16})):null),
-      // A question the Agent puts is drawn above the composer, where it was. A permission request takes the composer's place instead, as an
-      // approval takes over the app's composer (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx:199-213):
-      // the composer is kept mounted and hidden under it, so a draft being written is where it was once the request is settled.
-      state.elicitations.length ? h('div', { className: 'ra-acp-perms' },
-        state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
+      // A permission request or a question the Agent puts takes the composer's place, as an approval takes over the app's composer
+      // (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx:199-213): the composer is kept mounted and
+      // hidden under the seat, so a draft being written is where it was once the request is settled. A generic form (not readable as the
+      // app's question flow) stays above the composer, where the plugin always drew it.
+      formQuestions.length ? h('div', { className: 'ra-acp-perms' },
+        formQuestions.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
       !state.running && state.suggestions.length ? h('div', {className:'ra-acp-suggestions', 'aria-label':t('acp.suggestions')},
         state.suggestions.filter(value=>value.text && Array.isArray(value.content) && value.content.every(block=>block.type==='text')).map((value,index)=>
           h(ui.Button, {key:index,variant:'ghost',size:'sm',onClick:()=>input(value.text)}, value.text))) : null,
@@ -467,7 +473,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId),
           pending: pendingAnswers.has(request.requestId),
           onAnswer: (request, optionId) => answer(request, { optionId }, 'acpPermission'), onDismiss: request => answer(request, { cancelled: true }, 'acpPermission') }))) : null,
-      remoteStatus.closed?null:h('div',{className:'rssh-native-composer-stack',hidden:!!state.permissions.length},
+      nativeQuestions.length ? h('div', { className: 'rssh-question-seat' },
+        // A refusal of an answer is said where the answer was given; the approval seat above already says it when one is pending.
+        !state.permissions.length && error ? h('div', { className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert' }, error) : null,
+        nativeQuestions.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId),
+          pending: pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
+      remoteStatus.closed?null:h('div',{className:'rssh-native-composer-stack',hidden:!!(state.permissions.length||nativeQuestions.length)},
       h(NativeQueueView,{items:state.queuedMessages,disabled:inputUnavailable,canSendNow:state.running===true&&state.capabilities?.steering?.supported===true,sendNowReason:state.running===true?'':'acp.queueSendNowNoTurn',
         onRemove:targetRequestId=>client.action('acpRemoveQueued',{targetRequestId}),
         onEdit:(targetRequestId,text)=>client.action('acpUpdateQueued',{targetRequestId,text}),
@@ -491,7 +502,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         // The pending-submission notice is the more urgent status; an intake
         // notice waits for it. An error stands above both.
         // While a permission request takes the composer's place, an error is said in that place instead (above the card), once.
-        error: state.permissions.length ? '' : error,
+        error: state.permissions.length || nativeQuestions.length ? '' : error,
         notice: pendingKind&&!sending?t('acp.pendingSubmissionNotice'):intakeNotice||listingSentence,
         // The notice says in a few words what happened (the submission is not confirmed); the sentence that says what Send will do about it is its hover text.
         noticeHint: pendingKind&&!sending?t('acp.pendingSubmissionHint'):undefined,

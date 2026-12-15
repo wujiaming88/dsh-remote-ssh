@@ -43,7 +43,8 @@ test('chat pane routes both start failure and routing failure through the shared
 });
 test('restored approvals stay visible but cannot execute before resume attaches',()=>{
   assert.match(chat,/if \(!client \|\| state\.resuming \|\| !state\.connected \|\| pendingAnswers\.has\(request\.requestId\)\) return;/);
-  assert.equal(chat.split('busy: inputUnavailable || pendingAnswers.has(request.requestId)').length-1,2);
+  // The permission card, the generic form and the native question card each hold their own answering controls while their answer is on its way.
+  assert.equal(chat.split('busy: inputUnavailable || pendingAnswers.has(request.requestId)').length-1,3);
 });
 test('status styles are calm, centered and theme-token only',async()=>{
   assert.match(css,/\.rssh-status\s*\{[^}]*align-items: center;[^}]*justify-content: center;/);

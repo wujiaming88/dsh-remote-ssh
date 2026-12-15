@@ -522,6 +522,84 @@ if (!installed || !uiDeps) {
     } finally { await replayed.unmount(); }
   });
 
+  test('a question the Agent puts as choices takes over the composer as the app\u2019s own question card: recommended options, custom text, paging, skip declines, and a refused answer is said in that seat', async t => {
+    const question = { requestId: 'q-native', message: '两张新的能力全图用哪种方式给你看？', requestedSchema: { type: 'object', required: ['question_0', 'question_1'], properties: {
+      question_0: { type: 'string', title: '查看方式', oneOf: [
+        { const: 'feishu', title: '飞书新文档 (Recommended)', description: '在飞书里新建一篇文档' },
+        { const: 'self', title: '我自己打开文件', description: '直接打开本地文件' } ] },
+      question_0_custom: { type: 'string', title: 'Other', description: 'Type your own answer, or add a note to the option you chose above (optional).' },
+      question_1: { type: 'array', title: '还要什么', items: { anyOf: [{ const: 'dark', title: '深色终端风' }, { const: 'metro', title: '地铁线路图风 （推荐）' }] } },
+      question_1_custom: { type: 'string', title: 'Other' },
+    } } };
+    const page = await up(t, { snapshot: agent({ pendingElicitations: [question] }), answered: { acpElicitation: () => ({ ok: true, session: agent() }) } });
+    const seat = () => one(page.view(), '.rssh-question-seat'), card = () => one(seat(), '.rssh-question-card');
+    const footer = label => all(card(), '.rssh-question-footerActions button').find(button => button.textContent.trim() === label);
+    try {
+      assert.ok(seat() && card(), 'the question is drawn where the composer is');
+      assert.equal(one(page.view(), '.ra-acp-perm'), null, 'the old orange bordered form is not drawn for a question the native card can carry');
+      assert.equal(one(page.view(), '.rssh-approval'), null);
+      assert.equal(one(page.view(), '.rssh-native-composer-stack').hidden, true, 'the composer is kept mounted under the question card, hidden');
+      assert.ok(page.editor(), 'the composer\u2019s textarea is still in the page, hidden under the card');
+      assert.equal(text(one(card(), '.rssh-question-eyebrow')), '查看方式');
+      assert.equal(text(one(card(), '.rssh-question-title')), '两张新的能力全图用哪种方式给你看？');
+      assert.deepEqual(all(card(), '.rssh-question-option').map(option => option.getAttribute('aria-label')), ['飞书新文档', '我自己打开文件']);
+      assert.deepEqual(all(card(), '.rssh-question-badge').map(text), ['推荐'], 'the app\u2019s recommendation badge, not the label suffix');
+      assert.equal(one(card(), '.rssh-question-option').getAttribute('aria-checked'), 'true', 'the recommended option starts selected');
+      assert.equal(one(card(), '.rssh-question-progress').textContent, '1 / 2');
+      assert.equal(footer('下一题').disabled, false); assert.equal(footer('跳过').disabled, false);
+      assert.equal(one(card(), 'textarea').placeholder, '输入你的答案');
+      // A single-select choice moves on; the multi-select keeps its choice and the custom note goes under its own field.
+      await clickOn(all(card(), '.rssh-question-option')[1]);
+      assert.equal(one(card(), '.rssh-question-progress').textContent, '2 / 2');
+      assert.equal(text(one(card(), '.rssh-question-eyebrow')), '还要什么');
+      assert.deepEqual(all(card(), '.rssh-question-option').map(option => option.getAttribute('role')), ['checkbox', 'checkbox']);
+      assert.deepEqual(all(card(), '.rssh-question-option').map(option => option.getAttribute('aria-checked')), ['false', 'true']);
+      await clickOn(all(card(), '.rssh-question-option')[0]);
+      await typeInto(one(card(), 'textarea'), '多给我一张');
+      assert.equal(footer('提交').disabled, false);
+      await clickOn(footer('提交')); await settle();
+      assert.deepEqual(page.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q-native', action: 'accept',
+        content: { question_0: 'self', question_1: ['metro', 'dark'], question_1_custom: '多给我一张' } }], 'the answer is sent as the schema\u2019s fields, under their own keys');
+      assert.equal(one(page.view(), '.rssh-question-seat'), null, 'once the Host reports the question settled the seat is gone');
+      assert.equal(one(page.view(), '.rssh-native-composer-stack').hidden, false, 'and the composer is back');
+      assert.ok(page.notice() === null, 'nothing failed on the way');
+    } finally { await page.unmount(); }
+    // 跳过 sends the ACP decline; a refusal is said in the question\u2019s seat, above the card that is still waiting.
+    const skipped = await up(t, { snapshot: agent({ pendingElicitations: [question] }), answered: { acpElicitation: () => ({ ok: true, session: agent() }) } });
+    try {
+      const card = one(skipped.view(), '.rssh-question-card');
+      await clickOn(all(card, '.rssh-question-footerActions button').find(button => button.textContent.trim() === '跳过')); await settle();
+      assert.deepEqual(skipped.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q-native', action: 'decline' }], 'skipping declares the whole question instead of sending an incomplete answer');
+      assert.equal(one(skipped.view(), '.rssh-question-seat'), null); assert.equal(one(skipped.view(), '.rssh-native-composer-stack').hidden, false);
+    } finally { await skipped.unmount(); }
+    const failed = await up(t, { snapshot: agent({ pendingElicitations: [question] }), answered: { acpElicitation: () => refusal('elicitation_not_found', 'Elicitation not pending') } });
+    try {
+      const card = one(failed.view(), '.rssh-question-card');
+      await clickOn(all(card, '.rssh-question-headerActions button').find(button => button.getAttribute('aria-label') === '放弃整组问题')); await settle();
+      assert.deepEqual(failed.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q-native', action: 'decline' }], 'the dismiss button sends the same decline');
+      assert.equal(one(failed.view(), '.rssh-native-composer-noticeError').textContent, 'Elicitation not pending', 'a refusal is said where the answer was given');
+      assert.ok(one(failed.view(), '.rssh-question-seat .rssh-native-composer-noticeError'), 'in the question\u2019s seat above the card');
+      assert.equal(all(failed.view(), '.rssh-native-composer-noticeError').length, 1, 'once, not again in the hidden composer');
+      assert.ok(one(failed.view(), '.rssh-question-card'), 'the card is still there, waiting');
+      assert.equal(one(failed.view(), '.rssh-native-composer-stack').hidden, true);
+    } finally { await failed.unmount(); }
+    // The generic form (not readable as the app\u2019s question flow) keeps its place above the composer and leaves the composer usable.
+    const generic = await up(t, { snapshot: agent({ pendingElicitations: [{ requestId: 'q-form', message: 'Tell me', requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } }] }) });
+    try {
+      assert.ok(one(generic.view(), '.ra-acp-perm'), 'a plain text form is still the plugin\u2019s generic form');
+      assert.equal(one(generic.view(), '.rssh-question-seat'), null);
+      assert.equal(one(generic.view(), '.rssh-native-composer-stack').hidden, false, 'and it does not take the composer away');
+    } finally { await generic.unmount(); }
+    // A permission request and a question may wait at once: each is drawn in its own seat and the composer stays hidden until both settle.
+    const permission = { requestId: 'p-both', tool: { name: 'Bash', title: 'npm test' }, options: [{ optionId: 'allow', name: '允许一次', kind: 'allow_once' }, { optionId: 'reject', name: '拒绝', kind: 'reject_once' }] };
+    const both = await up(t, { snapshot: agent({ pendingPermissions: [permission], pendingElicitations: [question] }) });
+    try {
+      assert.ok(one(both.view(), '.rssh-approval-seat .rssh-approval') && one(both.view(), '.rssh-question-seat .rssh-question-card'), 'both cards are drawn in the composer\u2019s place');
+      assert.equal(one(both.view(), '.rssh-native-composer-stack').hidden, true);
+      assert.equal(one(both.view(), '.rssh-native-composer-noticeError'), null);
+    } finally { await both.unmount(); }
+  });
+
   test('follow-ups the Agent suggests are offered under an idle conversation, and only those that are plain text; one fills the composer', async t => {
     const suggestions = [{ text: 'Run the tests', content: [{ type: 'text', text: 'Run the tests' }] }, { text: '', content: [] }, { text: 'Look at this', content: [{ type: 'image', source: {} }] }];
     const page = await up(t);
