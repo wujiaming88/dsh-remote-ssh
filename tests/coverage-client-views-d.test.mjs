@@ -930,7 +930,9 @@ if (!installed || !uiDeps) {
   test('the row\u2019s mark and status are offered to the app on the Sidebar\u2019s leading cell alone, once, with the one overview they read', () => {
     const statuses = store({ byId: {} }); const injected = [], registered = [];
     const off = installSessionStatus({ slots: { inject: (name, register) => { injected.push(name); return register(); }, register: (entry, component) => { registered.push({ entry, component }); return 'removed'; } } }, statuses);
-    assert.equal(off, 'removed'); assert.deepEqual(injected, ['sidebar.session.row.leading']); assert.equal(registered.length, 1);
+    // Since 3.0.0-rc.151 the plugin also offers a line for the row's hover card, on its own slot, once, reading the same overview.
+    assert.deepEqual(off, ['removed', 'removed'], 'each registration is taken back on its own'); assert.deepEqual(injected, ['sidebar.session.row.leading', 'sidebar.session.row.hover']); assert.equal(registered.length, 2);
+    assert.equal(registered[1].entry.name, 'sidebar.session.row.hover'); assert.equal(registered[1].entry.id, 'remote-ssh.hover-status'); assert.equal(registered[1].entry.inject().hooks.remoteSessionStatuses, statuses);
     const { entry, component } = registered[0];
     assert.equal(entry.name, 'sidebar.session.row.leading'); assert.equal(entry.id, 'remote-ssh.status'); assert.equal(entry.order, 0);
     assert.equal(entry.locale, 'dsh-remote-ssh'); assert.equal(entry.inject().hooks.remoteSessionStatuses, statuses, 'the component reads the statuses of the plugin\u2019s own store');
@@ -1290,9 +1292,11 @@ if (!installed || !uiDeps) {
       assert.equal(page.group('远端工作区').querySelector('.rssh-settings-empty').textContent, '还没有远端工作区。通过「添加工作区」选择远端目录。');
       assert.equal(page.group('连接配置').querySelector('[role="status"]'), null);
       assert.equal(page.group('Host 运行设置').querySelector('h2').textContent, 'Host 运行设置');
-      const checkboxes = [...page.group('Host 运行设置').querySelectorAll('label.rssh-native-checkbox')];
-      assert.deepEqual(// The first span of a label is the control (the input, its check and its dash); the text is the one after it.
-      checkboxes.map(box => [box.querySelector('input').checked, box.querySelector(':scope > span:not(.rssh-native-control)').textContent]), [[true, '开启'], [false, '开启']], 'the Host\'s settings are shown as they are');
+      // Since 3.0.0-rc.151 the Host's two boolean settings are the app's switch rows (DeveloperToolsRow.tsx): a button with role=switch named by the
+      // row's title, no box and no second word for 「开启」.
+      const switches = [...page.group('Host 运行设置').querySelectorAll('button[role="switch"]')];
+      assert.deepEqual(switches.map(button => [button.getAttribute('aria-checked'), button.getAttribute('aria-label')]), [['true', '运行时防止系统休眠'], ['false', '自动刷新 Kerberos 凭据']], 'the Host\u2019s settings are shown as they are');
+      assert.equal(page.group('Host 运行设置').querySelector('input[type="checkbox"]'), null, 'no box'); assert.ok(switches.every(button => !/开启/.test(button.parentElement.textContent)), 'and no second word for on beside a switch');
       assert.deepEqual(asked('getHostPreferences'), [{}], 'the Host\'s settings are read once');
     } finally { await page.unmount(); }
     // A request that fails is said, and the way to try again is there.
@@ -1444,22 +1448,22 @@ if (!installed || !uiDeps) {
     const page = await openSettings({}, answered([], [], prefs({ kerberosAutoRefresh: true, kerberos })));
     try {
       await act(async () => { await sleep(5); });
-      const boxes = [...page.group('Host 运行设置').querySelectorAll('label.rssh-native-checkbox input')];
+      const boxes = [...page.group('Host 运行设置').querySelectorAll('button[role="switch"]')];
       const status = () => [...page.group('Host 运行设置').querySelectorAll('.rssh-settings-info > div')].map(node => node.textContent).filter(value => /凭据|刷新|认证/.test(value));
       assert.ok(status().some(value => value.startsWith('凭据有效至')), 'a valid credential says until when it is valid');
       assert.ok(status().some(value => value.startsWith('最近自动刷新：')), 'and when it was last refreshed');
       await clickOn(boxes[0]);
       assert.deepEqual(asked('saveHostPreferences'), [{ preventHostSleep: false }], 'only the setting changed is sent');
-      assert.equal(boxes[0].checked, false, 'the page shows the change at once'); assert.equal(boxes[0].disabled, true, 'and waits for the Host');
+      assert.equal((boxes[0].getAttribute('aria-checked')==='true'), false, 'the page shows the change at once'); assert.equal(boxes[0].disabled, true, 'and waits for the Host');
       await clickOn(boxes[0]); assert.equal(asked('saveHostPreferences').length, 1, 'not sending it twice while the first is still being saved');
       finish({ ok: true, preventHostSleep: false }); await act(async () => { await sleep(5); });
-      assert.equal(boxes[0].checked, false); assert.equal(boxes[0].disabled, false);
+      assert.equal((boxes[0].getAttribute('aria-checked')==='true'), false); assert.equal(boxes[0].disabled, false);
       answer('saveHostPreferences', { ok: false, error: { code: 'asleep', message: 'the Host cannot stay awake' } });
       await clickOn(boxes[0]); await act(async () => { await sleep(5); });
-      assert.equal(boxes[0].checked, false, 'a change the Host refuses is put back'); assert.equal(page.group('Host 运行设置').querySelector('[role="alert"]').textContent, 'the Host cannot stay awake');
+      assert.equal((boxes[0].getAttribute('aria-checked')==='true'), false, 'a change the Host refuses is put back'); assert.equal(page.group('Host 运行设置').querySelector('[role="alert"]').textContent, 'the Host cannot stay awake');
       answer('saveHostPreferences', { ok: false, error: { message: '' } });
       await clickOn(boxes[1]); await act(async () => { await sleep(5); });
-      assert.equal(boxes[1].checked, true, 'and a refusal that says nothing is put back too');
+      assert.equal((boxes[1].getAttribute('aria-checked')==='true'), true, 'and a refusal that says nothing is put back too');
       assert.equal(page.group('Host 运行设置').querySelectorAll('.rssh-settings-row')[1].querySelector('[role="alert"]').textContent, '无法保存 Kerberos 设置，请重试。', 'in the plugin\'s own words, since the Host said nothing more');
     } finally { await page.unmount(); }
     // What is said of the credential, for each state the Host reports.
@@ -1488,7 +1492,7 @@ if (!installed || !uiDeps) {
     const page = await openSettings({}, answered([], [], prefs()));
     try {
       await act(async () => { await sleep(5); });
-      await clickOn(page.group('Host 运行设置').querySelectorAll('label.rssh-native-checkbox input')[1]); await act(async () => { await sleep(5); });
+      await clickOn(page.group('Host 运行设置').querySelectorAll('button[role="switch"]')[1]); await act(async () => { await sleep(5); });
       assert.deepEqual(asked('saveHostPreferences'), [{ kerberosAutoRefresh: true }]);
       assert.ok([...page.group('Host 运行设置').querySelectorAll('[role="status"]')].some(node => node.textContent.startsWith('凭据有效至')), 'the credential as the Host reports it after the change is shown');
     } finally { await page.unmount(); }

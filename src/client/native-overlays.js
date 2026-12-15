@@ -1,4 +1,4 @@
-import {text, menuPosition, menuInitialFocus} from './ui-pure.js';
+import {text, menuPosition, menuInitialFocus, placeTooltip, pointerModality} from './ui-pure.js';
 
 /**
  * DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/: Menu.tsx (SHA-256
@@ -13,10 +13,21 @@ import {text, menuPosition, menuInitialFocus} from './ui-pure.js';
  * detached backing are not portable. Keep this plugin's HTML dialog/manual popover
  * boundaries and existing ui.js controller, including its informational-card mode.
  * All DOM reads/writes are limited to our refs (plus owner-document focus/listeners).
+ *
+ * Also DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/Tooltip.tsx (SHA-256
+ * 307694298b234aaf661d2a81372cdb6a48c6444c69d6ed8b098dc3028ebe0556), reduced, with tooltip-placement.ts and input-modality.ts (ui-pure.js,
+ * copied there): a bubble with the label, raised by a hover (after `delayMs`) or by a focus that came from the keyboard, kept while either
+ * lasts, dismissed by a click, a blur, a disabling or an unmount; a touch raises nothing. Fitting, the resize observer, the two triggers and the
+ * suppression of an ancestor's bubble by a descendant's are the source's. Not copied: shortcut keys, the pinned reading mode (`openOnClick`),
+ * `onlyWhenClipped`, the guard against a mouse entry a tap reports on iOS, and the body portal — the bubble is raised into the top layer by the page's own popover (a `popover` element shown with
+ * `showPopover()`, as the plugin's dialog is the page's own `<dialog>`), which lifts it out of the clipping and the stacking of the queue
+ * panel it is drawn in; where the page has no popover, the bubble is drawn where it stands, in the viewport's coordinates.
  */
 export function createNativeOverlays(React, {Button, Icon}) {
   const h = React.createElement;
   const Fragment = React.Fragment;
+  // Tooltip.tsx: a visible descendant's bubble withdraws the enclosing tooltip while it is shown.
+  const TooltipSuppression = React.createContext(null);
   function classes(base, extra) { return base + (extra ? ' ' + extra : ''); }
   function restoreFocus(node) {
     if (node && node.isConnected && typeof node.focus === 'function') node.focus({preventScroll: true});
@@ -192,5 +203,118 @@ export function createNativeOverlays(React, {Button, Icon}) {
       }) : props.children))));
   }
 
-  return {Menu, Modal};
+  // Tooltip.tsx, reduced (see the head of this file). `children` is one anchor element; its own handlers run first and its own ref is kept.
+  function Tooltip({label, side = 'right', align = 'center', delayMs = 0, focusDelayMs = 0, gap = 8, disabled = false, children}) {
+    const anchor = React.useRef(null);
+    const childRef = children.props.ref;
+    const mergedRef = React.useCallback(function (el) {
+      anchor.current = el;
+      if (typeof childRef === 'function') childRef(el); else if (childRef != null) childRef.current = el;
+    }, [childRef]);
+    const [pos, setPos] = React.useState(null);
+    const bubble = React.useRef(null);
+    const showTimer = React.useRef(null);
+    // Hover and focus are independent triggers: the bubble hides only after both clear.
+    const triggers = React.useRef({hover: false, focus: false});
+    const suppressAncestors = React.useContext(TooltipSuppression);
+    const [suppressed, setSuppressed] = React.useState(false);
+    const announce = React.useCallback(function (value) { if (suppressAncestors) suppressAncestors(value); }, [suppressAncestors]);
+    const visible = pos !== null && !disabled;
+    // The bubble stays hidden until the resize observer supplies its size; fitting never reads geometry after a position write.
+    React.useEffect(function () {
+      const el = bubble.current;
+      if (pos === null || !visible || suppressed || el === null) return;
+      let size, anchorRect = pos, raised = false;
+      const fit = function () {
+        if (size === undefined) return;
+        const placement = placeTooltip({anchor: anchorRect, width: size.inlineSize, height: size.blockSize,
+          viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, side, align, gap});
+        const horizontal = placement.side === 'right' || placement.side === 'left';
+        el.style.left = `${placement.left + (horizontal ? 0 : align === 'end' ? placement.width : placement.width / 2)}px`;
+        el.style.top = `${placement.top + (horizontal ? placement.height / 2 : placement.side === 'top' ? placement.height : 0)}px`;
+        el.dataset.side = placement.side;
+        el.style.visibility = 'visible';
+      };
+      const onResize = function () {
+        if (anchor.current !== null) anchorRect = anchor.current.getBoundingClientRect();
+        fit();
+      };
+      const observer = new ResizeObserver(function (entries) { size = entries[0]?.borderBoxSize?.[0]; fit(); });
+      observer.observe(el, {box: 'border-box'});
+      window.addEventListener('resize', onResize);
+      // The top layer, in place of the app's portal: above the queue panel's clipping and its stacking context. A page without the popover
+      // draws the bubble where it stands.
+      if (typeof el.showPopover === 'function') { try { el.showPopover(); raised = true; } catch { raised = false; } }
+      return function () {
+        observer.disconnect(); window.removeEventListener('resize', onResize);
+        if (raised) el.hidePopover();
+      };
+    }, [align, gap, pos, side, suppressed, visible]);
+    React.useEffect(function () { announce(visible); return function () { announce(false); }; }, [announce, visible]);
+    // Disabling while hovered drops a bubble already shown: no pointer leave fires then.
+    const cancelShow = React.useCallback(function () {
+      if (showTimer.current === null) return;
+      clearTimeout(showTimer.current); showTimer.current = null;
+    }, []);
+    React.useEffect(function () {
+      if (disabled) { cancelShow(); triggers.current = {hover: false, focus: false}; setPos(null); }
+      return cancelShow;
+    }, [cancelShow, disabled]);
+    const show = function () {
+      if (disabled) return;
+      const el = anchor.current;
+      if (el === null) return;
+      setPos(el.getBoundingClientRect()); announce(true);
+    };
+    const showAfterDelay = function (delay) {
+      cancelShow();
+      if (delay <= 0) { show(); return; }
+      showTimer.current = setTimeout(function () { showTimer.current = null; show(); }, delay);
+    };
+    const withdraw = React.useCallback(function () { setPos(null); announce(false); }, [announce]);
+    const hide = function () {
+      cancelShow();
+      if (!triggers.current.hover && !triggers.current.focus) withdraw();
+    };
+    const content = visible && !suppressed ? h('span', {ref: bubble, className: 'rssh-native-tooltip', 'data-side': side, 'data-align': align, popover: 'manual',
+      style: {left: pos.left, top: pos.top, visibility: 'hidden'}, role: 'tooltip'}, h('span', {className: 'rssh-native-tooltip-label'}, label)) : null;
+    return h(TooltipSuppression.Provider, {value: setSuppressed},
+      React.cloneElement(children, {
+        ref: mergedRef,
+        onPointerEnter: function (e) {
+          if (children.props.onPointerEnter) children.props.onPointerEnter(e);
+          if (e.pointerType === 'touch') return;
+          triggers.current.hover = true;
+          showAfterDelay(delayMs);
+        },
+        onPointerLeave: function (e) {
+          if (children.props.onPointerLeave) children.props.onPointerLeave(e);
+          triggers.current.hover = false;
+          cancelShow(); withdraw();
+        },
+        onPointerDown: function (e) {
+          if (children.props.onPointerDown) children.props.onPointerDown(e);
+          if (e.pointerType === 'touch') { triggers.current = {hover: false, focus: false}; cancelShow(); withdraw(); }
+        },
+        // Activating the anchor dismisses the bubble: the click leaves the anchor focused, which would otherwise raise it again.
+        onClick: function (e) {
+          if (children.props.onClick) children.props.onClick(e);
+          triggers.current.focus = false;
+          cancelShow(); withdraw();
+        },
+        onFocus: function (e) {
+          if (children.props.onFocus) children.props.onFocus(e);
+          if (pointerModality()) return;
+          triggers.current.focus = true;
+          showAfterDelay(focusDelayMs);
+        },
+        onBlur: function (e) {
+          if (children.props.onBlur) children.props.onBlur(e);
+          triggers.current.focus = false; hide();
+        },
+      }),
+      content);
+  }
+
+  return {Menu, Modal, Tooltip};
 }

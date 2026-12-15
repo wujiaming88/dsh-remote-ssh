@@ -65,8 +65,9 @@ export function ConversationStatus({kind,title,description,code,nodeMissing,need
     error?h(WarningIcon):h('span',{className:'rssh-status-spinner',role:'img','aria-label':title||t('status.starting')},
       h(ui.StateDot,{state:'ongoing',size:28})),
     // A failure is named for what went wrong — connection, missing runtime, missing session — not always in general terms.
-    h('h2',{className:'rssh-status-title'},title||(error?statusTitle(code,t):t('status.starting'))),
-    error&&code?h('code',{className:'rssh-status-code'},code):null,
+    // The code is not drawn under the title since 3.0.0-rc.151 (notes/session-lifecycle-inventory.md 8.2: the app itself prints an error
+    // code on the conversation page only when history fails to load); it stays with the title as the title's own `title`.
+    h('h2',{className:'rssh-status-title',title:error&&code?code:undefined},title||(error?statusTitle(code,t):t('status.starting'))),
     error?h('p',{className:'rssh-status-description'},description||t('status.failed')):null,
     rebuild?h('p',{className:'rssh-status-note'},t('status.recreateHint')):null,
     error&&needsPrepare?h('p',{className:'rssh-status-note'},t(nodeMissing?'status.nodeHint':'status.prepareHint')):null,

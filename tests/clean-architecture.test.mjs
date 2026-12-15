@@ -40,7 +40,8 @@ test('no legacy transport, native monkeypatches, or dormant UI implementations r
 test('no client module watches the document or searches the session list\u2019s rows for their titles: a row\u2019s decoration is drawn through the Sidebar\u2019s own seat',()=>{
   // The plugin's guide (dsh-agent-preset, references/ui-plugin.md): "Do not read another plugin's DOM, stylesheet, or component source to estimate placement;
   // choose a slot that already allocates space." A mark put in by searching the app's rows for their titles took the page's main thread from the start of
-  // the application (3.0.0-rc.138 to 3.0.0-rc.140). What a row shows is registered for `sidebar.session.row.leading` (src/client/session-status.js).
+  // the application (3.0.0-rc.138 to 3.0.0-rc.140). What a row shows is registered for `sidebar.session.row.leading`, and what its hover card adds for
+  // `sidebar.session.row.hover` (src/client/session-status.js): two seats the Sidebar allocates, and no other.
   const files=readdirSync(join(root,'src/client')).filter(name=>name.endsWith('.js'));
   for(const file of files){
     const source=read('src/client/'+file);
@@ -49,7 +50,7 @@ test('no client module watches the document or searches the session list\u2019s 
   }
   assert.equal(files.includes('session-agent.js'),false,'the module that painted a row\u2019s mark into the app\u2019s DOM is gone');
   const seats=[...read('src/client/session-status.js').matchAll(/name: '([^']+)'/g)].map(match=>match[1]);
-  assert.deepEqual(seats,['sidebar.session.row.leading'],'the row\u2019s mark and status are offered to the leading cell alone');
+  assert.deepEqual(seats,['sidebar.session.row.leading','sidebar.session.row.hover'],'the row\u2019s mark and status are offered to the leading cell, and the line of its hover card to that card\u2019s seat');
 });
 test('local dependencies contain no remote adapter or removed YAML runtime',()=>{
  assert.equal(pkg.dependencies['@agentclientprotocol/claude-agent-acp'],undefined);

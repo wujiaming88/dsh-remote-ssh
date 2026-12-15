@@ -18,6 +18,7 @@ import {personTurnRunning} from './events.js';
 import {remoteConnectionPresentation,connectionPresentation} from './stream-view-model.js';
 import {ConnectionStatusBar,useConnectionGrace} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog,slowStartNote} from './status.js';
+import {EmptyHero} from './empty-hero.js';
 import {AttachmentList, ToolImagePreview} from './attachments.js';
 import {removeAttachmentById} from './attachments-model.js';
 import {toolImageSource} from './output-image-model.js';
@@ -68,6 +69,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const ledger=useTurnLedger(state,sid);
   const dock=dockState(state,ledger);
   const tail=tailState(state,ledger);
+  // The items with the answers drawn into them change only when the items do: the transcript is not drawn again for another reason.
+  const answeredItems=React.useMemo(() => withQuestionAnswers(state.items), [state.items]);
   // A silent grace window must not stay silent forever: when it lapses with the
   // stream still down, the bar has to appear. State does not change on its own
   // at that moment, so the page is drawn once more at the deadline.
@@ -160,9 +163,6 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const [choice, setChoice] = React.useState(0);
   const pickerPanel = React.useRef(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
-  // What was submitted for each question the Agent put, for as long as this conversation is on screen (question-answer.js): the Host's
-  // journal keeps no form answers, so the receipt it records is drawn as the user's own message only from this.
-  const [answers,setAnswers]=React.useState(new Map());
   const alive = React.useRef(false);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // A new attempt to connect — a retry, a rebuild — supersedes the failure of
@@ -287,8 +287,6 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     setPendingAnswers(previous => new Set([...previous, request.requestId]));
     try {
       await client.action(method, { requestId: request.requestId, ...payload });
-      // Kept only once the Host has taken the answer, and only what was sent: an answer the Host refused is not an answer.
-      if(method==='acpElicitation'&&payload?.action==='accept')setAnswers(previous=>new Map([...previous,[request.requestId,{schema:request.requestedSchema||request.schema||{},content:payload.content}]]));
     }
     catch (failure) { if (alive.current) setError(failure.message); }
     finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(id => id !== request.requestId))); }
@@ -439,10 +437,16 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 onClick:()=>{if(state.hasEarlier)scroll.loadEarlier();}},
                 [['more',t('acp.historyLoadOlder')],['loading',t('acp.historyLoadingOlder')],['error',t('acp.historyRetryOlder')],['start',t('acp.historyStart')]]
                   .map(([kind,label])=>h('span',{key:kind,'aria-hidden':kind===historyState?undefined:true,className:kind===historyState?undefined:'rssh-history-hidden'},label)))):null,
-            hasVisibleContent?h(Transcript,{guardItems:true,items:withQuestionAnswers(state.items,answers),running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
-            !hasVisibleContent&&!state.running&&!waiting&&state.connected?h('div',{className:'ra-acp-empty-state'},t('acp.emptyHint')):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:answeredItems,running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            // A conversation without a message yet is not told what it could do (rc.150 and before wrote 「发送消息，或从命令面板…」 here): as the app's
+            // new-session page has its hero in the middle of the page, what was settled when this conversation was started stands here — its Agent, its
+            // directory and its permission, and nothing that was not (src/client/empty-hero.js). A Session that has ended runs nothing: the bar says so, and
+            // nothing stands in the middle.
+            !hasVisibleContent&&!state.running&&!waiting&&state.connected&&!remoteStatus.closed?h(EmptyHero,{backend,state}):null,
             h(RunningTail,{state:tail,t}))),
-        scroll.showLatest?h(ui.Button,{variant:'outline',className:'rssh-jump-latest','aria-label':t('flow.latest'),title:t('flow.latest'),onClick:()=>{
+        // The way back to the latest message is the app's own: one bare icon, a chevron on a floating disc, named for what it does
+        // (DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:317-328, .toBottom) — not an outlined button with words on hover.
+        scroll.showLatest?h('button',{type:'button',className:'rssh-jump-latest','aria-label':t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
         }},h(NativeIcon,{name:'chevron-down',size:16})):null),
       // A question the Agent puts is drawn above the composer, where it was. A permission request takes the composer's place instead, as an
@@ -551,20 +555,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             }
             if (gesture!==null) { event.preventDefault(); send(gesture); }
           }},
-        // Disabled composer explains itself in place rather than in a second notice.
-        // Match the bar's own claim: a first-ever connection has nothing to
-        // "restore", so its placeholder must not promise recovery either. The
-        // bar names such a connection two ways — "Connecting" while the owner
-        // is being asked for, then "Syncing latest messages" while the
-        // subscription's first frame is awaited — and both must read "once
-        // connected", not "when the connection is restored". The same wait
-        // occurs with no bar at all: after the owner has answered a Retry, the
-        // bar is gone before the new subscription's first frame arrives, and
-        // nothing can be sent until it does. There too the placeholder says
-        // so, rather than standing ordinary beside a Send that cannot be pressed.
-        placeholder: t(!state.connected&&!remoteStatus.offline&&!remoteStatus.closed&&(!connection
-            ||connection.titleKey==='flow.connectingTitle'||connection.labelKey==='flow.syncConnecting')?'flow.composerConnecting'
-          :!connection||connection.manual||connection.kind==='closed'?'acp.composerPlaceholder':'flow.composerOffline'),
+        // Since 3.0.0-rc.151 the placeholder is the one sentence of an empty composer whatever the connection says
+        // (notes/session-lifecycle-inventory.md 3.7): as in the app, which keeps its own placeholder while offline
+        // and only pauses, the connection bar above names the state, and a composer that cannot be sent from is
+        // disabled. Until then the placeholder read 「连接后即可发送」 while the first frame was awaited and
+        // 「连接恢复后即可发送」 while the connection was down.
+        placeholder: t('acp.composerPlaceholder'),
         showPlaceholder: !draft && !quotes.length && !attachments.length && !references.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
         modes: permission, controls: configs,

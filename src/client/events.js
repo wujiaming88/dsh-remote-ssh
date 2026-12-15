@@ -12,7 +12,7 @@ const sameOrigin = (left,right) => (left.sessionId||'')===(right.sessionId||'')&
   (left.messageId||'')===(right.messageId||'')&&(left.parentToolCallId||'')===(right.parentToolCallId||'');
 
 export function initialState() {
-  return { cursor: { generation: '', seq: 0 }, items: [], permissions: [], elicitations: [], commands: [],
+  return { cursor: { generation: '', seq: 0 }, items: [], permissions: [], elicitations: [], elicitationSchemas: {}, commands: [],
     config: {}, capabilities: {}, usage: null, suggestions: [], binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 }, compactions: {},
     running: false, loading: true, resuming: false, connecting: false, connected: false, everConnected: false, transportError: '', subscriptionDiagnostic: null,
     error: '', title: '', turns: {}, hasEarlier: false, oldestSeq: null };
@@ -79,6 +79,9 @@ export function applySnapshot(state, snapshot = {}) {
     turns: reconcileRunningTurns(state.turns, snapshot.busy),
     running,
     permissions: list(snapshot.pendingPermissions), elicitations: list(snapshot.pendingElicitations),
+    // A question the snapshot finds pending keeps its schema beside it, for the answer's bubble once it is resolved (resolveInteraction).
+    elicitationSchemas: { ...state.elicitationSchemas, ...Object.fromEntries(list(snapshot.pendingElicitations)
+      .filter(value => value && value.requestId != null && value.requestedSchema && typeof value.requestedSchema === 'object').map(value => [String(value.requestId), value.requestedSchema])) },
     title: snapshot.title || state.title, error: snapshot.lastError || '' };
 }
 function upsert(items, match, next) {
@@ -148,6 +151,21 @@ function resolveInteraction(state, event, interaction) {
       : interaction === 'question' && event.action === 'decline' ? 'declined'
       : ['allow_once','allow_always'].includes(kind) ? 'allowed'
       : ['reject_once','reject_always'].includes(kind) ? 'denied' : previousDecision;
+    // Since 3.0.0-rc.151 the journal keeps an accepted answer's fields (lib/acp.js, journalElicitationContent: never a password field, never a
+    // field of unknown type), and the receipt carries them with the schema the Agent gave, so the answer's bubble is drawn from the journal
+    // after a reload exactly as it was on screen. A journal written before keeps no answer: its receipt stays the line of the flow it was.
+    if (receipt.decision === 'answered' && event.content && typeof event.content === 'object' && !Array.isArray(event.content)) {
+      receipt.content = { ...event.content };
+      // The form's schema: on the request if it is still pending, else as the question's event left it when it arrived — a snapshot that
+      // already reports no pending question (the Host's answer to the submission is such a snapshot) must not take the schema away
+      // before the resolution's event arrives.
+      const schema = source.requestedSchema || source.schema || state.elicitationSchemas?.[String(event.requestId)];
+      if (schema && typeof schema === 'object') receipt.schema = schema;
+    }
+    if (interaction === 'question' && event.requestId != null && state.elicitationSchemas) {
+      const { [String(event.requestId)]: answered, ...elicitationSchemas } = state.elicitationSchemas;
+      state = { ...state, elicitationSchemas };
+    }
     const identity = receiptIdentity(receipt);
     items = upsert(items,item => item.type === 'interaction_receipt' && receiptIdentity(item) === identity,
       item => ({...receipt,key:item?.key || `receipt:${identity}`,seq:event.seq,lastSeq:event.seq}));
@@ -215,7 +233,8 @@ function reduceReplayEvent(previous, event, context) {
     }
     case 'permission_resolved': case 'permission_cancelled': return resolveInteraction(state,event,'permission');
     case 'elicitation':
-      return event.supported === false ? state : { ...state, elicitations: [...state.elicitations.filter(value => value.requestId !== event.requestId), event] };
+      return event.supported === false ? state : { ...state, elicitations: [...state.elicitations.filter(value => value.requestId !== event.requestId), event],
+        ...(event.requestedSchema && typeof event.requestedSchema === 'object' ? { elicitationSchemas: { ...state.elicitationSchemas, [String(event.requestId)]: event.requestedSchema } } : {}) };
     case 'elicitation_resolved': case 'elicitation_cancelled':
       return resolveInteraction(state,event,'question');
     case 'commands': return { ...state, commands: list(event.commands) };

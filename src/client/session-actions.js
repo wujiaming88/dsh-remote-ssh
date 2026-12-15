@@ -18,7 +18,7 @@ export const messages={
     'session.newAfterUnknown':'我已了解前次恢复信息，明确发起一个新的分叉操作。',
     'session.forked':'远端会话已分叉','session.openFork':'打开分叉会话','session.openFailed':'无法打开分叉会话',
     'session.syncFailed':'读取会话操作状态失败','session.nameRequired':'请输入非空名称',
-    'session.forkPreparing':'正在读取远端分叉状态…','session.forkElapsed':'总耗时','session.seconds':'秒','session.forkProgressLabel':'分叉进度',
+    'session.forkPreparing':'正在读取远端分叉状态…','session.forkProgressLabel':'分叉进度',
     'session.forkHideKeepsRunning':'关闭此对话框不会取消分叉。可通过源会话的“分叉”操作重新打开进度。',
     'session.forkRecovery':'分叉已中断，但远端进度已保留。使用同一操作 ID 恢复，不会重新创建远端分叉。',
     'session.forkFailedState':'分叉失败。请保留下面的恢复信息；发起新操作前需明确确认。',
@@ -43,7 +43,7 @@ export const messages={
     'session.newAfterUnknown':'I have reviewed the previous recovery information and explicitly want a new fork operation.',
     'session.forked':'Remote conversation forked','session.openFork':'Open fork','session.openFailed':'Could not open fork',
     'session.syncFailed':'Could not read session actions','session.nameRequired':'Enter a nonempty name',
-    'session.forkPreparing':'Reading remote fork status…','session.forkElapsed':'Total elapsed','session.seconds':'s','session.forkProgressLabel':'Fork progress',
+    'session.forkPreparing':'Reading remote fork status…','session.forkProgressLabel':'Fork progress',
     'session.forkHideKeepsRunning':'Closing this dialog does not cancel the fork. Reopen it with Fork on the source conversation.',
     'session.forkRecovery':'The fork was interrupted, but its remote progress is retained. Resume with the same operation ID; a new remote fork will not be created.',
     'session.forkFailedState':'The fork failed. Keep the recovery information below; starting a new operation requires explicit confirmation.',
@@ -57,37 +57,28 @@ export const messages={
 };
 
 const FORK_STEPS=new Set(['checking','copyingHistory','creatingRemote','binding','restoringNative','flushing','completed']);
-function forkPresentation(operation,busy,now=Date.now()) {
+function forkPresentation(operation,busy) {
   const running=!!busy||operation?.runState==='running';
   const step=operation?.runState==='completed'||operation?.phase==='completed'?'completed':FORK_STEPS.has(operation?.activeStep)?operation.activeStep:'working';
   const counts=step==='copyingHistory'?operation?.progress:null;
   const progress=counts&&Number.isFinite(counts.processed)&&Number.isFinite(counts.total)&&counts.processed>=0&&counts.total>0
     ?{processed:counts.processed,total:counts.total}:null;
-  let elapsedMs=null;
-  if(running&&Number.isFinite(operation?.createdAt))elapsedMs=Math.max(0,now-operation.createdAt);
-  else if(Number.isFinite(operation?.durationMs))elapsedMs=Math.max(0,operation.durationMs);
-  else if(Number.isFinite(operation?.createdAt)&&Number.isFinite(operation?.updatedAt))elapsedMs=Math.max(0,operation.updatedAt-operation.createdAt);
-  return{step,progress,running,elapsedSeconds:elapsedMs===null?null:Math.floor(elapsedMs/1000)};
+  // Since 3.0.0-rc.151 the presentation has no clock: the dialog's 「总耗时: N 秒」 is gone (notes/session-lifecycle-inventory.md 9.2), and
+  // with it the once-a-second redrawing that counted it. The step and the counts stay.
+  return{step,progress,running};
 }
 
 function ActionsDialog(props) {
   const t=useT();const dialog=props.useActionDialog(value=>value);
   const [title,setTitle]=React.useState('');
-  const [now,setNow]=React.useState(()=>Date.now());
-  const forkRunning=dialog?.kind==='fork'&&(dialog.busy||dialog.operation?.runState==='running');
   React.useEffect(()=>{setTitle(dialog?.title||'');},[dialog?.key]);
-  React.useEffect(()=>{
-    if(!forkRunning)return;
-    setNow(Date.now());const timer=setInterval(()=>setNow(Date.now()),1000);
-    return()=>clearInterval(timer);
-  },[forkRunning,dialog?.key]);
   if(!dialog)return null;
   const fork=dialog.kind==='fork',terminate=dialog.kind==='terminate';
   const operation=fork?dialog.operation:null;
   const completed=fork&&(operation?.runState==='completed'||operation?.phase==='completed');
   const unknown=fork&&!!operation&&!completed&&operation.runState!=='running'&&!operation.recoverable;
   const recovery=fork&&!!operation&&!completed&&!dialog.busy&&operation.recoverable;
-  const presentation=fork?forkPresentation(operation,dialog.busy,now):null;
+  const presentation=fork?forkPresentation(operation,dialog.busy):null;
   const canSubmit=terminate ? !dialog.busy&&dialog.metadata.canClose===true : fork
     ? !dialog.busy&&!dialog.metadata.pending&&!dialog.metadata.archived&&(!unknown||dialog.allowNew)&&(dialog.metadata.canFork||operation?.recoverable)
     : !dialog.busy&&title.trim().length>0;
@@ -111,8 +102,7 @@ function ActionsDialog(props) {
       !dialog.error&&operationError?h('p',{className:'ra-acp-error',role:'alert'},operationError):null,
       fork&&(dialog.busy||operation)?h('div',{className:'rssh-fork-progress'},
         h('div',{className:'rssh-fork-progress-heading'},
-          h('span',{className:'rssh-fork-step',role:'status','aria-live':'polite'},t(dialog.busy&&!operation?'session.forkProgress':`session.forkStep.${presentation.step}`)),
-          presentation.elapsedSeconds===null?null:h('span',{className:'rssh-fork-elapsed'},t('session.forkElapsed'),': ',String(presentation.elapsedSeconds),' ',t('session.seconds'))),
+          h('span',{className:'rssh-fork-step',role:'status','aria-live':'polite'},t(dialog.busy&&!operation?'session.forkProgress':`session.forkStep.${presentation.step}`))),
         presentation.progress?h(React.Fragment,null,
           h('progress',{max:presentation.progress.total,value:Math.min(presentation.progress.processed,presentation.progress.total),'aria-label':t('session.forkProgressLabel')}),
           h('span',{className:'rssh-fork-counts'},String(presentation.progress.processed),' / ',String(presentation.progress.total))):
@@ -121,7 +111,9 @@ function ActionsDialog(props) {
       recovery?h('p',{className:'rssh-fork-recovery',role:'status'},t('session.forkRecovery')):null,
       unknown?h(React.Fragment,null,h('p',{role:'alert'},t(operation?.outcome==='unknown'||operation?.recoveryKind==='unknown'?'session.unknownFork':operation?.runState==='failed'?'session.forkFailedState':'session.incompleteFork')),
         h(ui.Checkbox,{checked:dialog.allowNew,disabled:dialog.busy,label:t('session.newAfterUnknown'),onChange:props.allowNewFork})):null,
-      operation?h('details',null,h('summary',null,operation.operationId||dialog.operationId),h('pre',{className:'ra-acp-json'},JSON.stringify(operation,null,2))):null));
+      // The operation's record is for the states a person has to act on — recovery, or an outcome the Host could not settle — and there it is
+      // folded under its name (notes/session-lifecycle-inventory.md 9.1); a fork that is on its way or done shows its step and nothing more.
+      operation&&(recovery||unknown)?h('details',{className:'rssh-fork-details'},h('summary',null,t('acp.rawDetails')),h('pre',{className:'ra-acp-json'},JSON.stringify(operation,null,2))):null));
 }
 
 function ForkStatusButton({sessionId,useRemoteSessionForkStatuses,openForkStatus}) {

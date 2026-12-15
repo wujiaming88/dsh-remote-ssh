@@ -1,6 +1,8 @@
 export default {
   'acp.queue': '排队发送',
   'acp.queueMessages': '待发送消息',
+  // DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/locales.ts:402, the words of the queue dock's header.
+  'acp.queueCount': '{n} 条排队消息',
   'acp.queueRemove': '移除排队消息',
   'acp.queueRemoving': '正在移除…',
   'acp.queueRemoveFailed': '无法移除消息，队列状态尚未更改；它可能已开始发送。请等待状态刷新后重试。',
@@ -134,7 +136,6 @@ export default {
   "acp.pathOutsideWorkspace": "无法在这里打开：",
   "acp.openOutputFailed": "输出没有打开：",
   "acp.pathOutsideWorkspaceWhy": "　它在远端工作区之外，侧边栏只能浏览工作区内的文件。",
-  "acp.emptyHint": "发送消息，或从命令面板插入 /命令、/skills。",
   "acp.contextLabel": "上下文用量",
   "acp.close": "关闭",
   "acp.stop": "停止",

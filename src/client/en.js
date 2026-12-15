@@ -1,6 +1,8 @@
 export default {
   'acp.queue': 'Queue message',
   'acp.queueMessages': 'Queued messages',
+  // dsh-client-ui-conversation/src/client/locales.ts:827.
+  'acp.queueCount': '{n} queued messages',
   'acp.queueRemove': 'Remove queued message',
   'acp.queueRemoving': 'Removing…',
   'acp.queueRemoveFailed': 'Could not remove this message; the queue has not been changed locally. It may already be sending. Wait for the queue to refresh, then retry.',
@@ -134,7 +136,6 @@ export default {
   "acp.pathOutsideWorkspace": "Cannot be opened here: ",
   "acp.openOutputFailed": "The output could not be opened: ",
   "acp.pathOutsideWorkspaceWhy": " — it is outside the remote workspace, and the sidebar can only browse files inside the workspace.",
-  "acp.emptyHint": "Send a message, or use the command panel to insert /command or /skills.",
   "acp.contextLabel": "Context usage",
   "acp.close": "Close",
   "acp.stop": "Stop",

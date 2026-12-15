@@ -63,18 +63,18 @@ test('the status bar sits in the composer area, not inside the transcript',()=>{
 });
 
 test('offline keeps transcript history and the true running state',()=>{
-  assert.match(body,/h\(Transcript,\{guardItems:true,items:withQuestionAnswers\(state\.items,answers\),running:state\.running,turns:/);
+  assert.match(body,/h\(Transcript,\{guardItems:true,items:answeredItems,running:state\.running,turns:/);
   assert.doesNotMatch(body,/running:state\.running&&!remoteStatus\.offline/,'history is no longer hidden or frozen while offline');
 });
 
-test('the disabled composer explains itself in place',()=>{
-  // Three placeholders, matching the bar's own claim: nothing (no bar / manual
-  // / closed), "once connected" (first-ever connection), or "resumes when
-  // restored" (a real reconnect). A first connection must not promise recovery.
-  // Measured 2026-12-08: while the first subscription frame was awaited — and again after a Retry, once the bar
-  // was gone — the composer read "when the connection is restored", promising a recovery that was not the case.
-  // The wait is said as "once connected" whenever nothing can be sent because the first frame has not arrived.
-  assert.match(body,/placeholder: t\(!state\.connected&&!remoteStatus\.offline&&!remoteStatus\.closed&&\(!connection\s*\n?\s*\|\|connection\.titleKey==='flow\.connectingTitle'\|\|connection\.labelKey==='flow\.syncConnecting'\)\?'flow\.composerConnecting'\s*\n?\s*:!connection\|\|connection\.manual\|\|connection\.kind==='closed'\?'acp\.composerPlaceholder':'flow\.composerOffline'\)/);
+test('the composer keeps its own placeholder while offline, connecting or waiting, and stays disabled',()=>{
+  const status=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
+  const zh=status.slice(status.indexOf('zh:{'),status.indexOf('en:{')),en=status.slice(status.indexOf('en:{'));
+  // Since 3.0.0-rc.151 (inventory 3.7) the placeholder does not take the connection's words: it is the composer's own
+  // sentence while offline, connecting or waiting for the first frame, as the app keeps its placeholder and only pauses.
+  // Until 2026-12-08 it read "when the connection is restored", then "once connected" while nothing could be sent.
+  assert.match(body,/placeholder: t\('acp\.composerPlaceholder'\)/);
+  for (const key of ['flow.composerOffline', 'flow.composerConnecting']) { assert.equal(zh.includes("'" + key + "'"), false, key + ' is gone from the Chinese table'); assert.equal(en.includes("'" + key + "'"), false, key + ' is gone from the English table'); }
   assert.match(body,/mode:primaryMode,pendingKind,disabled:inputUnavailable/,'composer stays disabled while offline');
 });
 
@@ -101,7 +101,7 @@ test('the bar, its styles and messages are registered once',()=>{
 test('both locales define every connection key the bar can render',()=>{
   const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
   const zh=source.slice(source.indexOf('zh:{'),source.indexOf('en:{')),en=source.slice(source.indexOf('en:{'));
-  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails','flow.composerOffline','flow.composerConnecting'];
+  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails'];
   for(const key of keys){assert.match(zh,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' zh');assert.match(en,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' en');}
   assert.doesNotMatch(source,/hideDetails/,'collapsed details use the native disclosure, no toggle label');
   assert.doesNotMatch(source,/cancel/i.test('')?/never/:/onCancel|onAbort|stop\(/,'no cancel action by design');

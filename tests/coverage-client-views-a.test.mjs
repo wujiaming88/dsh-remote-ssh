@@ -1165,7 +1165,10 @@ if (!installed || !uiDeps) {
     assert.ok($('svg.rssh-status-icon', section()), 'a warning, not a spinner');
     // A failure is named for what went wrong: a timeout is a connection failure, not only a failure in general.
     assert.equal(textContent('.rssh-status-title', section()), t('status.connectionFailed'));
-    assert.equal(textContent('code.rssh-status-code', section()), 'ssh_timeout');
+    // The code is not printed on the page since 3.0.0-rc.151 (inventory 8.2): the app itself prints one only when history fails to load. It
+    // stays with the title, as the title's own `title`.
+    assert.equal($('code', section()), null, 'no error code under the title');
+    assert.equal($('.rssh-status-title', section()).getAttribute('title'), 'ssh_timeout');
     assert.equal(textContent('.rssh-status-description', section()), 'The connection timed out');
     const retry = buttonNamed(t('status.retry'), section());
     assert.ok(retry.classList.contains('rssh-native-button-primary'), 'with nothing to prepare, retrying is the way forward');
@@ -1173,7 +1176,7 @@ if (!installed || !uiDeps) {
     assert.equal($('.rssh-status-note', section()), null);
 
     await view.rerender(h(ConversationStatus, { kind: 'error' }));
-    assert.equal($('code', section()), null, 'no code reported: none shown');
+    assert.equal($('code', section()), null, 'no code reported: none shown'); assert.equal($('.rssh-status-title', section()).getAttribute('title'), null, 'and no title either');
     assert.equal(textContent('.rssh-status-description', section()), t('status.failed'));
     assert.equal($$('button', section()).length, 0, 'no way forward offered: none drawn');
     await view.unmount();
@@ -1190,7 +1193,8 @@ if (!installed || !uiDeps) {
     assert.equal(textContent('.rssh-status-title', section), t('status.unreadable'));
     assert.notEqual(textContent('.rssh-status-title', section), t('status.failed'));
     assert.doesNotMatch(section.textContent, /not blank|native_session_not_blank/i);
-    assert.equal(textContent('code.rssh-status-code', section), 'native_session_unreadable');
+    assert.equal($('.rssh-status-title', section).getAttribute('title'), 'native_session_unreadable', 'the code stays with the title, not on the page');
+    assert.equal($('code', section), null);
     assert.ok(textContent('.rssh-status-description', section).endsWith('system/message requires a protected first surface head'), 'the application\u2019s own reason is kept whole');
     assert.equal($$('button', section).length, 0, 'nothing can be retried: no button is drawn');
     assert.deepEqual(retried, []);

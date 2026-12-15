@@ -583,7 +583,7 @@ if (!installed || !uiDeps) {
       const control = (row, label) => buttonLabelled(row, label), files = row => all(row, '.rssh-native-queue-file');
       assert.ok(page.dock(), 'with messages waiting, the list is drawn');
       assert.equal(page.heading().tagName, 'BUTTON', 'several of them are folded under a heading');
-      assert.equal(text(one(page.heading(), '.rssh-native-queue-count')), '待发送消息 · 3', 'which says how many');
+      assert.equal(text(one(page.heading(), '.rssh-native-queue-count')), '3 条排队消息', 'which says how many, in the app\u2019s own words (QueueDock.tsx:204, queue.count)');
       assert.equal(page.heading().getAttribute('aria-expanded'), 'false');
       assert.equal(page.list().hidden, true, 'and keeps them out of sight until it is opened');
       assert.equal(page.rows().length, 0, 'so nothing more is drawn than the count');
@@ -641,9 +641,11 @@ if (!installed || !uiDeps) {
       assert.equal(page.said(), null, 'with nothing failed');
       // A message the record carries only in part is shown as a preview: it can be sent or removed, but not rewritten, for its whole text is not here.
       const notHere = '这条排队消息较长，这里只有预览；为避免覆盖完整内容，暂不支持直接编辑，可删除后重新发送。';
-      assert.equal(buttonLabelled(page.rows()[2], notHere).disabled, true, 'not rewritten, with its control named for why');
-      assert.equal(buttonLabelled(page.rows()[2], notHere).title, notHere, 'and saying why');
-      assert.equal(control(page.rows()[2], '编辑排队消息'), undefined, 'and not offered under the name of a control that could be used');
+      // QueueDock.tsx:217,293-306 (3.0.0-rc.151): as the app's edit action over a message it cannot rewrite, the control keeps the name of
+      // the control and cannot be used; why is its `title`, since a disabled button raises no bubble and fires no hover events.
+      assert.equal(control(page.rows()[2], '编辑排队消息').disabled, true, 'not rewritten, under the name of the control');
+      assert.equal(control(page.rows()[2], '编辑排队消息').title, notHere, 'and saying why in its title');
+      assert.equal(control(page.rows()[2], notHere), undefined, 'not offered under a second name');
       assert.equal(control(page.rows()[2], '移除排队消息').disabled, false, 'though it can be removed');
       assert.equal(text(one(page.rows()[2], '.rssh-native-queue-status')), '…', 'and the row is marked as a preview');
       assert.equal(one(page.rows()[2], '.rssh-native-queue-status').getAttribute('aria-label'), '这里只显示消息预览，完整内容已保留在队列中。');
@@ -651,6 +653,53 @@ if (!installed || !uiDeps) {
       assert.equal(one(page.rows()[0], '.rssh-native-queue-status'), null, 'which a message carried whole is not');
       assert.equal(one(page.rows()[0], '.rssh-native-queue-preview').title, '');
     } finally { await page.unmount(); }
+  });
+
+  test('each action of a queued message is named by a bubble after a hover, as the app\u2019s are, and one that cannot be used says why in its title alone', async () => {
+    // QueueDock.tsx:263-344 with primitives' Tooltip.tsx (the plugin's copy, native-overlays.js): the bubble comes 500 ms after the pointer
+    // rests on the action, with the action's own name; a disabled action gets no bubble, and its reason is its `title` (QueueDock.tsx:217).
+    // This DOM has no pointer event and no resize observer: the first is a mouse event that says which pointer it was, the second is asked
+    // for the bubble's size and answers as a browser would measure a short label.
+    window.PointerEvent = class PointerEvent extends window.MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; } };
+    const measured = [];
+    globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; measured.push(this); } observe(target) { this.target = target; } disconnect() {} };
+    const page = queue(await mount(NativeQueueView, { t, disabled: false, canSendNow: false, sendNowReason: 'acp.queueSendNowNoTurn', onRemove: async () => {}, onEdit: async () => {}, onSendNow: async () => {}, items: [
+      { requestId: 'q1', text: 'one' }, { requestId: 'q2', text: 'two', textTruncated: true }] }));
+    try {
+      await clickOn(page.heading());
+      const [first, second] = page.rows();
+      const bubbles = () => all(document, '[role="tooltip"]').map(node => text(node));
+      const rest = async target => { await use(target, new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); await settle(560); };
+      const leave = target => use(target, new window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' }));
+      const edit = buttonLabelled(first, t('acp.queueEdit')), remove = buttonLabelled(first, t('acp.queueRemove')), sendNow = buttonLabelled(first, t('acp.queueSendNowNoTurnShort'));
+      assert.equal(edit.title, '', 'an action that can be used carries no title: its bubble names it');
+      assert.equal(remove.title, '');
+      assert.equal(sendNow.title, t('acp.queueSendNowNoTurnShort'), 'the one that cannot be used says why in its title, as the app\u2019s steer button does');
+      assert.equal(bubbles().length, 0, 'nothing is raised while the pointer rests nowhere');
+      // Nothing before the delay has passed.
+      await use(edit, new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+      await settle(200);
+      assert.equal(bubbles().length, 0, 'not before 500 ms have passed');
+      await settle(400);
+      assert.deepEqual(bubbles(), [t('acp.queueEdit')], 'then the bubble names the action');
+      assert.equal(measured.at(-1).target, one(document, '[role="tooltip"]'), 'the bubble is measured before it is placed');
+      assert.equal(edit.getAttribute('data-side'), null, 'the anchor itself is not the bubble');
+      await leave(edit);
+      assert.equal(bubbles().length, 0, 'and the pointer leaving takes it away');
+      await rest(remove);
+      assert.deepEqual(bubbles(), [t('acp.queueRemove')]);
+      await leave(remove);
+      await rest(sendNow);
+      assert.equal(bubbles().length, 0, 'a disabled action raises no bubble, disabled buttons firing no hover events in a browser either');
+      await leave(sendNow);
+      // A truncated message cannot be rewritten: its edit action keeps the app's title and gets no bubble.
+      const editTruncated = buttonLabelled(second, t('acp.queueEdit'));
+      assert.equal(editTruncated.title, t('acp.queueEditTruncatedUnsupported'), 'the reason is the title, as QueueDock.tsx:217-219');
+      assert.equal(editTruncated.disabled, true);
+      await rest(editTruncated);
+      assert.equal(bubbles().length, 0, 'and no bubble over it');
+      await leave(editTruncated);
+    } finally { await page.unmount(); delete window.PointerEvent; delete globalThis.ResizeObserver; }
   });
 
   test('while one request about the waiting messages is on its way the others wait, and each row says so; a request that fails is said in its reason\'s own words, and the message stays listed', async () => {
@@ -664,7 +713,8 @@ if (!installed || !uiDeps) {
       await clickOn(page.heading());
       await clickOn(buttonLabelled(page.rows()[0], '移除排队消息'));
       assert.equal(page.rows()[0].getAttribute('aria-busy'), 'true', 'the row says its request is on its way');
-      assert.equal(buttonLabelled(page.rows()[0], '移除排队消息').title, '正在移除…', 'and so does the control that was asked of it');
+      // As in the app, a control's name follows what it is doing; a control carries no title (its bubble shows the name, Tooltip.tsx).
+      assert.equal(buttonLabelled(page.rows()[0], '正在移除…').title, '', 'and so does the control that was asked of it, in its name');
       assert.equal(page.rows()[1].getAttribute('aria-busy'), 'false', 'while the other row does not');
       for (const label of ['移除排队消息', '编辑排队消息', '立即发送']) assert.equal(buttonLabelled(page.rows()[1], label).disabled, true, 'and its own controls wait: ' + label);
       assert.equal(page.heading().disabled, true, 'as does the heading');

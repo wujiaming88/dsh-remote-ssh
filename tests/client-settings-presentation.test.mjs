@@ -61,24 +61,28 @@ test('more menus capture the row, remain keyboard accessible and preserve confir
 test('Host sleep inhibition is an explicit persisted switch in plugin settings',()=>{
   assert.match(source,/api\('getHostPreferences'/);
   assert.match(source,/api\('saveHostPreferences', \{ preventHostSleep: value \}\)/);
-  assert.match(source,/ui\.Checkbox,\{checked:preventHostSleep,disabled:loading\|\|sleepSaving/);
+  // A boolean setting is the app's own row (DSH 0.3.0-rc.1 dsh-client-ui-settings-general/src/client/DeveloperToolsRow.tsx:29-37): the app's Switch at the right of the row, named by the title — not a box with a second word for "on".
+  assert.match(source,/ui\.Switch,\{checked:preventHostSleep,disabled:loading\|\|sleepSaving,\s*onChange:togglePreventSleep,label:t\('rssh\.settings\.preventSleepTitle'\)\}/);
+  assert.doesNotMatch(source,/ui\.Checkbox,\{checked:(preventHostSleep|kerberosAutoRefresh)/);
   assert.match(source,/setPreventHostSleep\(previous\)/);
   assert.match(source,/rssh\.settings\.preventSleepFailed/);
-  for(const key of ['hostRuntime','hostDescription','preventSleepTitle','preventSleepDescription','preventSleepEnable','preventSleepFailed'])assert.ok(source.includes(`rssh.settings.${key}`));
+  for(const key of ['hostRuntime','hostDescription','preventSleepTitle','preventSleepDescription','preventSleepFailed'])assert.ok(source.includes(`rssh.settings.${key}`));
+  assert.ok(!source.includes('rssh.settings.preventSleepEnable'),'the word 「开启」 beside a box is gone');
   assert.match(source,/'rssh\.settings\.preventSleepTitle': '运行时防止系统休眠'/);
   assert.match(source,/const \[preventHostSleep, setPreventHostSleep\] = React\.useState\(true\)/);
   assert.match(source,/setPreventHostSleep\(pref\.preventHostSleep !== false\)/);
 });
 test('Kerberos auto-refresh is a truthful sibling Host preference with independent persistence',()=>{
   assert.match(source,/api\('saveHostPreferences', \{ kerberosAutoRefresh: value \}\)/);
-  assert.match(source,/ui\.Checkbox,\{checked:kerberosAutoRefresh,disabled:loading\|\|kerberosSaving/);
+  assert.match(source,/ui\.Switch,\{checked:kerberosAutoRefresh,disabled:loading\|\|kerberosSaving,\s*onChange:toggleKerberos,label:t\('rssh\.settings\.kerberosTitle'\)\}/);
   assert.match(source,/const \[kerberosAutoRefresh, setKerberosAutoRefresh\] = React\.useState\(false\)/);
   assert.match(source,/setKerberosAutoRefresh\(pref\.kerberosAutoRefresh === true\)/);
   assert.match(source,/setKerberosAutoRefresh\(previous\)/);
   assert.match(source,/result\.kerberosAutoRefresh === true/);
   assert.match(source,/kerberosStatusText\(kerberos,t\)/);
   assert.match(source,/value\.credential === 'valid'/);
-  for(const key of ['kerberosTitle','kerberosDescription','kerberosEnable','kerberosFailed','kerberosAuthRequired','kerberosAuthRequiredValid','kerberosValid','kerberosUnsupported'])assert.ok(source.includes(`rssh.settings.${key}`));
+  for(const key of ['kerberosTitle','kerberosDescription','kerberosFailed','kerberosAuthRequired','kerberosAuthRequiredValid','kerberosValid','kerberosUnsupported'])assert.ok(source.includes(`rssh.settings.${key}`));
+  assert.ok(!source.includes('rssh.settings.kerberosEnable'));
   assert.doesNotMatch(source,/saveHostPreferences[^\n]*password|type:'password'/i);
 });
 test('primary action and modal styling stay scoped to SSH settings',()=>{

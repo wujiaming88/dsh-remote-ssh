@@ -1,7 +1,8 @@
 /* Copied/adapted from DeepSeek Harness UI primitives.
- * StateDot, Checkbox, Input, Button and Tag follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/
+ * StateDot, Checkbox, Input, Button, Tag and Switch follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/
  * (StateDot.module.css SHA-256 7c2ad14096b4ecf9792d831c570d3e195e998b3c3e9738315952933688a2a029,
  * Checkbox.module.css b85b5b4febcd39d62183af69063edce0f0342c13bd1855b136d9d796c057312c,
+ * Switch.module.css 74229d867e805e0bb52e921bce35049e94b34a3ebb8997aaf2de9e6a1fcd456b,
  * Input.module.css 9e720c81ec2956e847d663656a78c882b72987bd001140e5656117bcd14a5727,
  * Button.module.css 90183bb1a427e52cecbf08981e51177f12b3a97d61bb5f50446be49c1975ed3d,
  * Tag.module.css ac135f028674d5bce37a2617902c86d5934b299742536056a2abc5e99583764e): only selectors and
@@ -400,6 +401,47 @@
 .rssh-native-checkbox:has(input:disabled) {
   cursor: default;
   opacity: .5;
+}
+/* Switch.module.css: the on/off appearance keys off aria-checked rather than a parallel class, so the visual state cannot
+ * disagree with the state assistive technology reads. The capsule track and circular thumb opt out of the global superellipse. */
+.rssh-native-switch {
+  box-sizing: border-box;
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l3);
+  cursor: pointer;
+}
+.rssh-native-switch[aria-checked='true'] {
+  background: var(--dsw-alias-brand-primary);
+}
+.rssh-native-switch:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.rssh-native-switch:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+.rssh-native-switch-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-label-primary-foreground);
+  transition: transform 120ms ease;
+}
+.rssh-native-switch[aria-checked='false'] .rssh-native-switch-thumb {
+  background: var(--dsw-alias-switch-thumb);
+}
+.rssh-native-switch[aria-checked='true'] .rssh-native-switch-thumb {
+  transform: translateX(16px);
 }
 .rssh-native-input-wrap {
   box-sizing: border-box;

@@ -595,25 +595,45 @@ if (!installed || !uiDeps) {
       [{ key: 'mode', title: 'mode', text: 'X' }], 'oneOf choices are named too, and a field without a title is named by its key');
     assert.deepEqual(answerRows(undefined, { a: 1 }, t), [], 'without a schema nothing is guessed');
     assert.deepEqual(answerRows(schema, undefined, t), [], 'without content nothing is drawn');
-    // Only the receipt of an answered question the page holds the answer to gives way to the bubble; a declined one keeps its line.
-    const receipt = { type: 'interaction_receipt', interaction: 'question', decision: 'answered', requestId: 'q1', seq: 7, lastSeq: 7, key: 'receipt:1' };
-    const declined = { ...receipt, decision: 'declined', requestId: 'q2', key: 'receipt:2' }; const message = { type: 'user', text: 'hi', key: 'u1' };
-    const items = [message, receipt, declined];
-    assert.equal(withQuestionAnswers(items, new Map()), items, 'with nothing submitted, the transcript is as the Host recorded it');
-    assert.equal(withQuestionAnswers(items, undefined), items);
-    const [kept, bubble, line] = withQuestionAnswers(items, new Map([['q1', { schema, content }]]));
-    assert.equal(kept, message); assert.equal(line, declined);
-    assert.deepEqual([bubble.type, bubble.key, bubble.requestId, bubble.seq, bubble.lastSeq, bubble.schema, bubble.content], ['question_answer', 'answer:q1', 'q1', 7, 7, schema, content]);
+    // Since 3.0.0-rc.151 the bubble is drawn from the journal alone: the receipt of an answered question carries the answer's kept fields
+    // with the form's schema (events.js), and only such a receipt gives way to the bubble. A declined one keeps its line, and so does the
+    // receipt of an answer a journal written before 3.0.0-rc.151 recorded, which keeps no answer.
+    const journal = { type: 'object', required: ['region'], properties: { region: schema.properties.region, budget: schema.properties.budget, public: schema.properties.public, tags: schema.properties.tags, note: { type: 'string', format: 'password' } } };
+    const keptContent = { region: 'cn', budget: 5, public: false, tags: ['b', 'a'] };
+    const receipt = { type: 'interaction_receipt', interaction: 'question', decision: 'answered', requestId: 'q1', seq: 7, lastSeq: 7, key: 'receipt:1', schema: journal, content: keptContent };
+    const declined = { ...receipt, decision: 'declined', requestId: 'q2', key: 'receipt:2', schema: undefined, content: undefined };
+    const old = { type: 'interaction_receipt', interaction: 'question', decision: 'answered', requestId: 'q3', seq: 8, lastSeq: 8, key: 'receipt:3' }; const message = { type: 'user', text: 'hi', key: 'u1' };
+    const items = [message, receipt, declined, old];
+    const untouched = withQuestionAnswers([message, declined, old]);
+    assert.deepEqual(untouched, [message, declined, old], 'a declined question and an answer no journal kept keep their lines');
+    assert.deepEqual(withQuestionAnswers(items, new Map([['q1', { schema, content }]])), withQuestionAnswers(items), 'nothing given beside the journal is taken into account: the bubble is the journal\u2019s');
+    const [kept, bubble, line, oldLine] = withQuestionAnswers(items);
+    assert.equal(kept, message); assert.equal(line, declined); assert.equal(oldLine, old);
+    assert.deepEqual([bubble.type, bubble.key, bubble.requestId, bubble.seq, bubble.lastSeq, bubble.schema, bubble.content], ['question_answer', 'answer:q1', 'q1', 7, 7, journal, keptContent]);
     const view = await mount(h(AcpQuestionAnswerBubble, { item: bubble, t }));
     const article = $('.rssh-question-answer', view.container);
     assert.equal(article.getAttribute('aria-label'), '问题与回答'); assert.equal(article.getAttribute('data-question-answer'), 'q1');
     assert.ok(article.classList.contains('rssh-native-user') && $('.rssh-native-user-bubble[data-message-bubble]', view.container), 'in the row and the bubble of the user\u2019s own message');
-    assert.deepEqual(texts('.rssh-question-answer-list dt', view.container), ['Region', 'Budget', 'Public', 'Tags', 'note']);
-    assert.deepEqual(texts('.rssh-question-answer-list dd', view.container), ['China', '5', '否', 'B, A', '••••••']);
+    assert.deepEqual(texts('.rssh-question-answer-list dt', view.container), ['Region', 'Budget', 'Public', 'Tags'], 'the password field has no row: the journal never kept it');
+    assert.deepEqual(texts('.rssh-question-answer-list dd', view.container), ['China', '5', '否', 'B, A']);
+    assert.doesNotMatch(view.container.textContent, /hunter2|note/, 'and nothing of it is on the page');
     await view.unmount();
     // An answer with nothing in it says it was skipped, as the app's does.
     const skipped = await mount(h(AcpQuestionAnswerBubble, { item: { ...bubble, content: {} }, t }));
     assert.equal(textContent('.rssh-question-answer-bubble', skipped.container), '已跳过'); await skipped.unmount();
+    // After a reload the same bubble is drawn from the journal's events alone: the question, then its resolution with the kept fields.
+    const { initialState, reduceEvent } = await import('../src/client/events.js');
+    const projectEvents = events => events.reduce(reduceEvent, initialState());
+    const reloaded = projectEvents([{ seq: 1, type: 'elicitation', requestId: 'q1', message: 'Which region?', requestedSchema: journal }, { seq: 2, type: 'elicitation_resolved', requestId: 'q1', action: 'accept', content: keptContent }]);
+    const [again] = withQuestionAnswers(reloaded.items).filter(item => item.type === 'question_answer');
+    assert.deepEqual([again.schema, again.content, again.seq, again.lastSeq], [journal, keptContent, 2, 2], 'the same schema and the same kept fields, at the receipt\u2019s place');
+    const againView = await mount(h(AcpQuestionAnswerBubble, { item: again, t }));
+    assert.deepEqual(texts('.rssh-question-answer-list dt', againView.container), ['Region', 'Budget', 'Public', 'Tags'], 'the same rows as before the reload');
+    assert.deepEqual(texts('.rssh-question-answer-list dd', againView.container), ['China', '5', '否', 'B, A']);
+    await againView.unmount();
+    // A journal written before the change resolved the question without its answer: that receipt stays a line of the flow, as it was.
+    const before = projectEvents([{ seq: 1, type: 'elicitation', requestId: 'q9', message: 'Which?', requestedSchema: journal }, { seq: 2, type: 'elicitation_resolved', requestId: 'q9', action: 'accept' }]);
+    assert.equal(withQuestionAnswers(before.items).some(item => item.type === 'question_answer'), false, 'no bubble is invented for it');
   });
 
   test('a question from the agent is answered field by field, each as the agent described it, and cannot be sent until what is required is given', async () => {

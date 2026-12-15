@@ -209,9 +209,16 @@ test('queued frame measures pause intent at execution and cannot update after di
 test('rendering uses measured visibility and observes resizes independent of follow intent', () => {
   const chat = readFileSync(new URL('../src/client/chat.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
-  assert.match(chat, /scroll\.showLatest\?h\(ui\.Button,\{variant:'outline',className:'rssh-jump-latest'/);
-  assert.match(css, /\.rssh-jump-latest \{[^}]*border: 0\.5px solid var\(--dsw-alias-border-l2\);[^}]*border-radius: 50%;[^}]*background: var\(--dsw-alias-bg-base\);[^}]*box-shadow: none/);
-  assert.doesNotMatch(css, /\.rssh-jump-latest \{[^}]*box-shadow: var\(--dsw-alias-shadow-popup\)/);
+  // DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:317-328 and ChatView.module.css .toBottom: one bare icon on a floating
+  // 34px disc — no outline, the floating fill and the panel's elevation, 16px above the composer — named for what it does; not an outlined button.
+  assert.match(chat, /scroll\.showLatest\?h\('button',\{type:'button',className:'rssh-jump-latest','aria-label':t\('flow\.latest'\),onClick:/);
+  assert.doesNotMatch(chat, /h\(ui\.Button,\{variant:'outline',className:'rssh-jump-latest'/);
+  const jump = css.match(/\.rssh-jump-latest \{([^}]*)\}/)[1];
+  for (const rule of ['bottom: 16px;','width: 34px;','height: 34px;','padding: 0;','border: 0;','border-radius: 100px;',
+    'background: var(--dsw-alias-button-floating-fill);','box-shadow: var(--dsw-elevation-panel);','color: var(--dsw-alias-label-primary);']) assert.ok(jump.includes(rule), rule);
+  assert.match(jump, /right: max\(calc\(var\(--dsh-composer-side-clearance, 16px\) \+ 16px\), calc\(\(100% - var\(--dsh-chat-content-width, 748px\)\) \/ 2\)\)/);
+  assert.match(css, /\.rssh-jump-latest:hover \{ background: var\(--dsw-alias-button-floating-hover\); \}/);
+  assert.match(css, /COPY: DSH 0\.3\.0-rc\.1 dsh-client-ui-chat\/src\/client\/chat\/ChatView\.module\.css[^]*?\.toBottom/);
   assert.doesNotMatch(chat, /!scroll\.following\?h\(ui\.Button/);
   assert.match(source, /new ResizeObserver\(schedule\)/);
   assert.match(source, /observer\.observe\(viewport\);observer\.observe\(content\)/);

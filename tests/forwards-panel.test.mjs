@@ -886,7 +886,8 @@ if (!installed || !uiDeps) {
       assert.deepEqual([menus.at(-1).target.kind, menus.at(-1).target.value.sessionId, menus.at(-1).point.y >= 0], ['sessionHeader', native.id, true], 'opened for this Session, on the menu the app\u2019s own header opens, below the control');
       const factoryCalls = [];
       await render({ openMenu: undefined, renderFactorySlot: (name, props) => { factoryCalls.push([name, props]); return React.createElement('button', { 'data-factory-slot': name, 'aria-label': props.label }); } });
-      assert.deepEqual(factoryCalls, [['contextMenu.button', { target: { kind: 'sessionHeader', value: { sessionId: native.id } }, label: '更多操作', size: 'sm' }]], 'the app\u2019s own control is asked for, by name, with the app\u2019s own label and size');
+      // The header is drawn again whenever its host answers; each drawing asks the app's control the same way.
+      assert.deepEqual([...new Set(factoryCalls.map(call => JSON.stringify(call)))].map(JSON.parse), [['contextMenu.button', { target: { kind: 'sessionHeader', value: { sessionId: native.id } }, label: '更多操作', size: 'sm' }]], 'the app\u2019s own control is asked for, by name, with the app\u2019s own label and size');
       assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '更多操作']);
       await render({ openMenu: undefined, renderFactorySlot: () => null });
       assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话'], 'where the app\u2019s control finds no menu registered it draws nothing, and the plugin draws none beside it');
@@ -899,9 +900,13 @@ if (!installed || !uiDeps) {
       assert.equal(status().getAttribute('role'), 'img'); assert.equal(status().getAttribute('aria-label'), '运行中'); assert.equal(status().getAttribute('title'), '运行中');
       assert.equal(status().textContent, '', 'the state is not written out'); assert.equal(status().querySelector('.rssh-native-spinner[data-state="ongoing"]') !== null, true, 'running: the app\'s spinner');
       statuses = { byId: { [native.id]: { sessionId: native.id, status: 'idle' } } }; await render();
-      // The old header said an idle Session in words and drew nothing. The app's own hover card marks it with its grey dot.
-      assert.equal(status().getAttribute('aria-label'), '空闲'); assert.equal(status().querySelector('.rssh-native-dot[data-state="idle"]') !== null, true, 'idle: the app\'s idle dot');
-      assert.equal(groups().length, 3, 'the group of the state is still there');
+      // A Session at rest states nothing: no grey dot, no word, no group and no rule — as the app's own header draws no state (its list keeps the grey dot for a row's hover card).
+      assert.equal(status(), null, 'idle: no mark at all'); assert.ok(!stated().includes('空闲'), 'and no word');
+      assert.deepEqual(groups(), ['host', 'time'], 'the group of the state is gone with its rule');
+      assert.equal(container.querySelectorAll('.rssh-header-group + .rssh-header-group').length, 1, 'one rule is left, before the time');
+      // A completion that was seen is the same rest.
+      statuses = { byId: { [native.id]: { sessionId: native.id, status: 'completed', completionUnread: false } } }; await render();
+      assert.equal(status(), null, 'a completion that was seen: no mark');
       // A dot of the app's for the states its list knows; an icon of its icon set for a detached Agent and a cancelled turn, which its list leaves bare.
       for (const [state, aria, mark] of [['running', '运行中', '.rssh-native-spinner'], ['waiting', '等待确认', '.rssh-native-dot[data-state="warning"]'], ['completed', '已完成', '.rssh-native-dot[data-state="done"]'],
         ['error', '出错', '.rssh-native-dot[data-state="error"]'], ['disconnected', '未连接', ':scope > svg'], ['stopped', '已停止', ':scope > svg']]) {

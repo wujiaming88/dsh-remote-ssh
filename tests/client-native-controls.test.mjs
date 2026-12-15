@@ -25,7 +25,7 @@ function walk(node, visit) {
   }
 }
 
-test('copied control factory exposes five native copies and a local select-shell adapter', () => {
+test('copied control factory exposes six native copies and a local select-shell adapter', () => {
   // The icons, and the loader's clock copied whole from the app (ongoingLoaderClock.ts); nothing of the app is loaded at runtime.
   assert.deepEqual(ast.body.filter(node => node.type === 'ImportDeclaration').map(node => node.source.value), ['./native-icons.js', './ongoing-loader-clock.js']);
   let members;
@@ -35,11 +35,20 @@ test('copied control factory exposes five native copies and a local select-shell
       members = node.argument.properties.map(property => property.key.name);
     }
   });
-  assert.deepEqual(members, ['Button', 'Input', 'SelectField', 'Checkbox', 'Tag', 'StateDot']);
+  assert.deepEqual(members, ['Button', 'Input', 'SelectField', 'Checkbox', 'Tag', 'StateDot', 'Switch']);
   assert.doesNotMatch(source, /(?:require\(|import\(|document\.|querySelector|innerHTML)/);
   assert.match(source, /Original symbols: Button Pi, Input DH, Checkbox cb, Tag Ep, StateDot zd/);
   // Every copy follows DSH 0.3.0-rc.1's own source; the 0.2.2-rc.5 bundle it was first read from is named only as history.
-  assert.match(source, /Checkbox, StateDot, Input, Button and Tag follow the source of DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\//);
+  assert.match(source, /Checkbox, StateDot, Input, Button, Tag and Switch follow the source of DSH 0\.3\.0-rc\.1, dsh-client-ui-primitives\/src\/client\//);
+  // The Switch was copied in 3.0.0-rc.151 for the settings' boolean rows, from the app's own Switch, with both its files named.
+  assert.match(source, /Switch\.tsx\s+\(aba5d3768581ddb095c46067ee413b7db08c292e8c7a82568f9c50ce4f9626ac\) with Switch\.module\.css\s+[/*\s]+\(74229d867e805e0bb52e921bce35049e94b34a3ebb8997aaf2de9e6a1fcd456b\)/);
+  assert.match(css, /Switch\.module\.css 74229d867e805e0bb52e921bce35049e94b34a3ebb8997aaf2de9e6a1fcd456b/,'the sheet names its source too');
+  // Switch.module.css, by value: a 36×20 track with a 16px thumb that moves 16px when checked; the look keys off aria-checked.
+  assert.match(css,/\.rssh-native-switch \{[^}]*width: 36px;[^}]*height: 20px;[^}]*padding: 2px;[^}]*border-radius: 999px;[^}]*background: var\(--dsw-alias-border-l3\)/);
+  assert.match(css,/\.rssh-native-switch\[aria-checked='true'\] \{\s*background: var\(--dsw-alias-brand-primary\);/);
+  assert.match(css,/\.rssh-native-switch-thumb \{[^}]*width: 16px;[^}]*height: 16px;[^}]*border-radius: 50%;[^}]*transition: transform 120ms ease;/);
+  assert.match(css,/\.rssh-native-switch\[aria-checked='true'\] \.rssh-native-switch-thumb \{\s*transform: translateX\(16px\);/);
+  assert.match(css,/\.rssh-native-switch:disabled \{\s*cursor: default;\s*opacity: 0\.5;/);
   assert.match(source, /Button\.module\.css\s+[\/*\s]+\(90183bb1a427e52cecbf08981e51177f12b3a97d61bb5f50446be49c1975ed3d\)/);
   assert.match(source, /Tag\.module\.css\s+[\/*\s]+\(ac135f028674d5bce37a2617902c86d5934b299742536056a2abc5e99583764e\)/);
   assert.doesNotMatch(source, /have\s+not been re-read against 0\.3\.0/);

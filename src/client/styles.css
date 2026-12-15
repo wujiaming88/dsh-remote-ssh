@@ -149,16 +149,6 @@
   min-height: 0;
   max-height: none;
 }
-.ra-acp-empty-state {
-  margin: auto;
-  max-width: 560px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 28px 16px;
-  text-align: center;
-}
 .rssh-conversation {
   display: flex;
   flex-direction: column;
@@ -214,7 +204,7 @@
 .rssh-header-group + .rssh-header-group::before { content: ''; flex: none; width: 1px; height: 12px; margin: 0 8px; background: var(--dsw-alias-border-l2); }
 .rssh-header-fact { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .rssh-header-fact > svg { flex: none; color: var(--dsw-alias-label-tertiary); }
-/* The Session's state: the app's own mark for it (its StateDot, or an icon of its icon set where it has no dot), in a slot as wide as its widest mark, so that a change of state moves nothing. Its colour is the app's own status colour; the word is the mark's name, on hover and for what cannot see it. */
+/* The Session's state: the app's own mark for it when it has one (its StateDot, or an icon of its icon set where it has no dot) — a Session at rest has none — in a slot as wide as its widest mark, so that a change of state moves nothing. Its colour is the app's own idle status colour, which the two icon marks take (the dots carry their own); the word is the mark's name, on hover and for what cannot see it. */
 .rssh-header-status { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 18px; color: var(--dsw-alias-state-idle-primary); }
 .rssh-header-status > svg { flex: none; }
 /* Too narrow for everything. Left out from the right, where the least pressing thing is: the time first, then the host's items from its right — the disk, the memory, and with them the rest of the host — and, last of all, what the Agent has running; the state stays. Each width is the room the facts themselves have (their own box, not the window's) below which what is shown would no longer fit: the widest the words of the plugin make of it, in either language and with the largest value each item can show, counted with the gaps and the rules between the groups, and 10 px more. */
@@ -366,17 +356,6 @@
 .rssh-prepare-list li:last-child { border-bottom: 0; }
 .rssh-prepare-name { min-width: 0; overflow-wrap: anywhere; }
 .rssh-prepare-version { flex: none; color: var(--dsw-alias-label-secondary); }
-.ra-acp-empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 32px 12px;
-  text-align: center;
-  flex: 1;
-  min-height: 120px;
-}
 .ra-acp-cmd-panel {
   box-sizing: border-box;
   display: flex;
@@ -1045,22 +1024,32 @@ button.rssh-stat-pill { cursor: pointer; }
 /* The last visible row before the line, when it is not a person's message (a sent message or one waiting to be sent
    after the running step), is a reply or a group of steps: the hairline is shown, as the app's is (.runningDivider). */
 .rssh-transcript-column > :nth-last-child(2 of :not([hidden])):not([data-flow-kind=user]) ~ .rssh-running-tail .rssh-running-divider { opacity: 1; }
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.module.css (SHA-256 cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3), .toBottom with the
+ * placing of .toBottomSlot: the way back to the latest message is one bare icon — a 34px disc with no border, the floating button's fill and the
+ * panel's elevation, the primary label colour, hovering in the floating button's hover fill — set 16px above the composer and as far from the
+ * right edge as the greater of the card's clearance plus 16px and half of what is left beside the content column. Before 3.0.0-rc.151 it was
+ * the plugin's own outlined 32px button, 12px up and 24px in. Not copied: the slot's own box and its sticky form (the plugin places the button
+ * itself, over its transcript frame), and the stroke colour variable the app's elevation reads. */
 .rssh-jump-latest {
   position: absolute;
-  bottom: 12px;
-  right: max(24px, calc((100% - var(--dsh-chat-content-width, 748px)) / 2));
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
+  bottom: 16px;
+  right: max(calc(var(--dsh-composer-side-clearance, 16px) + 16px), calc((100% - var(--dsh-chat-content-width, 748px)) / 2));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin: 0;
   padding: 0;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 50%;
-  background: var(--dsw-alias-bg-base);
-  box-shadow: none;
-  color: var(--dsw-alias-label-secondary);
+  border: 0;
+  border-radius: 100px;
+  background: var(--dsw-alias-button-floating-fill);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
 }
 @media (hover: hover) {
-  .rssh-jump-latest:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+  .rssh-jump-latest:hover { background: var(--dsw-alias-button-floating-hover); }
 }
 /* COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.module.css (SHA-256 cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3),
  * .older and .historyHidden: the top of the history is a centred row, and the states the button is not in are kept hidden in it. The
@@ -1226,6 +1215,10 @@ button.rssh-stat-pill { cursor: pointer; }
 .rssh-session-agent-dot { position: absolute; right: 0; bottom: 0; border-radius: 50%; background: var(--dsw-specific-sidebar-fill); }
 .rssh-session-status-dot { width: 10px; height: 10px; vertical-align: middle; }
 .rssh-session-status-dot[data-state=ongoing] { width: 14px; height: 14px; }
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-workspace/src/client/rows/Rows.module.css (SHA-256 60baf8d434011aa1916bed90c8e6fd2d6972a12410eeada55181008c2cf8045b), .hoverStatus:
+ * a line of the Session row's hover card — the app's dot and its word, 8px apart, 12px/20px in the card's tertiary colour. The plugin's line of the
+ * remote Session's state (src/client/session-status.js, RemoteSessionHoverStatus) is one of these beside the app's own. */
+.rssh-hover-status { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 20px; color: var(--dsw-alias-hovercard-label-tertiary); }
 
 .rssh-fork-progress {
   display: grid;
@@ -1248,7 +1241,7 @@ button.rssh-stat-pill { cursor: pointer; }
   gap: 4px 12px;
 }
 .rssh-fork-step { color: var(--dsw-alias-label-primary); font-weight: 500; }
-.rssh-fork-elapsed, .rssh-fork-counts { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rssh-fork-counts { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rssh-fork-progress progress {
   display: block;
   width: 100%;

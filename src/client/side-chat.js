@@ -203,11 +203,14 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
     catch (error) { if (alive.current) setFailure({ message: error.message }); }
     finally { if (alive.current) setAction(''); }
   }
-  async function answer(request, payload) {
+  // A permission request and a question are answered on their own routes, as the main conversation answers them (chat.js): the Host's
+  // acpPermission looks the request up among the permission requests and refuses anything else (permission_not_found), so a question's
+  // answer sent that way — as it was until 3.0.0-rc.151 — was refused and the question stayed open.
+  async function answer(request, payload, method = 'acpPermission') {
     const current = clientRef.current;
     if (!current || pendingAnswers.has(request.requestId)) return;
     setPendingAnswers(previous => new Set([...previous, request.requestId]));
-    try { await current.action('acpPermission', { requestId: request.requestId, ...payload }); }
+    try { await current.action(method, { requestId: request.requestId, ...payload }); }
     catch (error) { if (alive.current) setFailure({ message: error.message }); }
     finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(key => key !== request.requestId))); }
   }
@@ -297,7 +300,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
         pending: pendingAnswers.has(request.requestId),
         onAnswer: (request, optionId) => answer(request, { optionId }), onDismiss: request => answer(request, { cancelled: true }) })),
       state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: !!action || pendingAnswers.has(request.requestId),
-        onAnswer: (request, result) => answer(request, result) }))) : null,
+        onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
     state ? h(ConnectionStatusBar, { presentation: connectionPresentation(state, { now: Date.now }), onRetry: mode => client.connect(mode), busy: state.connecting,
       onReturnFocus: () => editorRef.current?.focus({ preventScroll: true }), t }) : null,
     h('div', { className: 'rssh-side-chat-composer' },

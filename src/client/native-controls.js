@@ -1,7 +1,9 @@
 // Local source adaptation of DeepSeek Harness UI primitives.
-// Checkbox, StateDot, Input, Button and Tag follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/:
+// Checkbox, StateDot, Input, Button, Tag and Switch follow the source of DSH 0.3.0-rc.1, dsh-client-ui-primitives/src/client/:
 // Checkbox.tsx (SHA-256 ac55fec37197c0cf7a2eb503f5c00381246fba326148cd507e64de1b8a402ada) with
 // Checkbox.module.css (b85b5b4febcd39d62183af69063edce0f0342c13bd1855b136d9d796c057312c);
+// Switch.tsx (aba5d3768581ddb095c46067ee413b7db08c292e8c7a82568f9c50ce4f9626ac) with Switch.module.css
+// (74229d867e805e0bb52e921bce35049e94b34a3ebb8997aaf2de9e6a1fcd456b), copied in 3.0.0-rc.151 for the settings' two boolean rows;
 // StateDot.tsx (763299e4317dfa2794b15f934df35a123c8184136007da4c04bdb2a586cf3c70) with StateDot.module.css
 // (7c2ad14096b4ecf9792d831c570d3e195e998b3c3e9738315952933688a2a029), ongoingLoaderClock.ts
 // (38d9a7bc20ee589120118f4df656d348efffdfa62f6de1a501b14b74537e7b2f) and useOngoingLoaderClock.ts
@@ -115,6 +117,13 @@ export function createNativeControls(React) {
         h('span', {className: 'rssh-native-dash', 'aria-hidden': 'true'})),
       h('span', null, label == null ? children : label));
   }
+  // Switch.tsx: a two-state toggle as one button with role=switch; `label` is required, so no render site ships it without a name. The on/off
+  // look keys off aria-checked (Switch.module.css), so what is drawn cannot disagree with what assistive technology reads.
+  function Switch({checked, onChange, label, disabled = false, title, className, autoFocus, describedBy}) {
+    return h('button', {type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, 'aria-describedby': describedBy, title,
+      disabled, autoFocus, className: join('rssh-native-switch', className), onClick: () => { onChange(!checked); }},
+      h('span', {className: 'rssh-native-switch-thumb'}));
+  }
   function Tag({tone = 'outline', className, children, ...props}) {
     return h('span', {...props, className: join('rssh-native-tag', className), 'data-tone': tone}, children);
   }
@@ -130,5 +139,5 @@ export function createNativeControls(React) {
       'data-state': state, style: {width: pixels, height: pixels, ...style}},
       appearance === 'step' && state === 'done' ? h(NativeIcon, {name: 'check', size: pixels - 2}) : null);
   }
-  return {Button, Input, SelectField, Checkbox, Tag, StateDot};
+  return {Button, Input, SelectField, Checkbox, Tag, StateDot, Switch};
 }

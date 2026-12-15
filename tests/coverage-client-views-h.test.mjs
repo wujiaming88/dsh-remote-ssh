@@ -264,7 +264,7 @@ if (!installed || !uiDeps) {
       // is silent inside its grace window (a later test waits the window out); the composer still says why nothing is sent.
       assert.ok(page.view(), 'the conversation is drawn as soon as the Host has answered');
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'nothing is said about the connection inside the grace window');
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'a connection that has never been up has nothing to restore: the composer promises only that sending comes once connected');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'the composer keeps its own sentence since 3.0.0-rc.151 (inventory 3.7), not the connection\u2019s: ' + 'a connection that has never been up has nothing to restore: the composer promises only that sending comes once connected');
       await typeInto(page.editor(), 'hello'); await keyOn(page.editor(), 'Enter'); await settle();
       assert.equal(page.the.sent('acpPrompt').length, 0, 'nothing is sent before the subscription is up');
       assert.equal(page.editor().value, 'hello', 'and what was written is kept');
@@ -295,7 +295,7 @@ if (!installed || !uiDeps) {
       assert.match(text(page.view()), /Earlier answer/, 'and so is what was answered');
       // The Host already holds the link to this owner, so asking for it is a local round trip: inside the grace window nothing is said (the test after this one waits the window out).
       assert.equal(one(page.view(), '.rssh-connection-bar'), null, 'while the owner is being asked for over a link the Host already holds, nothing is said inside the grace window');
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'and the composer promises sending once connected — there is nothing of this connection to restore yet');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'the composer keeps its own sentence since 3.0.0-rc.151 (inventory 3.7), not the connection\u2019s: ' + 'and the composer promises sending once connected — there is nothing of this connection to restore yet');
       assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and nothing can be sent before the subscription is up');
       resuming.resolve({ ok: true, session: agent({ cursor: { generation: 'g1', seq: 3 } }) }); await untilConnected(page);
       assert.ok(one(page.view(), '.rssh-connection-bar') === null, 'once the subscription is up, no notice remains');
@@ -308,7 +308,7 @@ if (!installed || !uiDeps) {
     try {
       await settle();
       assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在恢复远端会话/, 'taking over a detached execution is said as restoring the session');
-      assert.equal(one(again.container, '[data-composer-placeholder]').textContent, '连接恢复后即可发送', 'and the composer, which has a connection to restore, says when it can send again');
+      assert.equal(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'the composer keeps its own sentence since 3.0.0-rc.151 (inventory 3.7), not the connection\u2019s: ' + 'and the composer, which has a connection to restore, says when it can send again');
       assert.equal(again.the.sent('acpResume').length, 1);
     } finally { await again.unmount(); }
   });
@@ -320,7 +320,7 @@ if (!installed || !uiDeps) {
       await settle(200);
       assert.equal(one(page.view(), '.rssh-connection-bar'), null, '200ms in: no notice, no spinner');
       assert.equal(one(page.view(), '.rssh-connection-icon-spin'), null);
-      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '连接后即可发送', 'the composer says why nothing can be sent');
+      assert.equal(one(page.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话', 'the composer keeps its own sentence since 3.0.0-rc.151 (inventory 3.7), not the connection\u2019s: ' + 'the composer says why nothing can be sent');
       assert.equal(buttonLabelled(page.view(), '发送').disabled, true, 'and stays locked: no part has reported a subscription');
       assert.equal(page.the.sent('acpResume').length, 1);
       // The window is 1.5 s; past it the same wait is owed its name.
@@ -346,8 +346,8 @@ if (!installed || !uiDeps) {
       await settle();
       assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在连接/, 'a cold attach is named at once');
       assert.ok(one(again.view(), '.rssh-connection-icon-spin'), 'with its spinner');
-      // The composer says that nothing can be sent, in its own words for a link that is down.
-      assert.notEqual(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话');
+      // The composer keeps its own sentence (inventory 3.7); what cannot be sent is said by the bar above and by Send being disabled.
+      assert.equal(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话');
       assert.equal(buttonLabelled(again.view(), '发送').disabled, true);
     } finally { await again.unmount(); }
   });
@@ -362,7 +362,9 @@ if (!installed || !uiDeps) {
       const status = () => page.status(), dialog = () => one(page.container, 'dialog.rssh-prepare-dialog');
       assert.equal(status().dataset.kind, 'error');
       assert.match(text(status()), /远端运行环境尚未就绪/, 'the failure is named for what went wrong');
-      assert.match(text(status()), /remote_prepare_required/, 'with the Host\'s code');
+      // The Host's code is not printed on the page since 3.0.0-rc.151 (inventory 8.2); it stays with the title as the title's own `title`.
+      assert.equal(one(status(), '.rssh-status-title').title, 'remote_prepare_required', 'with the Host\'s code, kept with the title');
+      assert.doesNotMatch(text(status()), /remote_prepare_required/, 'and not printed under it');
       assert.match(text(status()), /Node\.js 22\+ is required on the remote host/, 'in the Host\'s words');
       assert.match(text(status()), /需要安装固定版本依赖后才能启动。/, 'and what has to happen first');
       assert.ok(buttonNamed(status(), '准备运行环境') && buttonNamed(status(), '重试'), 'both ways forward are offered');
@@ -430,7 +432,8 @@ if (!installed || !uiDeps) {
       const status = () => page.status();
       assert.equal(status().dataset.kind, 'error');
       assert.match(text(status()), /无法启动远端会话/, 'the failure is named in general terms — none of the specific ones is true of it');
-      assert.match(text(status()), /remote_broker_lost/);
+      assert.equal(one(status(), '.rssh-status-title').title, 'remote_broker_lost', 'the Host\u2019s code stays with the title since 3.0.0-rc.151 (inventory 8.2), not printed under it');
+      assert.doesNotMatch(text(status()), /remote_broker_lost/);
       assert.match(text(status()), /The process that ran this session on the remote host is gone/, 'in the Host\'s words');
       assert.match(text(status()), /原来的远端进程已不在，重试无法接管它。/, 'with what that means');
       const rebuild = () => buttonNamed(status(), '重建远端执行');
@@ -576,7 +579,7 @@ if (!installed || !uiDeps) {
       const dock = () => one(page.view(), '.rssh-native-queue-dock'), rows = () => all(dock(), '.rssh-native-queue-row');
       assert.ok(dock(), 'the waiting messages have a place beside the composer');
       assert.equal(rows().length, 0, 'with three waiting, the list is folded into its heading, and no message is drawn');
-      assert.match(text(one(page.view(), '.rssh-native-queue-dock')), /待发送消息 · 3/, 'which says how many');
+      assert.equal(text(one(page.view(), '.rssh-native-queue-count')), '3 条排队消息', 'which says how many, in the app\u2019s own words (QueueDock.tsx:204, queue.count)');
       await clickOn(one(page.view(), '.rssh-native-queue-header'));
       assert.equal(one(page.view(), '.rssh-native-queue-header').getAttribute('aria-expanded'), 'true', 'the heading unfolds the list');
       assert.deepEqual(rows().map(text), ['first, waiting', 'second, waiting', 'third, waiting'], 'each message as it was queued, in order');
