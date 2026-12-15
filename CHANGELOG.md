@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.158 — Preserve durable steering after a Host restart without reopening a completed native turn
+
+**Symptom.** In the recent devbox Claude conversation, the native subscription repeatedly showed `订阅流出错（stream_error）· 第 3 次尝试` and `Steered input has no matching active native turn`. The real timeline was: the Host stopped at 16:58:15 and closed native Turn 1 with `remote turn: cut off by the stop of this Host`; durable ACP execution continued; at 17:24:24 a queued message was accepted as `delivery=steered` for that same ACP Turn. The native base message existed, but its native Turn was already closed, so the recorder failed closed and the UI wrapped the conflict as `stream_error`.
+
+**Changes.** `lib/remote-turn-recorder.js` now distinguishes a genuine completed base from a base closed by the exact Host-stop hook marker. Only when that marker is present and the ACP `activeTurn` still has the same turn id does later steering create a native continuation Turn containing the actual steered user message and its stable steered message id. Further steering joins that continuation; the original ACP stop closes it exactly once. The projection recognizes a continuation whose first native message is steered, without duplicating the original prompt. A second Host restart can create another bounded continuation. Genuine completed turns, foreign/active conflicting turns, missing native admission and inactive ACP turns retain the existing fail-closed behavior; no remote prompt is resent and the native auto-resume guard is unchanged.
+
+**Trade-offs.** A native continuation is necessary because DSH native Turns cannot be reopened after the Host-stop closer. It represents the already-accepted steering as a new native Turn rather than pretending the closed base is still active or dropping the user's message. ACP remains the execution authority; the continuation is only the native transcript/projection of the same remote Turn.
+
+**Verification.** Three regression cases reproduce the real sequence, a second Host restart, and rejection of late steering after genuine completion. Targeted recorder + native-auto-resume + crash-auto-resume + durable-attach runs passed **63/63** with zero skipped; changed production lines measured **73/73 (100%)** covered. `npm run build` produced 14 remote and 135 client modules. The single integrated four-way `npm run test:full` with real devbox Claude and coverage passed **2125/2125 tests, 0 failed, 0 skipped** in **153.52 seconds**.
+
+**Not confirmed.** The affected running GUI session has not been reopened with this build, and no new message was sent to the remote session during verification. The fix does not undo remote work already accepted before the repair.
+
 ## 3.0.0-rc.157 — Run the complete test gate once after integration, with four test files in parallel and a parallel-safe end-to-end cleanup
 
 **Symptom.** Every subagent ran the full suite and the lead ran it again after integration, so a batch of independent fixes paid the same several-minute cost repeatedly. The serial integrated run took 456.2 seconds with coverage; running four files concurrently exposed one real cleanup race in `tests/e2e-open.test.mjs` instead of a production failure.
