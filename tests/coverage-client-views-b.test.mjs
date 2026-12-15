@@ -575,6 +575,47 @@ if (!installed || !uiDeps) {
     }
   });
 
+  test('an answer submitted for a question is drawn as the user\u2019s own message, from what was submitted alone, where the record of it stands', async () => {
+    // DSH 0.3.0-rc.1 dsh-client-ui-user-questions/src/client/QuestionReplyView.tsx:26-61: an answered batch in the user's own bubble, each question above its answer.
+    const { answerRows, withQuestionAnswers, AcpQuestionAnswerBubble } = await import('../src/client/question-answer.js');
+    const schema = { type: 'object', required: ['region'], properties: {
+      region: { type: 'string', title: 'Region', enum: ['cn', 'us'], enumNames: ['China', 'US'] },
+      budget: { type: 'integer', title: 'Budget' },
+      public: { type: 'boolean', title: 'Public' },
+      tags: { type: 'array', title: 'Tags', items: { type: 'string', enum: ['a', 'b'], enumNames: ['A', 'B'] } },
+      note: { type: 'string', format: 'password' },
+      empty: { type: 'string', title: 'Empty' },
+    } };
+    const content = { region: 'cn', budget: 5, public: false, tags: ['b', 'a'], note: 'hunter2', empty: '' };
+    assert.deepEqual(answerRows(schema, content, t), [
+      { key: 'region', title: 'Region', text: 'China' }, { key: 'budget', title: 'Budget', text: '5' }, { key: 'public', title: 'Public', text: '否' },
+      { key: 'tags', title: 'Tags', text: 'B, A' }, { key: 'note', title: 'note', text: '••••••' }],
+      'a choice by the name the agent gave it, a number as it is, a checkbox as yes or no, several joined, a password hidden, an empty field left out');
+    assert.deepEqual(answerRows({ type: 'object', properties: { mode: { oneOf: [{ const: 'x', title: 'X' }, { const: 'y', title: 'Y' }] } } }, { mode: 'x' }, t),
+      [{ key: 'mode', title: 'mode', text: 'X' }], 'oneOf choices are named too, and a field without a title is named by its key');
+    assert.deepEqual(answerRows(undefined, { a: 1 }, t), [], 'without a schema nothing is guessed');
+    assert.deepEqual(answerRows(schema, undefined, t), [], 'without content nothing is drawn');
+    // Only the receipt of an answered question the page holds the answer to gives way to the bubble; a declined one keeps its line.
+    const receipt = { type: 'interaction_receipt', interaction: 'question', decision: 'answered', requestId: 'q1', seq: 7, lastSeq: 7, key: 'receipt:1' };
+    const declined = { ...receipt, decision: 'declined', requestId: 'q2', key: 'receipt:2' }; const message = { type: 'user', text: 'hi', key: 'u1' };
+    const items = [message, receipt, declined];
+    assert.equal(withQuestionAnswers(items, new Map()), items, 'with nothing submitted, the transcript is as the Host recorded it');
+    assert.equal(withQuestionAnswers(items, undefined), items);
+    const [kept, bubble, line] = withQuestionAnswers(items, new Map([['q1', { schema, content }]]));
+    assert.equal(kept, message); assert.equal(line, declined);
+    assert.deepEqual([bubble.type, bubble.key, bubble.requestId, bubble.seq, bubble.lastSeq, bubble.schema, bubble.content], ['question_answer', 'answer:q1', 'q1', 7, 7, schema, content]);
+    const view = await mount(h(AcpQuestionAnswerBubble, { item: bubble, t }));
+    const article = $('.rssh-question-answer', view.container);
+    assert.equal(article.getAttribute('aria-label'), '问题与回答'); assert.equal(article.getAttribute('data-question-answer'), 'q1');
+    assert.ok(article.classList.contains('rssh-native-user') && $('.rssh-native-user-bubble[data-message-bubble]', view.container), 'in the row and the bubble of the user\u2019s own message');
+    assert.deepEqual(texts('.rssh-question-answer-list dt', view.container), ['Region', 'Budget', 'Public', 'Tags', 'note']);
+    assert.deepEqual(texts('.rssh-question-answer-list dd', view.container), ['China', '5', '否', 'B, A', '••••••']);
+    await view.unmount();
+    // An answer with nothing in it says it was skipped, as the app's does.
+    const skipped = await mount(h(AcpQuestionAnswerBubble, { item: { ...bubble, content: {} }, t }));
+    assert.equal(textContent('.rssh-question-answer-bubble', skipped.container), '已跳过'); await skipped.unmount();
+  });
+
   test('a question from the agent is answered field by field, each as the agent described it, and cannot be sent until what is required is given', async () => {
     const answered = [];
     const request = { message: 'Which region?', requestedSchema: { type: 'object', required: ['region', 'budget'], properties: {
@@ -641,34 +682,66 @@ if (!installed || !uiDeps) {
     await view.unmount();
   });
 
-  test('a permission request names the tool, shows where it acts, offers the agent\u2019s options and a way to dismiss, and keeps the request\u2019s record', async () => {
+  test('a permission request is the app\u2019s waiting-for-approval card: a strip that says it waits, one headline, the places and the command, the Agent\u2019s options with the refusals on the left and the way forward last, Enter and Escape, and a way to dismiss', async () => {
+    // DSH 0.3.0-rc.1 dsh-client-ui-approval/src/client/ApprovalCard.tsx:60-106: the strip, the body as one group, the action row with the refusal
+    // before the grant, Enter to allow and Escape to refuse (cards.js says why the shared factory cannot carry an ACP request's options).
     const answered = [], dismissed = [];
-    const permission = { tool: { title: 'Bash', rawInput: { command: 'rm -rf build' }, locations: [{ path: 'build' }] }, options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow once' }, { optionId: 'reject', kind: 'reject_once', name: 'Reject' }], native: { sessionUpdate: 'permission_request' } };
+    const permission = { requestId: 'p1', tool: { name: 'Bash', title: 'Remove the build', rawInput: { command: 'rm -rf build' }, locations: [{ path: 'build' }] },
+      options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow once' }, { optionId: 'allow-always', kind: 'allow_always', name: 'Allow always' }, { optionId: 'reject', kind: 'reject_once', name: 'Reject' }, { optionId: 'reject-always', kind: 'reject_always', name: 'Reject always' }],
+      native: { sessionUpdate: 'permission_request' } };
     const view = await mount(h(cards.AcpPermissionCard, { permission, t, busy: false, onAnswer: (...args) => answered.push(args), onDismiss: (...args) => dismissed.push(args) }));
-    const card = () => $('.ra-acp-perm', view.container);
-    assert.equal(card().getAttribute('role'), 'group'); assert.equal(card().getAttribute('aria-label'), t('acp.permissionTitle'));
-    assert.equal(textContent('.rssh-native-tag', card()), t('acp.permissionTitle')); assert.equal($('.rssh-native-tag', card()).getAttribute('data-tone'), 'warning');
-    assert.ok(texts('.ra-acp-perm-head span', card()).includes('Bash'), 'the tool by its title');
-    assert.equal($('.ra-acp-perm-head .rssh-native-dot', card()).getAttribute('data-state'), 'warning');
+    const card = () => $('.rssh-approval', view.container);
+    const names = () => $$('.rssh-approval-actions button', card()).map(node => node.textContent);
+    const key = (target, name) => fire(target, new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+    assert.equal(card().getAttribute('data-approval-key'), 'p1'); assert.equal(card().getAttribute('aria-busy'), 'false');
+    assert.equal(textContent('.rssh-approval-strip', card()), t('acp.approvalWaiting'), 'the strip says the request waits');
+    assert.equal($('.rssh-approval-strip .rssh-native-dot', card()).getAttribute('data-state'), 'warning', 'a warning dot while the request waits');
+    const body = $('.rssh-approval-body', card());
+    assert.equal(body.getAttribute('role'), 'group'); assert.equal(body.getAttribute('aria-label'), t('acp.approvalDetail')); assert.equal(body.tabIndex, 0, 'the details are one group a keyboard can reach');
+    assert.equal(textContent('.rssh-approval-headline', card()), 'Remove the build', 'the reason the Agent gave is the headline, said once');
+    assert.ok(!textContent('.rssh-approval-headline', card()).includes('Bash'), 'and the tool\u2019s name is not repeated beside it');
     assert.deepEqual(texts('.ra-acp-loc', card()), ['build'], 'a location without a line number is the path alone');
-    assert.equal(textContent('.ra-acp-role', card()), t('acp.permissionDesc', { tool: 'Bash' }));
-    const allow = buttonNamed('Allow once', card()), reject = buttonNamed('Reject', card());
-    assert.ok(allow.classList.contains('rssh-native-button-primary'), 'allowing once is the way forward'); assert.ok(reject.classList.contains('rssh-native-button-outline'));
-    await click(allow); await click(reject); await click(buttonNamed(t('acp.dismiss'), card()));
-    assert.deepEqual(answered, [[permission, 'allow'], [permission, 'reject']], 'each option answers with its own id');
-    assert.deepEqual(dismissed, [[permission]]);
+    assert.equal(textContent('.rssh-approval-command', card()), 'rm -rf build', 'the command the call names, as the app\u2019s card shows the call\u2019s command');
+    assert.deepEqual(names(), [t('acp.dismiss'), 'Reject', 'Reject always', 'Allow always', 'Allow once'], 'the dismissal, then the refusals, then the grants, each as the Agent named it — the way forward last, as the app draws its refusal before its grant');
+    const allow = buttonNamed('Allow once', card());
+    assert.ok(allow.classList.contains('rssh-native-button-primary'), 'allowing once is the way forward');
+    assert.ok(!buttonNamed('Allow always', card()).classList.contains('rssh-native-button-primary'), 'a grant that persists is not');
+    for (const name of ['Reject', 'Reject always']) assert.ok(buttonNamed(name, card()).classList.contains('rssh-approval-reject'), name + ' hovers red, as the app\u2019s refusal does');
+    assert.ok(buttonNamed(t('acp.dismiss'), card()).classList.contains('rssh-native-button-ghost'), 'the dismissal is the quietest of them');
+    await click(allow); await click(buttonNamed('Reject always', card())); await click(buttonNamed(t('acp.dismiss'), card()));
+    assert.deepEqual(answered, [[permission, 'allow'], [permission, 'reject-always']], 'each option answers with its own id');
+    assert.deepEqual(dismissed, [[permission]], 'dismissing tells the Agent the request was cancelled');
+    // Enter allows once and Escape refuses once, once the card has the focus; a decision that would persist is never made by a key.
+    body.focus();
+    await key(card(), 'Enter'); await key(card(), 'Escape');
+    assert.deepEqual(answered.slice(2), [[permission, 'allow'], [permission, 'reject']]);
+    // Enter on a button, or on the raw details' summary, is left to that control.
+    await key(allow, 'Enter'); await key($('summary', card()), 'Enter');
+    assert.equal(answered.length, 4, 'and answers nothing');
     const details = $('details.rssh-flow-raw', card());
     assert.equal(textContent('summary', details), t('acp.rawDetails')); details.open = true; await fire(details, event('toggle'));
     assert.deepEqual(texts('.rssh-flow-raw-label', details), ['native']);
-
-    // A request that names no location but whose call does shows that path.
-    await view.rerender(h(cards.AcpPermissionCard, { permission: { ...permission, tool: { title: 'Write', rawInput: { file_path: 'notes.md' } }, options: [] }, t, busy: true, onAnswer() {}, onDismiss() {} }));
+    // While the answer is on its way the strip\u2019s dot turns, the card says it is busy and nothing can be answered twice.
+    await view.rerender(h(cards.AcpPermissionCard, { permission, t, busy: true, pending: true, onAnswer() {}, onDismiss() {} }));
+    assert.equal(card().getAttribute('aria-busy'), 'true'); assert.equal($('.rssh-approval-strip .rssh-native-spinner', card()).getAttribute('data-state'), 'ongoing', 'the dot turns while the answer is on its way');
+    assert.ok($$('button', card()).every(button => button.disabled), 'held while the answer is on its way');
+    // A request that names no location but whose call does shows that path; a title that is the call\u2019s command is not repeated as the command.
+    await view.rerender(h(cards.AcpPermissionCard, { permission: { ...permission, tool: { name: 'Write', title: 'notes.md', rawInput: { file_path: 'notes.md' } }, options: [] }, t, busy: true, onAnswer() {}, onDismiss() {} }));
     assert.deepEqual(texts('.ra-acp-loc', card()), ['notes.md']);
-    assert.equal($$('.ra-acp-perm-opts button', card()).length, 1, 'no options offered: only the dismissal');
+    assert.equal($('.rssh-approval-command', card()), null);
+    assert.deepEqual(names(), [t('acp.dismiss')], 'no options offered: only the dismissal');
     assert.equal(buttonNamed(t('acp.dismiss'), card()).disabled, true, 'held while busy');
+    // Nothing known of the tool: the app\u2019s own sentence names it by its generic name; no place and no command named: none shown.
     await view.rerender(h(cards.AcpPermissionCard, { t, onAnswer() {}, onDismiss() {} }));
-    assert.ok(texts('.ra-acp-perm-head span', card()).includes(t('acp.tool')), 'nothing known of the tool: the generic name');
-    absent('.ra-acp-locations', card(), 'no location named: none shown');
+    assert.equal(textContent('.rssh-approval-headline', card()), t('acp.permissionEscalation', { toolName: t('acp.tool') }));
+    absent('.rssh-approval-detail', card(), 'no place and no command named: none shown');
+    // With no way to refuse once offered, Escape dismisses; with no way to allow once offered, Enter does nothing — what would persist is pressed on its button.
+    await view.rerender(h(cards.AcpPermissionCard, { permission: { requestId: 'p2', tool: { name: 'Bash' }, options: [{ optionId: 'always', kind: 'allow_always', name: 'Allow always' }, { optionId: 'never', kind: 'reject_always', name: 'Reject always' }] }, t, busy: false,
+      onAnswer: (...args) => answered.push(args), onDismiss: (...args) => dismissed.push(args) }));
+    $('.rssh-approval-body', card()).focus();
+    await key(card(), 'Enter'); await key(card(), 'Escape');
+    assert.equal(answered.length, 4, 'Enter grants nothing that would persist'); assert.equal(dismissed.length, 2, 'Escape refuses without persisting: the request is dismissed');
+    assert.deepEqual(names(), [t('acp.dismiss'), 'Reject always', 'Allow always']);
     await view.unmount();
   });
 

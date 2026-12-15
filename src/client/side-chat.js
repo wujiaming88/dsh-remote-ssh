@@ -294,6 +294,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
               state ? h(RunningTail, { state: tailState(state, ledger), t }) : null))),
     state?.permissions?.length || state?.elicitations?.length ? h('div', { className: 'ra-acp-perms' },
       state.permissions.map(request => h(AcpPermissionCard, { key: request.requestId, permission: request, t, busy: !!action || pendingAnswers.has(request.requestId),
+        pending: pendingAnswers.has(request.requestId),
         onAnswer: (request, optionId) => answer(request, { optionId }), onDismiss: request => answer(request, { cancelled: true }) })),
       state.elicitations.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: !!action || pendingAnswers.has(request.requestId),
         onAnswer: (request, result) => answer(request, result) }))) : null,

@@ -41,6 +41,17 @@
 .rssh-native-user-referenceOrigin { color: var(--dsw-alias-label-tertiary, inherit); }
 .rssh-native-user-recallOrigin { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-tertiary, inherit); }
 .rssh-native-user-bubble { max-width: 100%; background: var(--dsw-specific-bubble); border-radius: var(--dsw-radius-xl); padding: 10px 16px; font-size: var(--dsh-content-font-size, 14px); line-height: calc(22px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); white-space: pre-wrap; word-break: break-word; }
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-user-questions/src/client/QuestionReplyView.module.css (SHA-256
+   286c51225d3a1b507c3983b7b962dce0f3748dca7ca4d8e61db947b7b2126d35): details / .question / .header / .answer — a question above its answer,
+   the question in the secondary label colour and the secondary size, a space between pairs. The rows are built as QuestionReplyView.tsx
+   (40c5b105fd59ac21c70cc814d912e3601c319d8b2ab4454a570c14f9dce61009) builds them (src/client/question-answer.js).
+   Not copied: .row/.bubbleWidth/.actions (the time and the copy action under the bubble) — the answer stands in the user's own row, whose
+   width and alignment the user message already has. */
+.rssh-question-answer-bubble { white-space: normal; }
+.rssh-question-answer-list { margin: 0; }
+.rssh-question-answer-list > div + div { margin-top: 12px; }
+.rssh-question-answer-list dt { display: grid; gap: 3px; color: var(--dsw-alias-label-secondary); font-size: var(--dsh-content-font-size-secondary, 13px); }
+.rssh-question-answer-list dd { margin: 4px 0 0; }
 .rssh-native-assistant { display: flex; flex-direction: column; font-size: var(--dsh-content-font-size, 14px); line-height: calc(24px + var(--dsh-content-font-delta, 0px)); color: var(--dsw-alias-label-primary); }
 .rssh-native-assistant-body { --dsh-assistant-block-gap: 16px; display: flex; flex-direction: column; gap: var(--dsh-assistant-block-gap); min-width: 0; }
 .rssh-native-assistant-stopped { align-self: flex-start; padding: 0 6px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 18px; }

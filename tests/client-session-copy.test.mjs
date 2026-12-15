@@ -37,7 +37,7 @@ test('native session menu appears for durable remote history regardless of sourc
   const f=fixture(async method=>method==='sessionActions'?{ok:true,remote:true,canCopy:true,closed:true,archived:true,busy:true,title:'Source'}:{ok:true,sessionId:'child'});
   assert.equal(f.registration.target,'session');assert.equal(f.registration.order,400);
   const actions=await f.registration.resolve({sessionId:'source',displayTitle:'Source'});assert.equal(actions[0].id,'copy-to-new-session');
-  assert.deepEqual(await f.registration.resolve({kind:'remote-agent-session',sessionId:'source'}),[]);
+  assert.deepEqual(await f.registration.resolve({kind:'sessionHeader',sessionId:'source'}),[]);
   const local=fixture(async()=>({ok:true,remote:false,canCopy:false}));assert.deepEqual(await local.registration.resolve({sessionId:'local'}),[]);
   const selection=fixture(async()=>({ok:true,remote:true,selectionRequired:true,canCopy:false}));assert.deepEqual(await selection.registration.resolve({sessionId:'blank'}),[]);
 });

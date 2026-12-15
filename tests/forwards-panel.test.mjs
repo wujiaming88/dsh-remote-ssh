@@ -859,9 +859,9 @@ if (!installed || !uiDeps) {
       assert.equal(time.getAttribute('aria-label'), '最近活动 5 分钟前', 'said in full to what cannot see the clock');
       assert.match(time.getAttribute('title'), /^最近一次活动：.+\n创建于 .+$/, 'when it was created is said on hover');
       // The ways into the workspace: a terminal where the app has one, the files, a new conversation — one kind of control, each with an icon and a name.
-      // The Session's own menu is not among them.
+      // The Session's own menu comes last (DSH 0.3.0-rc.1 ConversationSession.tsx:218-224); with neither the app's factories nor the app's menu service at hand, it is not drawn.
       assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话']);
-      assert.equal(container.querySelector('[data-factory-slot="contextMenu.button"]'), null, 'no control in the header opens the Session\u2019s menu');
+      assert.equal(container.querySelector('[data-factory-slot="contextMenu.button"]'), null, 'the app\u2019s own control is asked of the app\u2019s factories, which were not given here');
       assert.ok(buttons().every(button => button.classList.contains('rssh-header-control') && button.querySelector('svg') && button.textContent.trim() === ''), 'icon controls, no words: ' + names().join('|'));
       assert.equal(container.querySelector('.rssh-conversation-title').textContent, 'coze 迁移优化');
       await clickOn(buttons()[0]); assert.equal(opened, 1, 'the terminal of the host is asked for');
@@ -875,6 +875,21 @@ if (!installed || !uiDeps) {
       // Where the app has no terminal, the control is not there.
       await render({ onTerminal: undefined });
       assert.deepEqual(names(), ['文件', '新建会话']);
+      // The Session's menu, last: the app's own `contextMenu.button` over the app's `sessionHeader` menu where the app's factories are at hand; else the plugin's own
+      // control, opening the same menu through the app's service, below itself.
+      const menus = [];
+      await render({ openMenu: (target, point) => menus.push({ target, point }) });
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '更多操作']);
+      const more = buttons().at(-1);
+      assert.equal(more.getAttribute('aria-haspopup'), 'menu'); assert.ok(more.querySelector('svg') && more.textContent.trim() === '', 'one of the header\u2019s icon controls, with no words');
+      await clickOn(more);
+      assert.deepEqual([menus.at(-1).target.kind, menus.at(-1).target.value.sessionId, menus.at(-1).point.y >= 0], ['sessionHeader', native.id, true], 'opened for this Session, on the menu the app\u2019s own header opens, below the control');
+      const factoryCalls = [];
+      await render({ openMenu: undefined, renderFactorySlot: (name, props) => { factoryCalls.push([name, props]); return React.createElement('button', { 'data-factory-slot': name, 'aria-label': props.label }); } });
+      assert.deepEqual(factoryCalls, [['contextMenu.button', { target: { kind: 'sessionHeader', value: { sessionId: native.id } }, label: '更多操作', size: 'sm' }]], 'the app\u2019s own control is asked for, by name, with the app\u2019s own label and size');
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话', '更多操作']);
+      await render({ openMenu: undefined, renderFactorySlot: () => null });
+      assert.deepEqual(names(), ['打开远端终端', '文件', '新建会话'], 'where the app\u2019s control finds no menu registered it draws nothing, and the plugin draws none beside it');
 
       // What the Agent reports changes: a sub-agent that is done is no longer running, and nothing running is nothing shown.
       reported = { ...reported, items: [...reported.items, subagentItem('review the cache', 'completed'), subagentItem('tidy the docs', 'completed')] }; await tell();

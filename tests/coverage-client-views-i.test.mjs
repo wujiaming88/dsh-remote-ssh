@@ -213,14 +213,18 @@ if (!installed || !uiDeps) {
     Object.assign(answers, answered);
     const pool = shared || new SessionClientPool();
     if (!shared) disposers.push(() => pool.dispose());
-    const opened = [], sideChat = [], slots = [];
+    const opened = [], sideChat = [], slots = [], notices = [];
+    // The app's shared notice (`ctx.contextMenus.notify`), as the page is given it by the app: what the conversation could not do is said here, briefly.
     const page = await mount(ChatPane, { backend, clients: pool, preferences: { transcriptView: 'standard' }, busyEnter: 'queue',
       renderFactorySlot: (...args) => { slots.push(args); return null; }, openRemoteFile: path => { opened.push(path); },
-      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; }, ...props });
+      inputActions: { insertQuote() {} }, askInSideChat: value => { sideChat.push(value); return true; },
+      notify: (text, success, action) => { notices.push({ text, success, action }); }, ...props });
     const view = () => page.container.querySelector('.ra-acp');
     const editor = () => one(page.container, 'textarea.rssh-native-composer-input');
     const pane = () => page.container.querySelector('section.ra-acp-view');
-    return { ...page, backend, the, pool, opened, sideChat, slots, view, editor, pane,
+    return { ...page, backend, the, pool, opened, sideChat, slots, notices, view, editor, pane,
+      // What the notice was asked to say, in order.
+      said: () => notices.map(notice => notice.text),
       status: () => page.container.querySelector('.rssh-status'),
       notice: () => one(page.container, '.rssh-native-composer-noticeError'),
       alerts: () => all(page.container, '[role="alert"]').map(text).filter(Boolean) };
@@ -381,7 +385,8 @@ if (!installed || !uiDeps) {
       assert.equal(all(page.view(), '.rssh-native-draft-rail .rssh-native-file-card').length, 16, 'and fourteen more make the limit');
       await typeInto(page.editor(), 'see @read'); await settle(260);
       await keyOn(page.editor(), 'Enter');
-      assert.equal(text(page.notice()), '每条消息最多添加 16 个附件。', 'the limit is named');
+      assert.equal(page.said().at(-1), '每条消息最多添加 16 个附件。', 'the limit is named, by the app\u2019s notice');
+      assert.equal(page.notice(), null, 'and nothing stands in the composer');
       assert.equal(page.editor().value, 'see @read', 'and the mention stays, the file not having been attached');
       assert.equal(all(page.view(), '.rssh-native-draft-rail .rssh-native-file-card').length, 16, 'with still sixteen attached');
     } finally { await page.unmount(); }
@@ -417,10 +422,11 @@ if (!installed || !uiDeps) {
       // A folder is not a file.
       const folder = await dropped(page, [], { items: [{ webkitGetAsEntry: () => ({ isDirectory: true }) }] });
       assert.equal(folder.defaultPrevented, true);
-      assert.equal(text(page.notice()), '请选择普通文件，不支持目录或无效的文件条目。', 'and is refused, in so many words');
+      assert.equal(page.said().at(-1), '请选择普通文件，不支持目录或无效的文件条目。', 'and is refused, in so many words — by the app\u2019s notice, briefly');
       // An attachment the Agent cannot take is not attached.
       await dropped(page, [aFile('shot.png', 'png', 'image/png')]);
-      assert.equal(text(page.notice()), '当前 Agent 不支持此附件类型。', 'said by the composer, with nothing added');
+      assert.equal(page.said().at(-1), '当前 Agent 不支持此附件类型。', 'said by the app\u2019s notice, with nothing added');
+      assert.equal(page.notice(), null, 'and nothing stands in the composer');
       assert.doesNotMatch(names(), /shot\.png/);
       // What was attached goes with the message — a small text file as its text, a large one as the file the Host stored —
       // and nothing of the composer's own goes with it.
@@ -447,44 +453,71 @@ if (!installed || !uiDeps) {
       answered: { acpPermission: args => held ? held.promise : { ok: true, session: agent({ pendingElicitations: [question] }) },
         acpElicitation: () => ({ ok: true, session: agent() }) } });
     try {
-      const cards = () => all(page.view(), '.ra-acp-perm');
-      assert.equal(cards().length, 2, 'a permission request and a question are each drawn in place, above the composer');
-      assert.match(text(cards()[0]), /需要权限/, 'the request is named');
-      assert.match(text(cards()[0]), /npm test/, 'for the tool it is about');
-      assert.match(text(cards()[0]), /package\.json/, 'and where it acts');
-      assert.match(text(cards()[0]), /npm test 请求执行权限，请选择处理方式。/, 'in a sentence');
-      assert.deepEqual(all(cards()[0], '.ra-acp-perm-opts button').map(text), ['允许一次', '拒绝', '忽略'], 'with the options the Agent offered, and a way to dismiss it');
-      assert.equal(text(cards()[1]), 'Which file should hold the notes?File *Keep the old one提交回答拒绝回答', 'the question, its fields, and both ways to answer');
-      assert.equal(buttonNamed(cards()[1], '提交回答').disabled, true, 'a required field empty: it cannot be answered yet');
+      const approval = () => one(page.view(), '.rssh-approval'), asked = () => one(page.view(), '.ra-acp-perm');
+      const composer = () => one(page.view(), '.rssh-native-composer-stack');
+      assert.ok(approval() && asked(), 'a permission request and a question are each drawn in place');
+      assert.equal(one(page.view(), '.rssh-approval-seat .rssh-approval'), approval(), 'the request takes the composer\u2019s place, as an approval takes over the app\u2019s composer');
+      assert.equal(composer().hidden, true, 'and the composer under it is hidden, not taken away');
+      assert.equal(approval().getAttribute('aria-busy'), 'false');
+      assert.match(text(one(approval(), '.rssh-approval-strip')), /^等待审批$/, 'the strip says what waits');
+      assert.equal(text(one(approval(), '.rssh-approval-headline')), 'npm test', 'the reason the Agent gave is the headline, once');
+      assert.deepEqual(all(approval(), '.ra-acp-loc').map(text), ['package.json'], 'and where it acts');
+      assert.deepEqual(all(approval(), '.rssh-approval-actions button').map(text), ['忽略', '拒绝', '允许一次'], 'the options the Agent offered — the refusal before the grant — and a way to dismiss it');
+      assert.equal(text(asked()), 'Which file should hold the notes?File *Keep the old one提交回答拒绝回答', 'the question stays above, with its fields and both ways to answer');
+      assert.equal(buttonNamed(asked(), '提交回答').disabled, true, 'a required field empty: it cannot be answered yet');
       // While one answer is on its way, nothing can be answered twice.
       held = deferred();
-      await clickOn(buttonNamed(cards()[0], '允许一次'));
+      await clickOn(buttonNamed(approval(), '允许一次'));
       assert.deepEqual(page.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', optionId: 'allow' }], 'answering sends the Agent the option that was chosen');
-      for (const button of all(cards()[0], '.ra-acp-perm-opts button')) assert.equal(button.disabled, true, 'the request\'s buttons wait');
-      assert.equal(buttonNamed(cards()[1], '拒绝回答').disabled, false, 'while the question, whose own answer is not on its way, can still be answered');
+      for (const button of all(approval(), 'button')) assert.equal(button.disabled, true, 'the request\'s buttons wait');
+      assert.equal(approval().getAttribute('aria-busy'), 'true', 'and the card says its answer is on its way');
+      assert.equal(buttonNamed(asked(), '拒绝回答').disabled, false, 'while the question, whose own answer is not on its way, can still be answered');
       held.resolve({ ok: true, session: agent({ pendingPermissions: [], pendingElicitations: [question] }) }); held = null; await settle();
-      assert.equal(cards().length, 1, 'once the Agent reports the request settled, its card is gone');
-      assert.equal(buttonNamed(cards()[0], '拒绝回答').disabled, false, 'and the question can be answered');
+      assert.equal(one(page.view(), '.rssh-approval'), null, 'once the Agent reports the request settled, its card is gone');
+      assert.equal(composer().hidden, false, 'and the composer is back');
+      assert.equal(buttonNamed(asked(), '拒绝回答').disabled, false, 'and the question can be answered');
       // The question: filled in, then answered.
-      await typeInto(one(cards()[0], 'input[type="text"]'), 'notes.md');
-      await clickOn(one(cards()[0], 'input[type="checkbox"]'));
-      assert.equal(buttonNamed(cards()[0], '提交回答').disabled, false, 'with the required field filled');
-      await clickOn(buttonNamed(cards()[0], '提交回答')); await settle();
+      await typeInto(one(asked(), 'input[type="text"]'), 'notes.md');
+      await clickOn(one(asked(), 'input[type="checkbox"]'));
+      assert.equal(buttonNamed(asked(), '提交回答').disabled, false, 'with the required field filled');
+      await clickOn(buttonNamed(asked(), '提交回答')); await settle();
       assert.deepEqual(page.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q1', action: 'accept', content: { name: 'notes.md', keep: true } }], 'the answer carries what was filled in');
-      assert.equal(cards().length, 0, 'and no card remains once both are settled');
+      assert.equal(one(page.view(), '.ra-acp-perm'), null, 'and no card remains once both are settled');
       assert.ok(page.notice() === null, 'nothing failed on the way');
+      // The Host records the answer as it always did, without what was answered; while this conversation is on screen that record is drawn as the
+      // user\u2019s own message — the answer in the user\u2019s bubble, from what was submitted and nothing else (DSH 0.3.0-rc.1 QuestionReplyView.tsx).
+      await page.the.live(event(1, { type: 'elicitation_resolved', requestId: 'q1', action: 'accept' }));
+      const answered = one(page.view(), '.rssh-question-answer');
+      assert.ok(answered, 'the answer is drawn in the transcript, where the record of it stands');
+      assert.ok(one(answered, '.rssh-native-user-bubble[data-message-bubble]'), 'in the bubble of the user\u2019s own message');
+      assert.equal(answered.getAttribute('aria-label'), '问题与回答');
+      assert.deepEqual(all(answered, 'dt').map(text), ['File', 'Keep the old one'], 'each field of the question above what was answered');
+      assert.deepEqual(all(answered, 'dd').map(text), ['notes.md', '是']);
+      assert.equal(one(page.view(), '.rssh-flow-notice'), null, 'and not as a line of the flow besides');
     } finally { await page.unmount(); }
     // Dismissing a request is an answer too; declining a question is; and a refusal to take either is said.
     const next = await up(t, { snapshot: agent({ pendingPermissions: [permission], pendingElicitations: [question] }),
       answered: { acpPermission: () => refusal('agent_gone', 'The Agent is no longer running'), acpElicitation: args => ({ ok: true, session: agent({ pendingPermissions: [], pendingElicitations: [] }) }) } });
     try {
-      await clickOn(buttonNamed(one(next.view(), '.ra-acp-perm'), '忽略'));
+      await clickOn(buttonNamed(one(next.view(), '.rssh-approval'), '忽略'));
       assert.deepEqual(next.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', cancelled: true }], 'dismissing tells the Agent the request was cancelled');
       await settle();
       assert.equal(text(next.notice()), 'The Agent is no longer running', 'a refusal is said where the answer was given');
-      await clickOn(buttonNamed(all(next.view(), '.ra-acp-perm').at(-1), '拒绝回答')); await settle();
+      assert.equal(one(next.view(), '.rssh-approval-seat .rssh-native-composer-noticeError'), next.notice(), 'in the composer\u2019s place, above the card that is still waiting');
+      await clickOn(buttonNamed(one(next.view(), '.ra-acp-perm'), '拒绝回答')); await settle();
       assert.deepEqual(next.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q1', action: 'decline' }], 'declining is an answer too');
+      assert.equal(one(next.view(), '.rssh-question-answer'), null, 'a declined question is not an answer: nothing is drawn for it');
     } finally { await next.unmount(); }
+    // Read back from the Host\u2019s journal — which keeps no form answers (lib/acp.js: they can hold credentials) — an answered question is the
+    // line of the flow it always was: nothing is invented for the bubble that is no longer there to fill.
+    // The events as the Host's journal replays them: the question, then its resolution without what was answered.
+    const replayed = await up(t);
+    try {
+      await replayed.the.live(event(1, { type: 'elicitation', requestId: 'q9', message: 'Which?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } }),
+        event(2, { type: 'elicitation_resolved', requestId: 'q9', action: 'accept' }));
+      assert.equal(text(one(replayed.view(), '.rssh-flow-notice')), '提问已处理', 'the record of an answer, read back, says the question was handled');
+      assert.equal(one(replayed.view(), '.rssh-question-answer'), null, 'and draws no answer it does not have');
+    } finally { await replayed.unmount(); }
   });
 
   test('follow-ups the Agent suggests are offered under an idle conversation, and only those that are plain text; one fills the composer', async t => {
@@ -693,28 +726,34 @@ if (!installed || !uiDeps) {
     let history = () => new Promise(() => {});
     const page = await up(t, { answered: { acpEvents: args => args.beforeSeq == null ? { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } : history(args) } });
     try {
-      const status = () => one(page.view(), '.rssh-history-status');
-      assert.equal(text(status()), '向上滚动查看更早的消息', 'a conversation with earlier messages says they are there');
+      // DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:269-289: one button, whose visible state says what became of what came before.
+      const status = () => one(page.view(), '.rssh-history-older'), button = () => one(page.view(), '.rssh-history-button');
+      const shown = () => all(button(), 'span').filter(node => node.getAttribute('aria-hidden') !== 'true').map(text).join('');
+      assert.equal(shown(), '加载更早', 'a conversation with earlier messages offers to load them, in one button');
+      assert.equal(button().disabled, false); assert.equal(status().getAttribute('data-chat-history'), 'more');
+      assert.equal(all(button(), 'span').length, 4, 'the other states are kept in the button, hidden, so it keeps its width');
       const viewport = one(page.view(), '.ra-acp-messages');
       viewport.clientHeight = 200; viewport.scrollHeight = 1000; viewport.scrollTop = 100;
       const waiting = deferred(); history = () => waiting.promise;
       await use(viewport, new window.WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true }));
       assert.deepEqual(page.the.sent('acpEvents').at(-1), { id: 'acp-1', limit: 2000, turnWindow: { minTurns: 3 }, beforeSeq: 31 }, 'scrolling up asks for what came before the oldest message on screen');
       await settle(40);
-      assert.equal(text(status()), '向上滚动查看更早的消息', 'a page that arrives quickly is not announced');
+      assert.equal(shown(), '加载更早', 'a page that arrives quickly is not announced');
       await settle(200);
-      assert.equal(text(status()), '正在加载更早的消息…', 'one that takes its time is');
-      assert.equal(status().getAttribute('aria-busy'), 'true');
+      assert.equal(shown(), '正在加载', 'one that takes its time is');
+      assert.equal(button().getAttribute('aria-busy'), 'true'); assert.equal(status().getAttribute('data-chat-history'), 'loading');
       // The Host refuses.
       waiting.resolve(refusal('journal_unreadable', 'the journal cannot be read just now')); await settle(20);
-      assert.match(text(status()), /历史消息加载失败/, 'a failure is said');
-      assert.equal(one(status(), '[role="alert"]').title, 'the journal cannot be read just now', 'with the Host\'s reason where the pointer can read it');
-      assert.ok(buttonNamed(status(), '重试加载'), 'and a way to try again');
+      assert.equal(shown(), '加载失败，重试', 'a failure is said by the button that is pressed to try again');
+      assert.equal(button().disabled, false, 'and it can be');
+      assert.equal(button().getAttribute('title'), 'the journal cannot be read just now', 'with the Host\'s reason where the pointer can read it');
+      assert.equal(status().getAttribute('data-chat-history'), 'error');
       // Trying again works.
       history = () => ({ ok: true, events: older, cursor: { generation: 'g1', seq: 3 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 33 } }) });
-      await clickOn(buttonNamed(status(), '重试加载')); await settle(40); await flushFrames(); await settle(20);
+      await clickOn(button()); await settle(40); await flushFrames(); await settle(20);
       assert.equal(page.the.sent('acpEvents').at(-1).beforeSeq, 31, 'the same page is asked for again');
-      assert.match(text(status()), /已到达会话开头/, 'and with the start of the conversation on screen, that is said');
+      assert.equal(shown(), '已到会话开头', 'and with the start of the conversation on screen, the button says so');
+      assert.equal(button().disabled, true, 'and can be pressed no more'); assert.equal(status().getAttribute('data-chat-history'), 'start');
       assert.match(text(page.view()), /The very first question/, 'with what came before now on screen');
     } finally { await page.unmount(); }
     // A page that does not move the start back is not asked for again and again.
@@ -723,8 +762,15 @@ if (!installed || !uiDeps) {
       const viewport = one(stuck.view(), '.ra-acp-messages');
       viewport.clientHeight = 200; viewport.scrollHeight = 1000; viewport.scrollTop = 100;
       await use(viewport, new window.WheelEvent('wheel', { deltaY: -40, bubbles: true, cancelable: true })); await settle(40); await flushFrames(); await settle(20);
-      assert.match(text(one(stuck.view(), '.rssh-history-status')), /暂时无法加载更早的消息/, 'said so, rather than loading nothing again and again');
+      assert.equal(one(stuck.view(), '.rssh-history-button span:not([aria-hidden])').textContent, '加载失败，重试', 'said so by the button, rather than loading nothing again and again');
+      assert.equal(one(stuck.view(), '.rssh-history-button').getAttribute('title'), '暂时无法加载更早的消息', 'with the plugin\'s own sentence where the Host gave none');
     } finally { await stuck.unmount(); }
+    // A conversation that never had earlier pages: no button, and no sentence, at its top (the app draws the button for `hasMore || historyWasPartial` only).
+    const short = await up(t);
+    try {
+      assert.equal(one(short.view(), '.rssh-history-older'), null, 'nothing is said at the top of a short conversation');
+      assert.ok(one(short.view(), '.rssh-transcript-column'), 'whose messages are drawn as ever');
+    } finally { await short.unmount(); }
   });
 
   test('a subscription that drops is re-attached silently for a moment; if it stays down the bar appears with its reason, and Retry brings the conversation back and the focus with it', async t => {
@@ -832,7 +878,7 @@ if (!installed || !uiDeps) {
       // The Host cannot say where the workspace is: said too, and nothing is opened.
       backend = () => refusal('no_backend', 'the workspace is gone');
       await clickOn(buttonNamed(page.view(), 'notes.md')); await settle();
-      assert.equal(text(page.notice()), 'the workspace is gone', 'the Host\'s reason is shown');
+      assert.equal(page.said().at(-1), 'the workspace is gone', 'the Host\'s reason is shown, by the app\u2019s notice');
       assert.equal(page.opened.length, 2, 'and nothing more is opened');
     } finally { await page.unmount(); }
   });
@@ -862,7 +908,8 @@ if (!installed || !uiDeps) {
       // A refusal to change is said where the change was asked for.
       page.the.answer('acpSetMode', () => refusal('mode_refused', 'Plan is not available for this Agent'));
       await clickOn(mode()); await clickOn(one(page.container, '[data-menu-item-id="default"]')); await settle();
-      assert.equal(text(page.notice()), 'Plan is not available for this Agent', 'the Host\'s reason is shown');
+      assert.equal(page.said().at(-1), 'Plan is not available for this Agent', 'the Host\'s reason is shown, by the app\u2019s notice');
+      assert.equal(page.notice(), null, 'and nothing stands in the composer');
       assert.equal(mode().getAttribute('aria-label'), '模式: Plan', 'and the seat still shows the mode the Agent has');
     } finally { await page.unmount(); }
     // Stopping a running turn.
@@ -940,13 +987,14 @@ if (!installed || !uiDeps) {
           assert.deepEqual(page.the.sent('acpPrompt').at(-1).attachments, [{ path: 'notes.txt', name: 'notes.txt' }], `${language}: the file went to the Host by its path`);
           const prompt = page.the.streams.prompts.at(-1);
           prompt.send({ type: 'error', code: 'attachment_unsupported', message: 'Adapter does not support attachment type: resource' }); prompt.end(); await settle(40);
-          assert.equal(text(page.notice()), sentence, `${language}: the refusal is said in the page's own words, not in the Host's`);
+          assert.equal(page.said().at(-1), sentence, `${language}: the refusal is said in the page's own words, not in the Host's — by the app\u2019s notice`);
           assert.doesNotMatch(names(), /notes\.txt/, `${language}: and the file the Agent cannot take is not left half-attached`);
           assert.equal(page.editor().value, 'see ', `${language}: the words that were written are kept`);
           // What is left goes as it is: the message is sent again, with no file on it.
           await keyOn(page.editor(), 'Enter'); await settle(20);
           assert.deepEqual(page.the.sent('acpPrompt').at(-1).attachments, [], `${language}: with nothing attached`);
-          assert.equal(text(page.notice()), '', `${language}: and nothing left to complain of`);
+          assert.deepEqual(page.said(), [sentence], `${language}: and nothing more is said: the notice said the refusal once, and nothing stands in the composer`);
+          assert.equal(page.notice(), null);
         } finally { await page.unmount(); }
       }
     } finally { locale.t = words; }
@@ -1167,30 +1215,47 @@ if (!installed || !uiDeps) {
     const queue = [{ requestId: 'q1', text: 'while you work', attachments: [] }];
     const page = await up(t, { snapshot: agent({ busy: true, capabilities: steering, queuedMessages: queue }) });
     try {
-      const row = () => one(page.view(), '.rssh-native-queue-row'), said = () => one(page.view(), '.rssh-native-queue-error');
+      const row = () => one(page.view(), '.rssh-native-queue-row'), said = () => page.said().at(-1);
       const answer = outcome => page.the.answer('acpPromoteQueued', () => ({ ok: true, outcome, session: agent({ busy: true, capabilities: steering, queuedMessages: queue }) }));
       // An outcome that says the turn needed a new message to send it into.
       answer('promptRequired');
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
       assert.deepEqual(page.the.sent('acpPromoteQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q1' }], 'sending it into the turn now is asked of the Host');
-      // The row says in one sentence what became of the message; the Host's sentence that explains it is the row's hover text.
-      assert.equal(text(said()), '当前没有运行中的一轮，消息会在下一轮发送。', 'and the Host\'s reason is given in its own terms, in one sentence');
-      assert.equal(said().getAttribute('title'), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。');
+      // The notice says in one sentence what became of the message, in the Host's own terms (QueueDock.tsx:166-168 tells a refused action the same way);
+      // nothing stands in the list.
+      assert.equal(said(), '当前没有运行中的一轮，消息会在下一轮发送。', 'and the Host\'s reason is given in its own terms, in one sentence');
+      assert.equal(one(page.view(), '.rssh-native-queue-error'), null, 'said briefly, not as a standing row');
       // One that only says it was not sent.
       answer('rejected');
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
-      assert.equal(text(said()), '当前没有运行中的一轮，消息会在下一轮发送。', 'and an outcome that names no reason is not given one: it says what is known, in one sentence — that it was not sent into a turn');
-      assert.equal(said().getAttribute('title'), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。');
+      assert.equal(said(), '当前没有运行中的一轮，消息会在下一轮发送。', 'and an outcome that names no reason is not given one: it says what is known, in one sentence — that it was not sent into a turn');
       assert.equal(text(one(row(), '.rssh-native-queue-preview')), 'while you work', 'with the message still listed');
       assert.equal(buttonLabelled(row(), '立即发送').disabled, false, 'and able to be asked again');
     } finally { await page.unmount(); }
+  });
+
+  test('where the page is given no notice — a surface without the app\u2019s service — what could not be done is said where it happened, as before: by the composer\u2019s own line and the queue\u2019s own row', async t => {
+    const queue = [{ requestId: 'q1', text: 'while you work' }], steering = { steering: { supported: true } };
+    const plain = await up(t, { props: { notify: undefined }, snapshot: agent({ capabilities: { promptCapabilities: { image: true } } }), answered: { sessionFiles: () => ({ ok: true, entries: [{ name: 'notes.txt', type: 'file' }] }) } });
+    try {
+      await typeInto(plain.editor(), 'see @notes'); await settle(260); await keyOn(plain.editor(), 'Enter'); await settle();
+      await keyOn(plain.editor(), 'Enter'); await settle(20);
+      plain.the.streams.prompts.at(-1).send({ type: 'error', code: 'attachment_unsupported', message: 'Adapter does not support attachment type: resource' }); plain.the.streams.prompts.at(-1).end(); await settle(40);
+      assert.equal(text(plain.notice()), '当前 Agent 不支持此附件类型。', 'an attachment the Agent cannot take is said by the composer\u2019s own line');
+    } finally { await plain.unmount(); }
+    const waiting = await up(t, { props: { notify: undefined }, snapshot: agent({ busy: true, capabilities: steering, queuedMessages: queue }) });
+    try {
+      waiting.the.answer('acpPromoteQueued', () => ({ ok: true, outcome: 'promptRequired', session: agent({ busy: true, capabilities: steering, queuedMessages: queue }) }));
+      await clickOn(buttonLabelled(one(waiting.view(), '.rssh-native-queue-row'), '立即发送')); await settle();
+      assert.equal(text(one(waiting.view(), '.rssh-native-queue-error')), '当前没有运行中的一轮，消息会在下一轮发送。', 'and a promotion the Host did not make by the queue\u2019s own row');
+    } finally { await waiting.unmount(); }
   });
 
   test('a permission is not answered while the connection is down — the answer would go nowhere — but is once it is back; Stop pressed twice is asked of the Agent once', async t => {
     const permission = { requestId: 'p1', tool: { name: 'Bash', title: 'npm test', toolCallId: 'c1' }, options: [{ optionId: 'allow', name: '允许一次', kind: 'allow_once' }, { optionId: 'reject', name: '拒绝', kind: 'reject_once' }] };
     const page = await up(t, { snapshot: agent({ pendingPermissions: [permission] }), answered: { acpPermission: () => ({ ok: true, session: agent() }) } });
     try {
-      const card = () => one(page.view(), '.ra-acp-perm');
+      const card = () => one(page.view(), '.rssh-approval');
       await page.the.live(event(1, { type: 'session', session: { transportState: 'disconnected', remoteExecution: { id: 'owner-1', taskStatus: 'ready' }, lastTransportError: 'ssh: connect to host devbox port 22: timed out' } }));
       assert.equal(one(page.view(), '.rssh-connection-bar')?.dataset.kind, 'failed', 'the connection is down, and said so');
       await clickOn(buttonNamed(card(), '允许一次')); await settle();

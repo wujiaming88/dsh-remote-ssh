@@ -340,19 +340,36 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     });
     task.metadataPromise=request;
   }
-  ctx.effect(()=>ctx.contextMenus.register({id:'remote-session.actions',target:'remote-agent-session',order:100,
-    observe:()=>[ctx.sessions.list,ctx.workspaces.list,ctx.locale],
+  // The conversation's menu is the app's own header menu (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/ConversationSession.tsx:220-223 opens
+  // `sessionHeader`), which the header's control opens (src/client/conversation-header.js): what the app puts there stays — copying the Session's id,
+  // exporting its log, opening its folder, feedback — and the plugin's actions are registered on the same target, in the order the app's own Session
+  // menu has them (dsh-client-ui-workspace/src/client/session-actions/context-menus.tsx:44-90: pin, rename, fork, and the ending one apart, last, as its
+  // archive is). They come before the app's rows (orders below 100) and the ending one after all of them (700, in the menu's footer), so each group
+  // reads together. Only a remote Session has them: `getMetadata` says of any other that nothing applies.
+  let reading=null;
+  const metadataFor=(target,signal)=>{
+    // Both contributions of one menu are resolved together: what may be done to the Session is read once for them.
+    if(reading&&reading.sessionId===target.sessionId)return reading.promise;
+    const promise=getMetadata(target,signal).finally(()=>{if(reading?.promise===promise)reading=null;});
+    reading={sessionId:target.sessionId,promise};return promise;
+  };
+  const observe=()=>[ctx.sessions.list,ctx.workspaces.list,ctx.locale];
+  ctx.effect(()=>ctx.contextMenus.register({id:'remote-session.actions',target:'sessionHeader',order:50,observe,
     resolve:async(target,signal)=>{
-      const metadata=await getMetadata(target,signal);if(!metadata.remote)return[];
+      const metadata=await metadataFor(target,signal);if(!metadata.remote)return[];
       return[
-        {id:'rename',label:t(metadata.titleSync&&['failed','unknown'].includes(metadata.titleSync.status)?'session.renameUnsynced':'session.rename'),icon:{key:'workspace.rename'},commandId:'session.rename',disabled:metadata.closed===true,run:()=>openDialog('rename',metadata),failureLabel:t('session.renameFailed')},
         {id:'pin',label:t(metadata.pinned?'session.unpin':'session.pin'),icon:{key:metadata.pinned?'workspace.unpin':'workspace.pin'},disabled:metadata.archived===true,run:async()=>{
           const result=await api('sessionPin',{sessionId:target.sessionId,pinned:!metadata.pinned});if(!result.ok)throw new Error(formatError(result));
         },failureLabel:t('session.pinFailed')},
+        {id:'rename',label:t(metadata.titleSync&&['failed','unknown'].includes(metadata.titleSync.status)?'session.renameUnsynced':'session.rename'),icon:{key:'workspace.rename'},commandId:'session.rename',disabled:metadata.closed===true,run:()=>openDialog('rename',metadata),failureLabel:t('session.renameFailed')},
         {id:'fork',label:t('session.fork'),icon:{key:'workspace.fork'},disabled:metadata.archived===true||!metadata.canFork&&!metadata.activeForkOperation&&!metadata.forkOperation?.recoverable,
           run:()=>openDialog('fork',metadata),failureLabel:t('session.forkFailed')},
-        {id:'terminate',label:t('session.terminate'),disabled:metadata.canClose!==true,run:()=>openDialog('terminate',metadata),failureLabel:t('session.terminateFailed')},
       ];
+    }}));
+  ctx.effect(()=>ctx.contextMenus.register({id:'remote-session.terminate',target:'sessionHeader',order:700,observe,
+    resolve:async(target,signal)=>{
+      const metadata=await metadataFor(target,signal);if(!metadata.remote)return[];
+      return[{id:'terminate',label:t('session.terminate'),disabled:metadata.canClose!==true,separatorBefore:true,afterContent:true,run:()=>openDialog('terminate',metadata),failureLabel:t('session.terminateFailed')}];
     }}));
   ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'remote-session.actions',locale:NAMESPACE,
     inject:()=>({hooks:{actionDialog:source},dismissAction:()=>{

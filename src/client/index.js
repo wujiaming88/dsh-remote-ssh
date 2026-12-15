@@ -42,6 +42,7 @@ import nativeMessageCss from './native-message-view.css';
 import turnSummaryCss from './turn-summary-view.css';
 import nativeToolRowCss from './native-tool-row.css';
 import nativeComposerCss from './native-composer-view.css';
+import approvalCardCss from './approval-card.css';
 import queueCss from './native-queue-view.css';
 import nativeAttachmentCss from './native-attachment-view.css';
 import outputImageCss from './output-image.css';
@@ -71,14 +72,15 @@ function RemoteConversation(props) {
   useEffect(() => { props.viewShown?.(props.sessionId); return () => props.viewHidden?.(props.sessionId); }, [props.sessionId]);
   if (routing.sessionId !== props.sessionId) return null;
   return h('main', { className: 'rssh-conversation' },
-    // What the Session is, what it is doing, and the ways into its workspace that sit in the header (src/client/conversation-header.js).
-    // What can be done to the Session itself is the menu the app keeps for a conversation, opened on the conversation (src/client/session-actions.js).
+    // What the Session is, what it is doing, the ways into its workspace that sit in the header, and last its menu — the app's own control over the
+    // app's `sessionHeader` menu, which the plugin registers the conversation's actions on (src/client/conversation-header.js, session-actions.js).
     h(ConversationBar, { key: props.sessionId, title: title || t('acp.hero'), sessionId: props.sessionId, active: viewing,
       backend: routing.phase === 'remote' ? routing.value : null, clients: props.clients, useRemoteSessionStatuses: props.useRemoteSessionStatuses, useSessions: props.useSessions,
-      onTerminal: props.openTerminal, onFiles: props.toggleFiles,
+      onTerminal: props.openTerminal, onFiles: props.toggleFiles, renderFactorySlot: props.renderFactorySlot, openMenu: props.openMenu,
       newSession: routing.value?.workspace?.shellWorkspaceId && routing.value.backend ? h(NewRemoteSession, { workspaceId: routing.value.workspace.shellWorkspaceId,
         createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null }),
-    routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat })
+    // What the conversation could not do is said briefly by the app's own notice, handed down from the plugin's context (apply, below).
+    routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat, notify: props.notify })
       : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
       : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
         title: t(routing.phase === 'loading' ? 'session.setup.loading' : 'session.setup.loadFailed'),
@@ -114,7 +116,7 @@ export function apply(ctx) {
   installSessionStatus(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 
@@ -216,6 +218,10 @@ export function apply(ctx) {
   slots.inject('main.conversation', () => {
     let live = true;
     let disposeMain = null;
+    // The app's shared notice (a Toast from the context menu's overlay: `ctx.contextMenus.notify`), one function for as long as the plugin is applied.
+    const notify = (text, success, action) => ctx.contextMenus.notify(text, success, action);
+    // The app's context menu, opened for a target at a point of the viewport — for the header's menu control where the app's own button is not had.
+    const openMenu = (target, point) => ctx.contextMenus.open(target, point);
     // The Sessions the app is showing through this plugin's view right now.
     const shown = new Set();
     const show = active => {
@@ -226,7 +232,7 @@ export function apply(ctx) {
             openSession: id => ctx.uiWorkspace.openSession(id),
             toggleFiles: () => showFiles(ctx.sidebarRight, { files: filesElement(), sidebar: sidebar(), beside: sideChatElement() }),
             openRemoteFile: openFiles,
-            askInSideChat }) }, ConversationEntry);
+            askInSideChat, notify, openMenu }) }, ConversationEntry);
         else if (!active && disposeMain) { const dispose = disposeMain; disposeMain = null; dispose(); }
     };
     router = createBackendRouter({

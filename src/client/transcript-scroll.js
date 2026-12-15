@@ -256,7 +256,8 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
   // Keep upward intent after release so native touch inertia can reach the edge.
   const onTouchEnd=()=>{touchPoint.current=null;};
   const latest=()=>{interaction.current++;readingAnchor.current=null;scrollIntent.current=false;pointerScroll.current=false;pointerDirection.current=0;pointerY.current=null;wheelDirection.current=0;lastWheelTime.current=-Infinity;pagerRef.current.pause();setFollow(true);schedule();};
-  const retryHistory=()=>{viewportRef.current?.focus({preventScroll:true});setFollow(false);requestHistory({retry:true});};
+  // Asked for by the history button, to load what came before or, after a failure, to try again: one reader gesture from the top.
+  const loadEarlier=()=>{viewportRef.current?.focus({preventScroll:true});setFollow(false);requestHistory({retry:true});};
   function prepend(load) {
     if(pendingPrepend.current)return pendingPrepend.current;
     const viewport=viewportRef.current,content=contentRef.current;if(!viewport||!content)return Promise.resolve();
@@ -281,6 +282,6 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     pendingPrepend.current=task;
     return task;
   }
-  return {viewportRef,contentRef,following,showLatest,history:historyStatus,retryHistory,
+  return {viewportRef,contentRef,following,showLatest,history:historyStatus,loadEarlier,
     onScroll,onWheel,onKeyDown,onPointerDown,onTouchStart,onTouchMove,onTouchEnd,latest,prepend};
 }

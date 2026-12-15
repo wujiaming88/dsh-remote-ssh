@@ -1062,25 +1062,35 @@ button.rssh-stat-pill { cursor: pointer; }
 @media (hover: hover) {
   .rssh-jump-latest:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 }
-.rssh-history-status {
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.module.css (SHA-256 cdbc4555d4a91b00590df9a3d4d81072e19cce5e433f55261fa254b96c3d83a3),
+ * .older and .historyHidden: the top of the history is a centred row, and the states the button is not in are kept hidden in it. The
+ * button itself is the plugin's own quiet text button — the app styles none on it (its look there comes from the shell's base styles,
+ * which were not read); it keeps the type and colour of the sentence that stood here before. */
+.rssh-history-older {
+  overflow-anchor: none;
   display: flex;
-  align-items: center;
   justify-content: center;
-  gap: 8px;
   flex: none;
-  height: 32px;
   margin-bottom: 12px;
+}
+.rssh-history-hidden { visibility: hidden; }
+.rssh-history-button {
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: none;
   color: var(--dsw-alias-label-tertiary);
+  font: inherit;
   font-size: var(--dsh-content-font-size-tertiary, 12px);
   line-height: 20px;
+  cursor: pointer;
 }
-.rssh-history-status > span {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.rssh-history-button:disabled { cursor: default; }
+@media (hover: hover) {
+  .rssh-history-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 }
-.rssh-history-status > button { flex: none; }
+.rssh-history-button:focus-visible { outline: 2px solid var(--dsw-alias-border-l2); outline-offset: -2px; }
 .ra-acp-messages:focus-visible {
   outline: 2px solid var(--dsw-alias-border-l2);
   outline-offset: -2px;

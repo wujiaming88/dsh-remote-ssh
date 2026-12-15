@@ -344,9 +344,10 @@ if (!installed || !uiDeps) {
       assert.deepEqual([...region.querySelectorAll('[data-flow-kind]')].map(node => node.dataset.flowKind), ['user', 'assistant'], 'its conversation is drawn from what its client reports');
       assert.ok(region.querySelector('[data-flow-kind="assistant"] strong'), 'as Markdown');
       assert.equal(region.querySelector('.rssh-side-chat-start'), null, 'with no invitation: something has been said');
-      const cards = page.panel().querySelectorAll('.ra-acp-perm');
-      assert.equal(cards.length, 2, 'a permission request and a question are each drawn in place');
-      assert.match(cards[0].textContent, /npm test/, 'the permission names the tool');
+      const approval = page.panel().querySelector('.rssh-approval'), question = page.panel().querySelector('.ra-acp-perm');
+      assert.ok(approval && question, 'a permission request and a question are each drawn in place');
+      assert.match(approval.textContent, /npm test/, 'the permission says what the Agent asked to do');
+      assert.match(approval.textContent, /等待审批/, 'as the waiting-for-approval card, which takes no composer over here');
       await clickOn(page.button('允许一次'));
       assert.deepEqual(clients().at(-1).calls.find(call => call[0] === 'acpPermission'), ['acpPermission', { requestId: 'p1', optionId: 'allow' }], 'answering the request sends the answer as the Agent will read it');
       await clickOn(page.button('拒绝'));

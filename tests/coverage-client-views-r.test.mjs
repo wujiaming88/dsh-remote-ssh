@@ -380,7 +380,8 @@ if (!installed || !uiDeps) {
       const names = page.headerButtons().map(button => button.getAttribute('aria-label'));
       assert.equal(names.filter(label => label === word('zh', 'header.terminal')).length, 1, 'one control, named for the terminal');
       assert.equal(names.filter(label => label === word('zh', 'header.files')).length, 1, 'beside the one for the files');
-      assert.equal(page.headerButtons().length, 3, 'the header has these three controls and no other');
+      // and the Session's menu, last (the app\u2019s control, stood in for here by a button without a name).
+      assert.equal(page.headerButtons().length, 4, 'the header has these three controls, the Session\u2019s menu, and no other');
     } finally { await page.unmount(); }
   });
 
@@ -398,16 +399,20 @@ if (!installed || !uiDeps) {
       assert.ok(page.chat(), 'the conversation itself, for this conversation');
       assert.deepEqual(askedFor('acpEvents', 'id', 'acp-s1').length, 1, 'read from the Host for the conversation\u2019s Agent session');
       assert.equal(requests.filter(request => request.method === 'acpAttach').length, 1, 'and followed there');
-      // The header: a way to the files, and a new conversation where the workspace has a shell for one. The conversation\u2019s own menu is not in it: the app keeps that for the conversation, where it is opened on the conversation.
+      // The header: a way to the files, a new conversation where the workspace has a shell for one, and last the conversation\u2019s own menu — the app\u2019s control over the
+      // app\u2019s `sessionHeader` menu, as the app\u2019s own header keeps it (DSH 0.3.0-rc.1 ConversationSession.tsx:218-224).
       const header = () => $('header.rssh-conversation-header', page.container);
       // It is one of the app's own header controls, an icon with its name: the app's own header has no control with words.
       const newSession = $('.rssh-new-session button', header());
       assert.equal(newSession.getAttribute('aria-label'), zh['session.setup.new'], 'a new remote conversation can be started from here, and the control is still named for it');
       assert.equal(newSession.textContent, '', 'said by its icon, not by words'); assert.ok(newSession.querySelector('svg'), 'the app\u2019s own mark for a new conversation');
-      assert.equal($('[data-factory-slot="contextMenu.button"]', header()), null, 'no control of the header opens the conversation\u2019s menu');
-      assert.equal(page.headerButtons().some(button => button.textContent.trim() !== ''), false, 'and no control of it has words');
-      // The menu itself is the app's own, registered for a conversation and filled when it is opened (as a later test opens it).
-      assert.equal(app.menus.get('remote-session.actions')?.target, 'remote-agent-session', 'the Session\u2019s menu is registered with the app');
+      // The app\u2019s own menu control, asked of the app\u2019s factories by name for the menu the app\u2019s own header opens (the stand-in here draws its label as words; the app\u2019s draws an icon).
+      const more = $('[data-factory-slot="contextMenu.button"]', header());
+      assert.ok(more, 'the header\u2019s last control is the app\u2019s menu control'); assert.equal(more, page.headerButtons().at(-1));
+      assert.deepEqual([JSON.parse(more.getAttribute('data-target')).kind, JSON.parse(more.getAttribute('data-target')).value, more.textContent], ['sessionHeader', { sessionId: 's1' }, zh['header.more']], 'over the app\u2019s header menu, for this conversation, named as the app names it');
+      assert.equal(page.headerButtons().filter(button => !button.hasAttribute('data-factory-slot')).some(button => button.textContent.trim() !== ''), false, 'and no control the plugin draws itself has words');
+      // The menu itself is the app\u2019s own header menu, to which the plugin adds the conversation\u2019s actions; it is filled when it is opened (as a later test opens it).
+      assert.deepEqual([app.menus.get('remote-session.actions')?.target, app.menus.get('remote-session.terminate')?.target], ['sessionHeader', 'sessionHeader'], 'the conversation\u2019s actions are registered on the menu the header opens');
       assert.ok(app.entries('sidebar.session.row.trailing').some(entry => entry.options.id === 'remote-session.fork-status'), 'and what the plugin registers beside the rows of the session list is still there');
       // Each control is named for what it does. The files control has a name of its own — it borrowed the sidebar's
       // before the header was redrawn — and there is one that opens a terminal on the remote host.
@@ -417,7 +422,7 @@ if (!installed || !uiDeps) {
       // The app of this page offers no terminal service, so there is no control for a terminal: a capability the app
       // does not have is left out, never drawn as if it were there.
       assert.equal(page.headerButtons().some(button => button.getAttribute('aria-label') === word('zh', 'header.terminal')), false, 'and no control for a terminal');
-      assert.equal(page.headerButtons().length, 2, 'the header has these two controls and no other');
+      assert.equal(page.headerButtons().length, 3, 'the header has these two controls, the Session\u2019s menu, and no other');
       await clickOn(folder);
       assert.deepEqual(app.calls.openTab.at(-1), ['remote-files', {}], 'the sidebar being folded, it opens the files of the conversation there');
       // With the sidebar open and the files showing — and no side chat beside them — the same button folds the sidebar.
@@ -564,10 +569,13 @@ if (!installed || !uiDeps) {
     const page = await openConversation(app);
     try {
       // The conversation's menu, filled as the app fills it when the person opens it.
-      const menu = app.menus.get('remote-session.actions');
-      assert.equal(menu.target, 'remote-agent-session');
-      const items = await menu.resolve({ sessionId: 's1' });
-      assert.deepEqual(asked('sessionActions'), [{ sessionId: 's1' }], 'asked what may be done to this conversation');
+      // Both of the plugin\u2019s contributions to the app\u2019s header menu, resolved together as the app resolves them.
+      const [actions, ending] = await Promise.all(['remote-session.actions', 'remote-session.terminate'].map(id => app.menus.get(id).resolve({ sessionId: 's1' })));
+      assert.equal(app.menus.get('remote-session.actions').target, 'sessionHeader');
+      const items = [...actions, ...ending];
+      assert.deepEqual(asked('sessionActions'), [{ sessionId: 's1' }], 'asked once what may be done to this conversation');
+      assert.deepEqual(actions.map(item => item.id), ['pin', 'rename', 'fork'], 'the actions in the app\u2019s own order');
+      assert.deepEqual([ending[0].separatorBefore, ending[0].afterContent], [true, true], 'the ending one apart, in the menu\u2019s footer');
       const end = items.find(item => item.id === 'terminate');
       assert.equal(end.label, zh['session.terminate']); assert.equal(end.disabled, false, 'the Host says this one may be ended');
       // Chosen: the person is asked to confirm it.
@@ -624,9 +632,9 @@ if (!installed || !uiDeps) {
   test('loaded, the plugin registers with the app\u2019s context-menu service one contribution — for a kind of target of its own, which names a path of a conversation\u2019s workspace — and a glyph under the app\u2019s key for a menu item\u2019s icon, one for each of its items; unloaded, all of it is taken back', async () => {
     const app = boot();
     try {
-      // (The plugin registers other menus with the app too, for the rows of its sessions; this one is for the paths of a workspace.)
+      // (The plugin registers other menus with the app too — the Session\u2019s copy action, and its two contributions to the app\u2019s header menu; this one is for the paths of a workspace.)
       const contribution = app.menus.get('remote-files.path');
-      assert.deepEqual([app.menus.size, contribution.target, contribution.order], [3, 'remote-workspace-path', 100]);
+      assert.deepEqual([app.menus.size, contribution.target, contribution.order], [4, 'remote-workspace-path', 100]);
       assert.equal(typeof contribution.observe, 'function', 'it says what it reads, so that a menu opened in another language is asked again');
       assert.equal(typeof contribution.resolve, 'function');
       // The glyphs: registered for the seat the app declares for a menu item's icon, each under a key of the plugin's own — one for each

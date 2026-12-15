@@ -316,46 +316,96 @@ export function AcpElicitationCard(props) {
   );
 }
 
+// COPY: DSH 0.3.0-rc.1 dsh-client-ui-approval/src/client/ApprovalCard.tsx:44-106 (MIT): the strip that says the request waits, the
+// body — one group, a headline and a detail — the action row with the refusal on the left and the grant on the right, and Enter /
+// Escape for allow / refuse while the focus is inside the card. The sheet is approval-card.css (ApprovalPanel.module.css).
+// ADAPT: the app's card answers one of two decisions (allowed once, rejected) and may remember either. An ACP request carries the
+// options the Agent itself offered, each under the name the Agent gave it, and the plugin's own way to dismiss it. The shared factory
+// `conversation.approval.card` cannot express that — two buttons whose refusal keeps the app's own word, and a remember box that must
+// pair a persistent grant with a persistent refusal (contract/slots.ts:206-234) — so the structure is copied and the buttons are the
+// Agent's options: the dismissal, then the refusals, then the grants, the way forward last. Nothing is offered that the Agent did not.
+const ALLOW_ONCE = "allow_once", REJECT_ONCE = "reject_once";
+// ApprovalCard.tsx:96-101 draws the refusal before the grant. The Agent's options are put in that order by their kind, each group in
+// the order the Agent gave; what has neither kind keeps its place between the two.
+function approvalOptionsInOrder(options) {
+  const rank = option => [REJECT_ONCE, "reject_always"].includes(option.kind) ? 1 : option.kind === "allow_always" ? 3 : option.kind === ALLOW_ONCE ? 4 : 2;
+  return options.map((option, index) => ({ option, index }))
+    .sort((one, other) => rank(one.option) - rank(other.option) || one.index - other.index)
+    .map(entry => entry.option);
+}
+// The command the Agent's call names, read as the tool row reads it — unless it is what the headline already says (an adapter often
+// makes the command the title too).
+function approvalCommand(tool, headline) {
+  const raw = tool.rawInput;
+  const command = raw && typeof raw === "object" && !Array.isArray(raw) && !raw.truncated && typeof raw.command === "string" ? raw.command : "";
+  return command && command !== headline ? command : "";
+}
 export function AcpPermissionCard(props) {
-  var t = props.t;
-  var permission = props.permission || {};
-  var tool = permission.tool || {};
-  var options = Array.isArray(permission.options) ? permission.options : [];
-  var label = String(tool.title || tool.name || t("acp.tool"));
-  var locations = Array.isArray(tool.locations) ? tool.locations : [];
+  const t = props.t;
+  const permission = props.permission || {};
+  const tool = permission.tool || {};
+  const options = Array.isArray(permission.options) ? permission.options : [];
+  const busy = !!props.busy;
+  // The answer is on its way: the strip's dot turns (ApprovalCard.tsx:66, `answered`) and nothing can be answered twice.
+  const answered = !!props.pending;
+  const title = String(tool.title || ""), toolName = String(tool.name || "");
+  // ApprovalPanel.tsx:14: the headline is the reason the requester gave, or the app's own sentence naming the tool.
+  const headline = title || t("acp.permissionEscalation", { toolName: toolName || t("acp.tool") });
+  const command = approvalCommand(tool, headline);
+  const locations = Array.isArray(tool.locations) ? tool.locations : [];
   // A request that names no location but whose call's input names a path
   // shows that path, read the same way the tool row above reads it.
-  var inputPath = locations.length ? '' : toolInputPath(tool);
-  // Inline HITL group, not a modal. RunningTail owns the polite waiting announcement.
-  return h("div", { className: "ra-acp-perm", role: "group", "aria-label": t("acp.permissionTitle") },
-    h("div", { className: "ra-acp-perm-head" },
-      h(ui.Tag, { tone: "warning" }, t("acp.permissionTitle")),
-      h("span", null, label),
-      h(ui.StateDot, { state: "warning" })
-    ),
-    locations.length || inputPath ? h("div", { className: "ra-acp-locations" },
-      locations.map(function (loc, i) {
-        return h("span", { key: JSON.stringify([loc.path, loc.line, i]), className: "ra-acp-loc" },
-          String(loc.path || "") + (loc.line == null ? "" : ":" + loc.line));
-      }).concat(inputPath ? [h("span", { key: "input-path", className: "ra-acp-loc" }, inputPath)] : [])
-    ) : null,
-    h("div", { className: "ra-acp-role" }, t("acp.permissionDesc", { tool: label })),
-    h("div", { className: "ra-acp-perm-opts" },
-      options.map(function (option, i) {
-        var optionId = String(option.optionId || "");
-        return h(UiButton, {
-          key: option.optionId || i,
-          variant: option.kind === "allow_once" ? "primary" : "outline",
-          size: "sm", disabled: !!props.busy,
-          onClick: function () { props.onAnswer(permission, optionId); }
-        }, String(option.name || optionId));
-      }),
-      h(UiButton, {
-        variant: "outline", size: "sm", disabled: !!props.busy,
-        onClick: function () { props.onDismiss(permission); }
-      }, t("acp.dismiss"))
-    ),
-    h(AcpNativeDetails, { t: t, native: permission.native, nativeMeta: permission.nativeMeta })
-  );
+  const inputPath = locations.length ? "" : toolInputPath(tool);
+  const paths = locations.map((loc, i) => h("span", { key: JSON.stringify([loc.path, loc.line, i]), className: "ra-acp-loc" },
+    String(loc.path || "") + (loc.line == null ? "" : ":" + loc.line)));
+  if (inputPath) paths.push(h("span", { key: "input-path", className: "ra-acp-loc" }, inputPath));
+  // ApprovalCard.tsx:55: Enter allows, Escape refuses. A key alone never makes a decision that would persist — allow always, reject
+  // always — and never one the Agent did not offer: Enter is allowing once; Escape is refusing once, or, where no such option is
+  // offered, dismissing the request. Those are pressed on their buttons.
+  const enterOption = options.find(option => option.kind === ALLOW_ONCE);
+  const escapeOption = options.find(option => option.kind === REJECT_ONCE);
+  const answer = optionId => { if (!busy) props.onAnswer(permission, String(optionId || "")); };
+  const dismiss = () => { if (!busy) props.onDismiss(permission); };
+  const composing = React.useRef(false);
+  const compositionEnded = React.useRef(false);
+  const keydown = event => {
+    const element = event.target;
+    const within = selector => element && typeof element.closest === "function" ? element.closest(selector) !== null : false;
+    if (event.defaultPrevented || !event.currentTarget.contains(document.activeElement) || within('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return;
+    // A button is pressed by its own Enter; so is the raw details' summary, which must not answer for the person.
+    if (event.key === "Enter" && within('button, a[href], summary, [role="button"]')) return;
+    if (event.key !== "Enter" && event.key !== "Escape") return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // A key repeated, or one an input method is still composing with, is not an answer; 229 covers engines without isComposing.
+    if (event.repeat || composing.current || compositionEnded.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") { if (enterOption) answer(enterOption.optionId); }
+    else if (escapeOption) answer(escapeOption.optionId);
+    else dismiss();
+  };
+  const ordered = approvalOptionsInOrder(options);
+  return h("div", { className: "rssh-approval", "data-approval-key": permission.requestId || undefined, "aria-busy": answered,
+    onKeyDown: keydown,
+    onKeyUpCapture: () => { compositionEnded.current = false; },
+    onCompositionStartCapture: () => { composing.current = true; },
+    onCompositionEndCapture: () => { composing.current = false; compositionEnded.current = true; } },
+    h("div", { className: "rssh-approval-card" },
+      h("div", { className: "rssh-approval-strip" }, h(ui.StateDot, { state: answered ? "ongoing" : "warning" }), t("acp.approvalWaiting")),
+      h("div", { className: "rssh-approval-body", "data-approval-scroll": "", tabIndex: 0, role: "group", "aria-label": t("acp.approvalDetail") },
+        h("div", { className: "rssh-approval-headline" }, headline),
+        paths.length || command ? h("div", { className: "rssh-approval-detail" },
+          paths.length ? h("div", { className: "ra-acp-locations" }, paths) : null,
+          command ? h("div", { className: "rssh-approval-command" }, command) : null) : null,
+        h(AcpNativeDetails, { t, native: permission.native, nativeMeta: permission.nativeMeta })),
+      h("div", { className: "rssh-approval-actionRow" },
+        h("div", { className: "rssh-approval-actions" },
+          h(UiButton, { variant: "ghost", disabled: busy, onClick: dismiss }, t("acp.dismiss")),
+          ordered.map(option => h(UiButton, {
+            key: option.optionId, "data-option-kind": option.kind || undefined,
+            // The refusal turns red on hover as the app's one refusal does (ApprovalPanel.module.css .reject:hover).
+            className: [REJECT_ONCE, "reject_always"].includes(option.kind) ? "rssh-approval-reject" : undefined,
+            variant: option.kind === ALLOW_ONCE ? "primary" : "outline", disabled: busy,
+            onClick: () => answer(option.optionId)
+          }, String(option.name || option.optionId || "")))))));
 }
-

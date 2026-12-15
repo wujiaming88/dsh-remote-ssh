@@ -22,8 +22,11 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   // paragraph over the transcript, far from the file that was dropped.
   assert.doesNotMatch(body,/ra-acp-error|rssh-output-alert/,'no alert paragraph over the transcript');
   // (A listing of the conversations that failed is said after an intake notice, in the page's words by the Host's reason: coverage-client-views-t.test.mjs.)
-  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice\|\|listingSentence,\n\s+\/\/[^\n]*\n\s+noticeHint: pendingKind&&!sending\?t\('acp\.pendingSubmissionHint'\):undefined,/,
+  // While a permission request takes the composer's place (the composer kept mounted and hidden), the error is said once, in that place.
+  assert.match(body,/h\(NativeComposerView, \{[\s\S]*?\n\s+\/\/[^\n]*\n\s+error: state\.permissions\.length \? '' : error,\n\s+notice: pendingKind&&!sending\?t\('acp\.pendingSubmissionNotice'\):intakeNotice\|\|listingSentence,\n\s+\/\/[^\n]*\n\s+noticeHint: pendingKind&&!sending\?t\('acp\.pendingSubmissionHint'\):undefined,/,
     'the composer is given the error, and the pending-submission notice ahead of an intake notice, which is ahead of a failed listing');
+  assert.match(body,/state\.permissions\.length \? h\('div', \{ className: 'rssh-approval-seat' \},\n\s+\/\/[^\n]*\n\s+error \? h\('div', \{ className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert' \}, error\) : null,/,'the error is said in the composer\u2019s place while a permission request holds it');
+  assert.match(body,/h\('div',\{className:'rssh-native-composer-stack',hidden:!!state\.permissions\.length\}/,'the composer stays mounted under the card, hidden');
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
   assert.match(view,/error \? h\('div', \{className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'\}, error\) : null,\n\s+\/\/[^\n]*\n\s+notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status', title: noticeHint \|\| undefined\}, notice\) : null,\n\s+h\('div', \{\.\.\.cardProps/,
     'an error stands above the notice, both directly above the card');
@@ -60,7 +63,7 @@ test('the status bar sits in the composer area, not inside the transcript',()=>{
 });
 
 test('offline keeps transcript history and the true running state',()=>{
-  assert.match(body,/h\(Transcript,\{guardItems:true,items:state\.items,running:state\.running,turns:/);
+  assert.match(body,/h\(Transcript,\{guardItems:true,items:withQuestionAnswers\(state\.items,answers\),running:state\.running,turns:/);
   assert.doesNotMatch(body,/running:state\.running&&!remoteStatus\.offline/,'history is no longer hidden or frozen while offline');
 });
 

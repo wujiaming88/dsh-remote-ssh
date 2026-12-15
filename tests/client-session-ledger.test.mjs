@@ -215,7 +215,7 @@ test('the page asks only while the window is short, drops stale answers, and giv
   assert.match(pane, /const dock=dockState\(state,ledger\);\s*const tail=tailState\(state,ledger\);/, 'the same ledger for the two');
   assert.match(pane, /h\(RunningTail,\{state:tail,t\}\)/, 'the running line reads the merged turns');
   assert.match(side, /h\(RunningTail, \{ state: tailState\(state, ledger\), t \}\)/, 'and so does the side chat\'s');
-  assert.match(pane, /h\(Transcript,\{guardItems:true,items:state\.items,running:state\.running,turns:state\.turns,/, 'the conversation area keeps the turns the page itself loaded (see the test on why, below)');
+  assert.match(pane, /h\(Transcript,\{guardItems:true,items:withQuestionAnswers\(state\.items,answers\),running:state\.running,turns:state\.turns,/, 'the conversation area keeps the turns the page itself loaded (see the test on why, below)');
   assert.match(chat, /import \{ dockState, tailState \} from '\.\/session-ledger-model\.js';/);
   // the two counting pills read the whole; the context meter reads now
   assert.match(pane, /h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);

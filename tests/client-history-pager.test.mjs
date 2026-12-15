@@ -109,11 +109,15 @@ test('nested scroll geometry respects upward consumption and contained boundarie
   assert.equal(scrollBoxConsumesUpward({...inner,scrollHeight:300}),false);
   assert.equal(scrollBoxConsumesUpward({...inner,scrollHeight:300,overscrollBehaviorY:'contain'}),true);
 });
-test('UI replaces routine Load earlier button with feedback and an error-only retry',()=>{
+test('the top of the history is one button, in the app\u2019s states, and nothing stands there to explain scrolling',()=>{
   const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
   const chat=read('chat.js'),scroll=read('transcript-scroll.js'),css=read('styles.css'),transcript=read('transcript.js');
   assert.doesNotMatch(chat,/acp\.loadEarlier|rssh-history-control/);
-  assert.match(chat,/scroll.history.error\?h\(ui.Button/);assert.match(chat,/onClick:scroll.retryHistory/);
+  // DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:269-289: one button for loading, failing, the start; the other states hidden in it.
+  assert.match(chat,/className:'rssh-history-older','data-chat-history':historyState/);
+  assert.match(chat,/\[\['more',t\('acp.historyLoadOlder'\)\],\['loading',t\('acp.historyLoadingOlder'\)\],\['error',t\('acp.historyRetryOlder'\)\],\['start',t\('acp.historyStart'\)\]\]/);
+  assert.match(chat,/onClick:\(\)=>\{if\(state\.hasEarlier\)scroll\.loadEarlier\(\);\}/);
+  assert.doesNotMatch(chat,/rssh-history-status|acp\.historyScrollHint/,'the standing sentence about scrolling is gone');
   assert.match(chat,/tabIndex:0,role:'region','aria-label':t\('acp.messageHistory'\)/);
   assert.match(chat,/onKeyDown:scroll.onKeyDown/);assert.match(chat,/load:\(page,beforeApply,canApply\)=>client.history\(page.beforeSeq,\{beforeApply,canApply\}\)/);
   assert.match(scroll,/const beforeApply=/);assert.match(scroll,/anchors:measurements\(viewport,content\)/);
@@ -121,9 +125,9 @@ test('UI replaces routine Load earlier button with feedback and an error-only re
   assert.match(scroll,/pendingRestore.current=null;pendingPrepend.current=null;readingAnchor.current=null/);
   assert.match(scroll,/lifetime.current\+\+;pendingRestore.current=null;pendingPrepend.current=null;readingAnchor.current=null/);
   assert.match(scroll,/historyAnchorAdjustment\(saved.anchors/);assert.match(scroll,/isNestedScroll\(event\)/);
-  assert.match(css,/\.rssh-history-status\s*\{[^}]*height: 32px;/);
+  assert.match(css,/\.rssh-history-older\s*\{[^}]*justify-content: center;/);assert.match(css,/\.rssh-history-hidden \{ visibility: hidden; \}/);
   assert.match(css,/\.ra-acp-messages:focus-visible/);
-  for(const language of ['zh.js','en.js'])for(const key of ['messageHistory','historyScrollHint','historyLoading','historyFailed','historyNoProgress','historyRetry','historyStart'])assert.ok(read(language).includes(`acp.${key}`));
+  for(const language of ['zh.js','en.js'])for(const key of ['messageHistory','historyLoadOlder','historyLoadingOlder','historyFailed','historyNoProgress','historyRetryOlder','historyStart'])assert.ok(read(language).includes(`acp.${key}`));
   // Fast local pages must not flash a status label or repaint every Markdown row.
   assert.match(scroll,/globalThis\.setTimeout\([\s\S]*?180/);
   assert.match(scroll,/scrollHeight:viewport\.scrollHeight/);
