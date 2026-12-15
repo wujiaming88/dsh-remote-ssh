@@ -2,8 +2,9 @@
    from an earlier published bundle; re-read against the source in 3.0.0-rc.147, with no change to a rule).
    ADAPTATION: scoped names; static div without a false disclosure when no process
    exists or the selected view is always open (0.3.0 keeps a button and disables it), so
-   the fixed height is a min-height here; focus ring, 40px touch target, and honest
-   failed-step warning. Copyright (c) 2026 DeepSeek. MIT: THIRD_PARTY_NOTICES.md. */
+   the fixed height is a min-height here; focus ring and 40px touch target. The row has no
+   count of failed steps, as the app's has none (TurnProcessNodeView.tsx:27-30).
+   Copyright (c) 2026 DeepSeek. MIT: THIRD_PARTY_NOTICES.md. */
 .rssh-turn-summary {
   box-sizing: border-box;
   display: flex;
@@ -27,7 +28,6 @@ button.rssh-turn-summary { cursor: pointer; }
 .rssh-turn-summary[data-open] .rssh-turn-summary-chevron { transform: rotate(180deg); }
 .rssh-turn-summary-label { min-width: 0; overflow: hidden; font-size: inherit; line-height: calc(24px + var(--dsh-content-font-delta, 0px)); text-overflow: ellipsis; white-space: nowrap; }
 .rssh-turn-summary-number { font-family: var(--ds-font-family-code); font-variant-numeric: tabular-nums; }
-.rssh-turn-summary-warning { color: var(--dsw-alias-state-error-primary); }
 /* Keep source entries/keys in place; only process containers participate in
    the outer Turn disclosure. A collapsed empty wrapper must not leave flex gaps. */
 .rssh-turn-process-part[hidden], .rssh-process-group[hidden] { display: none; }

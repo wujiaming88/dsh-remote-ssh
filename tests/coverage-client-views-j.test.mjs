@@ -679,17 +679,22 @@ if (!installed || !uiDeps) {
       for (const [code, words] of ways) {
         refuse = Object.assign(new Error('failed'), { code });
         await clickOn(buttonLabelled(page.rows()[0], '立即发送')); await settle();
-        assert.equal(text(page.said()), t(words), 'a failure ' + code + ' is said in its own words');
+        // The row says in one sentence what became of the message; the sentence that explains it at length is the row's hover text.
+        assert.equal(text(page.said()), t(words + 'Short'), 'a failure ' + code + ' is said in its own words, in one sentence');
+        assert.equal(page.said().getAttribute('title'), t(words), 'with the full explanation as its hover text');
+        assert.ok(text(page.said()).length < t(words).length, 'shorter than the explanation');
         assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), 'one', 'with the message still listed');
         assert.equal(buttonLabelled(page.rows()[0], '立即发送').disabled, false, 'and able to be tried again');
       }
       refuse = new Error('failed without a reason');
       await clickOn(buttonLabelled(page.rows()[0], '立即发送')); await settle();
-      assert.equal(text(page.said()), '无法立即发送；消息仍在队列中，当前 turn 未被中断。', 'and one with no known reason says at least that much');
+      assert.equal(text(page.said()), '无法立即发送，消息仍在队列中。', 'and one with no known reason says at least that much');
+      assert.equal(page.said().getAttribute('title'), '无法立即发送；消息仍在队列中，当前 turn 未被中断。');
       // Removing can fail, and says the queue may not have changed.
       refuse = new Error('the queue is locked');
       await clickOn(buttonLabelled(page.rows()[0], '移除排队消息')); await settle();
       assert.equal(text(page.said()), '无法移除消息，队列状态尚未更改；它可能已开始发送。请等待状态刷新后重试。');
+      assert.equal(page.said().hasAttribute('title'), false, 'a removal\u2019s failure is not a 「立即发送」 sentence: shown as it is, with no hover text');
       assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), 'one', 'and the message is still listed');
       // So can saving a change: what was written is kept, and it can be tried again.
       await clickOn(buttonLabelled(page.rows()[0], '编辑排队消息'));
@@ -757,10 +762,12 @@ if (!installed || !uiDeps) {
       assert.equal(one(page.rows()[0], '.rssh-native-queue-lead') && all(page.rows()[0], '.rssh-native-queue-lead').length, 1, 'with the mark of the queue itself');
       // The turn has ended: a message cannot be sent into it now, and the control says so.
       await page.rerender(NativeQueueView, props({ items: [{ requestId: 'q2', text: 'two' }], canSendNow: false, sendNowReason: 'acp.queueSendNowNoTurn' })); await settle();
-      const sendNow = buttonLabelled(page.rows()[0], t('acp.queueSendNowUnsupported'));
-      assert.ok(sendNow, 'the control is there, named for why it cannot be used');
+      const sendNow = buttonLabelled(page.rows()[0], t('acp.queueSendNowNoTurnShort'));
+      assert.ok(sendNow, 'the control is there, named by the one sentence that says what becomes of the message and why');
       assert.equal(sendNow.disabled, true, 'and cannot be used');
-      assert.equal(sendNow.title, t('acp.queueSendNowNoTurn'), 'and gives the reason: there is no turn running to send into');
+      assert.equal(sendNow.title, t('acp.queueSendNowNoTurnShort'), 'its hover text is that sentence: there is no turn running to send into, so it goes with the next one');
+      assert.doesNotMatch(sendNow.title, /自动发送|未被中断/, 'the full explanation\u2019s further clauses are not in the hover text');
+      assert.equal(buttonLabelled(page.rows()[0], t('acp.queueSendNowUnsupported')), undefined, 'named by the actual reason, not as an unsupported adapter');
       assert.equal(buttonLabelled(page.rows()[0], '立即发送'), undefined, 'and is not offered as if it could be');
       // The last message is gone.
       await page.rerender(NativeQueueView, props({ items: [] })); await settle();

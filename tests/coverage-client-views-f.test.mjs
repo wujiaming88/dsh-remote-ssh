@@ -298,6 +298,47 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('the row of actions under the reply that closes the last Turn is always in reach; under an earlier reply, or when the last Turn ends without a reply, it waits for hover or focus', async () => {
+    // DSH 0.3.0-rc.1 TurnTailNodeView.tsx:36-42,62: `data-actions-reveal={endsWithResponse ? 'always' : 'hover'}`, where endsWithResponse asks that the
+    // Turn be the last one and that its last content be an assistant reply. Two completed Turns, each ending with a reply.
+    const second = JSON.stringify(['root', 'turn-2']), third = JSON.stringify(['root', 'turn-3']);
+    const done = { status: 'completed', startSeq: 1, endSeq: 9, startedAt: 1000, endedAt: 4000 };
+    const items = [item('user', 'u1', { text: 'First', seq: 1 }), reply('a1', 2, 'First answer.'),
+      item('user', 'u2', { turnId: 'turn-2', text: 'Second', seq: 3 }), item('assistant', 'a2', { turnId: 'turn-2', seq: 4, lastSeq: 4, text: 'Second answer.' })];
+    const turns = { [scope]: done, [second]: done };
+    const page = await openTranscript({ items, turns, running: false });
+    try {
+      const reveal = () => [...page.container.querySelectorAll('article.rssh-native-assistant')].map(article => article.getAttribute('data-actions-reveal'));
+      assert.deepEqual(reveal(), ['hover', 'always'], 'the last Turn ends with its reply: its row is in reach without hover; the earlier reply keeps the hover rule, as the app keeps it');
+      assert.ok(page.container.querySelectorAll('article.rssh-native-assistant .rssh-native-assistant-footer').length === 2, 'both replies have their row of actions');
+      // A third Turn ends with a tool call: the transcript's last item is not a reply, so no row is held in reach.
+      const withTool = [...items, item('user', 'u3', { turnId: 'turn-3', text: 'Third', seq: 5 }),
+        item('tool', 'k3', { turnId: 'turn-3', seq: 6, tool: { kind: 'execute', name: 'Bash', title: 'git status', sessionId: 'root', turnId: 'turn-3', toolCallId: 'c3', status: 'completed', locations: [] } })];
+      await page.rerender(Transcript, transcriptProps(withTool, { ...turns, [third]: done }, false));
+      assert.deepEqual(reveal(), ['hover', 'hover'], 'the last Turn does not end with a reply: as in the app, no row is held in reach');
+      // Its reply arrives: that reply's row is in reach, and the one before it goes back to hover.
+      await page.rerender(Transcript, transcriptProps([...withTool, item('assistant', 'a3', { turnId: 'turn-3', seq: 7, lastSeq: 7, text: 'Third answer.' })], { ...turns, [third]: done }, false));
+      assert.deepEqual(reveal(), ['hover', 'hover', 'always']);
+    } finally { await page.unmount(); }
+  });
+
+  test('a Turn with a failed step is summed up by how it ended and how long it took; the count of failed steps is not repeated on that row', async () => {
+    // DSH 0.3.0-rc.1 TurnProcessNodeView.tsx:27-30 has no count of failed steps; the failed step is its own red row in the group beneath,
+    // and the group's own heading still tells of it (transcript.js), so the summary row says no more than the app's does.
+    const items = [item('user', 'u1', { text: 'Run the build', seq: 1 }), doneTool('k1', 2), doneTool('k2', 3, { status: 'failed', title: 'npm test' }), reply('a1', 4, 'The build failed.')];
+    const page = await openTranscript({ items, turns: completed, running: false });
+    try {
+      const summary = page.container.querySelector('.rssh-turn-summary');
+      assert.ok(summary, 'the completed Turn has its one row');
+      assert.match(text(summary), /^已完成，用时 /);
+      assert.doesNotMatch(text(summary), /含失败记录|执行了命令/, 'neither a count of failed steps nor an activity title follows the duration — ' + text(summary));
+      assert.equal(summary.querySelector('.rssh-turn-summary-warning'), null);
+      assert.equal(summary.getAttribute('title'), text(summary) + ' · ' + t('flow.elapsedHint'));
+      assert.equal(groupsOf(page).length, 1, 'the steps are one group');
+      assert.equal(headingOf(groupsOf(page)[0]).querySelector('.rssh-flow-summary').textContent, '含失败记录 1', 'the group\u2019s own heading is where the failed step is counted, as before');
+    } finally { await page.unmount(); }
+  });
+
   // ---- A group while its Turn runs, and a Turn's end ----
   const liveTool = (key, seq, patch = {}) => tool(key, seq, { kind: 'execute', name: 'Bash', title: 'git status', toolCallId: 'c-' + key, status: 'in_progress', locations: [], ...patch });
   const doneTool = (key, seq, patch = {}) => tool(key, seq, { kind: 'execute', name: 'Bash', title: 'git status', toolCallId: 'c-' + key, status: 'completed', locations: [], ...patch });
@@ -446,6 +487,19 @@ if (!installed || !uiDeps) {
         assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'true', how + ': a group opens by its own heading');
         await clickOn(headingOf(groupsOf(page)[1])); await settle();
         assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', how + ': and closes by it');
+      } finally { await page.unmount(); }
+    }
+  });
+
+  test('a reply cut off by a stopped or an interrupted Turn wears one word, 「已停止」 or 「已中断」, with nothing to hover; a failed Turn\u2019s reply wears no badge', async () => {
+    // DSH 0.3.0-rc.1 AssistantMarkdown.tsx:153-155: the badge is 「已停止」 alone. The Host recorded no reason beyond the status here, so there is no hover text.
+    for (const [status, words] of [['cancelled', '已停止'], ['interrupted', '已中断'], ['failed', null]]) {
+      const page = await openTranscript({ items: [question(), thought('t1', 2), reply('a1', 3, 'Working on it.')], turns: { [scope]: { status, startSeq: 1, endSeq: 4, startedAt: 1000, endedAt: 4000 } }, running: false });
+      try {
+        const badge = page.container.querySelector('.rssh-native-assistant-stopped');
+        assert.equal(badge?.textContent ?? null, words, status + ': the badge is one word, or absent');
+        if (badge) { assert.equal(badge.hasAttribute('title'), false, status + ': nothing more to say, so no hover text'); assert.ok(badge.closest('article.rssh-native-assistant')); }
+        assert.doesNotMatch(text(page.container), /已结束，/, status + ': no sentence of explanation stands on the page');
       } finally { await page.unmount(); }
     }
   });
@@ -938,7 +992,8 @@ if (!installed || !uiDeps) {
       assert.doesNotMatch(text(page.container), /idle_unreported/);
       assert.deepEqual(groupsOf(page).map(group => group.hidden), [false, false], 'each group of the turn stays in view, as the person left it');
       assert.equal(startRow(page) !== null, true, 'and the row that says the Agent began the turn is still first in it');
-      assert.equal(endLabel(page).textContent, '已结束，Agent 未报告结束原因', 'the reply of the turn is marked with the same words');
+      assert.equal(endLabel(page).textContent, '已中断', 'the reply of the turn is marked as interrupted, in one word');
+      assert.equal(endLabel(page).getAttribute('title'), '已结束，Agent 未报告结束原因', 'and why the Host recorded it is the badge\u2019s hover text, as the row above says it');
       assert.equal(page.kind('user'), null);
     } finally { await page.unmount(); }
   });
@@ -962,7 +1017,8 @@ if (!installed || !uiDeps) {
     try {
       assert.ok(text(summaryOf(page)).startsWith('已结束，由新的消息接替'), 'the turn ended because the person sent a message: its row says so — ' + text(summaryOf(page)));
       assert.equal(summaryOf(page).tagName, 'DIV', 'it is no fold control: nobody reported this turn complete');
-      assert.equal(endLabel(page).textContent, '已结束，由新的消息接替', 'and its reply is marked with the same words');
+      assert.equal(endLabel(page).textContent, '已中断', 'and its reply is marked as interrupted, in one word');
+      assert.equal(endLabel(page).getAttribute('title'), '已结束，由新的消息接替', 'with why as its hover text');
       assert.deepEqual(page.rows().map(row => row.dataset.flowKind), ['process', 'assistant', 'user', 'assistant'], 'the person’s message follows as the next turn’s opening, a bubble of their own');
       assert.equal(page.container.querySelectorAll('.rssh-agent-turn-start').length, 1, 'and the turn the person began opens with no such row');
     } finally { await page.unmount(); }
@@ -1000,7 +1056,8 @@ if (!installed || !uiDeps) {
       assert.equal(startRow(page), null, 'still nothing about how it began');
       assert.ok(text(summaryOf(page)).startsWith('已结束，由新的消息接替'), 'but how it ended is known from its end record, and said — ' + text(summaryOf(page)));
       assert.doesNotMatch(text(summaryOf(page)), /用时/, 'with no duration: the start is not loaded, and no earlier time stands in for it');
-      assert.equal(endLabel(page).textContent, '已结束，由新的消息接替', 'and its reply is marked with the same words');
+      assert.equal(endLabel(page).textContent, '已中断', 'and its reply is marked as interrupted, in one word');
+      assert.equal(endLabel(page).getAttribute('title'), '已结束，由新的消息接替', 'with why as its hover text');
       assert.equal(page.container.querySelector('[data-flow-kind="system"]'), null, 'no row carries the reason word');
       assert.doesNotMatch(page.raw(), /superseded/);
     } finally { await page.unmount(); }

@@ -37,3 +37,13 @@ export function queueSendNowFailureKey(value) {
   if (code === 'steering_unsupported') return 'acp.queueSendNowUnsupported';
   return 'acp.queueSendNowFailed';
 }
+
+// The keys of the sentences that explain why a 「立即发送」 could not be done, and the key of the one sentence that says what became of the
+// message for each: the app's own hint for a 「插话发送」 it will not do is one sentence (DSH 0.3.0-rc.1, dsh-client-ui-conversation/src/client/
+// queue/QueueDock.tsx:329, 「仅运行中可插话发送」). The one sentence is what is seen — the hover text of the disabled button and the words of
+// the failure row — and the full sentence is the failure row's hover text. Any other key (a removal's or an edit's failure) has no shorter form.
+const SEND_NOW_SENTENCES = new Set(['acp.queueSendNowUnsupported', 'acp.queueSendNowNoTurn', 'acp.queueSendNowAlreadyStarted', 'acp.queueSendNowUnknown',
+  'acp.queueSendNowBusy', 'acp.queueSendNowContentUnsupported', 'acp.queueSendNowReference', 'acp.queueSendNowFailed']);
+export function queueSendNowShortKey(key) {
+  return SEND_NOW_SENTENCES.has(key) ? key + 'Short' : key;
+}

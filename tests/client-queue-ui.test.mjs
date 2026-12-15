@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
 import {resolveDeliveryMode,composerEnterGesture,deliveryConflicts} from '../src/client/composer-delivery-model.js';
-import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey} from '../src/client/native-queue-model.js';
+import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey,queueSendNowShortKey} from '../src/client/native-queue-model.js';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
 const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
@@ -34,6 +34,11 @@ test('an uncertain matching payload cannot switch delivery intent',()=>{
   assert.match(chat,/pendingKind&&gesture==='accelerated'&&deliveryConflicts/);
   assert.match(chat,/client.sendDraft\(pendingKind\?'retry':mode\)/);
   assert.match(chat,/pendingKind&&!sending\?t\('acp.pendingSubmissionNotice'\)/);
+  // The notice is one short line; the sentence that says what Send will do about it is the line's hover text (native-composer-view.js noticeHint).
+  assert.match(chat,/noticeHint: pendingKind&&!sending\?t\('acp.pendingSubmissionHint'\):undefined,/);
+  const composer=read('native-composer-view.js');
+  assert.match(composer,/notice \? h\('div', \{className: 'rssh-native-composer-notice', role: 'status', title: noticeHint \|\| undefined\}, notice\) : null/);
+  assert.match(zh['acp.pendingSubmissionNotice'],/^上次提交结果尚未确认$/);assert.match(zh['acp.pendingSubmissionHint'],/^发送按钮或 Enter/);
 });
 test('queue 0/1/N layout defaults to collapsed multi-row; action keeps it expanded',()=>{
   assert.equal(queuePresentation(0).visible,false);
@@ -68,7 +73,11 @@ test('queue Edit and Send now are exact-target, pessimistic and never cancel the
   assert.match(view,/inFlight\.current=true/);
   assert.match(view,/disabled:disabled\|\|!!busy\|\|!canSendNow/);
   assert.match(view,/disabled:disabled\|\|!!busy\|\|row\.textTruncated/);
-  assert.match(view,/sendNowReason\|\|'acp\.queueSendNowUnsupported'/);
+  // A 「立即发送」 that cannot be used is named and explained in hover text by one sentence saying what becomes of the message (QueueDock.tsx:329 has one sentence too).
+  assert.match(view,/queueSendNowShortKey\(sendNowReason\|\|'acp\.queueSendNowUnsupported'\)/);
+  assert.match(view,/title:queueSendNowShortKey\(error\)!==error\?t\(error\):undefined\},t\(queueSendNowShortKey\(error\)\)\)/);
+  for(const key of ['Unsupported','NoTurn','AlreadyStarted','Unknown','Busy','ContentUnsupported','Reference','Failed'])assert.equal(queueSendNowShortKey('acp.queueSendNow'+key),'acp.queueSendNow'+key+'Short');
+  for(const key of ['acp.queueSendNow','acp.queueRemoveFailed','acp.queueEditFailed',''])assert.equal(queueSendNowShortKey(key),key,'no shorter form: shown as it is');
   assert.equal(queueSendNowFailureKey({code:'queue_awaiting_turn'}),'acp.queueSendNowNoTurn');
   assert.equal(queueSendNowFailureKey({code:'promptRequired'}),'acp.queueSendNowNoTurn');
   assert.equal(queueSendNowFailureKey({code:'queue_already_started'}),'acp.queueSendNowAlreadyStarted');
@@ -108,5 +117,5 @@ test('public Host settings hook and separate native queue dock share composer ge
   for(const name of ['chat.js','index.js','native-queue-view.js','native-queue-model.js','composer-delivery-model.js'])parse(read(name),{ecmaVersion:'latest',sourceType:'module'});
 });
 test('new visible UI strings have both translations',()=>{
-  for(const key of ['queue','queueMessages','queueRemove','queueRemoving','queueRemoveFailed','queueTruncated','queueImageMetadata','queueEdit','queueSave','queueSaving','queueCancelEdit','queueEditFailed','queueEditTruncatedUnsupported','queueSendNow','queueSendingNow','queueSendNowUnsupported','queueSendNowFailed','queueSendNowNoTurn','queueSendNowAlreadyStarted','queueSendNowUnknown','queueSendNowBusy','queueSendNowContentUnsupported','retrySubmission','pendingSubmissionNotice','deliveryLocked'])for(const locale of [zh,en])assert.ok(locale['acp.'+key]);
+  for(const key of ['queue','queueMessages','queueRemove','queueRemoving','queueRemoveFailed','queueTruncated','queueImageMetadata','queueEdit','queueSave','queueSaving','queueCancelEdit','queueEditFailed','queueEditTruncatedUnsupported','queueSendNow','queueSendingNow','queueSendNowUnsupported','queueSendNowFailed','queueSendNowNoTurn','queueSendNowAlreadyStarted','queueSendNowUnknown','queueSendNowBusy','queueSendNowContentUnsupported','queueSendNowReference','queueSendNowUnsupportedShort','queueSendNowNoTurnShort','queueSendNowAlreadyStartedShort','queueSendNowUnknownShort','queueSendNowBusyShort','queueSendNowContentUnsupportedShort','queueSendNowReferenceShort','queueSendNowFailedShort','retrySubmission','pendingSubmissionNotice','pendingSubmissionHint','deliveryLocked','steerQueued','steerQueuedHint'])for(const locale of [zh,en])assert.ok(locale['acp.'+key],key);
 });

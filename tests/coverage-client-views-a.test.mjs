@@ -1290,11 +1290,27 @@ if (!installed || !uiDeps) {
     await press(trigger, 'Escape'); assert.equal(trigger.getAttribute('aria-expanded'), 'false', 'already closed: nothing more happens');
     await click(trigger); assert.equal(trigger.getAttribute('aria-expanded'), 'true'); await click(trigger); assert.equal(trigger.getAttribute('aria-expanded'), 'false');
 
-    await view.rerender(h(NativeMessageUsage, { tokens: null, label: 'Context', title: 'This turn', hint: 'Not reported', labels, t }));
-    assert.equal($('.rssh-turn-usage-trigger', view.container), null, 'no figures for the turn: no dialog to open');
+    // The app draws a usage pill only for a Turn whose tokens it has (TurnTailNodeView.tsx:75-77): with nothing reported there is no pill at all,
+    // and no reading with a dash in it.
+    await view.rerender(h(NativeMessageUsage, { tokens: null, usage: null, label: 'Context', title: 'This turn', hint: 'Not reported', labels, t }));
+    assert.equal(view.container.childElementCount, 0, 'no figures for the turn: no pill and no dialog');
+    assert.doesNotMatch(view.container.textContent, /\u2014/, 'no dash stands in for a figure nobody reported');
+    // A field the Agent did not report has no row in the dialog (TurnUsagePanel.tsx:68-94).
+    const partial = { total: 1200, input: 900, cacheRead: 300, cacheWrite: null, output: null, cacheHit: 25, model: null };
+    await view.rerender(h(NativeMessageUsage, { tokens: '1.2K', usage: partial, label: 'Context', title: 'This turn', hint: 'At the turn\u2019s end', labels, t }));
+    const partialTrigger = $('button.rssh-turn-usage-trigger', view.container);
+    assert.ok(partialTrigger, 'a report with a total and some fields is a pill that opens its figures');
+    assert.equal(textContent('.rssh-native-message-usage', view.container), 'Context 1.2K tok');
+    await click(partialTrigger);
+    assert.deepEqual(rowsOf('.rssh-turn-usage-row', view.container), [['Cache hit', '25%'], ['Input', '900 tok'], ['Cache read', '300 tok']], 'the rows are the reported fields only: no model, no cache write, no output, no dash');
+    assert.equal($('.rssh-turn-usage-panel', view.container).textContent.includes('\u2014'), false);
+    // Only a total was reported: the reading stands as it is, with nothing to open.
+    const totalOnly = { total: 500, input: null, cacheRead: null, cacheWrite: null, output: null, cacheHit: null, model: null };
+    await view.rerender(h(NativeMessageUsage, { tokens: '500', usage: totalOnly, label: 'Context', title: 'This turn', hint: 'At the turn\u2019s end', labels, t }));
+    assert.equal($('button.rssh-turn-usage-trigger', view.container), null, 'no rows to open: no control');
     const reading = $('.rssh-native-message-usage', view.container);
-    assert.equal(reading.tagName, 'SPAN'); assert.equal(reading.getAttribute('title'), 'Not reported'); assert.equal(reading.getAttribute('aria-label'), 'This turn: \u2014 tok');
-    assert.equal(reading.textContent, 'Context \u2014 tok', 'an unreported figure is a dash, never a zero');
+    assert.equal(reading.tagName, 'SPAN'); assert.equal(reading.getAttribute('title'), 'At the turn\u2019s end'); assert.equal(reading.getAttribute('aria-label'), 'This turn: 500 tok');
+    assert.equal(reading.textContent, 'Context 500 tok');
     await view.unmount();
   });
 
@@ -1343,7 +1359,10 @@ if (!installed || !uiDeps) {
     assert.equal(textContent('.rssh-native-user-quoteMark', quote), '\u201c'); assert.equal(textContent('.rssh-native-user-quoteText', quote), 'the first line\nof a quote');
     const bubble = $('.rssh-native-user-bubble', article);
     assert.equal(bubble.textContent, 'please change this'); assert.equal(bubble.getAttribute('data-message-bubble'), ''); assert.equal(bubble.getAttribute('data-text-interaction-source'), '');
-    assert.equal(textContent('.rssh-message-delivery', article), 'queued');
+    assert.equal(textContent('.rssh-message-delivery', article), 'queued'); assert.equal($('.rssh-message-delivery', article).hasAttribute('title'), false, 'a line with no longer explanation has no hover text');
+    await view.rerender(h(NativeUserMessage, { label: 'Your message', text: 'a queued one', delivery: 'Queued for the next turn', deliveryHint: 'The adapter cannot inject messages; queued for the next turn.' }));
+    assert.equal(textContent('.rssh-message-delivery', view.container), 'Queued for the next turn', 'the line says what became of the message, in a few words');
+    assert.equal($('.rssh-message-delivery', view.container).getAttribute('title'), 'The adapter cannot inject messages; queued for the next turn.', 'and the protocol\u2019s reason is its hover text');
     assert.ok(quote.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING, 'the quote is above the bubble');
 
     await view.rerender(h(NativeUserMessage, { label: 'Your message', text: 'a plain message\n\nwith two paragraphs' }));
@@ -1357,12 +1376,18 @@ if (!installed || !uiDeps) {
   });
 
   test('an assistant message marks its streaming and its interruption, with its actions in a footer when it has any', async () => {
-    const view = await mount(h(NativeAssistantMessage, { label: 'Agent reply', streaming: true, source: h('i', { className: 'the-source' }), body: h('p', null, 'Part of a reply'), actions: h('i', { className: 'the-actions' }), interrupted: 'Stopped' }));
+    const view = await mount(h(NativeAssistantMessage, { label: 'Agent reply', streaming: true, source: h('i', { className: 'the-source' }), body: h('p', null, 'Part of a reply'), actions: h('i', { className: 'the-actions' }),
+      interrupted: { text: 'Stopped', hint: 'The person stopped the turn' } }));
     const article = $('article.rssh-native-assistant', view.container);
-    assert.equal(article.getAttribute('aria-label'), 'Agent reply'); assert.equal(article.getAttribute('data-streaming'), ''); assert.equal(article.getAttribute('data-actions-reveal'), 'hover');
+    assert.equal(article.getAttribute('aria-label'), 'Agent reply'); assert.equal(article.getAttribute('data-streaming'), ''); assert.equal(article.getAttribute('data-actions-reveal'), 'hover', 'a reply that does not close the last Turn waits for hover or focus');
     assert.ok($('.the-source', article)); assert.equal(textContent('.rssh-native-assistant-body p', article), 'Part of a reply');
-    assert.equal(textContent('.rssh-native-assistant-stopped', article), 'Stopped', 'a reply that was cut off says so');
+    assert.equal(textContent('.rssh-native-assistant-stopped', article), 'Stopped', 'a reply that was cut off says so, in one word');
+    assert.equal($('.rssh-native-assistant-stopped', article).getAttribute('title'), 'The person stopped the turn', 'what the Host recorded of why is the badge\u2019s hover text');
     assert.ok($('.rssh-native-assistant-footer .the-actions', article));
+    await view.rerender(h(NativeAssistantMessage, { label: 'Agent reply', body: h('p', null, 'Part'), interrupted: { text: 'Stopped', hint: null } }));
+    assert.equal($('.rssh-native-assistant-stopped', article).hasAttribute('title'), false, 'a stop the Host needs no more to say: no hover text');
+    await view.rerender(h(NativeAssistantMessage, { label: 'Agent reply', body: h('p', null, 'Done'), actions: h('i', { className: 'the-actions' }), latest: true }));
+    assert.equal(article.getAttribute('data-actions-reveal'), 'always', 'the reply that closes the last Turn keeps its actions in reach, as the app\u2019s does (TurnTailNodeView.tsx:62)');
     await view.rerender(h(NativeAssistantMessage, { label: 'Agent reply', body: h('p', null, 'Done') }));
     assert.equal(article.hasAttribute('data-streaming'), false); assert.equal($('.rssh-native-assistant-stopped', article), null); assert.equal($('.rssh-native-assistant-footer', article), null);
     await view.unmount();
@@ -1401,11 +1426,15 @@ if (!installed || !uiDeps) {
     await press(trigger, 'Escape');
     assert.equal(panel.hidden, true, 'Escape on the trigger closes the dialog');
 
-    const rerender = usage => view.rerender(h(UsageMeter, { state: { usage } }));
+    const rerender = (usage, config) => view.rerender(h(UsageMeter, { state: { usage, config } }));
     await rerender({ used: 0, size: 100000 });
     assert.equal(textContent('.rssh-meter-reading', view.container), '0%');
     await click($('.rssh-meter-trigger', view.container));
-    assert.deepEqual(rowsOf('.rssh-meter-row', view.container), [[t('usage.model'), t('usage.unreported')], [t('usage.reasoning'), t('usage.unreported')], [t('usage.mode'), t('usage.unreported')]], 'what no one reported is said to be unreported, not shown as nothing');
+    assert.deepEqual(rowsOf('.rssh-meter-row', view.container), [], 'the Agent named neither the model nor the reasoning level nor the mode: the dialog has no row for them, and no 「尚未报告」');
+    assert.doesNotMatch(textContent('.rssh-meter-panel', view.container), /尚未报告|Not reported/);
+    // One of the three named: one row.
+    await rerender({ used: 0, size: 100000 }, { model: 'ark/deepseek-flash' });
+    assert.deepEqual(rowsOf('.rssh-meter-row', view.container), [[t('usage.model'), 'ark/deepseek-flash']], 'a field that was reported keeps its row, alone');
     await rerender({ used: 120, size: 100 });
     assert.equal($('.rssh-meter-trigger', view.container).getAttribute('data-tone'), 'error', 'over the capacity: an error');
     assert.equal(textContent('.rssh-meter-reading', view.container), '120%', 'the reading is the true share');

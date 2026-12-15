@@ -170,10 +170,13 @@ test('a queued message of a running Hermes turn cannot be sent into the turn, an
     const t2 = (key, params) => (words[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params?.[name]));
     const tree = mount(NativeQueueView, { items: [{ requestId: 'r1', text: 'and then this' }], disabled: false, canSendNow, sendNowReason: running ? '' : 'acp.queueSendNowNoTurn',
       onRemove() {}, onEdit() {}, onSendNow() {}, t: t2 }, newHooks());
-    const sendNow = nodes(tree, node => node.type === 'button' && node.props?.title === words['acp.queueSendNowUnsupported'])[0];
-    assert.ok(sendNow, `${lang}: the row names why it cannot be sent now`);
+    // The disabled control's hover text is one sentence saying what becomes of the message and why; the app's own is one sentence too (QueueDock.tsx:329).
+    const sendNow = nodes(tree, node => node.type === 'button' && node.props?.title === words['acp.queueSendNowUnsupportedShort'])[0];
+    assert.ok(sendNow, `${lang}: the row names, in one sentence, why it cannot be sent now and when it is sent instead`);
     assert.equal(sendNow.props.disabled, true);
-    assert.match(words['acp.queueSendNowUnsupported'], lang === 'zh' ? /本轮结束后发送/ : /sent after this turn/);
+    assert.match(words['acp.queueSendNowUnsupportedShort'], lang === 'zh' ? /本轮结束后发送/ : /sent after this turn/);
+    assert.equal(sendNow.props['aria-label'], words['acp.queueSendNowUnsupportedShort'], 'and its accessible name is the same sentence');
+    assert.match(words['acp.queueSendNowUnsupported'], lang === 'zh' ? /不会中断当前 turn/ : /not interrupted/, 'the full explanation keeps its further clauses, for the failure row\'s hover text');
   }
   await none();
 });

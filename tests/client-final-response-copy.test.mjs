@@ -116,7 +116,7 @@ test('assistant renderer omits intermediate action containers and copies only fi
   const state=events.reduce(reduceEvent,initialState()),copyableResponses=completedResponseCopyKeys(state.items,state.turns);
   const projected=transcriptEntries(state.items,{turns:state.turns}),entries=new Map(projected.filter(entry=>entry.kind==='item').map(entry=>[entry.key,entry]));
   const dependencies={h,turns:state.turns,running:false,activeScope:null,copyableResponses,copyLabels:{},labels:{markdown:{}},fallback:null,id:'id',t:key=>key,
-    ancestors:[],rootSessionId:undefined,attachmentContext:null,
+    ancestors:[],rootSessionId:undefined,attachmentContext:null,latestReply:'g:4',
     turnMessageMeta: turn => ({tokens:'46.9M',time:'17:10',dateTime:'2026-11-26T09:10:00.000Z'}),
     // No path of this conversation was reported by a tool, so the text of a reply is not given the way to a file (path-mentions.js).
     // The text of a reply is drawn by the body (src/client/native-body.js), which decides between the app's own Markdown and the plugin's.
@@ -126,8 +126,10 @@ test('assistant renderer omits intermediate action containers and copies only fi
   const draw=item=>render(item,entries.get(item.key),...Object.values(dependencies));
   const intermediate=draw(state.items.find(item=>item.key==='g:2'));
   assert.equal(intermediate.props.actions,null);
+  assert.equal(intermediate.props.latest,false,'an earlier reply does not close the last Turn: its actions wait for hover or focus');
   const final=draw(state.items.find(item=>item.key==='g:4'));
   assert.equal(final.props.actions.type,'Actions');
+  assert.equal(final.props.latest,true,'the reply that closes the last Turn keeps its actions in reach (TurnTailNodeView.tsx:62)');
   assert.deepEqual(final.props.actions.props.children.map(child=>child.type),['Copy','Usage','Time']);
   assert.equal(final.props.actions.props.children[0].props.text,'Final answer.');
   assert.doesNotMatch(final.props.actions.props.children[0].props.text,/Let me check/);

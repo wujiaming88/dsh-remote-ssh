@@ -1154,6 +1154,11 @@ button.rssh-stat-pill { cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ReasoningRow.module.css .summary[data-streaming] (the summary fades at its end while
+   the thought streams) and TextShimmer.module.css .sweep (its colour): the words are swept by disclosure.js RunningText, which is the app's
+   TextShimmer; the row says 「运行中」 to screen readers only (thought.js). */
+.rssh-thought-summary[data-streaming] { mask-image: linear-gradient(to right, black calc(100% - 48px), transparent); }
+.rssh-thought-summary .rssh-running-sweep { color: var(--dsw-alias-label-shimmer); }
 /* COPY: ReasoningRow.module.css thinkBody and native Markdown compact
    _13jw0 (2155–2178); the local safe renderer does not expose variant=compact. */
 .rssh-thought-body {

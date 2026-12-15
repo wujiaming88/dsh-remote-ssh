@@ -70,6 +70,15 @@ function turnEndKey(turn) {
 // What a reply's own row says of how its Turn ended when the Turn did not complete: the Turn's row's words.
 export function turnEndText(turn,t) { return t(turnEndKey(turn)); }
 
+// What a reply's own badge says of how its Turn ended: one word, by the Turn's status — 「已停止」 for a Turn that was stopped and 「已中断」 for
+// one that was interrupted (DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx:153-155 marks a reply a stopped Turn cut
+// off with 「已停止」 alone). Why the Host recorded an interruption — the Agent reported no end, or a new message took the Turn over — is the
+// badge's hover text, not its words.
+export function turnEndBadge(turn,t) {
+  const text=t(turn.status==='cancelled'?'flow.stopped':'flow.interrupted'),words=turnEndText(turn,t);
+  return {text,hint:words===text?null:words};
+}
+
 // Numeric fragments let the native-style view use tabular code-font digits.
 export function turnSummaryText(summary,t) {
   const seconds=summary.seconds;

@@ -33,17 +33,17 @@ export function turnUsageText(usage) {
   return `${formatTokens(usage.total)} tok`;
 }
 
+// The app's dialog gives a row to a field only when it was reported (DSH 0.3.0-rc.1, dsh-client-ui-chat/src/client/chat/TurnUsagePanel.tsx:68-94:
+// the model, the cache hit, the cache read and the cache write each by their own condition); a field nobody reported has no row, not a dash.
 export function turnUsageRows(usage, labels) {
   if (!usage) return [];
-  const tok = value => value === null ? '—' : `${formatTokens(value)} tok`;
-  return [
-    [labels.model, usage.model || '—'],
-    [labels.cacheHit, usage.cacheHit === null ? '—' : formatPercentage(usage.cacheHit)],
-    [labels.input, tok(usage.input)],
-    [labels.cacheRead, tok(usage.cacheRead)],
-    [labels.cacheWrite, tok(usage.cacheWrite)],
-    [labels.output, tok(usage.output)],
-  ];
+  const rows = [];
+  if (usage.model) rows.push([labels.model, usage.model]);
+  if (usage.cacheHit !== null) rows.push([labels.cacheHit, formatPercentage(usage.cacheHit)]);
+  for (const [name, value] of [[labels.input, usage.input], [labels.cacheRead, usage.cacheRead], [labels.cacheWrite, usage.cacheWrite], [labels.output, usage.output]]) {
+    if (value !== null) rows.push([name, `${formatTokens(value)} tok`]);
+  }
+  return rows;
 }
 
 export function formatTurnTime(ms) {

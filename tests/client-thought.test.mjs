@@ -61,6 +61,12 @@ test('reasoning uses a lightweight disclosure rather than a framed UI button',()
   assert.match(source,/renderFactorySlot\('conversation.chat.reasoning.content',\{text:item.text,running\}\)/);
   assert.doesNotMatch(source,/ui.MarkdownText/);
   assert.match(chat,/running:thoughtIsStreaming\(item,items,running\)/);
+  // DSH 0.3.0-rc.1 ReasoningRow.tsx:94: 「运行中」 is for screen readers only, in a hidden span outside the row's button; the running state is
+  // the sweep of the summary (:71-75), drawn by the plugin's copy of the app's TextShimmer (disclosure.js RunningText).
+  assert.match(source,/^import \{DisclosureLeading,RunningText,requestReadingIntent\} from '\.\/disclosure\.js';/m);
+  assert.match(source,/'data-running':running\?'':undefined,'data-open':open\?'':undefined\},\s*running\?h\('span',\{className:'rssh-flow-sr'\},t\('acp\.running'\)\):null,\s*h\('button',\{ref:trigger/);
+  assert.doesNotMatch(source,/rssh-flow-status/);
+  assert.match(source,/h\('span',\{className:'rssh-thought-summary','data-streaming':running\?'':undefined,title:summary\},running\?h\(RunningText,\{shimmer:true,pieces:summary\}\):summary\)/);
 });
 test('secondary typography, non-shrinking rows and reduced-motion are explicitly styled',()=>{
   const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
@@ -73,6 +79,10 @@ test('secondary typography, non-shrinking rows and reduced-motion are explicitly
   const processCss=readFileSync(new URL('../src/client/tool-stream.css',import.meta.url),'utf8');
   assert.doesNotMatch(css,/animation:[^;]*rssh-thought-shimmer/);assert.match(processCss,/prefers-reduced-motion: reduce/);
   assert.match(processCss,/\.rssh-flow-status\[data-active\]/);
+  // ReasoningRow.module.css .summary[data-streaming] (the fade at the summary's end while streaming) and TextShimmer.module.css .sweep (its colour).
+  assert.match(css,/\.rssh-thought-summary\[data-streaming\] \{ mask-image: linear-gradient\(to right, black calc\(100% - 48px\), transparent\); \}/);
+  assert.match(css,/\.rssh-thought-summary \.rssh-running-sweep \{ color: var\(--dsw-alias-label-shimmer\); \}/);
+  assert.match(css,/0\.3\.0-rc\.1[\s\S]{0,400}ReasoningRow\.module\.css[\s\S]{0,200}TextShimmer\.module\.css/);
   // The leading box and its glyph are DSH 0.3.0-rc.1's DisclosureRow.module.css (.leading, .leading svg): 16px and 14px, each riding the body font delta, 6px after the box.
   assert.match(processCss,/0\.3\.0-rc\.1[\s\S]*DisclosureRow\.module\.css/);assert.doesNotMatch(processCss,/0\.2\.2-rc\.5/);
   assert.match(processCss,/\.rssh-disclosure-leading \{ position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: calc\(16px \+ var\(--dsh-content-font-delta, 0px\)\); height: calc\(16px \+ var\(--dsh-content-font-delta, 0px\)\); margin-right: 6px; padding: 0; border: none; background: none; color: inherit; \}/);

@@ -91,7 +91,11 @@ test('affordances, activity and focus are visible without hover or animation',()
   assert.doesNotMatch(css,/@keyframes[^\n]*shimmer|animation:[^;]*shimmer/);
   assert.doesNotMatch(thoughtCss,/animation:[^;]*rssh-thought-shimmer/);
   assert.match(disclosure,/className:failed\?'rssh-flow-failure':'rssh-flow-status'/);
-  assert.match(thought,/className:'rssh-flow-status','data-active':''/);
+  // DSH 0.3.0-rc.1 ReasoningRow.tsx:94: a running thought says so to screen readers only, in a hidden span outside the row's button; its visible
+  // running state is the sweep of its summary (RunningText), not a word.
+  assert.match(thought,/running\?h\('span',\{className:'rssh-flow-sr'\},t\('acp\.running'\)\):null,\s*h\('button',\{ref:trigger/);
+  assert.doesNotMatch(thought,/rssh-flow-status/);
+  assert.match(css,/\.rssh-flow-sr \{ position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect\(0,0,0,0\); white-space: nowrap; \}/);
   for(const [source,selector] of [[css,'rssh-flow-toggle'],[thoughtCss,'rssh-thought-toggle']]){
     // The app's ring form (dsh-client-ui-theme/src/styles/focus.css): ring width and ring colour tokens over the business blue, never a colour 0.3.0 does not define.
     assert.match(source,new RegExp('\\.'+selector+':focus-visible \\{[^}]*outline: var\\(--dsw-focus-ring-width\\) solid var\\(--dsw-focus-ring-color, var\\(--dsw-alias-state-business-primary\\)\\);[^}]*outline-offset: 2px'));

@@ -1173,11 +1173,14 @@ if (!installed || !uiDeps) {
       answer('promptRequired');
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
       assert.deepEqual(page.the.sent('acpPromoteQueued'), [{ id: 'acp-1', dshSessionId: 'dsh-1', targetRequestId: 'q1' }], 'sending it into the turn now is asked of the Host');
-      assert.equal(text(said()), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。', 'and the Host\'s reason is given in its own terms');
+      // The row says in one sentence what became of the message; the Host's sentence that explains it is the row's hover text.
+      assert.equal(text(said()), '当前没有运行中的一轮，消息会在下一轮发送。', 'and the Host\'s reason is given in its own terms, in one sentence');
+      assert.equal(said().getAttribute('title'), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。');
       // One that only says it was not sent.
       answer('rejected');
       await clickOn(buttonLabelled(row(), '立即发送')); await settle();
-      assert.equal(text(said()), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。', 'and an outcome that names no reason is not given one: it says what is known, that it was not sent into a turn');
+      assert.equal(text(said()), '当前没有运行中的一轮，消息会在下一轮发送。', 'and an outcome that names no reason is not given one: it says what is known, in one sentence — that it was not sent into a turn');
+      assert.equal(said().getAttribute('title'), '当前没有可注入的运行中 turn：本轮可能刚结束，或 Adapter 要求通过新 prompt 发送。消息仍在队列中，会在下一个 turn 自动发送，当前 turn 未被中断。');
       assert.equal(text(one(row(), '.rssh-native-queue-preview')), 'while you work', 'with the message still listed');
       assert.equal(buttonLabelled(row(), '立即发送').disabled, false, 'and able to be asked again');
     } finally { await page.unmount(); }

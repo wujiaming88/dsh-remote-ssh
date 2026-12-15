@@ -19,15 +19,18 @@ export function NativeMessageCopy({text,labels,iconOnly=true}) {
 }
 export function NativeMessageUsage({tokens,usage,label,title,hint,labels,t}) {
   const [open,setOpen]=React.useState(false);
-  const reading=tokens===null?'—':tokens;
+  // The app draws its usage pill only for a Turn whose tokens it has (TurnTailNodeView.tsx:75-77) and its dialog lists a field only when it was
+  // reported (TurnUsagePanel.tsx:68-94, message-meta-model.js turnUsageRows): with nothing reported there is no pill and no row with a dash.
+  if(!usage||tokens===null)return null;
   const total=turnUsageText(usage);
-  const content=[h(NativeIcon,{key:'icon',name:'stats',size:14,'aria-hidden':true}),h('span',{key:'text'},`${label} ${reading} tok`)];
-  if(!usage)return h('span',{className:'rssh-native-message-meta rssh-native-message-usage',title:hint,'aria-label':`${title}: ${reading} tok`},content);
+  const content=[h(NativeIcon,{key:'icon',name:'stats',size:14,'aria-hidden':true}),h('span',{key:'text'},`${label} ${tokens} tok`)];
+  const rows=turnUsageRows(usage,labels);
+  // Only the total was reported: the reading stands as it is, with no dialog of details to open (as a dock pill without a timed figure is, usage.js).
+  if(!rows.length)return h('span',{className:'rssh-native-message-meta rssh-native-message-usage',title:hint,'aria-label':`${title}: ${total}`},content);
   const trigger=h('button',{type:'button',className:'rssh-native-message-meta rssh-native-message-usage rssh-turn-usage-trigger',
     title:hint,'aria-label':`${title}: ${total}`,'aria-haspopup':'dialog','aria-expanded':open,
     onKeyDown:event=>dismissUsagePopover(event,open,()=>setOpen(false)),
     onClick:()=>setOpen(value=>!value)},content);
-  const rows=turnUsageRows(usage,labels);
   return h(ui.Menu,{open,onClose:()=>setOpen(false),autoFocus:false,role:'dialog',align:'end',
     className:'rssh-turn-usage-panel','aria-label':title,anchor:trigger},
     h('section',{className:'rssh-turn-usage-card'},
@@ -51,7 +54,8 @@ function UserQuote({text,index}) {
     h('span',{className:'rssh-native-user-quoteText'},text));
 }
 // `references`: one line under the message for each conversation it referred to (session-reference.js).
-export function NativeUserMessage({label,text,attachments,references,delivery,source,actions,latest=false,pending=false}) {
+// `delivery` is the line under the bubble (「已排队，下一轮发送」); `deliveryHint`, where there is one, is the sentence that says why, as its hover text.
+export function NativeUserMessage({label,text,attachments,references,delivery,deliveryHint,source,actions,latest=false,pending=false}) {
   const quoted=quotedParts(text).filter(part=>part.quoted);
   // A message that quotes nothing is shown as it was, as every message was before.
   const own=quoted.length?quotedParts(text).filter(part=>!part.quoted).map(part=>part.text.trim()).join('\n\n'):text;
@@ -63,14 +67,18 @@ export function NativeUserMessage({label,text,attachments,references,delivery,so
       quoted.map((part,index)=>UserQuote(part,index)),
       own?h('div',{className:'rssh-native-user-bubble','data-message-bubble':'','data-text-interaction-source':''},own):null,
       references,
-      delivery?h('span',{className:'rssh-message-delivery'},delivery):null),
+      delivery?h('span',{className:'rssh-message-delivery',title:deliveryHint||undefined},delivery):null),
     actions);
 }
-export function NativeAssistantMessage({label,streaming=false,source,body,actions,interrupted}) {
+// `latest`: the reply closes the last Turn, as the app's `endsWithResponse` has it (TurnTailNodeView.tsx:36-42) — then its row of actions is
+// always in reach (`data-actions-reveal='always'`, :62); under any earlier reply the row waits for hover or focus, as before.
+// `interrupted`, when the reply was cut off, is {text, hint} (turn-summary-model.js turnEndBadge): the badge shows the one word; the hint, if the
+// Host recorded why, is its hover text.
+export function NativeAssistantMessage({label,streaming=false,source,body,actions,interrupted,latest=false}) {
   return h('article',{className:'rssh-message rssh-native-assistant','aria-label':label,
-    'data-streaming':streaming?'':undefined,'data-actions-reveal':'hover'},
+    'data-streaming':streaming?'':undefined,'data-actions-reveal':latest?'always':'hover'},
     source,
     h('div',{className:'rssh-native-assistant-body'},body,
-      interrupted?h('span',{className:'rssh-native-assistant-stopped'},interrupted):null),
+      interrupted?h('span',{className:'rssh-native-assistant-stopped',title:interrupted.hint||undefined},interrupted.text):null),
     actions?h('div',{className:'rssh-native-assistant-footer'},actions):null);
 }

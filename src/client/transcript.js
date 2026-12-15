@@ -4,7 +4,7 @@ import {Guard} from './guard.js';
 import {acpBuildChildMap,acpItemId,acpRootReply} from './presentation.js';
 import {transcriptEntries,transcriptScope,transcriptPolicy,processGroupPresentation,responseHidden,completedResponseFinals} from './transcript-model.js';
 import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent,RunningText} from './disclosure.js';
-import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndText} from './turn-summary-model.js';
+import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndBadge} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
 import {AcpThought} from './thought.js';
@@ -124,6 +124,10 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
   const reported=React.useMemo(()=>reportedToolPaths(items),[items]);
   const entries=useTranscriptEntries(top,turns,finalResponses);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
+  // The reply that closes the last Turn, when the transcript ends with it: under it the row of actions is always in reach, as the app's is
+  // (TurnTailNodeView.tsx:36-42,62 `endsWithResponse`); under every earlier reply the row waits for hover or focus.
+  const lastEntry=entries.at(-1);
+  const latestReply=lastEntry?.kind==='item'&&lastEntry.item?.type==='assistant'&&copyableResponses.has(lastEntry.item.key)?lastEntry.item.key:null;
   const turnSummaries=settledTurnSummaries(entries,turns,rootSessionId);
   const focused=focusedProcess.current;
   const focusProtection=processFocusProtection(entries,policy,manual,focused);
@@ -151,12 +155,11 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     const summary=turnSummaries.get(entry.scope);
     if(!summary||summary.ownerKey!==entry.key)return null;
     const presentation=turnPresentations.get(entry.scope);
-    const processKeys=new Set(summary.processKeys),processItems=entries.filter(value=>processKeys.has(value.key)).flatMap(value=>value.items);
     // The row says how the Turn ended and how long it took, as the app's does (TurnProcessNodeView.tsx); what the Turn did is the
-    // step group's own heading to say, so no activity title is repeated here.
-    const facts=processTreeSummary({settled:true,items:processItems},built.map);
+    // step group's own heading to say and a failed step is its own red row to show, so neither an activity title nor a count of
+    // failed steps is repeated here.
     return h(NativeTurnSummary,{key:`turn-summary:${entry.scope}`,summary,t,...presentation,
-      failedCount:facts.failedCount,controls:summary.processKeys.map(processRegionId).join(' '),
+      controls:summary.processKeys.map(processRegionId).join(' '),
       onToggle:event=>{
         // Explicit focus also covers browsers that do not focus on pointer click.
         event.currentTarget.focus({preventScroll:true});
@@ -191,6 +194,8 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
           context:!ancestors.length&&(!item.rootSessionId||item.rootSessionId===item.sessionId)?attachmentContext:null,
           phase:JSON.stringify([item.delivery,turns[transcriptScope(item)]?.startSeq,turns[transcriptScope(item)]?.endSeq,turns[transcriptScope(item)]?.status])}):null,
         delivery:['queued','cancelled'].includes(item.delivery)?t(item.delivery==='queued'?'acp.steerQueued':'acp.inputCancelled'):null,
+        // The line under a queued message says what became of it; that the adapter cannot inject is the line's hover text.
+        deliveryHint:item.delivery==='queued'?t('acp.steerQueuedHint'):undefined,
         actions:String(item.text||'').trim()?h(NativeMessageActions,{clock:'start'},h(NativeMessageCopy,{text:item.text,labels:copyLabels})):null,
         source:fallback?h(AcpSourceFallback,{item,fallback,t}):null});
       case 'assistant': {
@@ -202,7 +207,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
           id:attachmentContext.id,dshSessionId:attachmentContext.dshSessionId,
           turnId:item.turnId,generation:item.generation,fromSeq:item.seq,throughSeq:item.lastSeq||item.seq,
           sourceSessionId:item.sessionId}:null;
-        return h(NativeAssistantMessage,{key:item.key||id,label:t('flow.agent'),streaming,
+        return h(NativeAssistantMessage,{key:item.key||id,label:t('flow.agent'),streaming,latest:item.key===latestReply,
           source:fallback?h(AcpSourceFallback,{item,fallback,t}):null,
           // The text of the reply and its code blocks: the app's own Markdown where the running DSH gives it, the plugin's own
           // renderer otherwise (native-body.js). While the reply streams it is drawn as streaming, and the paths the conversation
@@ -213,7 +218,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
             h(NativeMessageUsage,{tokens:meta.tokens,usage:meta.usage,label:t('flow.usage'),title:t('flow.turnUsage'),hint:t('flow.usageHint'),
               labels:{model:t('flow.usageModel'),cacheHit:t('flow.cacheHit'),input:t('flow.uncachedInput'),cacheRead:t('flow.cacheRead'),cacheWrite:t('flow.cacheWrite'),output:t('flow.outputTokens')}}),
             h(NativeMessageTime,{time:meta.time,dateTime:meta.dateTime,label:t('flow.completedAt')})):null,
-          interrupted:entry.responseTail&&(turn?.status==='cancelled'||turn?.status==='interrupted')?turnEndText(turn,t):null});
+          interrupted:entry.responseTail&&(turn?.status==='cancelled'||turn?.status==='interrupted')?turnEndBadge(turn,t):null});
       }
       case 'thought': return h(React.Fragment,{key:item.key},fallback?h(AcpSourceFallback,{item,fallback,t}):null,
         h(AcpThought,{...common,showPreview:policy.showSettledReasoning,running:thoughtIsStreaming(item,items,running)}));

@@ -417,6 +417,8 @@ test('with only a conversation referred to, the composer offers to send; and a m
     ['acp.queueSendNowReference', 'acp.queueSendNowFailed', 'acp.queueSendNowFailed']);
   assert.match(zh['acp.queueSendNowReference'], /仍在队列中/);
   assert.match(en['acp.queueSendNowReference'], /remains queued/);
+  // The one sentence the failure row shows; the sentence above is its hover text.
+  assert.match(zh['acp.queueSendNowReferenceShort'], /^消息引用了对话，会在本轮结束后发送。$/);assert.match(en['acp.queueSendNowReferenceShort'], /sent after this turn/);
 });
 
 /* ---- How it is drawn ---- */

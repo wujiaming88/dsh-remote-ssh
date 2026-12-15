@@ -7,7 +7,7 @@
 import React from 'react';
 import {h} from './shared.js';
 
-export function NativeComposerView({notice, error, overlay, accessory, attachments, editor,
+export function NativeComposerView({notice, noticeHint, error, overlay, accessory, attachments, editor,
   add, fileInput, modes, left, controls, activity, activityActive = false, primary, dock,
   cardProps = {}, editorRef, scrollRef, showPlaceholder = false, placeholder}) {
   const ownEditorRef = React.useRef(null);
@@ -30,7 +30,8 @@ export function NativeComposerView({notice, error, overlay, accessory, attachmen
     // until the next attempt: an attachment that was not added, a mode that
     // did not change. Never the connection state, which has its own bar.
     error ? h('div', {className: 'rssh-native-composer-notice rssh-native-composer-noticeError', role: 'alert'}, error) : null,
-    notice ? h('div', {className: 'rssh-native-composer-notice', role: 'status'}, notice) : null,
+    // A notice is one short line; what explains it at length, where there is such a sentence, is the line's hover text (`noticeHint`).
+    notice ? h('div', {className: 'rssh-native-composer-notice', role: 'status', title: noticeHint || undefined}, notice) : null,
     h('div', {...cardProps, onMouseDown: onCardMouseDown, tabIndex: -1, className: 'rssh-native-composer-card', 'data-composer-card': ''},
       h('div', {className: 'rssh-native-composer-overlayAnchor', 'data-composer-overlay': ''}, overlay),
       accessory ? h('div', {className: 'rssh-native-composer-accessory'}, accessory) : null,

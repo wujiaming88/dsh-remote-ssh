@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initialState,reduceEvent} from '../src/client/events.js';
 import {formatTurnTime,turnMessageMeta,normalizeTurnUsage,turnUsageRows,turnUsageText} from '../src/client/message-meta-model.js';
+import {formatPercentage} from '../src/client/usage-model.js';
 
 const event=(seq,type,extra={})=>({generation:'g',seq,type,sessionId:'root',turnId:'turn-1',...extra});
 const usage={inputTokens:31158,cachedReadTokens:19803008,cachedWriteTokens:0,outputTokens:17282,totalTokens:19851448};
@@ -40,6 +41,18 @@ test('missing usage or completion time stays explicit instead of being invented'
   assert.equal(turnMessageMeta({tokens:{total:0},endedAt:new Date(2026,10,26,9,5).getTime()}).tokens,'0');
   assert.equal(normalizeTurnUsage(null),null);
   assert.deepEqual(turnUsageRows(null,{}),[]);
+});
+
+test('the usage dialog gives a row to a reported field only: no dash stands in for one the Agent did not report', () => {
+  const labels={model:'Model',cacheHit:'Cache hit',input:'Input',cacheRead:'Cache read',cacheWrite:'Cache write',output:'Output'};
+  // A Claude Code style report with no cache write and no model named.
+  const partial=normalizeTurnUsage({usage:{input_tokens:900,cached_read_input_tokens:41000,output_tokens:1200,total_tokens:43100}});
+  assert.deepEqual(turnUsageRows(partial,labels),[['Cache hit',formatPercentage(partial.cacheHit)],['Input','900 tok'],['Cache read','41,000 tok'],['Output','1,200 tok']]);
+  // Only a total: the rows say nothing more than the headline does.
+  assert.deepEqual(turnUsageRows(normalizeTurnUsage({usage:{total_tokens:500}}),labels),[]);
+  // A reported zero is a reported figure and keeps its row; an empty model name is no model.
+  assert.deepEqual(turnUsageRows({total:5,input:0,cacheRead:null,cacheWrite:0,output:5,cacheHit:null,model:''},labels),[['Input','0 tok'],['Cache write','0 tok'],['Output','5 tok']]);
+  assert.deepEqual(turnUsageRows({total:5,input:null,cacheRead:null,cacheWrite:null,output:null,cacheHit:null,model:null},labels),[]);
 });
 
 test('assistant footer carries exactly copy, usage and completion time with a details popover', () => {
