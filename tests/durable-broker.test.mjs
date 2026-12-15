@@ -95,6 +95,24 @@ test('owner survives client EOF, persists offline events, and attaches without r
   assert.equal(statSync(join(f.directory, 'broker-events.ndjson')).mode & 0o777, 0o600);
 });
 
+test('owner snapshots project only the actual active turn, including terminal markers', async t => {
+  const f = await fixture(t), a = await client(t, f);
+  assert.equal(a.attached.state.activeTurn, null);
+  f.session.activeTurn = { id: 'owner-turn', requestId: 'owner-request', settled: false, completionReceived: false, prompt: 'private', promise: 'private' };
+  a.call('active-turn', 'status');
+  let result = await a.next(message => message.opId === 'active-turn');
+  assert.deepEqual(result.value.state.activeTurn, { id: 'owner-turn', requestId: 'owner-request', settled: false, completionReceived: false });
+  f.session.activeTurn.settled = true; f.session.activeTurn.completionReceived = true;
+  a.call('settled-turn', 'status');
+  result = await a.next(message => message.opId === 'settled-turn');
+  assert.deepEqual(result.value.state.activeTurn, { id: 'owner-turn', requestId: 'owner-request', settled: true, completionReceived: true });
+  f.session.activeTurn = null; f.session.pending.push(() => {});
+  a.call('busy-without-turn', 'status');
+  result = await a.next(message => message.opId === 'busy-without-turn');
+  assert.equal(result.value.state.busy, true); assert.equal(result.value.state.activeTurn, null);
+  f.session.pending.pop();
+});
+
 test('same consumer reconnect keeps its lease even when attach acknowledgement is lost', async t => {
   const f=await fixture(t),consumerId=randomUUID();
   const a=await client(t,f,{consumerId});
@@ -351,6 +369,7 @@ test('journal byte quota preserves prefix and explicit non-durable close remains
 // an exhausted journal budget locked the conversation with no way back.
 test('a persistence failure reports error with its cause, before and after the owner closes', async t => {
   const f = await fixture(t, { maxJournalBytes: 2048 }), a = await client(t, f);
+  f.session.activeTurn = { id: 'unconfirmed-turn', requestId: 'unconfirmed-request', settled: false, completionReceived: false };
   let error;
   for (let i = 0; i < 30; i++) {
     try { f.session.event('text', { text: 'x'.repeat(150) }); } catch (value) { error = value; break; }
@@ -363,6 +382,7 @@ test('a persistence failure reports error with its cause, before and after the o
   assert.ok(failed, 'the owner must publish its diagnosis before anything else');
   assert.equal(failed.state.status, 'error', 'a persistence failure is not a close');
   assert.equal(failed.state.outcome, 'unknown', 'the task outcome is honestly unknown');
+  assert.equal(failed.state.activeTurn, null, 'an unknown outcome cannot retain a steering identity');
   assert.equal(failed.state.lastError, 'Broker persistence unavailable; task outcome is unknown');
   // The owner still fails closed: only the reported status changes.
   a.call('close', 'close'); const result = await a.next(m => m.type === 'result' && m.opId === 'close');
@@ -376,6 +396,7 @@ test('a persistence failure reports error with its cause, before and after the o
   assert.ok(settled, 'the settled owner must publish its final state');
   assert.equal(settled.state.status, 'error', 'closing on a persistence failure must not forge a user close');
   assert.equal(settled.state.persistenceError, 'journal_limit'); assert.equal(settled.state.outcome, 'unknown');
+  assert.equal(settled.state.activeTurn, null);
 });
 
 test('fsync failure stops admitted SDK work and cannot escalate permission authority', async t => {

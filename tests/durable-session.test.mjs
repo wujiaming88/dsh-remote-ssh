@@ -184,6 +184,96 @@ test('native admission must persist before submission and remote events cannot i
   await runtime.shutdown();
 });
 
+test('owner activeTurn snapshots restore running and terminal state independently of busy', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0], owner = link.owner;
+  const running = { id: 'owner-turn', requestId: 'owner-request', settled: false, completionReceived: false };
+  const frame = (activeTurn, busy, pendingTurns) => ({ epoch: owner.epoch, headSeq: session.eventSeq,
+    state: { ...owner.session.state(), status: busy ? 'prompting' : 'ready', busy, pendingTurns, activeTurn } });
+  link.options.onState(frame(running, true, 1));
+  assert.deepEqual(session.activeTurn, running);
+  assert.equal(Object.hasOwn(session.state(), 'activeTurn'), false, 'the internal durable field is not added to the browser state');
+  const settled = { ...running, settled: true, completionReceived: true };
+  link.options.onState(frame(settled, false, 0));
+  assert.deepEqual(session.activeTurn, settled, 'a terminal owner object is not cleared by busy=false');
+  link.options.onState(frame(null, true, 1));
+  assert.equal(session.activeTurn, null, 'an explicit owner null clears the old identity even while busy');
+  await runtime.shutdown();
+});
+
+test('legacy owner snapshots neither infer nor erase a canonical replay turn', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0], owner = link.owner;
+  const legacy = (busy, pendingTurns) => {
+    const state = { ...owner.session.state(), status: busy ? 'prompting' : 'ready', busy, pendingTurns };
+    delete state.activeTurn;
+    return { epoch: owner.epoch, headSeq: session.eventSeq, state };
+  };
+  assert.ok(session.eventSeq > 0, 'this attach resumes after a nonzero cursor without a new turn_start');
+  link.options.onState(legacy(true, 1));
+  assert.equal(session.activeTurn, null, 'busy is not evidence of an active turn identity');
+  link.options.onEvent({ eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 'replayed-turn', requestId: 'replayed-request' });
+  const replayed = { id: 'replayed-turn', requestId: 'replayed-request' };
+  assert.deepEqual(session.activeTurn, replayed);
+  link.options.onState(legacy(false, 0));
+  assert.deepEqual(session.activeTurn, replayed, 'an absent field is unknown and preserves the exact replay fold');
+  assert.throws(() => link.options.onState({ ...legacy(false, 0), epoch: 'stale-owner' }), { code: 'broker_epoch_mismatch' });
+  assert.throws(() => link.options.onState({ ...legacy(false, 0), headSeq: session.eventSeq + 1 }), { code: 'durable_event_gap' });
+  await runtime.shutdown();
+});
+
+test('legacy owner absent preserves the canonical activeTurn supplied at construction', async t => {
+  const initial = { id: 'canonical-turn', requestId: 'canonical-request', settled: false, completionReceived: false };
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create({ ...f.args, activeTurn: initial }), link = f.links[0], owner = link.owner;
+  assert.deepEqual(session.activeTurn, initial);
+  const state = { ...owner.session.state(), busy: false, pendingTurns: 0 };
+  delete state.activeTurn;
+  link.options.onState({ epoch: owner.epoch, headSeq: session.eventSeq, state });
+  assert.deepEqual(session.activeTurn, initial, 'an old owner cannot erase the canonical identity it does not know');
+  assert.throws(() => createDurableSession({ activeTurn: { id: 'invalid' } }), { code: 'durable_event_invalid' });
+  await runtime.shutdown();
+});
+
+test('runtime restores a legacy active turn from the turn ledger beyond the replay window', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), owner = f.links[0].owner;
+  const prompt = session.prompt('long remote turn', { requestId: 'ledger-request' }); prompt.catch(() => {});
+  await tick();
+  const turnId = owner.session.activeTurn.id;
+  for (let i = 0; i < 1001; i++) owner.session._emit({ type: 'thought', text: 'x' });
+  await runtime.shutdown();
+
+  const restored = f.newRuntime(), resumed = await restored.resume(session.id);
+  assert.ok(resumed.events.length <= 1000);
+  assert.equal(resumed.events.some(event => event.type === 'turn_start'), false, 'the base start is outside the retained replay window');
+  assert.deepEqual(resumed.activeTurn, { id: turnId, requestId: 'ledger-request', settled: false, completionReceived: false });
+
+  owner.prompts[0].resolve({ stopReason: 'end_turn' }); await tick();
+  assert.equal(resumed.activeTurn, null, 'the canonical stop clears the ledger-restored identity');
+  await restored.shutdown();
+
+  const cold = f.newRuntime(), afterStop = await cold.resume(session.id);
+  assert.equal(afterStop.activeTurn, null, 'a completed turn is not resurrected from an old start');
+  await cold.shutdown();
+});
+
+test('canonical Agent turn starts never become a steerable user activeTurn', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0];
+  link.options.onEvent({ eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 'agent-turn', initiator: 'agent', submitted: false });
+  assert.equal(session.activeTurn, null);
+  assert.equal(session.status, 'prompting'); assert.equal(session.busy, true, 'the Agent turn remains visible as work without a user steering identity');
+  await runtime.shutdown();
+});
+
+test('malformed owner activeTurn snapshots are rejected before changing the facade', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0], owner = link.owner;
+  const valid = { id: 'owner-turn', requestId: 'owner-request', settled: false, completionReceived: false };
+  const frame = activeTurn => ({ epoch: owner.epoch, headSeq: session.eventSeq, state: { ...owner.session.state(), activeTurn } });
+  link.options.onState(frame(valid));
+  for (const activeTurn of [undefined, 'owner-turn', [], {}, { ...valid, requestId: 7 }, { ...valid, settled: 1 }, { ...valid, completionReceived: null }]) {
+    assert.throws(() => link.options.onState(frame(activeTurn)), { code: 'durable_event_invalid' });
+    assert.deepEqual(session.activeTurn, valid);
+  }
+  await runtime.shutdown();
+});
+
 test('cold explicit close reattaches and awaits remote acknowledgement before removing history', async t => {
   const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), owner = f.links[0].owner;
   await runtime.shutdown();

@@ -36,6 +36,7 @@ export default {
   'acp.pendingSubmissionNotice': '上次提交结果尚未确认',
   'acp.pendingSubmissionHint': '发送按钮或 Enter 将按原方式重试同一条消息，不会重复创建提交。',
   'acp.deliveryLocked': '此消息的提交结果尚未确认，不能切换发送方式。请按 Enter 或点击重试，沿用原提交方式。',
+  'acp.nativeRecordingWarning': '本地会话记录暂未同步；消息结果以发送回执为准，将在重连或下次发送时尝试补齐。',
   "acp.rawDetails": "原始详情",
   "acp.sourceFallback": "来源未关联",
   "acp.stopping": "正在停止…",

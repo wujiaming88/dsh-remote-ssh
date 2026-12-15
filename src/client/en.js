@@ -36,6 +36,7 @@ export default {
   'acp.pendingSubmissionNotice': 'The previous submission is not yet confirmed',
   'acp.pendingSubmissionHint': 'Send or Enter retries the same message with its original delivery mode, without creating another submission.',
   'acp.deliveryLocked': 'This submission is not yet confirmed, so its delivery mode cannot change. Press Enter or click Retry to reuse the original submission.',
+  'acp.nativeRecordingWarning': 'The local conversation record has not caught up. The delivery receipt remains authoritative for the message outcome; another sync will be attempted when you reconnect or send the next message.',
   "acp.rawDetails": "Raw details",
   "acp.sourceFallback": "Unlinked source",
   "acp.stopping": "Stopping…",

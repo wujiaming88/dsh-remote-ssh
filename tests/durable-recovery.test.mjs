@@ -152,8 +152,11 @@ test('missing active owner without terminal evidence is never recreated', { time
 
 test('a legacy terminal Agent error owner upgrades in place without replaying its failed request', { timeout: 30000 }, async t => {
   const f=await fixture(t),currentWorker=readFileSync(workerBundle,'utf8');
-  const legacyWorker=currentWorker.replace('error instanceof RequestError && error.code !== -32600 && !this.steeringUncertain','false').replace('if (frame.method === "close" && frame.recover) {','if (false) {');
+  // esbuild renames a bundled binding (error -> error2) whenever another module adds a top-level `error`; the
+  // legacy fixture must not depend on that incidental name, and must fail here, not 15 seconds later, if the text moves.
+  const legacyWorker=currentWorker.replace(/\berror\d* instanceof RequestError && error\d*\.code !== -32600 && !this\.steeringUncertain/,'false').replace('if (frame.method === "close" && frame.recover) {','if (false) {');
   assert.notEqual(legacyWorker,currentWorker);assert.ok(!legacyWorker.includes('if (frame.method === "close" && frame.recover)'),'legacy fixture must retain unconditional close behavior');
+  assert.ok(!/instanceof RequestError && error\d*\.code !== -32600 && !this\.steeringUncertain/.test(legacyWorker),'legacy fixture must drop the terminal Agent error recovery');
   const locator=readJson(f.locatorPath);locator.workerSource=legacyWorker;writeFileSync(f.locatorPath,JSON.stringify(locator),{mode:0o600});
   writeFileSync(join(f.workspace,'fail-prompt'),'',{mode:0o600});
   const first=await startHost(f),oldLaunch=readJson(join(f.directory,'launch.json'));

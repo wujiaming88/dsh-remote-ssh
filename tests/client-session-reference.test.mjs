@@ -421,6 +421,20 @@ test('with only a conversation referred to, the composer offers to send; and a m
   assert.match(zh['acp.queueSendNowReferenceShort'], /^消息引用了对话，会在本轮结束后发送。$/);assert.match(en['acp.queueSendNowReferenceShort'], /sent after this turn/);
 });
 
+test('a native recording diagnosis has one neutral warning in each locale, without claiming a queue failure or automatic repair', async () => {
+  assert.equal(zh['acp.nativeRecordingWarning'], '本地会话记录暂未同步；消息结果以发送回执为准，将在重连或下次发送时尝试补齐。');
+  assert.match(en['acp.nativeRecordingWarning'], /local conversation record has not caught up/i);
+  assert.match(en['acp.nativeRecordingWarning'], /delivery receipt remains authoritative/i);
+  assert.match(en['acp.nativeRecordingWarning'], /reconnect or send the next message/i);
+  for (const words of [zh['acp.nativeRecordingWarning'], en['acp.nativeRecordingWarning']]) {
+    assert.doesNotMatch(words, /仍在队列|remains queued|已自动修复|automatically repaired/i);
+  }
+  const chat = await readFile(new URL('../src/client/chat.js', import.meta.url), 'utf8');
+  assert.match(chat, /showNativeRecordingWarning\(await client\.sendDraft\(pendingKind\?'retry':mode\)\)/);
+  assert.match(chat, /if\(result\?\.outcome!=='injected'\)throw/);
+  assert.match(chat, /showNativeRecordingWarning\(result\);\s*return result/);
+});
+
 /* ---- How it is drawn ---- */
 
 test('the conversation row, the reference block and the line under a message take their colours from the app\'s tokens alone, and a narrow window cuts a long title or directory and wraps a line between its parts', async () => {
