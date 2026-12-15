@@ -181,4 +181,3 @@ export function NativeQuestionCard(props) {
           h(ui.Button, {variant: 'primary', disabled: primaryDisabled, onClick: continueFlow},
             props.pending ? t('acp.questionSubmitting') : last ? t('acp.questionSubmit') : t('acp.questionNextAction'))))));
 }
-
