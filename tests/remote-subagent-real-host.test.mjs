@@ -1,6 +1,6 @@
-// One-shot remote subagents on a real host: the real SSH command, remote bootstrap, ACP adapter and
-// Claude Code. Opt in with DSH_REAL_HOST (the same JSON the other real-host tests use). It creates
-// one temporary directory on the host, runs both delegations there, and removes that directory.
+// One-shot remote subagents on a real host: the real SSH command, remote bootstrap and ACP adapters for
+// Claude Code, Codex and Pi. Opt in with DSH_REAL_HOST (the same JSON the other real-host tests use).
+// It creates one temporary directory on the host, runs the delegations there, and removes that directory.
 //   DSH_REAL_HOST='{"name":"devbox-krb","host":"...","user":"...","authMethod":"kerberos"}' \
 //   node --test tests/remote-subagent-real-host.test.mjs
 import test from 'node:test';
@@ -15,7 +15,7 @@ import { createSshExecutor, quote } from '../lib/ssh.js';
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 
 if (target) {
-  test('on a real host: Claude Code runs a one-shot plan delegation and an acceptEdits delegation through the remote subagent runner', { timeout: 300000 }, async t => {
+  test('on a real host: Claude Code, Codex and Pi each run a one-shot delegation through the remote subagent runner', { timeout: 360000 }, async t => {
     const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22,
       authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: target.remotePath || '~' };
     const ssh = createSshExecutor();
@@ -75,6 +75,20 @@ if (target) {
     assert.equal(edited.stopReason, 'completed', JSON.stringify(edited));
     assert.match(edited.output.map(block => block.text).join(''), /DONE/i);
     assert.equal(await onHost(`cat ${quote(remoteDirectory + '/hello.txt')}`), 'hello-remote-subagent');
+    assert.equal(warnings.length, 0, warnings.join('\n'));
+
+    settings = normalizeRemoteSubagents({ ...settings, codex: { enabled: true, permission: 'bypass' }, pi: { enabled: true } });
+    for (const [agent, label, mode] of [['codex', 'Codex', 'bypass'], ['pi', 'Pi', 'its own policy']]) {
+      assert.equal(remote.provider(agent).name, REMOTE_SUBAGENTS[agent].provider);
+      const result = await step(`the ${label} delegation (${agent}, ${mode})`, async () => {
+        const started = await remote.provider(agent).start({ cwd: join(mirror, 'sub'), prompt: [{ type: 'text', text: 'Reply with exactly PONG and nothing else.' }], parent: {}, signal: new AbortController().signal });
+        const value = await wait(started, `the ${label} delegation`);
+        await started.dispose();
+        return value;
+      });
+      assert.equal(result.stopReason, 'completed', `${label}: ${JSON.stringify(result)}`);
+      assert.match(result.output.map(block => block.text).join(''), /PONG/i);
+    }
     assert.equal(warnings.length, 0, warnings.join('\n'));
   });
 }

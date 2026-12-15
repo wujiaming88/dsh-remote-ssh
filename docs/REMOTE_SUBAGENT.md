@@ -93,6 +93,6 @@
 
 - 离线单测覆盖：prompt 校验、目标解析（最长前缀/歧义/默认/缺失）、文本收集（分块、完整消息、最后一条非空）、截断与诊断限长、stopReason 映射、权限自动允许（allow_once / allow_always / 无允许选项）、elicitation 取消、启动失败分类、模式不支持与拒绝、Pi 不设模式、启动超时、总时长、并发上限、dispose 幂等与有界等待、启动期/运行期 signal、运行器释放清理、配置默认/校验/持久化、开关注册/注销/挂载失败重试、设置页各控件与失败回滚。
 - 第三方 bundle 的 patch 在真实 DSH 0.3.0-rc.2 上实测可加载：用临时 `DSH_HOME` 启动 `dsh --profile probe`（bundles 含 `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app` 与本插件），真实 `dsh-tool-subagent` 挂出了三个工具，`subagents` 里出现三个提供方。该验证在临时 profile 中完成，未改动用户 profile。
-- 真实主机（devbox，Kerberos）：Claude Code 2.1.307（`/usr/bin/claude`）可用，远端已准备适配器；真实委派以 `plan` 完成（`4711`，118.8 s，较慢的一次）与 `acceptEdits` 完成（`DONE`，远端写入 `hello.txt = hello-remote-subagent`，9.7 s）。两次远端临时目录均删除。
-- **未在真实主机跑通**：Codex 与 Pi 的 CLI 不在 devbox 的远端 PATH（`codex`、`pi` 不可执行）；未验证这两者的真实委派。真实运行中的权限请求自动允许与 elicitation 取消路径只由离线单测覆盖，未在真实 Claude/Codex/Pi 上触发。真实 GUI 的视觉与交互（设置页外观、完成通知样式）未在应用窗口中人工确认。
+- 真实主机（devbox，Kerberos）：Claude Code 2.1.307（交互 shell PATH 中的 `~/.nvm/versions/node/v22.23.2/bin/claude`，`/usr/bin/claude` 也在）、Codex `codex-cli 0.177.3`（`~/.local/bin/codex`）与 Pi `1.10.0`（`~/.local/bin/pi`）都可用；远端运行时已准备固定版本适配器（claude-agent-acp `0.109.1`、codex-acp `2.9.0`、pi-agent-acp `0.2.0`）。这三个 CLI 不在非交互 SSH 的 PATH 里，但插件通过 `/bin/bash -ic` 启动，交互 shell 的 PATH 包含 `~/.local/bin`，因此都能找到。真实委派：Claude `plan`（`4711`；单次 11.6–118.8 s，波动较大）与 `acceptEdits`（`DONE`，远端写入 `hello.txt = hello-remote-subagent`）成功；Codex 以默认 `bypass` 返回 `PONG`（约 5.9 s）；Pi 以其自身策略返回 `PONG`（约 4.1 s）。自动测试 `tests/remote-subagent-real-host.test.mjs` 覆盖 Claude `plan` / `acceptEdits`、Codex `bypass` 与 Pi 自身策略四次委派，远端临时目录均已删除。
+- 真实运行中的权限请求自动允许与 elicitation 取消路径只由离线单测覆盖，未在真实 Claude/Codex/Pi 上触发。真实 GUI 的视觉与交互（设置页外观、完成通知样式）未在应用窗口中人工确认。
 - 未设置总时长时，远端 Agent 卡住会一直占用该次调用的资源，直到 DSH 中断、插件释放或 Host 退出；插件没有提供额外的用户取消入口。
