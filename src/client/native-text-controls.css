@@ -343,8 +343,9 @@
 }
 /* The terminal's status is the app's pill (Pill.module.css .pill), capped to the prompt's line height (Pill's own 24px would
    exceed a smaller-font prompt row and stretch the banner) and sticky against the banner's own scroll so the pill and the copy
-   control stay in reach while a long command scrolls underneath (TerminalBlock.module.css .status). The app's pill is red, drawn
-   for a failure only; the plugin's words for a running command or a reported zero take the pill's own colour. */
+   control stay in reach while a long command scrolls underneath (TerminalBlock.module.css .status). The app draws it for a
+   failure only, in the error colour; so does the plugin — a reported zero is the green dot's to say, and an exit the Agent did
+   not report is said by nothing. */
 .rssh-native-terminal-pill {
   flex: none;
   position: sticky;
@@ -366,10 +367,13 @@
 .rssh-native-terminal-status {
   color: var(--dsw-alias-state-error-primary);
 }
+/* TerminalBlock.module.css .copyButton: the word alone, as tall as the terminal's line (the button's own 28px is given up),
+   sticky over the banner's scroll on the card's surface so scrolled command text does not show through it. */
 .rssh-native-terminal-copy {
   flex: none;
   position: sticky;
   top: 0;
+  height: auto;
   background-color: var(--dsw-alias-markdown-code-block);
   border: none;
   padding: 0;
@@ -756,8 +760,11 @@ button.rssh-native-read-gutter.rssh-native-diff-goto:focus-visible {
 
 /* Local Host-preference adaptation, not a claim about the copied native CSS.
  * Keep every DSW font shorthand above as the baseline, then restore the plugin's
- * independently adjustable body (14/24) and code (11/19) axes. Inline code and
- * tables must opt in because their native font shorthands reset inherited axes.
+ * independently adjustable body (14/24) and code (11/19) axes for the read, diff,
+ * code and inline-code views. The terminal is not among them: its seat gives it the
+ * app's own font and line height (native-tool-row.css, after bash-sample.module.css),
+ * the theme's code-block-small token already carrying the Host code font axis.
+ * Inline code and tables must opt in because their native font shorthands reset inherited axes.
  */
 .rssh-native-text-header,
 .rssh-native-text-status {
@@ -786,10 +793,6 @@ button.rssh-native-read-gutter.rssh-native-diff-goto:focus-visible {
 /* Native inline-code baseline has !important .875em; the Host code axis wins. */
 .rssh-native-markdown :not(pre) > code {
   font-size: var(--dsh-code-font-size, 11px) !important;
-}
-.rssh-native-terminal-block {
-  --rssh-native-terminal-line-height: calc(19px + var(--dsh-code-font-delta, 0px));
-  --rssh-native-terminal-font: var(--dsh-code-font-size, 11px)/calc(19px + var(--dsh-code-font-delta, 0px)) var(--ds-font-family-code, var(--dsh-font-family-code, var(--dsh-font-family-code-default, monospace)));
 }
 /* Only the copied command header keeps its native 150px preview limit. Read,
  * diff, code and terminal output expansion remains in the outer scroll flow. */

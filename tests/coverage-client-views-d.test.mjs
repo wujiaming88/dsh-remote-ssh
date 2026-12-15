@@ -363,7 +363,7 @@ if (!installed || !uiDeps) {
 
   // ---- native-text-controls.js ----
   const textLabels = { codeLabel: () => '代码', wrapLabel: '换行', unwrapLabel: '不换行', expand: count => `再显示 ${count} 行`, collapse: '收起', expandAria: count => `展开另外 ${count} 行`, collapseAria: '收起这些行',
-    copy: '复制', copied: '已复制', copyFailed: '复制失败', window: (shown, total) => `${shown} / 共 ${total} 行`, running: '运行中', signal: signal => `被 ${signal} 终止`,
+    copy: '复制', copied: '已复制', copyFailed: '复制失败', window: (shown, total) => `${shown} / 共 ${total} 行`, running: '运行中', failed: '失败', done: '完成', signal: signal => `被 ${signal} 终止`,
     exitCode: code => `退出码 ${code}`, noExitCode: '没有退出码', noOutput: '没有输出', commandLine: n => `命令行 ${n}` };
   const rows = (count, prefix = 'line') => Array.from({ length: count }, (_, index) => ({ text: `${prefix} ${index + 1}` }));
   const codeText = pre => pre.querySelector('code').textContent;
@@ -472,36 +472,57 @@ if (!installed || !uiDeps) {
     await run({ output: '\u001b[31mred\u001b[0m\nplain', command: 'npm test', cwd: '/work', label: 'the run' }, block => {
       assert.equal(block.getAttribute('aria-label'), 'the run'); assert.equal(block.getAttribute('data-running'), null);
       assert.deepEqual([...block.querySelectorAll('.rssh-native-terminal-line')].map(node => node.textContent), ['red', 'plain'], 'the marks of the terminal are not shown');
-      assert.equal(block.querySelector('.rssh-native-terminal-cwd').textContent, '/work', 'the first command line is shown where it ran');
+      assert.equal(block.querySelector('.rssh-native-terminal-cwd').textContent, 'work', 'TerminalBlock.tsx promptLabel: the first command line names where it ran by the directory\u2019s last segment');
       // The command line is the app's CommandText (DSH 0.3.0-rc.1): a scrollport named for its line and a tab stop only while it overflows.
       // This DOM measures no width, so the line fits and is neither.
       const command = block.querySelector('.rssh-native-terminal-command');
       assert.equal(command.textContent, 'npm test'); assert.equal(command.getAttribute('data-command-text'), '');
       assert.equal(command.getAttribute('aria-label'), null, 'a line that fits is not a tab stop and needs no name'); assert.equal(command.getAttribute('tabindex'), null); assert.equal(command.getAttribute('role'), null);
-      assert.equal(block.querySelector('[role="status"]').textContent, '没有退出码'); assert.equal(block.querySelector('.rssh-native-terminal-status'), null, 'with no exit code nothing is marked as failed');
-      assert.ok(block.querySelector('[role="status"]').classList.contains('rssh-native-terminal-pill'), 'but what is said of it is said in the app\u2019s status pill');
+      // An exit the Agent did not report is said by nothing: no pill (the owner\u2019s decision), and no dot — the app would draw a green one here,
+      // counting a missing status as a clean settle; the plugin draws nothing it was not told. The gutter is given back to the command.
+      assert.equal(block.querySelector('[role="status"]'), null, 'nothing is said of an exit that was not reported');
+      assert.equal(block.querySelector('.rssh-native-terminal-pill'), null); assert.equal(block.querySelector('.rssh-native-terminal-status'), null);
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state'), null, 'and no dot is drawn for it');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state-label'), null);
+      assert.equal(block.style.getPropertyValue('--rssh-native-terminal-gutter'), '12px', 'the dot\u2019s column is given back to the command');
+      assert.equal(block.querySelectorAll('.rssh-native-terminal-line').length && block.style.getPropertyValue('--rssh-native-terminal-line-whitespace'), '', 'the output is not wrapped');
     });
     await run({ output: 'x', command: 'a\nb', exitCode: 0 }, block => {
       assert.deepEqual([...block.querySelectorAll('.rssh-native-terminal-cwd')].map(node => node.textContent), ['$', '$'], 'without a directory the prompt is a plain mark');
       assert.equal(block.querySelectorAll('.rssh-native-terminal-prompt-line').length, 2, 'a command of two lines is two lines');
-      assert.equal(block.querySelector('[role="status"]').textContent, '退出码 0');
+      assert.equal(block.querySelector('[role="status"]'), null, 'a reported zero has no pill either');
+      assert.equal(block.querySelectorAll('.rssh-native-terminal-run-state').length, 1, 'one dot for the card, on the first line only');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state').getAttribute('data-state'), 'done', 'a green dot for a reported zero');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state-label').textContent, '完成', 'the dot\u2019s words for assistive technology');
+      assert.equal(block.style.getPropertyValue('--rssh-native-terminal-gutter'), '', 'the dot\u2019s column stays');
     });
     await run({ output: '', running: true }, block => {
-      assert.equal(block.getAttribute('data-running'), ''); assert.equal(block.querySelector('[role="status"]').textContent, '运行中');
+      assert.equal(block.getAttribute('data-running'), ''); assert.equal(block.querySelector('[role="status"]'), null, 'a running command has no pill: the turning loader says it');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state').getAttribute('data-state'), 'ongoing');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state-label').textContent, '运行中');
       assert.equal(block.querySelector('.rssh-native-terminal-empty').textContent, '没有输出', 'a command that has printed nothing says so');
       assert.equal(block.querySelector('.rssh-native-terminal-command').textContent, '', 'and its empty command line is still there to be read');
       assert.equal(block.getAttribute('aria-label'), '命令行 1', 'without a label the block is named as a command line');
     });
-    for (const [props, status] of [[{ exitCode: 2 }, '退出码 2'], [{ signal: 'SIGTERM' }, '被 SIGTERM 终止']]) await run({ output: 'out', ...props }, block => {
+    for (const [props, status, label] of [[{ exitCode: 2 }, '退出码 2', '失败'], [{ signal: 'SIGTERM' }, '被 SIGTERM 终止', '失败'], [{ exitCode: null }, '没有退出码', '失败']]) await run({ output: 'out', ...props }, block => {
       assert.equal(block.querySelector('.rssh-native-terminal-status').textContent, status, 'a failure is said in the status of a failure');
+      assert.ok(block.querySelector('.rssh-native-terminal-status').classList.contains('rssh-native-terminal-pill'), 'in the app\u2019s pill');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state').getAttribute('data-state'), 'error', 'with a red dot');
+      assert.equal(block.querySelector('.rssh-native-terminal-run-state-label').textContent, label);
     });
+    // The directory is named by its last segment wherever it is reported from; a directory the caller knows to be the home one is `~`.
+    await run({ output: 'x', command: 'ls', cwd: '/Users/someone/projects/app/', home: '/Users/someone' }, block => assert.equal(block.querySelector('.rssh-native-terminal-cwd').textContent, 'app'));
+    await run({ output: 'x', command: 'ls', cwd: '/Users/someone', home: '/Users/someone' }, block => assert.equal(block.querySelector('.rssh-native-terminal-cwd').textContent, '~'));
     await run({ output: Array.from({ length: 12 }, (_, i) => 'row ' + i).join('\n'), maxLines: 4 }, block => {
       assert.deepEqual([...block.querySelectorAll('.rssh-native-terminal-line')].map(node => node.textContent), ['row 0', 'row 1', 'row 10', 'row 11'], 'a long output keeps its head and tail');
       assert.equal(block.querySelector('.rssh-native-terminal-expand').textContent, '再显示 8 行');
     });
     await run({ output: 'to copy' }, async block => {
+      // TerminalBlock.module.css .copyButton: the control is the word alone.
+      const copy = block.querySelector('.rssh-native-terminal-copy');
+      assert.equal(copy.textContent, '复制'); assert.equal(copy.querySelector('svg'), null, 'no icon'); assert.equal(copy.getAttribute('aria-label'), '复制');
       Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText: async value => { block.dataset.written = value; } } });
-      await clickOn(block.querySelector('.rssh-native-terminal-copy')); await act(async () => { await Promise.resolve(); });
+      await clickOn(copy); await act(async () => { await Promise.resolve(); });
       assert.equal(block.dataset.written, 'to copy', 'the copy control copies the output'); delete window.navigator.clipboard;
     });
     // A command line wider than its box is a tab stop named for its line, and follows the box and the font as the app's does: it is

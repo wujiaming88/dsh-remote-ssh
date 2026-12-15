@@ -8,14 +8,14 @@
 // each file is in docs/NATIVE_UI.md. DOM/CSS are copied/adapted under the plugin's
 // class prefix; the app's local custom properties are the plugin's --rssh-native-* ones.
 // Not copied: shiki highlighting, the `diff` package, ansi.ts, KaTeX, the Portal
-// tooltips, the run-state dot (the plugin draws none: an exit the Agent did not
-// report is never rendered as a settle, clean or otherwise) and the compact
-// Markdown variant (no seat of the plugin's draws one).
+// tooltips and the compact Markdown variant (no seat of the plugin's draws one).
 // Keep the plugin safe parser, complete diffLines, terminal stripping, localized
 // labels and robust CopyButton. No private highlighting/provider state, raw HTML,
 // ANSI colors, native Markdown extensions, copy interception or native services.
-// Intentional compatibility: diff keeps both line-number gutters/new-text copy;
-// terminal unknown exit is never rendered as success; terminal remains wrapped.
+// Intentional differences: diff keeps both line-number gutters/new-text copy; the
+// terminal's run-state dot is drawn for a running command and for an exit the Agent
+// reported (red or green), never for an exit it did not report (the app draws green
+// then); the terminal's output does not wrap, as the app's does not.
 import {text, splitLines, stripTerminal, inlineTokens, parseMarkdown, diffLines, limitLines} from './ui-pure.js';
 
 const classes = (...values) => values.filter(Boolean).join(' ');
@@ -44,17 +44,44 @@ export function readControlRows(props) {
       : {number: index + 1, text: text(line)})
     : splitLines(props.text).map((line, index) => ({number: index + 1, text: line}));
 }
+// TerminalBlock.tsx statusText, which the step row's badge repeats (terminal-card-model.ts terminalExitLabel): the words for a
+// settled command that did not end well — a signal, an exit the Agent reported as settled without a code, or a non-zero code.
+// A reported zero, a running command and an exit nothing was reported of have none: nothing is said of what did not arrive.
+export function terminalStatusText(props, labels = props.labels) {
+  if (props.running) return undefined;
+  if (props.signal) return textControlLabel(labels, 'signal', 'Signal: ' + props.signal, props.signal);
+  if (props.exitCode === null) return textControlLabel(labels, 'noExitCode', 'No exit code');
+  if (props.exitCode != null && props.exitCode !== 0) return textControlLabel(labels, 'exitCode', 'Exit code: ' + props.exitCode, props.exitCode);
+  return undefined;
+}
+// TerminalBlock.tsx runState: the dot at the head of the first command line — the app's turning loader while the command runs,
+// red for a signal or a non-zero exit, green for a reported zero. The app draws green as well for a settled command whose exit
+// never reached it; the plugin draws nothing then, an exit the Agent did not report being neither a success nor a failure.
+export function terminalRunState(props) {
+  if (props.running) return 'ongoing';
+  if (terminalStatusText(props) !== undefined) return 'error';
+  return props.exitCode === 0 ? 'done' : undefined;
+}
 export function terminalControlState(props) {
-  const labels = props.labels || {};
-  const status = props.running ? textControlLabel(labels, 'running', 'Running')
-    : props.signal ? textControlLabel(labels, 'signal', 'Signal: ' + props.signal, props.signal)
-      : props.exitCode != null ? textControlLabel(labels, 'exitCode', 'Exit code: ' + props.exitCode, props.exitCode)
-        : textControlLabel(labels, 'noExitCode', 'No exit code');
+  const status = terminalStatusText(props);
   return {output: stripTerminal(props.output), command: stripTerminal(props.command), status,
-    failed: !props.running && (!!props.signal || props.exitCode != null && props.exitCode !== 0)};
+    // terminal-card-model.ts terminalFailed: a settled command whose status has words is the one that failed.
+    failed: status !== undefined};
+}
+// TerminalBlock.tsx promptLabel: the working directory's last segment, trailing separators ignored, `~` when the caller knows
+// the directory to be the home one; a path with no segment to show is shown as it is.
+export function terminalPromptLabel(cwd, home) {
+  const value = String(cwd), trimmed = value.replace(/[/\\]+$/, '');
+  if (home !== undefined && trimmed === String(home).replace(/[/\\]+$/, '')) return '~';
+  const segment = trimmed.split(/[/\\]/).pop();
+  return segment === undefined || segment === '' ? value : segment;
 }
 
-export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
+// The gutter the card keeps when it draws no run-state dot: the inset the app's one seat without the dot gives its terminal
+// (JobActivityViews.module.css, `--dsl-terminal-gutter: 12px`), where the dot's 30px column would otherwise stay empty.
+const RECLAIMED_TERMINAL_GUTTER = '12px';
+
+export function createNativeTextControls(React, {Button, Icon, CopyButton, StateDot}) {
   const h = React.createElement;
   function Expansion({window, expanded, setExpanded, labels, className, id}) {
     if (!window.hidden) return null;
@@ -154,24 +181,32 @@ export function createNativeTextControls(React, {Button, Icon, CopyButton}) {
   }
   function TerminalBlock(props) {
     const [expanded, setExpanded] = React.useState(false), id = React.useId();
-    const {output, command, status, failed} = terminalControlState(props), labels = props.labels || {};
+    const {output, command, status} = terminalControlState(props), labels = props.labels || {};
+    const run = terminalRunState(props);
+    // The dot is aria-hidden; these are its words for assistive technology, as the app's runStateLabel is.
+    const stateWords = {ongoing: labels.running, error: labels.failed, done: labels.done};
     const rows = splitLines(output), window = textControlWindow(rows, props.maxLines, expanded);
     const commands = splitLines(command);
     function outputRows(values, start = 0) { return values.map((line, index) => h('div', {key: start + index, className: 'rssh-native-terminal-line'}, line)); }
-    // The status is the app's pill (Pill.module.css) capped to the prompt line (TerminalBlock.module.css .status). The app draws it for a
-    // signal, a missing exit code or a non-zero code only, its run-state dot saying the rest; the plugin draws no dot, so its words for
-    // a running command and for a reported zero say those too, in the pill's own colour.
+    // The status is the app's pill (Pill.module.css) capped to the prompt line (TerminalBlock.module.css .status), drawn for a
+    // failure only, as the app draws it; a reported zero is the green dot's to say. One dot for the card, on the first command
+    // line (TerminalBlock.tsx: the exit status is the whole call's). The prompt names the directory the call was reported to run
+    // in, by its last segment; a later line keeps a bare `$`. The output is the app's `pre` — aligned as the command printed it
+    // and scrolling sideways, not wrapping (TerminalBlock.module.css .line); the copy control is the app's word alone.
     return h('section', {className: classes('rssh-native-terminal-block', props.className), 'data-terminal': '',
       'data-running': props.running ? '' : undefined, 'data-body': '', 'aria-label': props.label || textControlLabel(labels, 'commandLine', 'Terminal', 1),
-      style: {'--rssh-native-terminal-line-whitespace': 'pre-wrap'}},
+      // TerminalBlock.tsx `runStateDot`: a card that draws no dot gives its gutter back.
+      style: run ? undefined : {'--rssh-native-terminal-gutter': RECLAIMED_TERMINAL_GUTTER}},
       h('div', {className: 'rssh-native-terminal-header', 'data-terminal-banner': ''},
+        run ? h('span', {className: 'rssh-native-terminal-run-state-label'}, stateWords[run]) : null,
         h('div', {className: 'rssh-native-terminal-prompt'},
           (commands.length ? commands : ['']).map((line, index) => h('div', {key: index, className: 'rssh-native-terminal-prompt-line'},
-            h('span', {className: 'rssh-native-terminal-cwd', 'data-terminal-prompt': ''}, index === 0 && props.cwd ? props.cwd : '$'),
+            index === 0 && run ? h(StateDot, {state: run, className: 'rssh-native-terminal-run-state'}) : null,
+            h('span', {className: 'rssh-native-terminal-cwd', 'data-terminal-prompt': ''}, index === 0 && props.cwd ? terminalPromptLabel(props.cwd, props.home) : '$'),
             h(CommandText, {text: line, className: 'rssh-native-terminal-command rssh-native-command-text',
               label: textControlLabel(labels, 'commandLine', 'Command line ' + (index + 1), index + 1)})))),
-        h('span', {className: classes('rssh-native-terminal-pill', failed && 'rssh-native-terminal-status'), role: 'status'}, status),
-        h(CopyButton, {text: output, labels, className: 'rssh-native-terminal-copy'})),
+        status ? h('span', {className: 'rssh-native-terminal-pill rssh-native-terminal-status', role: 'status'}, status) : null,
+        h(CopyButton, {text: output, labels, plain: true, className: 'rssh-native-terminal-copy'})),
       rows.length ? h('div', {id, tabIndex: 0, className: 'rssh-native-terminal-output', 'data-terminal-output': ''},
         outputRows(window.head), h(Expansion, {window, expanded, setExpanded, labels, id, className: 'rssh-native-terminal-expand'}),
         outputRows(window.tail, window.head.length + window.hidden))

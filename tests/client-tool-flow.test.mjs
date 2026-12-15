@@ -158,7 +158,8 @@ test('owned disclosure bodies are lazy, keys stable, native details unified and 
   assert.match(cards,/props\.onDismiss\(permission\)/);
   assert.match(cards,/role: "group", "aria-label": t\("acp.permissionTitle"\)/);
   assert.doesNotMatch(cards,/role: "alertdialog"|aria-modal|showModal|focusTrap/);
-  assert.match(cards,/summary=processRowSummary\(header\.summary,props\.showProcessSummary,model\.failed,model\.error\)/);
+  // A failing command whose exit the Agent reported keeps its description: the badge (exitLabel) says how it ended.
+  assert.match(cards,/summary=processRowSummary\(header\.summary,props\.showProcessSummary,model\.failed,model\.error,exitLabel\)/);
   assert.match(cards,/toolHeaderPresentation\(\{\.\.\.model,rawInput:tool\.rawInput\},\{subagent:!!sub\}\)/);
   assert.match(cards,/compact\?model\.title:header\.labelKey\?t\(header\.labelKey\):header\.title/);
   assert.match(cards,/summary:processRowSummary\(sub\.description\|\|summary,props\.showProcessSummary,failed/);

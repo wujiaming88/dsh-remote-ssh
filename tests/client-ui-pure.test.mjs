@@ -29,7 +29,7 @@ test('one bundle factory owns UI and asks the module table for Host React and, b
   assert.match(nativeBody,/import \{uiPrimitives\} from '\.\/ui-primitives\.js';/);
   assert.match(nativeBody,/Fallback: ui\.MarkdownText, Image: OutputImage, Mention: PathMention, primitives: uiPrimitives/);
  assert.match(source,/createNativeOverlays\(React,\{Button,Icon\}\)/);
- assert.match(source,/createNativeTextControls\(React,\{Button,Icon,CopyButton\}\)/);
+ assert.match(source,/createNativeTextControls\(React,\{Button,Icon,CopyButton,StateDot\}\)/,'the terminal draws the app\u2019s run-state dot');
  assert.match(overlay,/dialog\.showModal\(\)/);assert.match(overlay,/panel\.showPopover\(\)/);
  assert.match(overlay,/props\.autoFocus !== false/);
  assert.match(overlay,/onCancel:[\s\S]*?event\.preventDefault\(\)/);

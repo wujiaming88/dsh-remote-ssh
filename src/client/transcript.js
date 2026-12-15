@@ -152,9 +152,10 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     if(!summary||summary.ownerKey!==entry.key)return null;
     const presentation=turnPresentations.get(entry.scope);
     const processKeys=new Set(summary.processKeys),processItems=entries.filter(value=>processKeys.has(value.key)).flatMap(value=>value.items);
+    // The row says how the Turn ended and how long it took, as the app's does (TurnProcessNodeView.tsx); what the Turn did is the
+    // step group's own heading to say, so no activity title is repeated here.
     const facts=processTreeSummary({settled:true,items:processItems},built.map);
-    const activityTitle=policy.showProcessSummary&&!summary.interleaved&&processKeys.size?processCategoryPresentation({items:processItems},t,built.map).title:'';
-    return h(NativeTurnSummary,{key:`turn-summary:${entry.scope}`,summary,t,...presentation,activityTitle,
+    return h(NativeTurnSummary,{key:`turn-summary:${entry.scope}`,summary,t,...presentation,
       failedCount:facts.failedCount,controls:summary.processKeys.map(processRegionId).join(' '),
       onToggle:event=>{
         // Explicit focus also covers browsers that do not focus on pointer click.

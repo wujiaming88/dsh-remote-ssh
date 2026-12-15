@@ -219,6 +219,27 @@ test('mapToolCall projects every content item kind and the subagent metadata', (
   assert.deepEqual([viaMeta.subagent.agentId, viaMeta.subagent.taskId, viaMeta.subagent.description, viaMeta.subagent.outputFile, viaMeta.subagent.background], ['m', 'mt', 'md', 'co', true]);
 });
 
+test('a command\u2019s exit status is carried from the number the Agent reported and from nothing else', () => {
+  // Recorded from Pi\u2019s adapter on the real host (pi-agent-acp 0.2.0): the final tool_call_update carries the bash tool\u2019s result, unchanged, as rawOutput.
+  const final = mapToolCall({ toolCallId: 'p1', name: 'bash', kind: 'execute', status: 'failed', rawOutput: { content: [{ type: 'text', text: 'probe\n\nCommand exited with code 3' }],
+    structuredContent: { output: 'probe\n', truncated: false, exit_code: 3, wall_time_seconds: 0 }, isError: true } }, 'tool_call_update');
+  assert.deepEqual(final.exitStatus, { exitCode: 3 });
+  assert.equal(final.status, 'failed');
+  assert.equal(final.output, undefined, 'the result\u2019s words are not read for a code');
+  assert.deepEqual(mapToolCall({ toolCallId: 'p2', rawOutput: { structuredContent: { exit_code: 0 } } }).exitStatus, { exitCode: 0 });
+  assert.deepEqual(mapToolCall({ toolCallId: 'p3', rawOutput: { structuredContent: { exit_code: 143 } } }).exitStatus, { exitCode: 143 }, 'a command a signal ended, as the shell reports it');
+  // A code that is only in the output\u2019s words, a code spelled as text or absent, a NaN, and a field no adapter has been seen to report: none is carried.
+  for (const rawOutput of ['Command exited with code 3', { output: 'exit code 3' }, { structuredContent: { exit_code: '3' } }, { structuredContent: { exit_code: null } },
+    { structuredContent: { exit_code: NaN } }, { structuredContent: { exit_code: Infinity } }, { structuredContent: {} }, { metadata: { exit_code: 3 } }, null, { structuredContent: null }]) {
+    assert.equal(mapToolCall({ toolCallId: 'p', rawOutput }).exitStatus, undefined, JSON.stringify(rawOutput));
+  }
+  assert.equal(mapToolCall({ toolCallId: 'p' }).exitStatus, undefined);
+  // A large result is still read for its code, though its raw copy is cut.
+  const large = mapToolCall({ toolCallId: 'p4', rawOutput: { structuredContent: { exit_code: 7 }, pad: 'x'.repeat(200000) } });
+  assert.deepEqual(large.exitStatus, { exitCode: 7 });
+  assert.equal(large.rawOutput.truncated, true);
+});
+
 test('mapSessionUpdate normalizes every session/update kind', () => {
   assert.equal(mapSessionUpdate(null), null);
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'he' }, messageId: 'm1', turnId: 't1' }, { sessionId: 'root' }),
