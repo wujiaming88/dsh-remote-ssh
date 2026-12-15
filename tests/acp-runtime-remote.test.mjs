@@ -8,6 +8,7 @@ import { join, dirname, resolve, posix } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { spawnSync } from 'node:child_process'
 import { AcpSession, AcpStore, createAcpRuntime, buildRemoteAcpLaunchSpec, remoteAcpPreparationPlan, prepareRemoteAcp, probeRemoteAcp, REMOTE_ACP_PACKAGES } from '../lib/acp.js'
+import { indexPath, v4Root } from '../lib/metadata-store.js'
 
 const profile={id:'remote',host:'example.invalid',user:'alice',authMethod:'kerberos',proxyJump:'jump.example',port:2222}
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
@@ -184,10 +185,11 @@ test('v3 snapshot is explicit and older records are rejected without changing th
   const session=await rt.create({profile,agent:'claude',remotePath:'~/work',dshSessionId:'binding'})
   assert.equal((await rt.create({profile,agent:'claude',remotePath:'~/work',dshSessionId:'binding'})).id,session.id)
   await rt.shutdown()
-  const snapshot=JSON.parse(readFileSync(storePath,'utf8'))
-  assert.equal(snapshot.schema,'dsh-remote-acp/v3');assert.equal(snapshot.version,3)
-  assert.equal(snapshot.sessions[0].recordVersion,3)
-  assert.equal(Object.hasOwn(snapshot.sessions[0],'runtimeTransport'),false)
+  const snapshot=JSON.parse(readFileSync(indexPath(v4Root(storePath)),'utf8'))
+  assert.equal(snapshot.schema,'dsh-remote-acp/v4');assert.equal(snapshot.version,4)
+  const [stored]=new AcpStore({storePath,syncFile:()=>{}}).list()
+  assert.equal(stored.recordVersion,3)
+  assert.equal(Object.hasOwn(stored,'runtimeTransport'),false)
   const restored=createAcpRuntime({storePath,connectImpl,getProfile:()=>profile})
   assert.equal((await restored.resume(session.id)).sessionId,'remote-1')
   await restored.shutdown()
@@ -195,7 +197,10 @@ test('v3 snapshot is explicit and older records are rejected without changing th
   writeFileSync(oldPath,bytes)
   const unsupported=new AcpStore({storePath:oldPath})
   assert.throws(()=>unsupported.read(),{code:'store_schema_unsupported'})
-  assert.throws(()=>unsupported.upsert(snapshot.sessions[0]),{code:'store_schema_unsupported'})
+  // The v4 index keeps its Sessions as a map keyed by id.
+  // The v4 index keeps its Sessions as a map keyed by id; the full record is the one the store lists.
+  assert.equal(Object.keys(snapshot.sessions).length,1)
+  assert.throws(()=>unsupported.upsert(stored),{code:'store_schema_unsupported'});
   assert.throws(()=>unsupported.remove('old'),{code:'store_schema_unsupported'})
   assert.throws(()=>unsupported.appendEvent('old',{eventVersion:1,seq:1,generation:'g',type:'text'}),{code:'store_schema_unsupported'})
   assert.equal(readFileSync(oldPath,'utf8'),bytes);assert.equal(existsSync(oldPath+'.events'),false)

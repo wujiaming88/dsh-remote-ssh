@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 import { createRemoteTerminal, launcherSource, workspaceSource, remoteLoginCommand, LAUNCHER_NAME } from '../lib/remote-terminal.js';
@@ -73,6 +73,17 @@ test('DSH is offered the launcher once, as a shell candidate, and no longer afte
   const windows = createRemoteTerminal({ stateDir, platform: 'win32' });
   assert.deepEqual(await windows.sync(snapshotFor(join('w', 'w1'))), { offered: false });
   assert.equal(windows.install(controller), false); assert.deepEqual(controller.config.shellCandidates, ['zsh', 'bash']);
+});
+
+test('A sync that was in flight when the plugin was removed writes nothing afterwards, and a removed one writes nothing again', async t => {
+  const { stateDir, terminal } = fixture(t);
+  const late = terminal.sync(snapshotFor(join('w', 'w1')));
+  await terminal.uninstall();
+  assert.deepEqual((await late).workspaces, 0, 'the sync the removal interrupted wrote no workspace file');
+  assert.equal(existsSync(terminal.directory), false, 'nothing of it is left behind');
+  assert.equal((await terminal.sync(snapshotFor(join('w', 'w1')))).removed, true, 'a configuration change after the removal writes nothing');
+  assert.equal(existsSync(terminal.directory), false);
+  assert.deepEqual(readdirSync(stateDir), []);
 });
 
 test('Nothing but a plain path to ssh goes into the launcher', () => {
