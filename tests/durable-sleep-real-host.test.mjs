@@ -10,10 +10,11 @@
 // the output: the hibernate receipt, the sleeping record, the processes before and after, the events of both
 // owners. The test fails when a step cannot be carried out or when the woken Agent does not remember the word.
 import nodeTest from 'node:test';
-import { realHostTest } from './helpers/real-host-lock.mjs';
+import { realHostTest, realHostKeys } from './helpers/real-host-lock.mjs';
 
 // Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
-const test = realHostTest(nodeTest);
+// One Agent: its lock alone, so that another Agent's tests run at the same time.
+const test = realHostTest(nodeTest, { keys: realHostKeys(process.env.DSH_REAL_AGENT || 'claude') });
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';

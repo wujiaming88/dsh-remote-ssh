@@ -1,8 +1,9 @@
 import nodeTest from 'node:test';
-import { realHostTest } from './helpers/real-host-lock.mjs';
+import { realHostTest, realHostKeys } from './helpers/real-host-lock.mjs';
 
 // Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
-const test = realHostTest(nodeTest);
+// One Agent: its lock alone, so that another Agent's tests run at the same time.
+const test = realHostTest(nodeTest, { keys: realHostKeys(process.env.DSH_REAL_AGENT || 'pi') });
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
