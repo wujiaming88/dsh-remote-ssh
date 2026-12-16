@@ -433,6 +433,7 @@ test('an idle owner hibernates on request, publishes sleep.json and exits; a rep
   assert.equal(sleep.v, 1); assert.equal(sleep.id, f.id); assert.equal(sleep.pid, ownerPid); assert.equal(sleep.epoch, readJson(f.locatorPath).identity.epoch);
   assert.equal(sleep.headSeq, hibernated.value.headSeq); assert.equal(sleep.sessionId, 'same-remote-session'); assert.equal(sleep.resumeSessionId, 'same-remote-session');
   assert.equal(sleep.agent, 'claude'); assert.equal(sleep.state.status, 'detached');
+  assert.equal(sleep.pidStart, readJson(join(f.directory, 'broker-owner.json')).pidStart, 'the sleeping record names when its process started, as the owner record does');
   // The retained request identities travel with the record: a prompt retried after the wake is recognised, not repeated.
   assert.deepEqual(sleep.requests.map(request => [request.requestId, request.kind, request.status]), [['prompt-1', 'prompt', 'completed']]); assert.equal(sleep.forkReservation, null);
   assert.equal(statSync(join(f.directory, 'sleep.json')).mode & 0o777, 0o600);

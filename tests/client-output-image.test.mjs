@@ -276,7 +276,8 @@ test('transcript and Host wiring carry the current message proof to the scoped o
   // The image store shares bytes through the Host's cache (lib/image-cache.js); the read itself is the ssh executor's raw stream.
   assert.match(host,/createOutputImages\(\{ record, runtime, configuration, ssh, cache: imageCache \}\)/);
   assert.match(host,/HTTP_BASE \+ '\/output-image'/);
-  assert.match(host,/outputImageHandler\(\{ authorize, images: host\.outputImages \}\)/);
+  // The read is timed for the Host's latency report (lib/latency-metrics.js) and otherwise the store's own.
+  assert.match(host,/outputImageHandler\(\{ authorize, images: \{ read: \(args, signal\) => timedImageRead\(host\.outputImages, args, signal\) \} \}\)/);
 });
 
 test('OutputImage keeps the thumbnail non-navigating and exposes one explicit original-image download', () => {

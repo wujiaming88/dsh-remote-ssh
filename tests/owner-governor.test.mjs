@@ -1,20 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { format } from 'node:util';
-import { createOwnerGovernor, OWNER_SLEEP_SWEEP_JITTER, WAKE_PERMIT_MAX_HOLD_MS } from '../lib/owner-governor.js';
+import { createOwnerGovernor, OWNER_SLEEP_SWEEP_JITTER, WAKE_PERMIT_MAX_HOLD_MS, VERIFY_PER_SWEEP_PER_HOST } from '../lib/owner-governor.js';
 import { ownerSleepDefaults } from '../lib/config.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 const base = { ...ownerSleepDefaults(), idleMs: 10_000, hibernateSpacingMs: 0 };
 const residentExecution = extra => ({ protocol: 'dsh-acp-broker/1', id: 'owner', token: 'secret', epoch: 'e1', taskStatus: 'ready', ...extra });
-const zero = { ok: 0, not_idle: 0, failed: 0, unsupported: 0, skipped: 0, stopped: 0 };
+const zero = { ok: 0, not_idle: 0, failed: 0, unsupported: 0, skipped: 0, stopped: 0, verified: 0, verify_failed: 0 };
+const unlooked = { verified: 0, verifyFailed: 0, hibernatedAfterVerify: 0 };
 
 /** A Host with records, attached facades, a movable wall clock and the timers the governor asks for. */
 function fixture(options = {}) {
-  const records = new Map(), sessions = new Map(), turns = new Map(), asked = [], warnings = [], intervals = new Map(), timeouts = new Map(), placed = [];
+  const records = new Map(), sessions = new Map(), turns = new Map(), asked = [], warnings = [], intervals = new Map(), timeouts = new Map(), placed = [], attached = [], released = [];
   const time = { at: 1_700_000_000_000, unrefs: 0 };
   const runtime = { get: id => sessions.get(String(id)) || null, store: { list: () => [...records.values()] } };
+  const facade = (id, extra = {}) => { const value = { id, status: 'ready', remoteExecution: residentExecution(), idleState: () => ({ safe: true, reasons: [] }), disposed: 0, dispose: async () => { value.disposed++; }, ...extra }; sessions.set(id, value); return value; };
+  // A Host that looks at its unverified owners gives how to attach one and how to let it go. The default attach
+  // behaves as the runtime's resume does — the attach's persistence refreshes the record's `updatedAt` and the
+  // facade is held from then on — and the default release lets it go.
+  const looking = options.looking === true || options.attach !== undefined || options.release !== undefined;
   const governor = createOwnerGovernor({
     runtime, configuration: { snapshot: () => ({ ownerSleep: { ...base, ...options.ownerSleep } }) },
     hibernate: async (record, session) => { asked.push({ id: record.id, session }); return options.hibernate ? options.hibernate(record, session) : 'ok'; },
@@ -28,11 +34,15 @@ function fixture(options = {}) {
     ...(options.sessionBackend ? { sessionBackend: async (id, args) => { placed.push({ id, args }); return options.sessionBackend(id); } } : {}),
     ...(options.rand !== undefined ? { rand: options.rand } : {}),
     ...(options.maxHoldMs !== undefined ? { maxHoldMs: options.maxHoldMs } : {}),
+    ...(options.verifyPerSweepPerHost !== undefined ? { verifyPerSweepPerHost: options.verifyPerSweepPerHost } : {}),
+    ...(looking ? {
+      attach: async record => { attached.push(record.id); return options.attach ? options.attach(record, facade) : (record.updatedAt = time.at, facade(record.id)); },
+      release: async (record, session) => { released.push({ id: record.id, session }); if (options.release) return options.release(record, session); sessions.delete(record.id); },
+    } : {}),
   });
   return {
-    governor, records, sessions, asked, warnings, intervals, timeouts, placed, turns, time, runtime,
+    governor, records, sessions, asked, warnings, intervals, timeouts, placed, turns, time, runtime, facade, attached, released,
     record: (id, extra = {}) => { const value = { id, agent: 'claude', profileId: 'h-' + id, dshSessionId: 'dsh-' + id, updatedAt: time.at - 60_000, remoteExecution: residentExecution(), ...extra }; records.set(id, value); return value; },
-    facade: (id, extra = {}) => { const value = { id, status: 'ready', remoteExecution: residentExecution(), idleState: () => ({ safe: true, reasons: [] }), disposed: 0, dispose: async () => { value.disposed++; }, ...extra }; sessions.set(id, value); return value; },
     fire: () => { const [handle] = [...intervals.keys()]; const { callback } = intervals.get(handle); intervals.delete(handle); callback(); },
     fireTimeout: () => { const [handle] = [...timeouts.keys()]; const { callback } = timeouts.get(handle); timeouts.delete(handle); callback(); },
   };
@@ -45,9 +55,16 @@ test('the governor needs the runtime, how to ask an owner to sleep and how to co
   assert.throws(() => createOwnerGovernor({ runtime: { store: { list: () => [] } }, hibernate, countTurns }), TypeError);
   assert.throws(() => createOwnerGovernor({ runtime: { get: () => null, store: { list: () => [] } } }), TypeError);
   assert.throws(() => createOwnerGovernor({ runtime: { get: () => null, store: { list: () => [] } }, hibernate }), TypeError);
+  // Looking at an unverified owner needs both how to attach it and how to let it go again, and a count of zero or more.
+  const records = { get: () => null, store: { list: () => [] } };
+  assert.throws(() => createOwnerGovernor({ runtime: records, hibernate, countTurns, attach: async () => null }), TypeError);
+  assert.throws(() => createOwnerGovernor({ runtime: records, hibernate, countTurns, release: async () => {} }), TypeError);
+  assert.throws(() => createOwnerGovernor({ runtime: records, hibernate, countTurns, attach: async () => null, release: async () => {}, verifyPerSweepPerHost: -1 }), TypeError);
+  assert.throws(() => createOwnerGovernor({ runtime: records, hibernate, countTurns, attach: async () => null, release: async () => {}, verifyPerSweepPerHost: 1.5 }), TypeError);
   const { governor } = fixture();
   assert.equal(OWNER_SLEEP_SWEEP_JITTER, 0.2); assert.equal(WAKE_PERMIT_MAX_HOLD_MS, 120_000);
-  assert.deepEqual(governor.metrics(), { attached: {}, sleeping: 0, resident_unverified: 0, hibernations_total: { ok: 0, not_idle: 0, failed: 0, unsupported: 0 }, sweeps: 0, quota_rejections: 0, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
+  assert.equal(VERIFY_PER_SWEEP_PER_HOST, 2);
+  assert.deepEqual(governor.metrics(), { attached: {}, sleeping: 0, resident_unverified: 0, hibernations_total: { ok: 0, not_idle: 0, failed: 0, unsupported: 0 }, sweeps: 0, quota_rejections: 0, verifications: unlooked, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
 });
 
 test('a sweep asks idle attached owners least recently used first and passes over everything else', async () => {
@@ -68,10 +85,11 @@ test('a sweep asks idle attached owners least recently used first and passes ove
   f.record('w', { closedAt: f.time.at });
   f.record('u');
   const summary = await f.governor.sweep();
-  assert.deepEqual(summary, { residents: 10, candidates: 3, hibernated: ['b', 'c', 'a'], results: { ...zero, ok: 3 } });
+  assert.deepEqual(summary, { residents: 10, candidates: 3, verifying: 0, hibernated: ['b', 'c', 'a'], results: { ...zero, ok: 3 } });
   assert.deepEqual(f.asked.map(ask => ask.id), ['b', 'c', 'a'], 'oldest activity first');
   assert.ok(f.asked.every(ask => ask.session === f.sessions.get(ask.id)), 'the attached facade is handed over with the record');
-  assert.deepEqual(f.governor.metrics(), { attached: { ready: 9 }, sleeping: 1, resident_unverified: 1, hibernations_total: { ok: 3, not_idle: 0, failed: 0, unsupported: 0 }, sweeps: 1, quota_rejections: 0, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
+  assert.deepEqual(f.governor.metrics(), { attached: { ready: 9 }, sleeping: 1, resident_unverified: 1, hibernations_total: { ok: 3, not_idle: 0, failed: 0, unsupported: 0 }, sweeps: 1, quota_rejections: 0, verifications: unlooked, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
+  assert.deepEqual(f.attached, [], 'a Host that gives no way to attach never looks');
 });
 
 test('on one host the asks keep their spacing, and an owner is asked again right before the ask', async () => {
@@ -182,7 +200,7 @@ test('a hard quota refuses a new Session with resident_quota_exceeded and still 
   const off = fixture({ ownerSleep: { enabled: false, residentOwnersPerHost: 1, hardQuota: true } });
   off.record('a', { profileId: 'h1' }); off.facade('a');
   assert.deepEqual(await off.governor.admit('h1'), { ok: true, host: 'h1', disabled: true }, 'with automatic sleeping off, no Session is refused for the quota');
-  assert.deepEqual(await off.governor.sweep(), { residents: 0, candidates: 0, hibernated: [], results: { ...zero }, disabled: true });
+  assert.deepEqual(await off.governor.sweep(), { residents: 0, candidates: 0, verifying: 0, hibernated: [], results: { ...zero }, disabled: true });
   assert.equal(off.governor.metrics().sweeps, 0); assert.deepEqual(off.asked, []);
 });
 
@@ -288,7 +306,7 @@ test('stop() ends the timer, lets the ask in flight finish, asks nothing more an
   await stopping;
   assert.deepEqual((await sweeping).results, { ...zero, ok: 3, stopped: 1 }, 'nothing queued behind the ask in flight is asked once stopped');
   assert.deepEqual(f.asked.map(ask => ask.id), ['a', 'd', 'b']);
-  assert.deepEqual(await f.governor.sweep(), { residents: 0, candidates: 0, hibernated: [], results: {}, stopped: true });
+  assert.deepEqual(await f.governor.sweep(), { residents: 0, candidates: 0, verifying: 0, hibernated: [], results: {}, stopped: true });
   assert.equal(f.governor.metrics().sweeps, 1);
   f.governor.start();
   assert.equal(f.intervals.size, 0, 'a stopped governor does not start again');
@@ -311,7 +329,148 @@ test('the defaults apply without a configuration, and an unreadable one stops ne
   (await waiting)();
   assert.equal(unreadable.metrics().wake_permits.held, 0);
   f.record('a', { updatedAt: f.time.at - 60_000 }); f.facade('a', { status: undefined });
-  assert.deepEqual(await unreadable.sweep(), { residents: 1, candidates: 0, hibernated: [], results: { ...zero } }, 'by default an owner is idle only after half an hour, and this one was used a minute ago');
+  assert.deepEqual(await unreadable.sweep(), { residents: 1, candidates: 0, verifying: 0, hibernated: [], results: { ...zero } }, 'by default an owner is idle only after half an hour, and this one was used a minute ago');
   assert.deepEqual(unreadable.metrics().attached, { unknown: 1 });
   await unreadable.stop();
+});
+
+// ---- Looking at unverified owners: what a Host does with the owners it did not hold when it restarted ----
+
+// Idle for the idle time and a whole sweep interval more: old enough to be looked at.
+const overlooked = f => f.time.at - base.idleMs - base.sweepIntervalMs;
+// What the Host does around a hibernation (lib/index.js): the record says sleeping and the facade is let go.
+const sleeps = f => async record => { record.remoteExecution = residentExecution({ sleeping: true }); f.sessions.delete(record.id); return 'ok'; };
+
+test('an unverified idle owner is looked at a few per host and sweep, the least recently used first: asked to sleep when it may be let go, let go otherwise', async () => {
+  const facades = {};
+  const f = fixture({ looking: true, hibernate: async (record, session) => sleeps(f)(record, session), countTurns: record => { if (record.id === 'c') throw new Error('journal unreadable'); return f.turns.get(record.id) ?? 1; },
+    // The runtime's attach refreshes the record's `updatedAt`; two owners answer a facade that may not be let go.
+    attach: async (record, facade) => {
+      record.updatedAt = f.time.at;
+      return facades[record.id] = facade(record.id, record.id === 'u2' ? { idleState: () => ({ safe: false, reasons: ['turn'] }) } : record.id === 'u4' ? { idleState: () => ({ safe: false, reasons: ['held'] }) } : {});
+    } });
+  f.record('a', { profileId: 'h1' }); f.facade('a');
+  f.record('u1', { profileId: 'h1', updatedAt: overlooked(f) - 3000 }); f.record('u2', { profileId: 'h1', updatedAt: overlooked(f) - 2000 }); f.record('u3', { profileId: 'h1', updatedAt: overlooked(f) - 1000 });
+  f.record('u4', { profileId: 'h2', updatedAt: overlooked(f) - 1000 });
+  f.record('u5', { profileId: 'h2', updatedAt: overlooked(f) + 1 });
+  f.record('u6', { profileId: 'h2', agent: 'traecli-outside-the-list' }); f.record('u7', { profileId: 'h2' }); f.turns.set('u7', 0);
+  f.record('u8', { profileId: 'h2', remoteExecution: residentExecution({ outcome: 'unknown' }) }); f.record('u9', { profileId: 'h2', remoteExecution: residentExecution({ persistenceError: 'EIO' }) });
+  f.record('s', { profileId: 'h2', remoteExecution: residentExecution({ sleeping: true }) });
+  f.record('c', { profileId: 'h2' });
+  const first = await f.governor.sweep();
+  assert.deepEqual(first, { residents: 9, candidates: 1, verifying: 3, hibernated: ['a', 'u1'], results: { ...zero, ok: 2, verified: 2 } });
+  assert.deepEqual(f.asked.map(ask => ask.id), ['a', 'u1'], "the host's own ask goes first, then the oldest unverified one; the rest of the host waits for another sweep");
+  assert.deepEqual([...f.attached].sort(), ['u1', 'u2', 'u4'], 'two on the first host and one on the second, never a sleeping, lost, uncounted, too recent or unentitled one');
+  assert.ok(f.attached.indexOf('u1') < f.attached.indexOf('u2'), 'the least recently used first');
+  assert.ok(f.asked[1].session.status === 'ready', 'the looked-at owner is asked through the facade the attach answered');
+  assert.deepEqual(f.released.map(release => release.id), ['u2'], 'one that may not be let go is let go again; one someone holds is left with them; the sleeping one let go of itself');
+  assert.equal(f.released[0].session, facades.u2, 'released with the facade the look attached');
+  assert.equal(f.sessions.has('u2'), false); assert.equal(f.sessions.has('u4'), true, 'a facade someone holds stays attached');
+  assert.equal(f.warnings.length, 0, 'an owner whose turns cannot be counted is passed over silently, like an attached one');
+  assert.deepEqual(f.governor.metrics(), { attached: { ready: 1 }, sleeping: 3, resident_unverified: 6, hibernations_total: { ok: 2, not_idle: 0, failed: 0, unsupported: 0 }, sweeps: 1, quota_rejections: 0,
+    verifications: { verified: 3, verifyFailed: 0, hibernatedAfterVerify: 1 }, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
+  // The attach refreshed what was looked at: nothing of it is looked at again until it has been idle once more; the third one on the first host is next.
+  const second = await f.governor.sweep();
+  assert.deepEqual([second.verifying, second.hibernated, second.results], [1, ['u3'], { ...zero, ok: 1 }], 'one look, and that owner sleeps');
+  assert.deepEqual(f.attached.slice(3), ['u3']);
+  assert.equal((await f.governor.sweep()).verifying, 0, 'and then nothing is left to look at');
+  assert.deepEqual(f.governor.metrics().verifications, { verified: 4, verifyFailed: 0, hibernatedAfterVerify: 2 });
+});
+
+test('an owner that cannot be attached is counted as failed, with whatever the attempt left behind let go, and is not looked at twice in one sweep', async () => {
+  const f = fixture({ looking: true, verifyPerSweepPerHost: 3, attach: async (record, facade) => {
+    if (record.id === 'x1') throw new Error('ssh down');
+    if (record.id === 'x2') return null;
+    if (record.id === 'x3') { facade(record.id, { status: 'detached' }); throw new Error('link dropped'); }
+    throw new Error('the bound was not kept: ' + record.id + ' was looked at');
+  } });
+  for (const id of ['x1', 'x2', 'x3']) f.record(id, { profileId: 'same', updatedAt: overlooked(f) });
+  f.record('x4', { profileId: 'same', updatedAt: overlooked(f) });
+  const summary = await f.governor.sweep();
+  assert.deepEqual([summary.verifying, summary.results.verify_failed, summary.hibernated], [3, 3, []], 'the bound holds for failed looks too');
+  assert.deepEqual(f.attached, ['x1', 'x2', 'x3'], 'each is tried once, and the fourth waits for another sweep');
+  assert.deepEqual(f.released.map(release => [release.id, release.session?.id ?? null]), [['x1', null], ['x2', null], ['x3', 'x3']], 'the facade a failed attach left behind is let go as well');
+  assert.equal(f.sessions.size, 0);
+  assert.deepEqual(f.warnings, ['[dsh-remote-ssh] owner verification failed (x1): ssh down', '[dsh-remote-ssh] owner verification failed (x3): link dropped']);
+  assert.deepEqual(f.governor.metrics().verifications, { verified: 0, verifyFailed: 3, hibernatedAfterVerify: 0 });
+  assert.equal(f.governor.metrics().resident_unverified, 4, 'a failed look changes nothing about the owners');
+  const none = fixture({ looking: true, verifyPerSweepPerHost: 0 });
+  none.record('u', { updatedAt: overlooked(none) });
+  assert.equal((await none.governor.sweep()).verifying, 0, 'a count of zero looks at nothing');
+  assert.deepEqual(none.attached, []);
+});
+
+test('a sleeping owner is never looked at, and one the look finds sleeping, lost, closed, forking or unreadable is let go without being asked', async () => {
+  const looks = {
+    s: () => { throw new Error('a sleeping owner is never attached'); },
+    u: facade => facade('u', { remoteExecution: residentExecution({ sleeping: true }), status: 'detached' }),
+    v: facade => facade('v', { status: 'error' }), w: facade => facade('w', { status: 'closed' }), x: facade => facade('x', { forking: true }),
+    y: facade => facade('y', { idleState: undefined }), z: facade => facade('z', { idleState: () => { throw new Error('gone'); } }),
+    r: facade => facade('r', { remoteForkReservation: { operationId: 'op' } }),
+  };
+  const f = fixture({ looking: true, verifyPerSweepPerHost: 8, attach: async (record, facade) => looks[record.id](facade) });
+  f.record('s', { remoteExecution: residentExecution({ sleeping: true }) });
+  for (const id of Object.keys(looks).slice(1)) f.record(id, { updatedAt: overlooked(f) });
+  const summary = await f.governor.sweep();
+  assert.deepEqual([summary.verifying, summary.results, summary.hibernated], [7, { ...zero, verified: 7 }, []], 'looked at, none asked');
+  assert.deepEqual(f.attached, ['u', 'v', 'w', 'x', 'y', 'z', 'r']);
+  assert.deepEqual(f.released.map(release => release.id), ['u', 'v', 'w', 'x', 'y', 'z', 'r'], 'each is let go again');
+  assert.equal(f.sessions.size, 0); assert.deepEqual(f.asked, []); assert.equal(f.warnings.length, 0);
+  assert.deepEqual(f.governor.metrics().verifications, { verified: 7, verifyFailed: 0, hibernatedAfterVerify: 0 });
+  assert.deepEqual(f.governor.metrics().hibernations_total, { ok: 0, not_idle: 0, failed: 0, unsupported: 0 });
+});
+
+test('an owner that answers after a look is counted as any ask and let go again; one without the protocol is not looked at again; a release that fails is only reported', async () => {
+  const answers = { n: { result: 'not_idle' }, f: new Error('link dropped'), p: Object.assign(new Error('Method forbidden'), { code: 'method_forbidden' }) };
+  const f = fixture({ looking: true, hibernate: async (record, session) => {
+    if (record.id === 'h') { session.idleState = () => ({ safe: false, reasons: ['held'] }); return { result: 'not_idle' }; }
+    const answer = answers[record.id]; if (answer instanceof Error) throw answer; return answer;
+  }, release: async (record, session) => { if (record.id === 'n') throw new Error('fork in progress'); f.sessions.delete(record.id); } });
+  for (const id of ['n', 'f', 'p', 'h', 'o']) f.record(id, { updatedAt: overlooked(f) });
+  const first = await f.governor.sweep();
+  assert.deepEqual([first.hibernated, first.results], [['o'], { ...zero, ok: 1, not_idle: 2, failed: 1, unsupported: 1 }]);
+  assert.deepEqual(f.released.map(release => release.id), ['n', 'f', 'p'], 'every answer but ok lets the facade go again; one someone holds by then is left with them');
+  assert.equal(f.sessions.has('h'), true); assert.equal(f.sessions.has('n'), true, 'a release that fails is reported; the facade stays until the idle LRU lets it go');
+  assert.deepEqual(f.warnings, ['[dsh-remote-ssh] owner hibernation failed (f): link dropped', '[dsh-remote-ssh] owner release failed (n): fork in progress']);
+  assert.deepEqual(f.governor.metrics(), { attached: { ready: 3 }, sleeping: 0, resident_unverified: 2, hibernations_total: { ok: 1, not_idle: 2, failed: 1, unsupported: 1 }, sweeps: 1, quota_rejections: 0,
+    verifications: { verified: 5, verifyFailed: 0, hibernatedAfterVerify: 1 }, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
+  f.sessions.delete('h'); f.sessions.delete('f'); f.sessions.delete('p');
+  f.time.at += base.idleMs + base.sweepIntervalMs;
+  const second = await f.governor.sweep();
+  // The ones left attached (a failed release; the stub's ok does not let go) are asked for as any attached one.
+  assert.deepEqual([second.verifying, f.attached.slice(5), f.asked.slice(5).map(ask => ask.id).sort()], [2, ['f', 'h'], ['f', 'h', 'n', 'o']], 'the owner without the protocol is not looked at again until its epoch changes');
+});
+
+test('a look keeps its host\'s spacing like an ask; one attached by someone else meanwhile is left alone; stop() waits for a look in flight and lets go of what it attached', async () => {
+  const f = fixture({ looking: true, ownerSleep: { hibernateSpacingMs: 5_000 } });
+  f.record('a', { profileId: 'same' }); f.facade('a'); f.record('u', { profileId: 'same', updatedAt: overlooked(f) }); f.record('v', { profileId: 'same', updatedAt: overlooked(f) + 1 });
+  const sweeping = f.governor.sweep();
+  await tick();
+  assert.deepEqual([f.asked.map(ask => ask.id), f.attached, f.timeouts.size], [['a'], [], 1], 'the ask goes at once; the look waits for the spacing');
+  assert.equal([...f.timeouts.values()][0].ms, 5_000);
+  f.time.at += 5_000; f.fireTimeout();
+  assert.deepEqual((await sweeping).results, { ...zero, ok: 2 }, 'the looked-at owner is asked once its turn comes');
+  assert.deepEqual([f.asked.map(ask => ask.id), f.attached], [['a', 'u'], ['u']]);
+  // Someone opens the record while its look waits for the spacing: it is theirs, and the next sweep asks for it as any attached one.
+  const opened = fixture({ looking: true, ownerSleep: { hibernateSpacingMs: 5_000 } });
+  opened.record('a', { profileId: 'same' }); opened.facade('a'); opened.record('u', { profileId: 'same', updatedAt: overlooked(opened) });
+  const waiting = opened.governor.sweep();
+  await tick(); opened.facade('u'); opened.time.at += 5_000; opened.fireTimeout();
+  assert.deepEqual((await waiting).results, { ...zero, ok: 1, skipped: 1 });
+  assert.deepEqual([opened.attached, opened.asked.map(ask => ask.id)], [[], ['a']], 'neither attached nor asked by the look');
+  // stop() lets a look in flight finish: what it attached is let go, and nothing is asked.
+  const answer = deferred();
+  const stopping = fixture({ looking: true, attach: () => answer.promise });
+  stopping.record('u', { updatedAt: overlooked(stopping) });
+  const inFlight = stopping.governor.sweep();
+  await tick();
+  assert.deepEqual(stopping.attached, ['u']);
+  let stopped = false; const stoppingDone = stopping.governor.stop(); stoppingDone.then(() => { stopped = true; });
+  await tick();
+  assert.equal(stopped, false, 'the look in flight is waited for');
+  const facade = stopping.facade('u'); answer.resolve(facade);
+  await stoppingDone;
+  assert.deepEqual([(await inFlight).results, stopping.released.map(release => [release.id, release.session]), stopping.asked], [{ ...zero, stopped: 1 }, [['u', facade]], []]);
+  assert.equal(stopping.sessions.size, 0);
+  assert.deepEqual(stopping.governor.metrics().verifications, { verified: 1, verifyFailed: 0, hibernatedAfterVerify: 0 });
 });

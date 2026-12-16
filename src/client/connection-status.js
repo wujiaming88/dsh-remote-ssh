@@ -55,7 +55,9 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
   const persistence=presentation.kind==='persistence';
   const detail=String(presentation.detail||'').trim();
   // Only registered native icons; an unknown name throws at render time.
-  const icon=manual?'warning':closed?'shield':'refresh';
+  // A sleeping owner is at rest: its glyph is the pause mark, and it stays still.
+  const sleeping=presentation.kind==='sleeping';
+  const icon=manual?'warning':closed?'shield':sleeping?'pause':'refresh';
   // Every raw diagnostic, including the browser-stream error, lives here
   // collapsed. It is never rendered as a loose alert elsewhere.
   // A drop must always be explainable. The raw transport message is one source;
@@ -106,8 +108,8 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
       }},t(actionLabel)):null;
   // `NativeIcon` forwards extra props onto its <svg>, so the spin class lands
   // on the svg itself and `transform-origin: center` cannot drift. Only the
-  // in-progress glyph animates; warning/shield are settled states.
-  const spinning=!manual&&!closed;
+  // in-progress glyph animates — a wake included; warning/shield/pause are settled states.
+  const spinning=!manual&&!closed&&!sleeping;
   const iconNode=h('span',{className:'rssh-connection-icon','aria-hidden':'true'},
       h(NativeIcon,{name:icon,size:16,className:spinning?'rssh-connection-icon-spin':undefined}));
   // Two persistent, fixed-role live regions. Only one holds content at a time;
@@ -115,7 +117,8 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
   // is what announces a failure — never a `role` mutation on a reused element.
   return h('div',{className:'rssh-connection-bar','data-tone':presentation.tone,'data-kind':presentation.kind,
       onFocus:()=>{holdsFocus.current=true;},onBlur:()=>{holdsFocus.current=false;}},
-    h('div',{role:'alert','aria-live':'assertive','aria-atomic':'true',className:'rssh-connection-live'},manual?iconNode:null,manual?headline:null,manual?action:null),
+    // Nothing assertive for an automatic state — a wake included: it is not a fault, and the polite line says it.
+    h('div',{role:'alert','aria-live':'assertive','aria-atomic':'true',className:'rssh-connection-live'},...(manual?[iconNode,headline,action]:[])),
     h('div',{role:'status','aria-live':'polite','aria-atomic':'true',className:'rssh-connection-live'},manual?null:iconNode,manual?null:headline),
     disclosure);
 }
@@ -126,6 +129,8 @@ export const messages={
     'flow.connectingTitle':'正在连接',
     'flow.resumingTitle':'正在恢复远端会话',
     'flow.syncingTitle':'正在同步最新消息',
+    'flow.sleepingTitle':'远端会话已休眠 · 发送消息时会自动唤醒（通常需要几秒）',
+    'flow.wakingTitle':'正在唤醒远端…',
     'flow.failedTitle':'无法连接到远端',
     'flow.failedDetail':'远端任务可能仍在运行。请检查网络或 SSH 配置后重试。',
     'flow.agentFailedTitle':'远端 Agent 已停止',
@@ -160,6 +165,8 @@ export const messages={
     'flow.connectingTitle':'Connecting',
     'flow.resumingTitle':'Restoring the remote session',
     'flow.syncingTitle':'Syncing latest messages',
+    'flow.sleepingTitle':'The remote session is asleep · Sending a message wakes it automatically (usually a few seconds)',
+    'flow.wakingTitle':'Waking the remote session…',
     'flow.failedTitle':'Could not reach the remote host',
     'flow.failedDetail':'The remote task may still be running. Check the network or SSH configuration, then retry.',
     'flow.agentFailedTitle':'The remote agent stopped',

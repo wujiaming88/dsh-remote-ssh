@@ -888,7 +888,8 @@ test('a recreate archives the directory of an owner that is gone, and refuses on
   alive.installPackages();
   mkdirSync(alive.directory, { recursive: true, mode: 0o700 });
   alive.writePrivate(join(alive.directory, 'broker-owner.json'), { id: IDENTITY.id, pid: process.pid });
-  await alive.feed(alive.bootstrapInput({ create: false, recreate: true }));
+  // A leaving owner is waited for only as long as the spec says (lib/durable-launch.js exited): this one is not leaving.
+  await alive.feed(alive.bootstrapInput({ create: false, recreate: true, exitWaitMs: 0 }));
   assert.equal(await alive.settle(), 2);
   assert.equal(alive.fatal().error.code, 'remote_owner_alive');
   assert.deepEqual(alive.observed.kills, [[process.pid, 0]]);

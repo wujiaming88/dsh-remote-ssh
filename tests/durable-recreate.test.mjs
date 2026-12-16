@@ -55,6 +55,8 @@ async function runRecreate(options) {
   };
   // A string value is file contents; `true` marks a directory.
   const files = new Map();
+  // What the host's proc filesystem says of a process: when it started (the helper reads it to tell a reused pid apart).
+  for (const [pid, text] of Object.entries(options.procStat || {})) files.set('/proc/' + pid + '/stat', text);
   if (owner) {
     // The owner directory exists alongside its owner file; the helper checks
     // `existsSync(directory)` before it archives, so both must be present.
@@ -198,6 +200,7 @@ async function runBranch(options, spec) {
     const missing = new Error('no such process'); missing.code = 'ESRCH'; throw missing;
   };
   const files = new Map();
+  for (const [pid, text] of Object.entries(options.procStat || {})) files.set('/proc/' + pid + '/stat', text);
   files.set(directory, true);
   files.set(directory + '/broker-owner.json', JSON.stringify(options.owner || { id: identity.id, epoch: 'sleeping-epoch', pid: 99999 }));
   if (options.sleep !== null) files.set(directory + '/sleep.json', JSON.stringify(options.sleep || sleepRecord()));
@@ -318,7 +321,8 @@ async function sleepingOwner(t, { record = true } = {}) {
   put('broker-operations.ndjson', JSON.stringify({ opId: 'admitted-earlier', method: 'prompt', digest: digestOf('prompt', { text: 'x' }), status: 'accepted' }) + '\n');
   put('launch.json', { protocol: 'dsh-acp-broker/1', id, epoch, binding, tokenHash: sha256(token), socketPath: join(sockets, 'broker.sock'), workerHash: sha256('worker'), createdAt: Date.now() });
   put('ready.json', { v: 1 });
-  if (record) put('sleep.json', { v: 1, id, epoch, binding, pid: gone.pid, headSeq: 2, generation, sessionId: 'remote-1', resumeSessionId: 'remote-1', sleptAt: 5, state: { status: 'detached' }, requests: [], forkReservation: null, agent: 'claude' });
+  // The record names when its process started, as the worker writes it where the host tells; the process is gone either way.
+  if (record) put('sleep.json', { v: 1, id, epoch, binding, pid: gone.pid, pidStart: 4242, headSeq: 2, generation, sessionId: 'remote-1', resumeSessionId: 'remote-1', sleptAt: 5, state: { status: 'detached' }, requests: [], forkReservation: null, agent: 'claude' });
   const identity = { id, token, binding, epoch };
   return { root, runtimeDir, directory, id, token, epoch, generation, identity, gone };
 }
@@ -377,4 +381,40 @@ test('the standalone helper reports an owner that left neither a sleeping nor a 
   const { out, code } = await serve(owner, []);
   assert.equal(code, 2);
   assert.deepEqual([out[0].type, out[0].error.code], ['fatal', 'remote_broker_lost'], 'nothing is served and nothing is started');
+});
+
+// ---- A pid the host gave to another process since the owner left ----
+
+// A stat line whose 22nd field (the start time) is `start`: the comm may hold parentheses, so the helper counts from its end.
+const statLine = (pid, start) => `${pid} (node (worker)) S 1 ${pid} ` + Array(16).fill(0).join(' ') + ` ${start}\n`;
+
+test('recreate tells a reused pid from the owner by the start time it recorded: the same process is alive, another one is gone', async () => {
+  const owner = { id: identity.id, epoch: 'dead-epoch', pid: 1234, pidStart: 500 };
+  // The probe finds a process under the pid, and it started when the owner recorded: it is the owner, still running.
+  const same = await runRecreate({ owner, alivePid: true, procStat: { 1234: statLine(1234, 500) } });
+  assert.equal(same.frame.error.code, 'remote_owner_alive'); assert.equal(same.ops.some(op => op[0] === 'rename'), false, 'the owner is left alone');
+  // The probe finds a process under the pid, but it started at another time: the owner is gone, and its directory is set aside.
+  const reused = await runRecreate({ owner, alivePid: true, procStat: { 1234: statLine(1234, 999) } });
+  assert.equal(reused.frame.error.code, 'test_recreate_done');
+  assert.match(reused.ops.find(op => op[0] === 'rename')[2], /recreated-[0-9]+$/, 'archived, never deleted');
+  // A start time that is none, or a host that tells none, keeps the probe as it was.
+  for (const pidStart of ['nonsense', 0, -1]) {
+    const kept = await runRecreate({ owner: { ...owner, pidStart }, alivePid: true, procStat: { 1234: statLine(1234, 999) } });
+    assert.equal(kept.frame.error.code, 'remote_owner_alive', 'a start time of ' + JSON.stringify(pidStart) + ' is no start time');
+  }
+  const untold = await runRecreate({ owner, alivePid: true });
+  assert.equal(untold.frame.error.code, 'remote_owner_alive', 'no proc filesystem, or the process not listed: the probe alone decides');
+  assert.equal((await runRecreate({ owner, procStat: { 1234: statLine(1234, 500) } })).frame.error.code, 'test_recreate_done', 'and a process the probe does not find is gone, whatever it recorded');
+});
+
+test('wake tells a reused pid from the sleeping owner the same way, and an old record without a start time as before', async () => {
+  const sleep = sleepRecord({ pid: 1234, pidStart: 500 });
+  const same = await runWake({ sleep, alivePid: true, procStat: { 1234: statLine(1234, 500) } });
+  assert.equal(same.frame.error.code, 'remote_owner_alive'); assert.equal(same.ops.some(op => op[0] === 'rename'), false);
+  const reused = await runWake({ sleep, alivePid: true, procStat: { 1234: statLine(1234, 999) } });
+  assert.equal(reused.frame.error.code, 'test_wake_done');
+  assert.deepEqual(reused.ops.filter(op => op[0] !== 'write').map(op => [op[0], op[1]]), [['mkdir', base + '.wake-lock'], ['rename', base], ['rm', base + '.wake-lock'], ['mkdir', base]], 'proved gone, set aside, and a fresh owner started');
+  // A record from before start times were written: the probe alone decides, and a live owner is never archived.
+  const old = await runWake({ sleep: sleepRecord({ pid: 1234 }), alivePid: true, procStat: { 1234: statLine(1234, 999) } });
+  assert.equal(old.frame.error.code, 'remote_owner_alive'); assert.equal(old.ops.some(op => op[0] === 'rename'), false);
 });

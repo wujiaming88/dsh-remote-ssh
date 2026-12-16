@@ -17,7 +17,9 @@ function fixture(t, limits, logger) {
 const laneLimits = (name, values) => ({ lanes: { [name]: values } });
 
 test('the lanes, their limits and the budgets are what the design names', () => {
-  assert.deepEqual(SCHEDULER_LANES, ['control', 'attach', 'reconnect', 'rpc', 'bulk']);
+  assert.deepEqual(SCHEDULER_LANES, ['control', 'attach', 'reconnect', 'rpc', 'bulk', 'connect']);
+  // Connections made without the reuse master are bounded per host, so a slow master cannot turn a queue into a storm.
+  assert.deepEqual(SCHEDULER_DEFAULTS.lanes.connect, { host: 2, global: 8, maxHoldMs: 30000, queue: 256 });
   assert.deepEqual(SCHEDULER_DEFAULTS.lanes.rpc, { host: 8, global: 32, queue: 512 });
   assert.deepEqual(SCHEDULER_DEFAULTS.lanes.control, { host: 4, global: 16, maxHoldMs: 30000, queue: 256 });
   assert.deepEqual(SCHEDULER_DEFAULTS.bytes, { host: 64 << 20, global: 128 << 20 });
@@ -276,7 +278,7 @@ test('metrics report what happened: counts, waits, and the circuit of every host
   assert.equal(metrics.lanes.rpc.admitted, 3); assert.equal(metrics.lanes.rpc.rejected, 1);
   assert.deepEqual(metrics.lanes.rpc.queueMs, { count: 3, p50: 0, p95: 15, max: 9 });
   assert.deepEqual(metrics.hosts.A, { breaker: 'closed', failures: 1, coolDownMs: 0 });
-  assert.deepEqual(Object.keys(metrics.lanes), ['control', 'attach', 'reconnect', 'rpc', 'bulk']);
+  assert.deepEqual(Object.keys(metrics.lanes), ['control', 'attach', 'reconnect', 'rpc', 'bulk', 'connect']);
   // Failures older than the window are not reported.
   advance(31000);
   assert.deepEqual(scheduler.metrics().hosts.A, { breaker: 'closed', failures: 0, coolDownMs: 0 });

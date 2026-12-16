@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { createDurableBroker, processTreeRss } from '../lib/durable-broker.js';
+import { createDurableBroker, processTreeRss, processStartTime } from '../lib/durable-broker.js';
 import { AcpSession } from '../lib/acp.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -642,6 +642,18 @@ test('processTreeRss sums the resident memory of a process and its descendants f
   mkdirSync(join(root, '15')); stat(15, 10); mkdirSync(join(root, '15', 'status'));
   assert.equal(processTreeRss(10, root), null, 'an entry that cannot be read is reported as unknown, never as a number');
 });
+test('processStartTime reads when a process started from the 22nd field of its stat line, counted from the end of a comm that may hold parentheses', () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-proc-')); t_cleanup(root);
+  // After the comm: state, ppid and seventeen more fields, then the start time.
+  const stat = (pid, start, comm = 'node') => { mkdirSync(join(root, String(pid)), { recursive: true }); writeFileSync(join(root, String(pid), 'stat'), `${pid} (${comm}) S 1 ${pid} ` + Array(16).fill('0').join(' ') + ` ${start}\n`); };
+  stat(10, 12345, 'node (worker) with) spaces'); stat(11, 0); stat(12, 'not-a-number');
+  assert.equal(processStartTime(10, root), 12345); assert.equal(processStartTime(11, root), null, 'a start time of zero is no start time'); assert.equal(processStartTime(12, root), null);
+  assert.equal(processStartTime(99, root), null, 'a process that is not listed'); assert.equal(processStartTime(10, join(root, 'missing')), null, 'no proc filesystem');
+  assert.equal(processStartTime(0, root), null); assert.equal(processStartTime('10', root), null); assert.equal(processStartTime(-1, root), null);
+  // This process, as the owner records it: a start time where the host has a proc filesystem, nothing where it has none.
+  const own = processStartTime(process.pid);
+  assert.ok(own === null || Number.isSafeInteger(own) && own > 0, 'its own start time: ' + own);
+});
 function t_cleanup(root) { rmSync(root, { recursive: true, force: true }); }
 
 async function hibernateFixture(t, options = {}) {
@@ -677,6 +689,9 @@ test('an idle owner hibernates: the fence rejects new work without admitting it,
   const sleeping = f.broker.sleepingSnapshot;
   assert.equal(sleeping.state.status, 'detached'); assert.equal(sleeping.headSeq, before + 1); assert.equal(sleeping.sessionId, 'agent-session'); assert.equal(sleeping.forkReservation, null);
   assert.equal(sleeping.pid, process.pid); assert.equal(typeof sleeping.sleptAt, 'number'); assert.equal(sleeping.epoch, f.identity.epoch); assert.equal(sleeping.binding.agent, 'claude');
+  // Both records of the owner name when its process started where the host tells, so that a reused pid is never taken for it.
+  const own = processStartTime(process.pid);
+  assert.equal(sleeping.pidStart, own ?? undefined, 'the sleeping record'); assert.equal(JSON.parse(readFileSync(join(f.directory, 'broker-owner.json'), 'utf8')).pidStart, own ?? undefined, 'the owner record');
   assert.equal(sleeping.requests.length, 0);
   const state = await (async () => { a.call('after', 'status'); return a.next(m => m.opId === 'after'); })();
   assert.equal(state.value.sleeping, true); assert.equal(state.value.state.status, 'detached');

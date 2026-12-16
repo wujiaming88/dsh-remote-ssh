@@ -2,7 +2,7 @@ import { api, stream, responseError, uploadFileAttachment } from './api.js';
 import { initialState, applySnapshot, reduceEvent, replay, reconcileRunningTurns, personTurnRunning } from './events.js';
 import {ComposerSession} from './composer-session.js';
 import {createSentImageLoader} from './sent-image-loader.js';
-import {remoteRecoveryRequired} from './stream-view-model.js';
+import {remoteRecoveryRequired,remoteSleeping} from './stream-view-model.js';
 
 let clientSequence=0;
 // History paging window, mirroring the native DSH history page. A page ends on
@@ -15,6 +15,10 @@ const TERMINAL_ATTACH=new Set(['acp_not_found','acp_not_running','binding_mismat
 // Diagnostics are bounded protocol identifiers, never remote error text or payloads.
 const subscriptionFailureCode=error=>ACCESS_DENIED.has(error.code)||TERMINAL_ATTACH.has(error.code)||
   ['network_error','cancelled'].includes(error.code)||/^http_[1-5]\d{2}$/.test(error.code||'')?error.code:'stream_error';
+// A wake asked of a sleeping owner (`waking`, stream-view-model.js) is settled by the Host's next word about the owner:
+// a snapshot that no longer says `sleeping` is the owner awake. One that still says it leaves the wake in flight — the
+// sleeping facade reports itself once more while it is being replaced — until the wake's own answer, event or failure ends it.
+const settled=state=>remoteSleeping(state)?state:{...state,waking:false};
 
 // Browser subscription lifetime is independent from the remote agent lifetime.
 export class SessionClient {
@@ -89,7 +93,7 @@ export class SessionClient {
     if(this.disposed||!snapshot||snapshot.id!==this.state.binding?.id)return;
     this.ready=false;this.retryBlocked=true;this.snapshotRevision++;
     this.cancelTimer(this.retryTimer);this.cancelTimer(this.heartbeatTimer);this.cancelTimer(this.probeTimer);this.probeController?.abort();this.attachController?.abort();
-    this.publish({...applySnapshot(this.state,{...snapshot,status:'closed',busy:false,pendingPermissions:[],pendingElicitations:[]}),resuming:false,connected:false,transportError:'',subscriptionDiagnostic:null,failure:null,error:snapshot.lastError||''});
+    this.publish({...applySnapshot(this.state,{...snapshot,status:'closed',busy:false,pendingPermissions:[],pendingElicitations:[]}),resuming:false,connected:false,waking:false,transportError:'',subscriptionDiagnostic:null,failure:null,error:snapshot.lastError||''});
   }
   invalidate(error) {
     this.epoch++;this.retryBlocked=true;this.ready=false;
@@ -118,14 +122,17 @@ export class SessionClient {
       // A control snapshot may not skip history, roll it back, or change binding.
       if(!snapshot||snapshot.id!==this.state.binding?.id||!cursor||cursor.seq!==this.state.cursor.seq||cursor.generation!==this.state.cursor.generation)return;
       if(snapshot.status==='closed')this.markClosed(snapshot);
-      else {this.snapshotRevision++;this.publish(applySnapshot(this.state,snapshot));}
+      else {this.snapshotRevision++;this.publish(settled(applySnapshot(this.state,snapshot)));}
       return;
     }
     const reset=event.type==='replay'&&event.reset||event.generation&&this.state.cursor.generation&&event.generation!==this.state.cursor.generation;
     if(reset){this.events.clear();this.replayRevision++;}
     if (Number.isSafeInteger(event.seq)) this.events.set(event.seq, event);
-    // Transport state is not journal state: replay/reset cannot disconnect a live stream.
-    this.state = {...reduceEvent(this.state, event),connected:this.state.connected,everConnected:this.state.everConnected,
+    // Transport state is not journal state: replay/reset cannot disconnect a live stream. A journal event is the owner's
+    // own: an owner that writes is awake, so the wait for a wake ends with its first event.
+    const reduced=reduceEvent(this.state, event);
+    this.state = {...reduced,connected:this.state.connected,everConnected:this.state.everConnected,
+      waking:Number.isSafeInteger(event.seq)?false:reduced.waking,
       transportError:this.state.transportError,subscriptionDiagnostic:this.state.subscriptionDiagnostic,replayRevision:this.replayRevision};
     this.reconcileSubmission(event);
     if(event.type==='turn_start'&&event.inherited!==true&&(!event.rootSessionId||event.rootSessionId===event.sessionId)){
@@ -184,7 +191,9 @@ export class SessionClient {
     // mounts and Host facade reattachment use the message-stream indicator.
     const id = this.state.binding?.id || this.backend.binding?.id;
     const binding = this.state.binding || this.backend.binding;
-    this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false, error: '', failure: null });
+    // Opening a sleeping Session wakes it: the resume takes seconds, and that wait is said to be a wake (stream-view-model.js).
+    this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false,
+      waking: !!id && remoteSleeping({binding}), error: '', failure: null });
     // The journal is the record of what happened, and it is local. The owner's
     // snapshot is of what is happening now, and it may be a world away. Reading
     // the one does not wait for the other: the page of history is asked for
@@ -202,9 +211,10 @@ export class SessionClient {
       if(this.disposed||this.suspended||epoch!==this.epoch)return;
       if (!result.session?.id) throw new Error('Invalid ACP session response');
       this.onBinding(result.session);
-      // The owner has answered: a control snapshot, by the same count as any other.
+      // The owner has answered: a control snapshot, by the same count as any other. The wait for that answer is over,
+      // whether it woke the owner or found it asleep and attached to its standby: only a message asks for a wake now.
       this.snapshotRevision++;
-      this.state = applySnapshot(this.state, result.session);
+      this.state = {...settled(applySnapshot(this.state, result.session)),waking:false};
       // The page asked for above, if there is one; otherwise the first page,
       // read now that the owner has answered.
       if (page) await page; else await this.history();
@@ -213,7 +223,7 @@ export class SessionClient {
       if(this.state.binding?.status==='closed'){this.markClosed(this.state.binding);return;}
       this.ready=true;this.publish({resuming:false});this.attach();
     } catch (error) {
-      if (!this.disposed&&!this.suspended&&epoch===this.epoch) this.publish({ loading: false, resuming:false, error: error.message, failure: error.result || { code: error.code } });
+      if (!this.disposed&&!this.suspended&&epoch===this.epoch) this.publish({ loading: false, resuming:false, waking:false, error: error.message, failure: error.result || { code: error.code } });
     } finally {
       if(!this.disposed&&!this.suspended&&epoch===this.epoch)this.publish({connecting:false});
     }
@@ -374,7 +384,7 @@ export class SessionClient {
       // race to live delivery. Missing cursors cannot prove freshness; neither
       // late receipts nor different bindings may revive an observed close.
       if(sameBinding&&current.binding?.status!=='closed'&&(!changed||newerHead)){
-        this.snapshotRevision++;this.publish(applySnapshot(current,result.session));
+        this.snapshotRevision++;this.publish(settled(applySnapshot(current,result.session)));
       }
     }
     return result;
@@ -463,6 +473,9 @@ export class SessionClient {
       return result;
     }
     const controller = this.controller();
+    // A message to a sleeping owner wakes it, and that takes seconds: said so from the moment the message leaves,
+    // until the owner's own first event or snapshot says it is awake.
+    if(remoteSleeping(this.state))this.publish({waking:true});
     try {
       await this.stream('acpPrompt', { ...payload, cursor: this.state.cursor }, controller.signal, event=>{
         if(!this.suspended&&!controller.signal.aborted&&epoch===this.epoch)this.receive(event);
@@ -476,6 +489,8 @@ export class SessionClient {
       if (!this.disposed&&!this.suspended&&!this.retryBlocked&&epoch===this.epoch) await this.action('acpState').catch(error => {
         if(!this.disposed&&!this.suspended&&!this.retryBlocked&&epoch===this.epoch)this.publish({ transportError: error.message });
       });
+      // The wake this message asked for is over, however it went; an owner still asleep is said so by its snapshot.
+      if (!this.disposed&&epoch===this.epoch)this.publish({ waking:false });
     }
   }
   async prepare(confirmed = false) {
