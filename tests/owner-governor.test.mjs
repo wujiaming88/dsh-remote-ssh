@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { format } from 'node:util';
-import { createOwnerGovernor, OWNER_SLEEP_SWEEP_JITTER, WAKE_PERMIT_MAX_HOLD_MS, VERIFY_PER_SWEEP_PER_HOST } from '../lib/owner-governor.js';
+import { createOwnerGovernor, OWNER_SLEEP_SWEEP_JITTER, OWNER_SLEEP_SWEEP_GROUP, WAKE_PERMIT_MAX_HOLD_MS, VERIFY_PER_SWEEP_PER_HOST } from '../lib/owner-governor.js';
 import { ownerSleepDefaults } from '../lib/config.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -205,7 +205,8 @@ test('a hard quota refuses a new Session with resident_quota_exceeded and still 
 });
 
 test('wake permits: one per host and two for the whole Host, taken in the order asked, released once', async () => {
-  const f = fixture();
+  // One wake permit per host is asked for here; the default since 3.0.0-rc.163 is two.
+  const f = fixture({ ownerSleep: { wakeConcurrencyPerHost: 1 } });
   const release1 = await f.governor.wakePermit('a');
   const second = f.governor.wakePermit('a'); let granted = false; second.then(() => { granted = true; });
   const release3 = await f.governor.wakePermit({ id: 'b' });
@@ -222,6 +223,19 @@ test('wake permits: one per host and two for the whole Host, taken in the order 
   assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 4, held: 2, waiting: 0, timedOut: 0 });
   release2(); release4();
   assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 4, held: 0, waiting: 0, timedOut: 0 });
+  // The default: two wakes at once on one host, the third waiting behind them.
+  {
+    const two = fixture();
+    const first = await two.governor.wakePermit('a'), secondWake = await two.governor.wakePermit('a');
+    const third = two.governor.wakePermit('a'); let granted = false; third.then(() => { granted = true; });
+    await tick();
+    assert.equal(granted, false, 'the third wake on a host waits');
+    assert.deepEqual(two.governor.metrics().wake_permits, { acquired: 2, held: 2, waiting: 1, timedOut: 0 });
+    first(); const thirdRelease = await third;
+    assert.equal(two.governor.metrics().wake_permits.held, 2, 'one let go, one taken');
+    secondWake(); thirdRelease();
+    assert.deepEqual(two.governor.metrics().wake_permits, { acquired: 3, held: 0, waiting: 0, timedOut: 0 });
+  }
   const unlimited = fixture({ ownerSleep: { wakeConcurrencyPerHost: 0, wakeConcurrencyGlobal: 0 } });
   const releases = await Promise.all([unlimited.governor.wakePermit('a'), unlimited.governor.wakePermit('a'), unlimited.governor.wakePermit('a')]);
   assert.equal(releases.length, 3, 'a concurrency of 0 is no limit');
@@ -230,7 +244,8 @@ test('wake permits: one per host and two for the whole Host, taken in the order 
 });
 
 test('a wake wait ends when its signal aborts, when the governor stops, or when the holder never reports back', async () => {
-  const f = fixture({ maxHoldMs: 30_000 });
+  // One permit per host, so that the waits below are behind a holder.
+  const f = fixture({ maxHoldMs: 30_000, ownerSleep: { wakeConcurrencyPerHost: 1 } });
   const release = await f.governor.wakePermit('a');
   const controller = new AbortController(), reason = new Error('Session closed');
   const aborted = f.governor.wakePermit('a', { signal: controller.signal });
@@ -473,4 +488,20 @@ test('a look keeps its host\'s spacing like an ask; one attached by someone else
   assert.deepEqual([(await inFlight).results, stopping.released.map(release => [release.id, release.session]), stopping.asked], [{ ...zero, stopped: 1 }, [['u', facade]], []]);
   assert.equal(stopping.sessions.size, 0);
   assert.deepEqual(stopping.governor.metrics().verifications, { verified: 1, verifyFailed: 0, hibernatedAfterVerify: 0 });
+});
+
+test('a sweep over many records gives the event loop a turn between one group of them and the next', async () => {
+  const looks = [], watch = { turns: 0, timer: null, count() { watch.turns++; watch.timer = setImmediate(watch.count); } };
+  const h = fixture({ looking: true, countTurns: record => { looks.push({ id: record.id, turns: watch.turns }); return 1; } });
+  const count = 2 * OWNER_SLEEP_SWEEP_GROUP + 3;
+  for (let n = 0; n < count; n++) h.record('u' + String(n).padStart(3, '0'));
+  watch.count();
+  try {
+    const summary = await h.governor.sweep();
+    assert.equal(summary.residents, count);
+  } finally { clearImmediate(watch.timer); }
+  // Every record was looked at once, and no group was followed by the next without a turn of the event loop in between.
+  assert.deepEqual(looks.map(look => look.id), [...h.records.keys()]);
+  for (let n = OWNER_SLEEP_SWEEP_GROUP; n < looks.length; n += OWNER_SLEEP_SWEEP_GROUP) assert.ok(looks[n].turns > looks[n - 1].turns, 'record ' + n + ' was looked at in the same turn as record ' + (n - 1) + ': ' + JSON.stringify(looks.slice(n - 1, n + 1)));
+  await h.governor.stop();
 });

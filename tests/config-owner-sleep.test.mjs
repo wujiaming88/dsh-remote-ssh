@@ -7,7 +7,7 @@ const GIB = 1024 ** 3;
 test('owner sleep settings default to automatic sleeping for the five probed Agents, one completed turn and half an hour idle', () => {
   assert.deepEqual(ownerSleepDefaults(), { enabled: true, autoAgents: ['claude', 'codex', 'pi', 'traecli', 'hermes'], minPromptedTurns: 1, idleMs: 1_800_000,
     residentOwnersPerHost: 8, residentOwnersGlobal: 32, memoryHighWaterBytes: 4 * GIB, hardQuota: false, sweepIntervalMs: 60_000, hibernateSpacingMs: 5000,
-    wakeConcurrencyPerHost: 1, wakeConcurrencyGlobal: 2, wakeRetryJitter: 0.25, verifyPerSweepPerHost: 2 });
+    wakeConcurrencyPerHost: 2, wakeConcurrencyGlobal: 2, wakeRetryJitter: 0.25, verifyPerSweepPerHost: 2 });
   assert.deepEqual(Object.keys(ownerSleepDefaults()), [...OWNER_SLEEP_KEYS]);
   assert.deepEqual(normalizeOwnerSleep(undefined), ownerSleepDefaults());
   assert.deepEqual(normalizeOwnerSleep(null), ownerSleepDefaults());

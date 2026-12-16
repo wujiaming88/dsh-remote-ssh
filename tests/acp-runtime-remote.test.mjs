@@ -207,3 +207,39 @@ test('v3 snapshot is explicit and older records are rejected without changing th
   assert.throws(()=>new AcpStore(),{code:'store_path_required'})
   assert.throws(()=>new AcpStore({storePath:'relative.json'}),{code:'store_path_required'})
 })
+
+test('a remote action waits for a connect place of its own, lets it go once the host has answered, and says what a timeout waited for', async () => {
+  const profile = { host: 'h', user: 'u', port: 22, remotePath: '~' };
+  const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
+  const place = () => { const d = deferred(), given = deferred(); let released = 0; return { wait: d.promise, give() { const p = { release() { released++; } }; given.resolve(p); d.resolve(p); }, given: given.promise, releases: () => released }; };
+  // The place is held until the host answers with a byte; the action does not connect before it has the place.
+  {
+    const g = place(); let spawned = 0;
+    const spawn = () => { spawned++; const child = fakeProcess(); setTimeout(() => { child.stderr.write('chatter\n'); child.stdout.write(JSON.stringify({ ok: true, cwd: '/w' }) + '\n'); child.emit('close', 0); }, 5); return child; };
+    const pending = probeRemoteAcp({ profile, spawn, connectGate: async () => g.wait });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(spawned, 0, 'no connection before the place is given');
+    g.give(); assert.equal((await pending).cwd, '/w');
+    assert.equal(g.releases(), 1, 'the place is let go once, when the host has answered');
+  }
+  // The signal ends the wait for a place: cancelled, and the place that comes anyway is let go at once.
+  {
+    const g = place(); const controller = new AbortController(); let spawned = 0;
+    const pending = probeRemoteAcp({ profile, spawn: () => { spawned++; return fakeProcess(); }, connectGate: async () => g.wait, signal: controller.signal });
+    controller.abort(); g.give();
+    await assert.rejects(pending, { code: 'remote_cancelled' });
+    assert.equal(spawned, 0); assert.equal(g.releases(), 1, 'a place given after the cancel is let go');
+  }
+  // A place that cannot be had is the action's failure, with the scheduler's reason unless the signal ended it.
+  {
+    const pending = probeRemoteAcp({ profile, spawn: () => fakeProcess(), connectGate: async () => { const error = new Error('No connect place within 20000 ms'); error.code = 'ssh_queue_timeout'; throw error; } });
+    await assert.rejects(pending, { code: 'ssh_queue_timeout', message: 'No connect place within 20000 ms' });
+  }
+  // A timeout names what it waited for: a host that never answered, or one that answered and did not finish.
+  {
+    const silent = probeRemoteAcp({ profile, spawn: () => fakeProcess(), timeoutMs: 20 });
+    await assert.rejects(silent, error => error.code === 'timeout' && /no byte from the host in that time/.test(error.message));
+    const stalled = probeRemoteAcp({ profile, spawn: () => { const child = fakeProcess(); setTimeout(() => child.stderr.write('banner\n'), 1); return child; }, timeoutMs: 40 });
+    await assert.rejects(stalled, error => error.code === 'timeout' && /the host answered after \d+ ms, but did not finish/.test(error.message));
+  }
+})

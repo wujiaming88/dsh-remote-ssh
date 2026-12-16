@@ -161,11 +161,15 @@ if (!installed && target) {
     for (let round = 1; round <= 2; round++) {
       const slept = await host.runtime.get(id).hibernate();
       assert.ok(slept?.ok !== false, 'the owner was asked to sleep');
+      t.diagnostic('after hibernate: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
       await waitFor(() => host.store?.get?.(id)?.remoteExecution?.sleeping === true || host.runtime.store.get(id)?.remoteExecution?.sleeping === true, 'the record saying asleep', 30000);
+      t.diagnostic('asleep: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
       const woken = await timed('open.wake', () => host.api.acpResume({ id, dshSessionId: native.id }));
       assert.equal(woken.session.status, 'ready');
+      t.diagnostic('after wake: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
     }
     const reported = (await host.api.hostMetrics({ sessionId: native.id })).latency;
+    t.diagnostic('link at the end: ' + JSON.stringify({ reconnect: reported['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState, lastTransportError: host.runtime.store.get(id)?.lastTransportError || null }));
     // Kept after the test's own directory goes: the numbers are the evidence the budgets are written from.
     const evidenceDir = join(tmpdir(), 'dsh-latency-evidence'); mkdirSync(evidenceDir, { recursive: true });
     const evidence = join(evidenceDir, agent + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json');

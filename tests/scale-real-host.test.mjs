@@ -52,7 +52,7 @@ const CONVERSATIONS = Object.freeze([
 const TURN_LIMIT_MS = 120_000;
 // One wake round per permit setting: on this host a wake is a cold start's equal, three in a row are the better part
 // of a minute, and the whole file is to stay within six minutes.
-const ATTACH_ROUNDS = 2, WAKE_ROUNDS = 1, WAKE_ROUNDS_AT_TWO = 0, QUIET_READS = 1;
+const ATTACH_ROUNDS = 2, WAKE_ROUNDS = 1, WAKE_ROUNDS_AT_TWO = 1, QUIET_READS = 1;
 // Regression bounds, loose enough for a host other people use: a wait several times what was measured is a regression.
 const ATTACH_LIMIT_MS = 15_000, WAKE_TOTAL_LIMIT_MS = 60_000, READ_LIMIT_MS = 30_000, EXIT_LIMIT_MS = 30_000;
 const NAME = 'on a real host: three conversations share one host — attach, wake and read at once';
@@ -229,7 +229,7 @@ if (!installed && target) {
       const remoteRoot = target.remoteRoot || target.remotePath || '~';
       const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot };
       const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: remoteRoot, mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: CONVERSATIONS[0].agent, permission: CONVERSATIONS[0].permission } }] };
-      const config = configModule.Config(raw);
+      const buildConfig = () => configModule.Config(raw);
       root.provide('profileContext', { dir: directory });
       // Host preferences are saved through the profile config editor, as the settings page does: here into the same configuration.
       root.provide('configEditor', { edit: async (_entry, change) => { Object.assign(raw, change(raw)); } });
@@ -242,10 +242,13 @@ if (!installed && target) {
       const recorder = Object.assign((...args) => base(...args), { error: pass('error'), warn: pass('warn'), info: pass('info'), debug: pass('debug') });
       const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'scale-real-host-entry' } }), logger: recorder });
       steps.loggerKept = pluginContext.logger === recorder;
-      host = (await measure('start.host', () => hostModule.createHost(pluginContext, config, {
+      const startHost = () => measure('start.host', () => hostModule.createHost(pluginContext, buildConfig(), {
         sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
         kerberosManagerFactory: () => ({ state: () => ({ enabled: true, managed: false, supported: true, phase: 'ready', credential: 'external' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }),
-      }))).value;
+      }));
+      // This Host is built with one wake permit per host, the setting before 3.0.0-rc.163, to measure both against each other.
+      raw.ownerSleep = { ...(raw.ownerSleep || {}), wakeConcurrencyPerHost: 1 };
+      host = (await startHost()).value;
       mark('hostReady');
       assert.equal(host.configuration.snapshot().ownerSleep.wakeConcurrencyPerHost, 1, 'the Host starts with one wake permit per host');
 
@@ -357,8 +360,18 @@ if (!installed && target) {
         mark('wakeRoundDone' + label);
       };
       for (let round = 1; round <= WAKE_ROUNDS; round++) await wakeRound(round === 1 ? '' : '.again', 1);
-      // Two wake permits per host (the setting a person could make) are not measured here: the setting is fixed when the
-      // Host is built, and a second Host on the same conversations is not what this test is about.
+      // The same with two wake permits per host — the setting a person could make. The setting is read when the Host is built,
+      // so the Host is started again with it, on the same conversations: their records are what the new Host loads.
+      const firstHost = host;
+      steps.firstReported = (await firstHost.api.hostMetrics({ sessionId: conversations[0].dshSessionId })).latency;
+      await measure('close.host', () => firstHost.dispose());
+      raw.ownerSleep = { ...(raw.ownerSleep || {}), wakeConcurrencyPerHost: 2 };
+      host = (await startHost()).value;
+      assert.equal(host.configuration.snapshot().ownerSleep.wakeConcurrencyPerHost, 2, 'the Host started again with two wake permits per host');
+      // The conversations are attached again as a page opening them would: that wakes them, and gives the Host their facades.
+      for (const c of conversations) { const attached = await host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId }); assert.equal(attached.ok, true, c.agent + ' attached again'); }
+      for (let round = 1; round <= WAKE_ROUNDS_AT_TWO; round++) await wakeRound('.perHost2', 2);
+      t.diagnostic('second Host: ' + JSON.stringify({ setting: host.configuration.snapshot().ownerSleep.wakeConcurrencyPerHost, permits: host.ownerGovernor.metrics().wake_permits, openWake: (await host.api.hostMetrics({ sessionId: conversations[0].dshSessionId })).latency['open.wake'] }));
 
       // The end of the three conversations: each owner is asked to end, and nothing of theirs is left on the host.
       for (const c of conversations) await measure('close.' + c.agent, () => host.api.acpClose({ confirm: true, id: c.id, dshSessionId: c.dshSessionId }));
@@ -372,7 +385,8 @@ if (!installed && target) {
       const reported = await host.api.hostMetrics({ sessionId: conversations[0].dshSessionId });
       steps.reported = { latency: reported.latency, owners: reported.owners };
       assert.equal(host.ownerGovernor.metrics().wake_permits.timedOut, 0, 'no wake permit was held past its limit');
-      assert.equal(host.ownerGovernor.metrics().wake_permits.acquired, conversations.length * (WAKE_ROUNDS + WAKE_ROUNDS_AT_TWO), 'one permit per wake');
+      // The Host measured here is the one started again with two permits: its own round is the one it acquired for.
+      assert.equal(host.ownerGovernor.metrics().wake_permits.acquired, conversations.length * WAKE_ROUNDS_AT_TWO, 'one permit per wake');
       steps.cpus = cpus; steps.wholeMs = Date.now() - beganAt;
       mark('done');
     } catch (failure) {
@@ -396,8 +410,9 @@ if (!installed && target) {
       }
     }
     // What the Host reports is what was measured: every attach and wake of the rounds is among its own samples.
-    assert.ok(steps.reported.latency['open.attach']?.count >= ATTACH_ROUNDS * conversations.length, 'open.attach is reported by hostMetrics');
-    assert.ok(steps.reported.latency['open.wake']?.count >= (WAKE_ROUNDS + WAKE_ROUNDS_AT_TWO) * conversations.length, 'open.wake is reported by hostMetrics');
+    // Attaches were measured by the first Host; wakes by both.
+    assert.ok(steps.firstReported['open.attach']?.count >= ATTACH_ROUNDS * conversations.length, 'open.attach is reported by hostMetrics');
+    assert.ok(steps.reported.latency['open.wake']?.count >= WAKE_ROUNDS * conversations.length, 'open.wake is reported by hostMetrics');
     assert.ok(percentile(samples['open.attach'], 0.5) < ATTACH_LIMIT_MS, 'attaching stays well under fifteen seconds');
     const wakes = Object.keys(samples).filter(name => name.startsWith('open.wake')).flatMap(name => samples[name]);
     assert.ok(wakes.length === conversations.length * (WAKE_ROUNDS + WAKE_ROUNDS_AT_TWO) && percentile(wakes, 0.5) < 60_000, 'every wake is timed and waking stays well under a minute: ' + describe(wakes));
