@@ -130,6 +130,19 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // The notice is reached through what was last given, so a surface that hands a new function each time it is drawn does not say one failure twice.
   const notice = React.useRef(notify); notice.current = notify;
   const say = React.useCallback(text => { if (notice.current) notice.current(text); else setError(text); }, []);
+  const nativeRecordingNoticed = React.useRef('');
+  const showNativeRecordingWarning = React.useCallback(result => {
+    const failure = result?.nativeRecordingError;
+    if (!failure) { if (result?.ok) nativeRecordingNoticed.current = ''; return; }
+    const key = JSON.stringify([failure.code, failure.message]);
+    if (nativeRecordingNoticed.current === key) return;
+    nativeRecordingNoticed.current = key;
+    say(t('acp.nativeRecordingWarning'));
+  }, [say, t]);
+  React.useEffect(() => {
+    if (!state.binding?.nativeRecordingError) { nativeRecordingNoticed.current = ''; return; }
+    showNativeRecordingWarning(state.binding);
+  }, [state.binding?.nativeRecordingError, showNativeRecordingWarning]);
   const composerFailure = composerState.error;
   // The composer says a failure in the Host's words first, and the page may say the same failure at once in its own (send, below: an
   // attachment the Agent cannot take, a message refused for the conversations it refers to). The notice waits for the turn to settle, so
@@ -256,7 +269,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       say(t('acp.deliveryLocked'));return;
     }
     setError(''); setIntakeNotice(''); scroll.latest();
-    try { await client.sendDraft(pendingKind?'retry':mode); }
+    try { showNativeRecordingWarning(await client.sendDraft(pendingKind?'retry':mode)); }
     // The retained composer records the current attempt's outcome: the draft, with its conversations, is kept. Of the Host's failures about those
     // conversations each is said in its own words, where the message is written — into the composer's own error, so that the Host's words never stand
     // there; of a conversation the Host could not read, its block says so as well.
@@ -279,7 +292,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   async function action(method, payload, key = method) {
     if (!client || busy) return;
     setBusy(key); setError('');
-    try { await client.action(method, payload); }
+    try { showNativeRecordingWarning(await client.action(method, payload)); }
     catch (failure) { if (alive.current) say(failure.message); }
     finally { if (alive.current) setBusy(''); }
   }
@@ -287,7 +300,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     if (!client || state.resuming || !state.connected || pendingAnswers.has(request.requestId)) return;
     setPendingAnswers(previous => new Set([...previous, request.requestId]));
     try {
-      await client.action(method, { requestId: request.requestId, ...payload });
+      showNativeRecordingWarning(await client.action(method, { requestId: request.requestId, ...payload }));
     }
     catch (failure) { if (alive.current) setError(failure.message); }
     finally { if (alive.current) setPendingAnswers(previous => new Set([...previous].filter(id => id !== request.requestId))); }
@@ -480,11 +493,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
           pending: pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
       remoteStatus.closed?null:h('div',{className:'rssh-native-composer-stack',hidden:!!(state.permissions.length||nativeQuestions.length)},
       h(NativeQueueView,{items:state.queuedMessages,disabled:inputUnavailable,canSendNow:state.running===true&&state.capabilities?.steering?.supported===true,sendNowReason:state.running===true?'':'acp.queueSendNowNoTurn',
-        onRemove:targetRequestId=>client.action('acpRemoveQueued',{targetRequestId}),
-        onEdit:(targetRequestId,text)=>client.action('acpUpdateQueued',{targetRequestId,text}),
+        onRemove:async targetRequestId=>{const result=await client.action('acpRemoveQueued',{targetRequestId});showNativeRecordingWarning(result);return result;},
+        onEdit:async(targetRequestId,text)=>{const result=await client.action('acpUpdateQueued',{targetRequestId,text});showNativeRecordingWarning(result);return result;},
         notify,
         onSendNow: async targetRequestId=>{const result=await client.action('acpPromoteQueued',{targetRequestId});
           if(result?.outcome!=='injected')throw Object.assign(new Error('Queued message was not injected; it remains queued'),{code:result?.outcome==='promptRequired'?'queue_awaiting_turn':'queue_not_injected'});
+          showNativeRecordingWarning(result);
           return result;},t}),
       h(NativeComposerView, {
         editorRef,

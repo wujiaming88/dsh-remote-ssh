@@ -30,6 +30,7 @@ if (!process.versions.electron) {
   const { RemoteTurnRecorder, remoteTurnProjectionDefinition, remoteMessageId } = await import('../lib/remote-turn-recorder.js');
   const { REMOTE_SESSION_PROJECTION_KEY } = await import('../lib/protocol.js');
   const { AcpSession } = await import('../lib/acp.js');
+  const { createTurnLedger } = await import('../lib/turn-ledger.js');
   const tick = () => new Promise(resolve => setImmediate(resolve));
   function gate() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
 
@@ -224,6 +225,202 @@ if (!process.versions.electron) {
     assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end', 'turn/start', 'user/message', 'turn/end', 'turn/start', 'user/message', 'turn/end']);
     assert.equal(native.session.snapshotEvents().at(-1).data.reason.kind, 'completed');
     assert.equal(remote.calls.length, 1, 'recovery never resubmits the original remote prompt');
+  });
+
+  test('offline steering and stop after Host shutdown replay in canonical order and are idempotent', async t => {
+    const f = await fixture(t), native = await f.native('offline-steering-replay'), remote = await f.acp('acp-offline-steering-replay', native.session.id);
+    const failures = [];
+    const turnBoundaries = async () => ({ events: remote.session.events.filter(event => event.type === 'turn_start' || event.type === 'stop'), tailSeq: remote.session.eventSeq });
+    const first = await f.recorder({ turnBoundaries, onError: error => failures.push(error.code) });
+    first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('base before offline steering'); await first.flush();
+    await first.dispose();
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+
+    await remote.session.steer('first steering while offline', { requestId: 'offline-steered-one' });
+    await remote.session.steer('second steering in the same offline continuation', { requestId: 'offline-steered-two' });
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await tick();
+    assert.equal(remote.session.activeTurn, null);
+    assert.equal(remote.session.busy, false, 'the remote turn has already ended before the Host reconnects');
+
+    const replayed = await f.recorder({ turnBoundaries, onError: error => failures.push(error.code) });
+    replayed.attach(remote.session, native.session); await replayed.flush();
+    const events = native.session.snapshotEvents();
+    assert.deepEqual(events.map(event => event.type), ['turn/start', 'user/message', 'turn/end', 'turn/start', 'user/message', 'user/message', 'turn/end']);
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['base before offline steering', 'first steering while offline', 'second steering in the same offline continuation']);
+    assert.deepEqual(events.filter(event => event.type === 'turn/end').map(event => event.data.reason.kind), ['aborted', 'completed']);
+    assert.equal(replayed.stateOf(native.session).open, null);
+
+    const replayedSeq = native.session.seq;
+    await replayed.dispose();
+    const repeated = await f.recorder({ turnBoundaries, onError: error => failures.push(error.code) });
+    repeated.attach(remote.session, native.session); await repeated.flush();
+    assert.equal(native.session.seq, replayedSeq, 'replaying the same steered id and stop appends nothing');
+    assert.deepEqual(native.session.snapshotEvents(), events);
+    assert.deepEqual(failures, []);
+  });
+
+  test('a durable stop boundary rejects late steering even when the stop is outside the bounded tail', async t => {
+    const f = await fixture(t), native = await f.native('boundary-before-tail'), remote = await f.acp('acp-boundary-before-tail', native.session.id);
+    const journal = [];
+    remote.session.subscribe(event => { journal.push(event); });
+    const ledger = createTurnLedger({ store: {
+      readEvents: (id, { tail } = {}) => ({ events: tail ? journal.slice(-1) : journal, lastSeq: journal.at(-1)?.seq || 0 }),
+      scanEvents: async (id, { types, sinceSeq }) => journal.filter(event => event.seq > sinceSeq && types.includes(event.type)),
+    } });
+    const turnBoundaries = id => ledger.boundaries(id), failures = [];
+    const first = await f.recorder({ turnBoundaries, onError: error => failures.push(error.code) });
+    first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('base with an old stop'); await first.flush();
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    await first.dispose();
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
+    for (let index = 0; index < 1005; index++) remote.session._emit({ type: 'assistant_message', turnId: start.turnId, text: 'tail filler' });
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'late-outside-tail', delivery: 'steered', text: 'must not reopen' });
+    const tail = remote.session.eventsSince(null, { tail: true, limit: 1000 }).events;
+    assert.equal(tail.some(event => event.type === 'stop'), false);
+    assert.equal(tail.some(event => event.requestId === 'late-outside-tail'), true);
+
+    const replayed = await f.recorder({ turnBoundaries, onError: error => failures.push(error.code) });
+    replayed.attach(remote.session, native.session);
+    await assert.rejects(replayed.flush(), { code: 'native_turn_conflict' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.equal(native.session.deriveMessages().length, 1);
+    assert.deepEqual(failures, ['native_turn_conflict']);
+  });
+
+  test('turn boundary loading fails closed and sticky while a later stop still closes the base', async t => {
+    const f = await fixture(t), native = await f.native('boundary-load-failure'), remote = await f.acp('acp-boundary-load-failure', native.session.id);
+    const failures = [];
+    const recorder = await f.recorder({
+      turnBoundaries: async () => { const error = new Error('boundary store unavailable'); error.code = 'boundary_unavailable'; throw error; },
+      onError: error => failures.push(error.code),
+    });
+    recorder.attach(remote.session, native.session);
+    const pending = remote.session.prompt('base during boundary outage');
+    await remote.session.steer('not admitted without boundaries', { requestId: 'boundary-outage-steered' });
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
+    await assert.rejects(recorder.flush(), { code: 'boundary_unavailable' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['base during boundary outage']);
+    assert.equal(native.session.snapshotEvents().at(-1).data.reason.kind, 'completed');
+    assert.deepEqual(failures, ['boundary_unavailable']);
+  });
+
+  test('session-scoped flush isolates one binding failure from another native Session', async t => {
+    const f = await fixture(t), nativeA = await f.native('flush-a'), nativeB = await f.native('flush-b');
+    const remoteA = await f.acp('acp-flush-a', nativeA.session.id), remoteB = await f.acp('acp-flush-b', nativeB.session.id);
+    const flushed = [], recorder = await f.recorder({ flushSession: async session => { flushed.push(session.id); await f.ctx.sessions.flush(session); } });
+    recorder.attach(remoteA.session, nativeA.session); recorder.attach(remoteB.session, nativeB.session);
+    const pendingA = remoteA.session.prompt('A base');
+    remoteA.pending[0].resolve({ stopReason: 'end_turn' }); await pendingA;
+    const pendingB = remoteB.session.prompt('B base'); await recorder.flush();
+    flushed.length = 0;
+    const startA = remoteA.session.events.find(event => event.type === 'turn_start');
+    remoteA.session._emit({ type: 'user_message', turnId: startA.turnId, requestId: 'A-late-after-stop', delivery: 'steered', text: 'A failure' });
+    remoteB.pending[0].resolve({ stopReason: 'end_turn' }); await pendingB;
+
+    await assert.rejects(recorder.flush(nativeA.session.id), { code: 'native_turn_conflict' });
+    assert.deepEqual(flushed, [nativeA.session.id]);
+    await recorder.flush(nativeB.session.id);
+    assert.deepEqual(flushed, [nativeA.session.id, nativeB.session.id]);
+    assert.deepEqual(nativeB.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    await assert.rejects(recorder.flush(), { code: 'native_turn_conflict' }, 'the no-argument flush retains global dispose semantics');
+    assert.deepEqual(flushed, [nativeA.session.id, nativeB.session.id, nativeA.session.id, nativeB.session.id]);
+  });
+
+  test('historical stop then late steering rejects a Host-stopped base without appending', async t => {
+    const f = await fixture(t), native = await f.native('historical-late-steering'), remote = await f.acp('acp-historical-late-steering', native.session.id);
+    const first = await f.recorder(); first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('Host-stopped base'); await first.flush();
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    await first.dispose();
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'historical-late-after-stop', delivery: 'steered', text: 'must not reopen' });
+
+    const failures = [], replayed = await f.recorder({ onError: error => failures.push(error.code) });
+    replayed.attach(remote.session, native.session);
+    await assert.rejects(replayed.flush(), { code: 'native_turn_conflict' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), ['Host-stopped base']);
+    assert.deepEqual(failures, ['native_turn_conflict']);
+  });
+
+  test('live late steering after stop rejects a Host-stopped base without appending', async t => {
+    const f = await fixture(t), native = await f.native('live-late-steering'), remote = await f.acp('acp-live-late-steering', native.session.id);
+    const first = await f.recorder(); first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('Host-stopped live base'); await first.flush();
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    await first.dispose();
+    const restored = await f.recorder(); restored.attach(remote.session, native.session); await restored.flush();
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending; await restored.flush();
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'live-late-after-stop', delivery: 'steered', text: 'must not reopen' });
+    await assert.rejects(restored.flush(), { code: 'native_turn_conflict' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.equal(native.session.deriveMessages().length, 1);
+  });
+
+  test('live Host-stopped continuation requires the exact unsettled active ACP turn', async t => {
+    const f = await fixture(t), native = await f.native('active-turn-guard'), remote = await f.acp('acp-active-turn-guard', native.session.id);
+    const failures = [], first = await f.recorder({ onError: error => failures.push(error.code) });
+    first.attach(remote.session, native.session);
+    const pending = remote.session.prompt('active guard base'); await first.flush();
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    await first.dispose();
+    const restored = await f.recorder({ onError: error => failures.push(error.code) });
+    restored.attach(remote.session, native.session); await restored.flush();
+    const active = remote.session.activeTurn;
+    assert.equal(remote.session.busy, true);
+
+    remote.session.activeTurn = { ...active, id: 'some-other-active-turn' };
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'wrong-active-turn', delivery: 'steered', text: 'wrong active turn' });
+    remote.session.activeTurn = active;
+    active.completionReceived = true;
+    remote.session._emit({ type: 'user_message', turnId: start.turnId, requestId: 'completion-already-received', delivery: 'steered', text: 'completed active turn' });
+    await assert.rejects(restored.flush(), { code: 'native_turn_conflict' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+
+    active.completionReceived = false;
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
+    await assert.rejects(restored.flush(), { code: 'native_turn_conflict' }, 'the first recorder failure stays visible after the independent stop');
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.deepEqual(failures, ['native_turn_conflict']);
+  });
+
+  test('a recorder failure retains its error but does not poison a later stop or replay recovery', async t => {
+    const f = await fixture(t), native = await f.native('failure-then-stop'), remote = await f.acp('acp-failure-then-stop', native.session.id);
+    const failures = [], recorder = await f.recorder({ onError: error => { failures.push(error.code); throw new Error('throwing error observer'); } });
+    const detach = recorder.attach(remote.session, native.session);
+    const pending = remote.session.prompt('base whose stop must survive'); await recorder.flush();
+    const start = remote.session.events.find(event => event.type === 'turn_start');
+    const append = native.session.append.bind(native.session);
+    let injectFailure = true;
+    native.session.append = (...args) => {
+      if (injectFailure && args[0] === 'turn/end') {
+        injectFailure = false;
+        const error = new Error('injected recorder append failure'); error.code = 'injected_recorder_failure'; throw error;
+      }
+      return append(...args);
+    };
+    remote.pending[0].resolve({ stopReason: 'end_turn' }); await pending;
+    remote.session._emit({ type: 'stop', turnId: start.turnId, submitted: true, stopReason: 'end_turn' });
+
+    await assert.rejects(recorder.flush(), { code: 'injected_recorder_failure' });
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.equal(native.session.snapshotEvents().at(-1).data.reason.kind, 'completed', 'the later independent stop was processed');
+    assert.deepEqual(failures, ['injected_recorder_failure']);
+    await assert.rejects(recorder.flush(), { code: 'injected_recorder_failure' }, 'a later flush cannot silently clear the first failure');
+    await assert.rejects(recorder.waitForSession(native.session.id), { code: 'injected_recorder_failure' });
+    await assert.rejects(detach(), { code: 'injected_recorder_failure' }, 'detach drains the queue but still reports its retained failure');
+    await assert.rejects(detach(), { code: 'injected_recorder_failure' }, 'repeating detach cannot silently clear that failure');
+
+    const recovered = await f.recorder({ onError: error => { failures.push(error.code); throw new Error('throwing error observer'); } });
+    const recoveredDetach = recovered.attach(remote.session, native.session); await recovered.flush();
+    assert.deepEqual(native.session.snapshotEvents().map(event => event.type), ['turn/start', 'user/message', 'turn/end']);
+    assert.equal(recovered.stateOf(native.session).open, null);
+    assert.equal(recovered.stateOf(native.session).foreign, false);
+    assert.deepEqual(failures, ['injected_recorder_failure'], 'historical replay recovers without repeating the transient failure');
+    await recoveredDetach(); await recoveredDetach();
   });
 
   test('a genuinely completed base turn is not reopened for a late steered event', async t => {

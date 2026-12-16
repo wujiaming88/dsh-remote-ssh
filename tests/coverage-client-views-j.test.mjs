@@ -145,6 +145,8 @@ if (!installed || !uiDeps) {
   const { NewRemoteSession } = await import('../src/client/new-session.js');
   const { SyntaxPreview } = await import('../src/client/syntax-preview.js');
   const { NativeQueueView } = await import('../src/client/native-queue-view.js');
+  const { ChatPane } = await import('../src/client/chat.js');
+  const { applySnapshot } = await import('../src/client/events.js');
   const setup = page => ({ ...page,
     section: () => one(page.container, '.rssh-session-setup'),
     agent: () => one(page.container, '.rssh-session-setup-chips .rssh-selector:not(.rssh-session-setup-permission)'),
@@ -767,6 +769,53 @@ if (!installed || !uiDeps) {
       assert.equal(page.editor(), null, 'and closed once the change is saved');
       assert.equal(page.said(), null);
     } finally { await page.unmount(); }
+  });
+
+  test('an injected Host receipt with a native recording diagnosis stays successful and says the neutral sync warning once until it clears', async () => {
+    const diagnostic = { code: 'native_flush_failed', message: 'native mirror unavailable', recoverable: true };
+    const notices = [], listeners = new Set();
+    const queuedMessages = [{ requestId: 'q1', text: 'while you work' }];
+    let state = { binding: { id: 'acp-1', sessionId: 'native-acp', agent: 'claude', status: 'ready' },
+      items: [], turns: {}, hasEarlier: false, oldestSeq: null, cursor: { generation: 'g1', seq: 0 },
+      permissions: [], elicitations: [], queuedMessages, suggestions: [],
+      config: {}, capabilities: { steering: { supported: true } }, commands: [],
+      running: true, loading: false, resuming: false, connecting: false, connected: true, everConnected: true,
+      failure: null, error: '', transportError: '', subscriptionDiagnostic: null };
+    const session = nativeRecordingError => ({ ...state.binding, busy: true, status: 'prompting', cursor: state.cursor, queuedMessages, nativeRecordingError });
+    const publish = nativeRecordingError => { state = applySnapshot(state, session(nativeRecordingError)); for (const listener of listeners) listener(); };
+    const composerState = { draft: '', quotes: [], attachments: [], references: [], sending: false, readingFiles: false, uploads: {}, error: '', pendingKind: null };
+    const composer = { getSnapshot: () => composerState, subscribe: () => () => {}, setDraft() {}, addQuote() {}, removeQuote() {}, setAttachments() {}, receiveFiles: async () => [] };
+    const client = { viewKey: 'native-receipt', composer, imageLoader: { peek: () => null }, get state() { return state; },
+      subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); }, getSnapshot: () => state,
+      ensureConnected() {}, connect: async () => {}, history: async () => {},
+      action: async method => { const result = { ok: true, outcome: method === 'acpPromoteQueued' ? 'injected' : 'queued', nativeRecordingError: diagnostic, session: session(diagnostic) }; state = applySnapshot(state, result.session); for (const listener of listeners) listener(); return result; } };
+    const clients = { peek: () => client, acquire: () => ({ client, release() {} }) };
+    const backend = { sessionId: 'dsh-1', remote: true, workspace: { id: 'w1', remotePath: '/work/app' }, backend: { type: 'claude' }, binding: state.binding, canonicalRemotePath: '/work/app' };
+    const previousObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    const page = await mount(ChatPane, { backend, clients, preferences: { transcriptView: 'standard' }, busyEnter: 'queue',
+      inputActions: { insertQuote() {} }, notify: (text, success, action) => notices.push({ text, success, action }) });
+    try {
+      const sendNow = () => buttonLabelled(page.container, '立即发送');
+      await clickOn(sendNow()); await settle();
+      assert.deepEqual(notices.map(notice => notice.text), [t('acp.nativeRecordingWarning')]);
+      assert.equal(state.binding.nativeRecordingError, diagnostic, 'the real applySnapshot stores the diagnosis on binding');
+      assert.equal(state.nativeRecordingError, undefined, 'there is no top-level nativeRecordingError to read');
+      assert.equal(notices[0].success, undefined, 'the neutral warning is not painted as a successful injection');
+      assert.equal(one(page.container, '.rssh-native-queue-error'), null, 'no queueSendNowFailed / remains-queued error is raised');
+      assert.equal(text(one(page.container, '.rssh-native-queue-preview')), 'while you work');
+      await clickOn(sendNow()); await settle();
+      assert.equal(notices.length, 1, 'the same diagnostic is not announced for every receipt');
+      await act(async () => publish(diagnostic));
+      assert.equal(notices.length, 1, 'the state snapshot of that same receipt does not duplicate the notice');
+      await act(async () => publish(null));
+      assert.equal(notices.length, 1, 'recovery itself is silent');
+      await act(async () => publish(diagnostic));
+      assert.deepEqual(notices.map(notice => notice.text), [t('acp.nativeRecordingWarning'), t('acp.nativeRecordingWarning')], 'a new failure after recovery is announced once');
+    } finally {
+      await page.unmount();
+      if (previousObserver === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = previousObserver;
+    }
   });
 
   test('a queued message that is only a file can still be rewritten, and a picture its record does not name is called a picture and nothing more; a request still on its way when the list is closed is let go', async () => {
