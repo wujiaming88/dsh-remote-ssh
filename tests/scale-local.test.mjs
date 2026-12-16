@@ -184,6 +184,10 @@ if (!installed) {
         remoteExecution: { protocol: 'dsh-acp-broker/1', id: 'scale-old-owner-' + n, epoch: randomUUID(), taskStatus: 'ready', busy: false, pendingTurns: 0, lastRemoteSeq: 2, sleeping: false } });
       writes.push(store.appendEvents(id, [event(1, generation, sessionId, updatedAt, 'turn_start', { turnId, requestId: 'q-old', initiator: 'user', submitted: true }),
         event(2, generation, sessionId, updatedAt, 'stop', { turnId, stopReason: 'end_turn' })]));
+      // Each record is a durable write of its file and of the index, synchronous by the store's contract. Written ten to a
+      // turn of the event loop, what this setup costs the loop is seen in this phase; written all in one turn, the one tick
+      // that follows lands after the first Host has begun closing, and the close is charged for the setup.
+      if (n % 10 === 9) await new Promise(resolve => setImmediate(resolve));
     }
     await Promise.all(writes);
     return round(performance.now() - began);

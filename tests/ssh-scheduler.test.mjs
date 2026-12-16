@@ -32,8 +32,8 @@ function spies({ reuse = true, reject = null } = {}) {
   const log = { acquired: [], released: 0, setBytes: [], success: [], failure: [], counts: {}, mux: [] };
   const scheduler = { async acquire(profileOrKey, lane, options) { if (reject) throw reject; log.acquired.push([profileOrKey, lane, options]); return { host: 'k', queuedMs: 0, release() { log.released++; }, setBytes(n) { log.setBytes.push(n); } }; },
     success: key => log.success.push(key), failure: (key, cause) => log.failure.push([key, cause]), count: name => { log.counts[name] = (log.counts[name] || 0) + 1; } };
-  const mux = { async acquire(profile, signal) { log.mux.push(['acquire', profile.host, signal]); return reuse ? { controlPath: '/tmp/ctl/abc', reused: true } : null; }, release: key => log.mux.push(['release', key]),
-    invalidate: key => log.mux.push(['invalidate', key]), refused: key => log.mux.push(['refused', key]) };
+  const mux = { async acquire(profile, signal, options) { log.mux.push(['acquire', profile.host, signal, ...(options ? [options] : [])]); return reuse ? { controlPath: '/tmp/ctl/abc', reused: true } : null; }, release: key => log.mux.push(['release', key]),
+    invalidate: key => log.mux.push(['invalidate', key]), refused: key => log.mux.push(['refused', key]), making: profile => { log.mux.push(['making', profile.host]); return null; } };
   return { log, scheduler, mux };
 }
 
@@ -117,7 +117,7 @@ test('with a standing connection available the command is given its path, Kerber
   finish(direct.children[0], 0);
   await second;
   assert.deepEqual(own.log.counts, { new: 1 });
-  assert.equal(own.log.mux.length, 1, 'nothing to release');
+  assert.deepEqual(own.log.mux, [['acquire', 'never-connect.invalid', undefined], ['making', 'never-connect.invalid'], ['acquire', 'never-connect.invalid', undefined, { standingOnly: true }]], 'asked once more, with its place, for a master that stands: none does');
 });
 
 test('a standing connection that is gone is given up; one that only looked alive is not counted as reused', async t => {
@@ -352,4 +352,108 @@ test('a command that connects on its own while the place is cancelled never star
   assert.equal(children.length, 1, 'the cancelled command never connected');
   const lane = scheduler.metrics().lanes.connect;
   assert.equal(lane.queued, 0, 'its place was given back');
+});
+
+// A command that gave up waiting for a master that was being made (lib/ssh-mux.js waits no longer than the grace),
+// or came after the grace, holds a `connect` place and is about to connect on its own. It asks the mux once more for a
+// master that stands by then, and is carried if one does: the master's making goes on after the grace, and is often
+// done while the command waits for its place.
+test('with its connect place in hand, a command that was to connect on its own is carried by a master that stands by then; without one it connects as before', async t => {
+  const { log, scheduler } = spies(), asked = [];
+  let standing = null;
+  const mux = { async acquire(profile, signal, options) { asked.push(options ?? null); return options?.standingOnly ? standing : null; }, release: key => log.mux.push(['release', key]),
+    invalidate: key => log.mux.push(['invalidate', key]), refused: key => log.mux.push(['refused', key]), making: () => null };
+  const { executor, children } = fakeExecutor(t, { scheduler, mux });
+  standing = { controlPath: '/tmp/ctl/abc', reused: true };
+  const carried = executor.run(profile(), 'true'); await settle();
+  assert.deepEqual(asked, [null, { standingOnly: true }], 'asked once more, and only for a master that stands');
+  assert.equal(children.length, 1); assert.ok(children[0].args.includes('ControlPath=/tmp/ctl/abc'), 'carried, not connected on its own');
+  assert.deepEqual(log.acquired.map(([, lane]) => lane), ['rpc', 'connect']);
+  assert.equal(log.released, 1, 'the connect place is given back at once');
+  finish(children[0], 0, 'ok'); assert.equal((await carried).stdout, 'ok');
+  assert.deepEqual(log.counts, { reused: 1 }); assert.deepEqual(log.mux.filter(([name]) => name !== 'acquire'), [['release', connectionKey(profile())]]);
+  assert.equal(log.released, 2, 'and its lane\'s place when the command has ended');
+  // With no master standing by then, the command connects on its own and keeps its place until the host answers.
+  standing = null;
+  const own = executor.run(profile(), 'true'); await settle();
+  assert.equal(children.length, 2); assert.ok(!children[1].args.some(arg => arg.startsWith('ControlPath=')));
+  assert.equal(log.released, 2, 'the connect place is held by the connection'); assert.deepEqual(log.counts, { reused: 1 });
+  finish(children[1], 0); await own; assert.equal(log.released, 4); assert.deepEqual(log.counts, { reused: 1, new: 1 });
+});
+
+test('cancelled while it asks for a standing master, a command gives back every place it holds and starts nothing', async t => {
+  // The asking is where the cancellation lands: once with no master to carry the command, once with one, and once
+  // with the asking itself refused because the command was cancelled.
+  for (const [answer, refuse] of [[null, false], [{ controlPath: '/tmp/ctl/abc', reused: true }, false], [null, true]]) {
+    const { log, scheduler } = spies();
+    const controller = new AbortController(), released = [];
+    const mux = { async acquire(profile, signal, options) { if (!options?.standingOnly) return null; controller.abort(); assert.equal(signal.aborted, true); if (refuse) throw Object.assign(new Error('SSH operation cancelled'), { code: 'ssh_cancelled' }); return answer; },
+      release: key => released.push(key), invalidate() {}, refused() {}, making: () => null };
+    const { executor, children } = fakeExecutor(t, { scheduler, mux });
+    await assert.rejects(executor.run(profile(), 'true', { signal: controller.signal }), code('ssh_cancelled'));
+    assert.equal(children.length, 0, 'nothing is started');
+    assert.equal(log.released, 2, 'the lane\'s place and the connect place are both given back');
+    assert.deepEqual(released, answer ? [connectionKey(profile())] : [], 'a master taken for a moment is let go');
+  }
+});
+
+test('a transfer is never carried, not even by a master that stands by the time it holds its connect place', async t => {
+  const { log, scheduler } = spies(), asked = [];
+  const mux = { async acquire(profile, signal, options) { asked.push(options ?? null); return { controlPath: '/tmp/ctl/abc', reused: true }; },
+    release: key => log.mux.push(['release', key]), invalidate() {}, refused() {}, making: () => null };
+  const { executor, children } = fakeExecutor(t, { scheduler, mux });
+  const upload = executor.run(profile(), 'cat > /dev/null', { input: Buffer.alloc(256 * 1024 + 1) }); await settle();
+  assert.deepEqual(asked, [], 'the mux is not asked, before, while it waits or with its place'); assert.deepEqual(log.mux, []);
+  assert.ok(!children[0].args.some(arg => arg.startsWith('ControlPath=')), 'a connection of its own');
+  assert.deepEqual(log.acquired.map(([, lane]) => lane), ['bulk', 'connect']);
+  finish(children[0], 0); await upload;
+  assert.equal(log.released, 2, 'the bulk place and the connect place'); assert.deepEqual(log.mux, []); assert.deepEqual(log.counts, { new: 1 });
+});
+
+// The place a command waits for to connect on its own may be a long time coming while the master it gave up on is
+// still being made. The command watches that making: the moment the master stands it is carried, and the place it
+// waited for is no longer asked for. A making that ends without a master leaves it waiting for its place, as before.
+test('while it waits for a place to connect on its own, a command watches the master being made and is carried the moment it stands', async t => {
+  const { log, scheduler } = spies(), asked = [], held = [];
+  // A scheduler whose connect places are granted only when the test says so, and dropped when their signal is aborted, as the real one drops them.
+  const acquire = scheduler.acquire;
+  scheduler.acquire = (profileOrKey, lane, options) => {
+    if (lane !== 'connect') return acquire(profileOrKey, lane, options);
+    log.acquired.push([profileOrKey, lane, options]);
+    return new Promise((resolve, reject) => { held.push({ resolve, reject, options }); options.signal?.addEventListener('abort', () => reject(Object.assign(new Error('SSH operation cancelled'), { code: 'ssh_cancelled' })), { once: true }); });
+  };
+  let endMaking, standing = null;
+  const making = new Promise(resolve => { endMaking = resolve; });
+  const mux = { async acquire(profile, signal, options) { asked.push(options ?? null); return options?.standingOnly ? standing : null; }, making: () => making,
+    release: key => log.mux.push(['release', key]), invalidate() {}, refused() {} };
+  const { executor, children } = fakeExecutor(t, { scheduler, mux });
+  const waiting = executor.run(profile(), 'true'); await settle();
+  assert.deepEqual(asked, [null], 'nothing is asked for a master that is only being made'); assert.equal(children.length, 0, 'no place, no connection');
+  assert.equal(held.length, 1);
+  // The master stands: the command is carried at once, and the place it waited for is let go.
+  standing = { controlPath: '/tmp/ctl/abc', reused: true }; endMaking('path'); await settle();
+  assert.deepEqual(asked, [null, { standingOnly: true }]);
+  assert.equal(children.length, 1); assert.ok(children[0].args.includes('ControlPath=/tmp/ctl/abc'));
+  assert.equal(held[0].options.signal.aborted, true, 'the place is no longer wanted');
+  finish(children[0], 0, 'ok'); assert.equal((await waiting).stdout, 'ok');
+  assert.equal(log.released, 1, 'only its lane\'s place was ever held'); assert.deepEqual(log.mux, [['release', connectionKey(profile())]]);
+  assert.deepEqual(log.counts, { reused: 1 });
+  // A making that ends without a master leaves the command waiting for its place; with it, it connects on its own.
+  let current; mux.making = () => current;
+  standing = null;
+  current = Promise.resolve(null);
+  const second = executor.run(profile(), 'true'); await settle();
+  assert.equal(held.length, 2); assert.equal(held[1].options.signal.aborted, false, 'the place is still wanted');
+  held[1].resolve({ host: 'k', queuedMs: 0, released: false, release() { log.released++; } });
+  await settle();
+  assert.equal(children.length, 2); assert.ok(!children[1].args.some(arg => arg.startsWith('ControlPath=')), 'no master stands: its own connection');
+  assert.deepEqual(asked.at(-1), { standingOnly: true }, 'asked once more with the place in hand');
+  finish(children[1], 0); await second; assert.equal(log.released, 3, 'its lane\'s place, and the connect place once the host had answered');
+  // Cancelled while it watches: the place it waited for is let go and nothing is started.
+  const controller = new AbortController();
+  current = new Promise(() => {});
+  const third = executor.run(profile(), 'true', { signal: controller.signal }); await settle();
+  assert.equal(held.length, 3); controller.abort();
+  await assert.rejects(third, code('ssh_cancelled'));
+  assert.equal(held[2].options.signal.aborted, true); assert.equal(children.length, 2); assert.equal(log.released, 4, 'only its lane\'s place');
 });
