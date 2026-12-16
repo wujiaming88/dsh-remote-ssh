@@ -49,7 +49,7 @@ import queueCss from './native-queue-view.css';
 import nativeAttachmentCss from './native-attachment-view.css';
 import outputImageCss from './output-image.css';
 import connectionCss from './connection-status.css';
-import { SideChatSidebar, sideChatMessages } from './side-chat.js';
+import { SideChatPanel, sideChatMessages } from './side-chat.js';
 import { createSideChatBridge } from './side-chat-model.js';
 import { composerState } from './draft-bridge.js';
 import { PATH_MENU_TARGET, MENU_ICONS, MENU_ICON_PREFIX, pathMenuActions, pathMenuPage } from './workspace-path-menu.js';
@@ -215,7 +215,7 @@ export function apply(ctx) {
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
     inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles, useRemoteSessionStatuses: sessionStatuses,
-      hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, guarded(SideChatSidebar)));
+      hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, guarded(SideChatPanel)));
 
   slots.inject('main.conversation', () => {
     let live = true;

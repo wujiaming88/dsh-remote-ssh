@@ -26,6 +26,7 @@ import { connectionPresentation } from './stream-view-model.js';
 import { followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from './side-chat-model.js';
 import { tailState } from './session-ledger-model.js';
 import { useTurnLedger } from './session-ledger.js';
+import { guarded } from './guard.js';
 
 const NO_ITEMS = [], NO_PREFERENCES = {};
 /** What is read of a side chat that has not been started: nothing, and nothing changes. */
@@ -113,6 +114,21 @@ export const sideChatMessages = {
 /** A session client of the side chat `snapshot` (the Host's answer of `sideChatOpen`), outside the session pool. */
 function sideChatClient(dshSessionId, snapshot, composer) {
   return new SessionClient({ sessionId: dshSessionId, binding: snapshot, backend: { type: snapshot.agent }, side: true }, { composer });
+}
+
+// The panel behind a boundary of its own. A part that throws while it is drawn is left out by the app without a word, and a
+// panel left out is a blank tab; here the failure is said in the panel, with its reason, and the panel can be drawn again.
+const SideChatBoundary = guarded(SideChatSidebar, (error, props) => { props.onSideChatFailure?.(error); });
+export function SideChatPanel(props) {
+  const t = useT();
+  const [failure, setFailure] = React.useState(null);
+  // A boundary that has failed stays failed for as long as it is mounted: a retry draws a new one.
+  const [attempt, retry] = React.useState(0);
+  if (failure) return h('div', { className: 'rssh-side-chat-status', role: 'alert' },
+    h(ConversationStatus, { kind: 'error', title: t('side.renderFailed'), description: t('side.failed.other'), onRetry: () => { setFailure(null); retry(value => value + 1); } }),
+    // The reason in the words of the error: what was asked of the page, and what it did not have.
+    h('p', { className: 'rssh-side-chat-failure-reason' }, String(failure.message || failure)));
+  return h(SideChatBoundary, { key: attempt, ...props, onSideChatFailure: setFailure });
 }
 
 export function SideChatSidebar(props) {
