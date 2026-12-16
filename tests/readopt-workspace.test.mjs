@@ -13,9 +13,9 @@
 // session controller, its Session store and loader, its projections and its Agent loop.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -144,7 +144,14 @@ async function installation(t, afterConversation = () => {}) {
   await first.plugin.dispose();
   if (first.raw.workspacesV3.some(w => w.id === created.workspace.id)) assert.deepEqual(first.withPath(mirror), [created.workspace.shellWorkspaceId], 'removing the plugin leaves the workspace in the application\'s registry, with its conversation');
   await first.root.fiber.dispose();
-  const store = () => ({ bindings: readFileSync(join(stateDir, 'bindings.json')), conversations: readFileSync(join(stateDir, 'sessions.json')) });
+  // The plugin keeps its conversation records in the v4 layout: an index and one file per Session beside the bindings.
+  // Every file under the state directory is compared except two things that are not records of the
+  // conversation: the terminal launchers, which each start rebuilds from the configuration and the
+  // removal takes away, and the turn ledger's bare `through` watermark, a scan bookmark that moves
+  // when a later read finds events a earlier one had not seen on disk yet.
+  const files = dir => readdirSync(dir).sort().flatMap(name => { const path = join(dir, name); return statSync(path).isDirectory() ? files(path) : [path]; });
+  const record = path => path.endsWith('.turns') ? readFileSync(path, 'utf8').split('\n').filter(line => line && !/^\{"through":\d+\}$/.test(line)).join('\n') : readFileSync(path);
+  const store = () => { const snapshot = Object.fromEntries(files(stateDir).filter(path => relative(stateDir, path) !== 'terminal' && !relative(stateDir, path).startsWith('terminal/')).map(path => [relative(stateDir, path), record(path)])); return { ...snapshot, bindings: snapshot['bindings.json'] }; };
   return { ...w, data, stateDir, start, id, mirror, workspaceId: created.workspace.id, shellId: created.workspace.shellWorkspaceId, saved: structuredClone(first.raw), store, stored: store() };
 }
 

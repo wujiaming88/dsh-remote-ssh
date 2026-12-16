@@ -828,4 +828,55 @@ if (!process.versions.electron) {
     assert.deepEqual(grandNative.snapshotEvents().filter(event=>event.type==='turn/start').map(event=>event.data.turn),[1,2,3]);assert.equal(f.nativeCalls(),0);
   });
 
+  test('a blank native Session backfills a journal of more than one page: a turn whose stop is on a later page is recorded once and ends with its real stop, not as an idle orphan', async t => {
+    const { AcpStore } = await import('../lib/acp.js');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-recorder-backlog-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const f = await fixture(t), native = await f.native('multipage-backlog');
+    // A durable journal, as the runtime gives a Session: in memory it keeps only its newest 1000 events, so a
+    // backlog of more than that is handed over to a subscriber in pages, the first before subscribe() returns.
+    const store = new AcpStore({ storePath: join(dir, 'sessions.json') });
+    const pending = [];
+    const controller = {
+      ready: Promise.resolve({ sessionId: 'remote-acp-multipage-backlog', protocolCwd: '/remote/work', initialize: { agentCapabilities: { promptCapabilities: { image: true } }, _meta: { steering: { supported: true } } }, sessionResponse: { sessionId: 'remote-acp-multipage-backlog', modes: { currentModeId: 'default', availableModes: [{ id: 'acceptEdits' }] } } }),
+      setMode: async () => ({}),
+      prompt: () => { const next = gate(); pending.push(next); return next.promise; },
+      steer: async () => ({ outcome: 'injected' }),
+      async cancel() { pending.at(-1)?.resolve({ stopReason: 'cancelled' }); return true; },
+      async dispose() {}, async close() {},
+    };
+    const acpSession = new AcpSession({ id: 'acp-multipage-backlog', dshSessionId: native.session.id, agent: 'claude', profile: { id: 'fixture', host: 'unused.invalid', user: 'fixture', authMethod: 'key' }, remotePath: '/remote/work', connectImpl: () => controller, eventStore: store, onEvent: event => store.appendEvent(acpSession.id, event) });
+    t.after(() => acpSession.dispose());
+    await acpSession.start();
+    const text = 'turn whose stop is on a later page';
+    const first = acpSession.prompt(text);
+    const start = acpSession.events.find(event => event.type === 'turn_start');
+    // The Host's own admission of that prompt survives apart from the journal, which keeps no content of a turn_start.
+    acpSession.nativeContentFor = event => event.type === 'turn_start' && event.turnId === start.turnId ? [{ type: 'text', text }] : undefined;
+    // Output of the turn, as the Agent reports it, pushes its stop beyond the second page.
+    for (let index = 0; index < 2005; index++) acpSession._emit({ type: 'text', turnId: start.turnId, text: 'padding ' + index });
+    pending[0].resolve({ stopReason: 'end_turn' }); await first;
+    const stop = acpSession.events.find(event => event.type === 'stop' && event.turnId === start.turnId);
+    assert.equal(stop.stopReason, 'end_turn');
+    assert.ok(start.seq <= 1000 && stop.seq > 2000, `turn_start at ${start.seq} is on the first page, its stop at ${stop.seq} beyond the second`);
+    assert.equal(acpSession.events[0].seq > start.seq, true, 'the turn_start is no longer in memory');
+    const failures = [], recorder = await f.recorder({ onError: error => failures.push(error.code) });
+    recorder.attach(acpSession, native.session);
+    await recorder.flush();
+    const events = native.session.snapshotEvents();
+    assert.deepEqual(events.map(event => event.type), ['turn/start', 'user/message', 'turn/end'], 'one native turn: start, message, end');
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), [text]);
+    assert.deepEqual(events.at(-1).data.reason, { kind: 'completed' }, 'ended by the real stop, not closed as an idle orphan "without an observed end"');
+    assert.equal(events.filter(event => event.type === 'turn/start').length, 1, 'the turn_start is recorded exactly once');
+    assert.equal(recorder.stateOf(native.session).open, null);
+    assert.deepEqual(failures, []);
+    // The recorder is live now: the next turn is recorded as it happens, once.
+    const second = acpSession.prompt('after the backlog'); await recorder.flush();
+    pending[1].resolve({ stopReason: 'end_turn' }); await second; await recorder.flush();
+    assert.deepEqual(native.session.snapshotEvents().filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2]);
+    assert.deepEqual(native.session.deriveMessages().map(message => message.content[0].text), [text, 'after the backlog']);
+    assert.deepEqual(failures, []);
+  });
+
 }

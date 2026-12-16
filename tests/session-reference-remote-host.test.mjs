@@ -41,6 +41,7 @@ if (!installed) {
   const appReference = await import(pathToFileURL(join(dirname(appRequire.resolve('@deepseek-ai/dsh-session-reference/package.json')), 'lib/types/projection.js')).href);
   const { LocalAttachmentStore } = attachmentModule;
   const { WorkspaceRegistry } = workspaceModule, { AgentRegistry } = agentModule, { AgentLoop } = agentLoopModule, { SessionQueryEngine } = queryModule, { SessionTitleService } = titleModule;
+  const { indexPath, v4Root } = await import('../lib/metadata-store.js');
   const installedRequire = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'));
   const nativeListModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
 
@@ -405,9 +406,9 @@ if (!installed) {
     const f = await fixture(t);
     try {
       const open = await f.open('the open conversation');
-      const path = join(f.directory, 'acp', 'sessions.json');
+      const path = indexPath(v4Root(join(f.directory, 'acp', 'sessions.json')));
       const kept = await readFile(path, 'utf8');
-      await writeFile(path, '{"schema":"dsh-remote-acp/v3","version":3,"sessions":[{"id":');
+      await writeFile(path, '{"schema":"dsh-remote-acp/v4","version":4,"sessions":{"');
       // As on a Host that starts on it: the registry is read from its file, not from what was read before.
       f.runtime.store.records = null;
       const failed = await f.post('sessionReferenceCandidates', { sessionId: open.base.dshSessionId, query: '' });

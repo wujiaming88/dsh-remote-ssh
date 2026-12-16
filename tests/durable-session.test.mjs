@@ -14,14 +14,19 @@ const profile = { id: 'fixture', host: 'example.invalid', user: 'tester', port: 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-durable-facade-'));
   t.after(() => { assert.equal(dirname(resolve(dir)), resolve(tmpdir())); rmSync(dir, { recursive: true, force: true }); });
-  const owners = new Map(), links = [], launches = [], dispatched = [];
+  const owners = new Map(), links = [], launches = [], dispatched = [], writes = [];
+  // The journal answers each event with a promise that settles once the event is on disk; the
+  // cursor moves only then, so a test waits for the writes it caused before it reads the facade.
+  const track = written => { if (written && typeof written.then === 'function') writes.push(Promise.resolve(written)); };
+  const settled = () => Promise.all(writes.splice(0));
   let runtime;
   function snapshot(owner) {
     return { type: 'attached', epoch: owner.epoch, headSeq: owner.session.eventSeq, state: owner.session.state(), requests: [...owner.session.requests.values()].map(({ promise, ...value }) => value), forkReservation: owner.forkReservation || null };
   }
   function broadcast(owner, event) {
-    for (const link of links.filter(link => link.owner === owner && !link.closed && link.network)) link.options.onEvent(event);
-    setImmediate(() => { for (const link of links.filter(link => link.owner === owner && !link.closed && link.network)) link.options.onState(snapshot(owner)); });
+    const live = () => links.filter(link => link.owner === owner && !link.closed && link.network);
+    for (const link of live()) track(link.options.onEvent(event));
+    setImmediate(() => { for (const link of live()) link.options.onState(snapshot(owner)); });
   }
   const build = options => {
     const persisted = runtime.store.get(options.sessionOptions.id);
@@ -64,7 +69,8 @@ function fixture(t) {
     local.reconnect = async () => {
       local.network = true;
       options.onConnection({ state: 'connected' });
-      for (const event of local.owner.session.eventsSince({ generation: local.owner.session.generation, seq: options.getCursor() }).events) options.onEvent(event);
+      for (const event of local.owner.session.eventsSince({ generation: local.owner.session.generation, seq: options.getCursor() }).events) track(options.onEvent(event));
+      await settled();
       options.onIdentity({ ...options.identity, epoch: local.owner.epoch });
       options.onState(snapshot(local.owner));
       for (const entry of [...local.pending.values()]) settle(entry);
@@ -104,7 +110,7 @@ function fixture(t) {
   const runtimeOptions = { storePath: join(dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: build, createDurableLink: createLink };
   function newRuntime() { runtime = createAcpRuntime(runtimeOptions); return runtime; }
   const args = { id: 'host-session', profile, workspaceId: 'workspace', dshSessionId: 'native-session', cwd: dir, remotePath: '/remote/repo', agent: 'claude', permission: 'plan' };
-  return { dir, args, owners, links, launches, dispatched, newRuntime, get runtime() { return runtime; } };
+  return { dir, args, owners, links, launches, dispatched, newRuntime, settled, get runtime() { return runtime; } };
 }
 
 test('SSH loss preserves active prompt and pending permissions; replay never reinitializes or resubmits', async t => {
@@ -113,6 +119,7 @@ test('SSH loss preserves active prompt and pending permissions; replay never rei
   await tick();
   const permission = owner.session.handlePermissionRequest({ sessionId: owner.session.sessionId, options: [{ optionId: 'yes', kind: 'allow_once' }] }, 'permission-1');
   await tick();
+  await f.settled();
   link.disconnect();
   assert.equal(session.state().transportState, 'reconnecting'); assert.equal(session.status, 'prompting'); assert.equal(session.busy, true);
   assert.equal(session.state().pendingPermissions.length, 1); assert.equal(owner.session.broker.list().length, 1);
@@ -157,10 +164,12 @@ test('canonical append failure does not advance cursor or publish an invented st
   const before = session.eventSeq, original = runtime.store.appendEvent;
   runtime.store.appendEvent = () => { throw new Error('disk full'); };
   const event = { eventVersion: 1, generation: session.generation, seq: before + 1, type: 'text', text: 'must retry' };
-  assert.throws(() => link.options.onEvent(event), /disk full/); assert.equal(session.eventSeq, before);
+  const batch = runtime.store.appendEvents;
+  runtime.store.appendEvents = () => Promise.reject(new Error('disk full'));
+  await assert.rejects(link.options.onEvent(event), /disk full/); assert.equal(session.eventSeq, before);
   assert.equal(session.events.some(event => event.text === 'must retry'), false);
-  runtime.store.appendEvent = original;
-  link.options.onEvent(event); link.options.onEvent(event);
+  runtime.store.appendEvents = batch; runtime.store.appendEvent = original;
+  await link.options.onEvent(event); await link.options.onEvent(event);
   assert.equal(session.eventSeq, before + 1); assert.equal(session.events.filter(event => event.text === 'must retry').length, 1);
   assert.equal(runtime.store.readEvents(session.id).events.at(-1).text, 'must retry', 'the journal is the immediate recovery source');
   link.options.onState({ headSeq: session.eventSeq, state: session.state(), requests: [] });
@@ -177,7 +186,7 @@ test('native admission must persist before submission and remote events cannot i
   runtime.store.upsert = save;
   session.registerNativeContent('r', [{ type: 'text', text: 'actual text' }]);
   const event = { eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 't', requestId: 'r', nativeContent: [{ type: 'text', text: 'injected' }], content: [{ type: 'text', text: 'injected' }] };
-  link.options.onEvent(event);
+  await link.options.onEvent(event);
   assert.equal(session.events.at(-1).nativeContent, undefined); assert.equal(session.events.at(-1).content, undefined);
   assert.deepEqual(session.nativeContentFor(event), [{ type: 'text', text: 'actual text' }]);
   const stored = readFileSync(runtime.store.historyPath(session.id), 'utf8'); assert.equal(stored.includes('injected'), false);
@@ -210,7 +219,7 @@ test('legacy owner snapshots neither infer nor erase a canonical replay turn', a
   assert.ok(session.eventSeq > 0, 'this attach resumes after a nonzero cursor without a new turn_start');
   link.options.onState(legacy(true, 1));
   assert.equal(session.activeTurn, null, 'busy is not evidence of an active turn identity');
-  link.options.onEvent({ eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 'replayed-turn', requestId: 'replayed-request' });
+  await link.options.onEvent({ eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 'replayed-turn', requestId: 'replayed-request' });
   const replayed = { id: 'replayed-turn', requestId: 'replayed-request' };
   assert.deepEqual(session.activeTurn, replayed);
   link.options.onState(legacy(false, 0));
@@ -245,7 +254,7 @@ test('runtime restores a legacy active turn from the turn ledger beyond the repl
   assert.equal(resumed.events.some(event => event.type === 'turn_start'), false, 'the base start is outside the retained replay window');
   assert.deepEqual(resumed.activeTurn, { id: turnId, requestId: 'ledger-request', settled: false, completionReceived: false });
 
-  owner.prompts[0].resolve({ stopReason: 'end_turn' }); await tick();
+  owner.prompts[0].resolve({ stopReason: 'end_turn' }); await tick(); await f.settled();
   assert.equal(resumed.activeTurn, null, 'the canonical stop clears the ledger-restored identity');
   await restored.shutdown();
 
@@ -256,7 +265,7 @@ test('runtime restores a legacy active turn from the turn ledger beyond the repl
 
 test('canonical Agent turn starts never become a steerable user activeTurn', async t => {
   const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0];
-  link.options.onEvent({ eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 'agent-turn', initiator: 'agent', submitted: false });
+  await link.options.onEvent({ eventVersion: 1, generation: session.generation, seq: session.eventSeq + 1, type: 'turn_start', turnId: 'agent-turn', initiator: 'agent', submitted: false });
   assert.equal(session.activeTurn, null);
   assert.equal(session.status, 'prompting'); assert.equal(session.busy, true, 'the Agent turn remains visible as work without a user steering identity');
   await runtime.shutdown();
@@ -358,10 +367,14 @@ test('canonical events persist the journal before cursor progress without rewrit
   const before = session.eventSeq, journalBefore = runtime.store.readEvents(session.id).events.length;
   const upsert = runtime.store.upsert.bind(runtime.store); let metadataWrites = 0;
   runtime.store.upsert = record => { metadataWrites++; return upsert(record); };
+  // Derived state frames are coalesced into the store's checkpoint instead of a commit; both persist.
+  const checkpoint = runtime.store.checkpoint?.bind(runtime.store);
+  if (checkpoint) runtime.store.checkpoint = record => { metadataWrites++; return checkpoint(record); };
   for (let index = 0; index < 20; index++) f.links[0].owner.session._emit({ type: 'text', turnId: 'turn', text: String(index) });
+  await f.settled();
   assert.equal(session.eventSeq, before + 20, 'every canonical event advances only after append');
   assert.equal(runtime.store.readEvents(session.id).events.length, journalBefore + 20, 'every canonical event is immediately durable');
-  assert.equal(metadataWrites, 0, 'canonical events do not each rewrite the full metadata store');
+  assert.ok(metadataWrites <= 1, 'canonical events do not each rewrite the full metadata store: at most one coalesced frame follows the burst');
   await tick();
   assert.ok(metadataWrites > 0, 'authoritative state frames persist the final cursor');
   assert.equal(runtime.store.get(session.id).eventSeq, before + 20);
@@ -417,6 +430,7 @@ test('a Session whose owner the remote host reports gone keeps that through the 
   assert.equal(rebuilt.remoteExecution.outcome, undefined); assert.equal(rebuilt.remoteExecution.persistenceError, undefined);
   assert.ok(rebuilt.remoteExecution.epoch, 'the new owner has an epoch of its own');
   // The Agent is started afresh, because nothing can say whether its earlier
+  await f.settled();
   // session survived the owner; the reader is told what that means.
   assert.equal(f.launches.at(-1).sessionOptions.resumeSessionId, '');
   const notices = rebuilt.events.filter(event => event.type === 'notice');
@@ -429,7 +443,7 @@ test('a turn the Agent began reaches the Host facade as a running Session, is st
   assert.equal(session.state().busy, false);
   const work = update => { owner.session._emitUpdate({ sessionUpdate: update, content: { type: 'text', text: 'working on its own' } }, { sessionId: owner.session.sessionId }); };
   const before = session.eventSeq;
-  work('agent_thought_chunk'); await tick();
+  work('agent_thought_chunk'); await f.settled(); await tick();
   assert.deepEqual(session.eventsSince({ generation: session.generation, seq: before }).events.map(event => [event.type, event.initiator]), [['turn_start', 'agent'], ['thought', undefined]], 'the owner’s journal reaches the facade as it was written');
   assert.equal(session.state().busy, true, 'the facade reports the Session running while the owner holds the Agent’s turn');
   assert.equal(runtime.list()[0].busy, true, 'and so does the Host’s list');

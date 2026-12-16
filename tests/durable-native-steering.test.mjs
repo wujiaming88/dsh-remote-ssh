@@ -30,7 +30,8 @@ if (!process.versions.electron) {
   const { SessionStore } = await import(installed.resolve('@deepseek-ai/dsh-session-store'));
   const { SessionProjectionRegistry } = await import(installed.resolve('@deepseek-ai/dsh-session-projection'));
   const { ApiSessionList } = await import(pathToFileURL(join(dirname(installed.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
-  const { AcpSession } = await import('../lib/acp.js');
+    const { AcpSession } = await import('../lib/acp.js');
+    const { AcpStore } = await import('../lib/acp-store.js');
   const { createDurableBroker } = await import('../lib/durable-broker.js');
   const { createDurableLink } = await import('../lib/durable-link.js');
   const { createDurableSession } = await import('../lib/durable-session.js');
@@ -152,7 +153,7 @@ if (!process.versions.electron) {
       buildDurableLaunchSpec,
       createDurableLink: options => createDurableLink({ ...options, retryDelays: [5], heartbeatMs: 10000 }),
     };
-    function facade(previous, afterSeq = 0) {
+    function facade(previous, afterSeq = 0, extra = {}) {
       const restored = previous ? {
         eventSeq: afterSeq,
         generation: previous.generation,
@@ -162,9 +163,9 @@ if (!process.versions.electron) {
           requestId,
           content: clone(content),
           ...(previous.nativeAdmissionFingerprints.has(requestId) ? { fingerprint: previous.nativeAdmissionFingerprints.get(requestId) } : {}),
-        })),
+        })).concat([...previous.nativeAdmissionTombstones].map(([requestId, tombstone]) => ({ requestId, ...tombstone }))),
       } : {};
-      const session = createDurableSession({ ...common, ...restored });
+      const session = createDurableSession({ ...common, ...restored, ...extra });
       facades.push(session);
       return session;
     }
@@ -200,6 +201,7 @@ if (!process.versions.electron) {
     });
     return {
       native,
+      directory,
       facade,
       recorder,
       beginBase,
@@ -232,6 +234,75 @@ if (!process.versions.electron) {
     assert.deepEqual(messageTexts(native), expectedMessages);
     assertHostStoppedBase(native);
   }
+
+  // What recordOf (lib/acp.js) keeps of a durable facade, fed to a real store by a persistMetadata that honours the
+  // checkpoint contract the way the runtime does.
+  function storedBy(store) {
+    const recordOf = session => ({
+      id: session.id, profileId: 'offline-fixture', workspaceId: '', recordVersion: 3, agent: session.agent, cwd: session.cwd, remotePath: session.remotePath, agentPath: '',
+      remoteRuntimeDir: session.remoteRuntimeDir, configuredRemotePath: session.configuredRemotePath, sessionId: session.sessionId, dshSessionId: session.dshSessionId,
+      permission: session.permissionMode, requestedPermission: session.requestedPermission, config: session.config, commands: session.commands,
+      generation: session.generation, eventSeq: session.eventSeq, remoteExecution: session.remoteExecution,
+      nativeAdmissions: [...session.nativeAdmissions].map(([requestId, content]) => ({ requestId, content, ...(session.nativeAdmissionFingerprints.has(requestId) ? { fingerprint: session.nativeAdmissionFingerprints.get(requestId) } : {}) }))
+        .concat([...session.nativeAdmissionTombstones].map(([requestId, tombstone]) => ({ requestId, ...tombstone }))),
+      requests: [...session.requests.values()].map(({ promise, ...request }) => request), createdAt: session.createdAt, updatedAt: Date.now(),
+    });
+    return (session, opts) => { if (opts?.critical === false) store.checkpoint(recordOf(session)); else store.upsert(recordOf(session)); };
+  }
+
+  test('a finished turn gives up its admitted content once the recorder confirms its native mirror; the same identity is never admitted or recorded again', { timeout: 30000 }, async t => {
+    const f = await fixture(t, 'settled');
+    const store = new AcpStore({ storePath: join(f.directory, 'sessions.json'), syncFile: () => {} });
+    const first = f.facade(undefined, 0, { eventStore: store, persistMetadata: storedBy(store) });
+    await first.start();
+    const writer = await f.recorder();
+    const fingerprint = 'a'.repeat(64);
+    first.registerNativeContent('settle-base', [{ type: 'text', text: 'a prompt that completes' }], fingerprint);
+    const pending = f.beginBase(first, writer, 'settle-base', 'a prompt that completes');
+    await waitFor(() => first.activeTurn && f.owner.activeTurn, 'live owner turn');
+    // While the turn runs, nothing is given up, whatever the mirror says.
+    assert.equal(first.settleNativeAdmissions(() => true), 0);
+    assert.equal(first.nativeAdmissionState('settle-base'), 'admitted');
+    f.prompts[0].resolve({ stopReason: 'end_turn' });
+    await pending;
+    await writer.flush();
+    assert.equal(first.requests.get('settle-base').status, 'completed');
+    assert.deepEqual(messageTexts(f.native), ['a prompt that completes']);
+    // A recorder that names no mirror, or another turn, keeps the content.
+    assert.equal(first.settleNativeAdmissions(() => false), 0);
+    assert.equal(first.settleNativeAdmissions(turnId => turnId !== first.requests.get('settle-base').turnId), 0);
+    assert.equal(first.nativeAdmissionState('settle-base'), 'admitted');
+    const settled = first.settleNativeAdmissions((turnId, requestId, kind) => writer.recordedTurn(f.native.id, first.id, turnId, requestId, kind));
+    assert.equal(settled, 1);
+    assert.equal(first.nativeAdmissionState('settle-base'), 'settled');
+    assert.deepEqual(first.nativeContentFor({ requestId: 'settle-base', generation: first.generation }), undefined);
+    assert.doesNotThrow(() => first.validateNativeContentInput('settle-base', fingerprint));
+    assert.throws(() => first.validateNativeContentInput('settle-base', 'b'.repeat(64)), { code: 'request_conflict' });
+    // The tombstone is what the store keeps, and a facade restored from the record knows the identity is settled.
+    await store.flush();
+    const kept = store.get(first.id).nativeAdmissions.find(entry => entry.requestId === 'settle-base');
+    assert.equal(kept.content, undefined);
+    assert.equal(kept.fingerprint, fingerprint);
+    const second = f.facade(first, first.eventSeq, { eventStore: store, persistMetadata: storedBy(store) });
+    assert.equal(second.nativeAdmissionState('settle-base'), 'settled');
+    assert.equal(second.nativeAdmissions.has('settle-base'), false);
+    second.registerNativeContent('settle-base', [{ type: 'text', text: 'a second admission' }], fingerprint);
+    assert.equal(second.nativeAdmissionState('settle-base'), 'settled', 'a settled identity is not admitted again');
+    assert.deepEqual(second.nativeContentFor({ requestId: 'settle-base', generation: second.generation }), undefined);
+    await second.dispose();
+    // The retry of the same identity is answered by the owner: no second prompt, no second native message, no new record.
+    first.registerNativeContent('settle-base', [{ type: 'text', text: 'a second admission' }], fingerprint);
+    const once = f.native.snapshotEvents();
+    const retry = await first.prompt('a prompt that completes', { requestId: 'settle-base' });
+    assert.equal(retry.stopReason, 'end_turn', 'the retry is answered with the original result');
+    assert.equal(f.prompts.length, 1, 'the owner was not asked twice');
+    assert.equal(f.steers.length, 0);
+    assert.deepEqual(f.native.snapshotEvents(), once, 'the native record gained nothing');
+    assert.equal(first.settleNativeAdmissions(() => true), 0, 'nothing is left to settle');
+    await writer.flush();
+    assert.deepEqual(f.failures, []);
+    assert.equal(f.nativeCalls, 0);
+  });
 
   test('live Host rebuild restores activeTurn before steering one native continuation', { timeout: 30000 }, async t => {
     const f = await fixture(t, 'live');

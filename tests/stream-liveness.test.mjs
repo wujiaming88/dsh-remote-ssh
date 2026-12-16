@@ -380,3 +380,152 @@ test('prompt failure does not duplicate a journaled error or leak error after re
     assert.equal(f.res.frames.at(-1).code, revoked ? 'remote_access_denied' : 'recorded_error'); clean(f);
   }
 });
+
+// A backlog of more than one page: the subscriber's disposer carries the promise of the rest of it.
+const settle = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+const SNAPSHOT = { status: 'ready', cursor: { seq: 7 } };
+/** The fixture's fake Session, with a disposer whose `replay` promise the test settles by hand: the journal is the
+ * first page, handed over synchronously; nothing of the later pages is delivered unless the test does it. */
+function backlogFixture(options = {}) {
+  const f = fixture(options), replay = deferred(), states = new Set();
+  f.state.snapshot = SNAPSHOT;
+  const session = {
+    eventsSince(cursor, opts) { assert.equal(cursor, 'generation:6'); assert.deepEqual(opts, { limit: 1 }); return { reset: false }; },
+    subscribe(fn, opts) {
+      f.state.subscriptions++;
+      assert.deepEqual(opts, { cursor: 'generation:6', replay: true });
+      for (const event of f.journal) fn(event);
+      options.duringSubscribe?.({ fn, res: f.res, state: f.state });
+      f.subscribers.add(fn);
+      const unsubscribe = () => { f.state.unsubscribed++; f.subscribers.delete(fn); };
+      // A Session whose whole backlog was one page, or one from before the replay promise existed, hands over a bare disposer.
+      if (!options.synchronous) unsubscribe.replay = replay.promise;
+      return unsubscribe;
+    },
+    // What the durable facade offers: unsequenced public state snapshots, sent now only when asked to replay.
+    subscribeState(observer, opts) {
+      assert.deepEqual(opts, { replay: false }); states.add(observer);
+      options.duringSubscribeState?.({ res: f.res });
+      return () => states.delete(observer);
+    },
+    state: () => f.state.snapshot,
+    emit() { assert.fail('HTTP control frame must never enter ACP journal'); },
+    cancel() { assert.fail('HTTP cleanup must not cancel Agent'); },
+    close() { assert.fail('HTTP cleanup must not close Agent'); },
+  };
+  return { ...f, replay, states, start: extra => f.start({ session, ...extra }) };
+}
+
+test('the first snapshot waits until the backlog has brought the client to the Session cursor, then is sent once', async () => {
+  const f = backlogFixture();
+  const close = await f.start();
+  assert.deepEqual(f.res.frames, [{ type: 'replay', reset: false, cursor: 'generation:6' }, ...f.journal], 'nothing but the replay frame and the first page while the backlog is pending');
+  // Heartbeats meanwhile are control traffic, not a snapshot the client would drop.
+  f.clock.advance(15_000);
+  assert.equal(f.res.frames.some(frame => frame.type === 'snapshot'), false);
+  assert.equal(f.states.size, 1, 'the state observer is attached from the start');
+  f.replay.resolve(true); await settle();
+  assert.deepEqual(f.res.frames.filter(frame => frame.type === 'snapshot'), [{ type: 'snapshot', state: SNAPSHOT }], 'sent once the backlog is done');
+  assert.equal(f.res.ends, 0, 'the stream goes on');
+  // A later change of state is still sent, as before.
+  f.state.snapshot = { status: 'prompting', cursor: { seq: 8 } };
+  for (const observer of f.states) observer(f.state.snapshot);
+  assert.equal(f.res.frames.filter(frame => frame.type === 'snapshot').length, 2);
+  assert.deepEqual(f.res.frames.at(-1).state.status, 'prompting');
+  close(); clean(f);
+});
+
+test('a backlog that ends while the stream is already closed sends no snapshot and writes nothing more', async () => {
+  const f = backlogFixture();
+  const close = await f.start();
+  f.res.closed = true; f.res.emit('close');
+  clean(f);
+  f.replay.resolve(true); await settle();
+  assert.equal(f.res.frames.some(frame => frame.type === 'snapshot'), false);
+  close(); assert.equal(f.res.frames.length, 2);
+});
+
+test('a Session whose subscriber has no backlog promise is sent its first snapshot at once, as before', async () => {
+  const f = backlogFixture({ synchronous: true });
+  const close = await f.start();
+  assert.deepEqual(f.res.frames, [{ type: 'replay', reset: false, cursor: 'generation:6' }, ...f.journal, { type: 'snapshot', state: SNAPSHOT }]);
+  assert.equal(f.res.ends, 0); close(); clean(f);
+});
+
+test('a response closed while the state observer is attached leaves that observer behind with the rest', async () => {
+  const f = backlogFixture({ duringSubscribeState: ({ res }) => { res.closed = true; res.emit('close'); } });
+  await f.start();
+  assert.equal(f.states.size, 0); assert.equal(f.res.frames.some(frame => frame.type === 'snapshot'), false); clean(f);
+});
+
+test('a later page that cannot be read ends the stream with that reading error after what was handed over', async () => {
+  const f = backlogFixture();
+  await f.start();
+  f.replay.reject(Object.assign(new Error('journal unavailable'), { code: 'EIO' })); await settle();
+  assert.deepEqual(f.res.frames, [{ type: 'replay', reset: false, cursor: 'generation:6' }, ...f.journal, { type: 'error', code: 'EIO', message: 'journal unavailable' }]);
+  assert.equal(f.res.ends, 1, 'the response is ended');
+  assert.equal(f.res.frames.some(frame => frame.type === 'snapshot'), false, 'no snapshot of a cursor the client never reached');
+  clean(f);
+  const count = f.res.frames.length; f.clock.advance(60_000); f.emit({ type: 'update', seq: 8, text: 'unheard' });
+  assert.equal(f.res.frames.length, count);
+});
+
+test('a reading error without a code is reported as stream_error', async () => {
+  const f = backlogFixture();
+  await f.start();
+  f.replay.reject(new Error('journal unavailable')); await settle();
+  assert.deepEqual(f.res.frames.at(-1), { type: 'error', code: 'stream_error', message: 'journal unavailable' });
+  assert.equal(f.res.ends, 1); clean(f);
+});
+
+test('a reading error after the response is closed writes nothing', async () => {
+  const f = backlogFixture();
+  const close = await f.start();
+  f.res.closed = true; f.res.emit('close'); clean(f);
+  f.replay.reject(Object.assign(new Error('journal unavailable'), { code: 'EIO' })); await settle();
+  assert.equal(f.res.frames.length, 2); assert.equal(f.res.ends, 0); close();
+});
+
+test('a prompt that settles while the backlog is still being handed over does not end the stream before it', async () => {
+  const f = backlogFixture(); let finishPrompt;
+  const task = f.start({ prompt: () => new Promise(resolve => { finishPrompt = resolve; }) });
+  await settle();
+  assert.equal(typeof finishPrompt, 'function', 'the prompt was admitted');
+  finishPrompt(); await settle();
+  assert.equal(f.res.ends, 0, 'the stream outlives the prompt while the backlog is pending');
+  assert.equal(f.subscribers.size, 1, 'and keeps its subscriber');
+  assert.equal(f.activeStreams.size, 1);
+  assert.equal(f.clock.timers.size, 1, 'nor is its heartbeat stopped before the stream ends');
+  // What the Session writes meanwhile still reaches the client, after the backlog has made it current.
+  f.emit({ type: 'update', seq: 8, text: 'written while the backlog was pending' });
+  assert.equal(f.res.frames.at(-1).seq, 8);
+  f.replay.resolve(true); await task; await settle();
+  assert.equal(f.res.ends, 1, 'the stream ends once the backlog is done');
+  assert.deepEqual(f.res.frames.slice(-2), [{ type: 'update', seq: 8, text: 'written while the backlog was pending' }, { type: 'snapshot', state: SNAPSHOT }],
+    'what was written meanwhile, then the snapshot of the cursor reached; nothing else');
+  clean(f);
+});
+
+test('a prompt failure is written at once, but the stream still waits for the backlog', async () => {
+  const f = backlogFixture(); let failPrompt;
+  const task = f.start({ prompt: () => new Promise((_, reject) => { failPrompt = reject; }) });
+  await settle();
+  failPrompt(Object.assign(new Error('prompt failed'), { code: 'example_failure' })); await settle();
+  assert.deepEqual(f.res.frames.at(-1), { type: 'error', code: 'example_failure', message: 'prompt failed' }, 'the failure is not held back');
+  assert.equal(f.res.ends, 0);
+  f.replay.resolve(true); await task;
+  assert.equal(f.res.ends, 1); assert.equal(f.res.frames.filter(frame => frame.type === 'error').length, 1); clean(f);
+});
+
+test('a prompt that settled first does not hide a backlog that then cannot be read: that error ends the stream', async () => {
+  const f = backlogFixture(); let finishPrompt;
+  const task = f.start({ prompt: () => new Promise(resolve => { finishPrompt = resolve; }) });
+  await settle();
+  finishPrompt(); await settle();
+  assert.equal(f.res.ends, 0);
+  f.replay.reject(Object.assign(new Error('journal unavailable'), { code: 'EIO' })); await task; await settle();
+  assert.deepEqual(f.res.frames.at(-1), { type: 'error', code: 'EIO', message: 'journal unavailable' });
+  assert.equal(f.res.ends, 1, 'ended once, by the backlog');
+  assert.equal(f.res.frames.some(frame => frame.type === 'snapshot'), false); clean(f);
+});

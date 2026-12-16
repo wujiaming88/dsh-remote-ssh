@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { ACP_AGENTS, ACP_AGENT_IDS, isAcpAgent, normalizeAgent } from '../lib/acp-core.js';
 import { normalizeRemoteBackend, validateSessionBackendSelection } from '../lib/config.js';
 import { normalizeSessionConfig, resolvePermissionMode } from '../lib/acp-config.js';
+import { recordPath, v4Root } from '../lib/metadata-store.js';
 import { prepareSteeringPrompt } from '../lib/acp-steering.js';
 import { AcpSession, AcpStore, createAcpRuntime, mapSessionUpdate } from '../lib/acp.js';
 
@@ -98,8 +99,9 @@ test('a session of the new agent is stored and reloaded under its own agent name
   assert.equal(session.agent, 'traecli');
   assert.equal(new AcpStore({ storePath }).get('s1').agent, 'traecli');
   // A record naming an agent this build does not know is refused, not guessed at.
-  const file = JSON.parse(readFileSync(storePath, 'utf8'));
-  writeFileSync(storePath, JSON.stringify({ ...file, sessions: file.sessions.map(record => ({ ...record, agent: 'nope' })) }));
+  // The registry is one file per Session (lib/metadata-store.js); the record itself is what names the Agent.
+  const file = recordPath(v4Root(storePath), 's1');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), agent: 'nope' }));
   assert.throws(() => new AcpStore({ storePath }).get('s1'), code('store_corrupt'));
 });
 
