@@ -82,13 +82,15 @@ test('a caller that names no lane is classed by what it moves, and what it does 
     [executor.run(profile(), 'e', { lane: 'control' }), 'control', 0],
   ];
   await settle();
-  assert.deepEqual(log.acquired.map(([asked, lane]) => [asked.host, lane]), [['never-connect.invalid', 'rpc'], ['never-connect.invalid', 'rpc'], ['never-connect.invalid', 'bulk'], ['never-connect.invalid', 'bulk'], ['never-connect.invalid', 'control']]);
+  // Each of these also connects on its own (no mux here), so each takes a `connect` place as well: not part of what this pins.
+  assert.deepEqual(log.acquired.filter(([, lane]) => lane !== 'connect').map(([asked, lane]) => [asked.host, lane]), [['never-connect.invalid', 'rpc'], ['never-connect.invalid', 'rpc'], ['never-connect.invalid', 'bulk'], ['never-connect.invalid', 'bulk'], ['never-connect.invalid', 'control']]);
   assert.deepEqual(log.acquired[0][2], { bytes: 0, priority: 'foreground', signal: options.signal, waitOnBreaker: true, maxHoldMs: 7 });
   assert.deepEqual(log.acquired[2][2], { bytes: 262145, priority: undefined, signal: undefined, waitOnBreaker: undefined, maxHoldMs: undefined });
   assert.equal(children.length, 5);
   runs.forEach(([promise], index) => finish(children[index], 0));
   await Promise.all(runs.map(([promise]) => promise));
-  assert.equal(log.released, 5, 'every permit is released once the command has ended');
+  // Each command held two places, its lane's and a `connect` place for the connection it made on its own.
+  assert.equal(log.released, 10, 'every permit is released once the command has ended');
   assert.equal(log.success.length, 5);
 });
 
@@ -313,4 +315,41 @@ test('a transfer whose ssh cannot be started fails as it always did, and its per
   await assert.rejects(executor.open(profile(), 'cat f', { bytes: 10 }), code('ssh_spawn_failed'));
   assert.equal(log.released, 1, 'the reserved permit is released when nothing was started');
   assert.deepEqual(log.counts, {}, 'nothing was counted for a connection that never began');
+});
+
+// A command that connects on its own — no reuse master stood for it — is one more connection the host must authenticate,
+// and sshd drops connections that pile up unauthenticated. The scheduler's `connect` places bound them per host: a place
+// is held until the host has answered that connection with a byte, or it has ended.
+test('without a reuse master, at most two connections to one host are waiting to be answered; the next starts when one is answered', async t => {
+  const scheduler = createScheduler({ limits: { lanes: { connect: { host: 2, global: 8 } } } }), { executor, children } = fakeExecutor(t, { scheduler });
+  const runs = ['a', 'b', 'c', 'd'].map(command => executor.run(profile(), command));
+  await settle(); await settle();
+  assert.equal(children.length, 2, 'the third and fourth wait for a place');
+  assert.equal(scheduler.metrics().lanes.connect.queued, 2);
+  // The host answers the first with a byte: its place is let go, and the third connection starts.
+  children[0].stdout.write('a'); await settle(); await settle();
+  assert.equal(children.length, 3, 'one place let go, one connection started');
+  // A connection that ends without a byte lets its place go too.
+  finish(children[1], 255, '', 'ssh: connect to host never-connect.invalid port 22: Connection timed out'); await settle(); await settle();
+  assert.equal(children.length, 4, 'every connection has started');
+  finish(children[0], 0); finish(children[2], 0, 'c'); finish(children[3], 0, 'd');
+  const results = await Promise.all(runs);
+  assert.deepEqual(results.map(result => [result.ok, result.stdout]), [[true, 'a'], [false, ''], [true, 'c'], [true, 'd']]);
+  const lane = scheduler.metrics().lanes.connect;
+  assert.equal(lane.admitted, 4); assert.equal(lane.queued, 0); assert.equal(lane.rejected, 0);
+});
+test('a command that connects on its own while the place is cancelled never starts, and the place is not held', async t => {
+  const scheduler = createScheduler({ limits: { lanes: { connect: { host: 1, global: 1 } } } }), { executor, children } = fakeExecutor(t, { scheduler });
+  const first = executor.run(profile(), 'a');
+  for (let i = 0; children.length < 1 && i < 20; i++) await settle();
+  assert.equal(children.length, 1);
+  const controller = new AbortController();
+  const second = executor.run(profile(), 'b', { signal: controller.signal });
+  await settle(); await settle(); assert.equal(children.length, 1, 'the second waits for the one place'); controller.abort();
+  await assert.rejects(second, code('ssh_cancelled'));
+  finish(children[0], 0); await first;
+  await settle();
+  assert.equal(children.length, 1, 'the cancelled command never connected');
+  const lane = scheduler.metrics().lanes.connect;
+  assert.equal(lane.queued, 0, 'its place was given back');
 });

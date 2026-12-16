@@ -117,13 +117,23 @@ export function remoteRecoveryRequired(binding) {
   if(binding.remoteExecution)return binding.status==='error'||binding.remoteExecution.taskStatus==='error';
   return binding.status==='error'||binding.status==='detached'||['error','disconnected','detached'].includes(binding.transportState);
 }
+// The Host says the remote owner is asleep (lib/durable-session.js hibernate): it put itself away while idle, and the
+// binding's `remoteExecution` says so with `sleeping: true`. Nothing else is read as sleep — a binding without that
+// field is not asleep, whatever its status or transport state look like.
+export function remoteSleeping(state) {
+  return state?.binding?.remoteExecution?.sleeping===true;
+}
 // Connection state is not evidence of model progress. Never infer authorization
 // or task completion from assistant prose, a clicked URL, or an old turn's tail.
 export function remoteConnectionPresentation(state) {
   const closed=state.binding?.status==='closed';
   const transport=state.binding?.transportState;
   const resuming=state.resuming===true;
-  const offline=!closed&&!resuming&&!!state.binding?.remoteExecution&&!!transport&&transport!=='connected';
+  // A sleeping owner's record says `detached` both while the Host holds it on its helper and while it is only in the
+  // Host's store: that is how a sleeping owner rests, not an outage, so it is not offline and offers no Retry. Every
+  // other transport state of a sleeping owner is read as for an awake one.
+  const resting=remoteSleeping(state)&&transport==='detached';
+  const offline=!closed&&!resuming&&!!state.binding?.remoteExecution&&!!transport&&transport!=='connected'&&!resting;
   return {closed,...(resuming?{resuming:true}:{}),offline,retryable:offline&&['error','disconnected','detached'].includes(transport)};
 }
 // Why is the SSH transport not connected? `transportState` is already a
@@ -211,6 +221,7 @@ export function connectionGraceRemaining(state,{now=Date.now}={}) {
 }
 export function connectionPresentation(state, { now = Date.now } = {}) {
   const remote=remoteConnectionPresentation(state);
+  const sleeping=remoteSleeping(state);
   // The browser-subscription diagnostic belongs inside the single bar, behind
   // "View details". Rendering it as a loose alert beside the bar reproduced the
   // two-notice problem this model exists to prevent.
@@ -228,6 +239,11 @@ export function connectionPresentation(state, { now = Date.now } = {}) {
   const persistence=persistenceFailure(state);
   if(persistence)return {kind:'persistence',labelKey:null,titleKey:'flow.persistenceTitle',detailKey:'flow.persistenceDetail',detailKeys:[...(persistence.causeKey?[persistence.causeKey]:['flow.persistenceUnknownCode']),...(persistence.unknown?['flow.persistenceOutcomeUnknown']:[])],causeCode:persistence.code,tone:'error',manual:true};
   if(remote.closed)return {kind:'closed',labelKey:null,titleKey:'flow.closedReadOnly',tone:'neutral',manual:false};
+  // A sleeping owner is being woken — by a message sent from this page, or by opening the Session, whose resume wakes
+  // it (session.js `waking`) — and the Host's last word is still that it sleeps. Nothing failed and nothing is asked
+  // of the reader: the wake is simply slow (about three seconds on a real host), and is said so from its first moment
+  // rather than after the grace window, which is for waits that are usually short.
+  if(sleeping&&state.waking===true)return {kind:'waking',labelKey:null,titleKey:'flow.wakingTitle',tone:'neutral',manual:false};
   if(remote.resuming)return {kind:'resuming',labelKey:'flow.remoteResuming',titleKey:'flow.resumingTitle',detail:streamDetail,tone:'neutral',manual:false};
   // `connecting` means recovery is already in flight (automatic or a retry the
   // user just clicked). Never offer Retry on top of an in-progress attempt.
@@ -249,6 +265,12 @@ export function connectionPresentation(state, { now = Date.now } = {}) {
       ?{kind:'reconnecting',labelKey:'flow.remoteConnecting',titleKey:'flow.reconnectingTitle',detail:transport?.raw||streamDetail,causeKey:transport?.causeKey||null,tone:'neutral',manual:false}
       :{kind:'reconnecting',labelKey:'flow.remoteReconnecting',titleKey:'flow.reconnectingTitle',detail:transport?.raw||streamDetail,causeKey:transport?.causeKey||null,tone:'neutral',manual:false};
   }
+  // The owner is asleep and this page holds its standby (lib/stream-liveness.js): the stream is up, or it ended the
+  // way a standby ends once something else woke the owner — a clean EOF — and the page is attaching again. That end
+  // is not a fault to explain, so the bar keeps saying the owner sleeps and offers nothing to expand; the next attach
+  // brings the awake owner's snapshot and the bar goes. Any other drop of the stream is told as before.
+  if(sleeping&&(state.connected||state.subscriptionDiagnostic?.reason==='eof'))
+    return {kind:'sleeping',labelKey:null,titleKey:'flow.sleepingTitle',tone:'neutral',manual:false};
   // Re-attaching a Session whose transcript is already on screen is not an
   // outage: the owner is reachable, the history is rendered, and a prompt opens
   // its own stream. Showing a bar and locking the composer for the few hundred

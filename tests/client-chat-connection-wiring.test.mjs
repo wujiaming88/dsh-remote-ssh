@@ -102,7 +102,7 @@ test('the bar, its styles and messages are registered once',()=>{
 test('both locales define every connection key the bar can render',()=>{
   const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
   const zh=source.slice(source.indexOf('zh:{'),source.indexOf('en:{')),en=source.slice(source.indexOf('en:{'));
-  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails'];
+  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.sleepingTitle','flow.wakingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails'];
   for(const key of keys){assert.match(zh,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' zh');assert.match(en,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' en');}
   assert.doesNotMatch(source,/hideDetails/,'collapsed details use the native disclosure, no toggle label');
   assert.doesNotMatch(source,/cancel/i.test('')?/never/:/onCancel|onAbort|stop\(/,'no cancel action by design');
@@ -110,14 +110,15 @@ test('both locales define every connection key the bar can render',()=>{
 
 test('the status bar uses only registered native icons and keeps fixed live-region roles',()=>{
   const icons=readFileSync(new URL('../src/client/native-icons.js',import.meta.url),'utf8');
-  for(const name of ['warning','shield','refresh'])assert.match(icons,new RegExp('"'+name+'"\\s*:'),name+' is registered');
+  for(const name of ['warning','shield','refresh','pause'])assert.match(icons,new RegExp('"'+name+'"\\s*:'),name+' is registered');
   const bar=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
-  assert.match(bar,/const icon=manual\?'warning':closed\?'shield':'refresh'/);
+  // A sleeping owner (the Host's `remoteExecution.sleeping`) is at rest: the pause mark, and it does not turn.
+  assert.match(bar,/const icon=manual\?'warning':closed\?'shield':sleeping\?'pause':'refresh'/);
   // The in-progress glyph must visibly animate, otherwise the notice is a
   // frozen wall of text (the exact complaint that produced this PR). The spin
-  // class is gated on "not manual and not closed" so settled states stay still,
+  // class is gated on "not manual, not closed and not sleeping" so settled states stay still (a wake in progress does turn),
   // and lands on the <svg> root because NativeIcon forwards its props.
-  assert.match(bar,/const spinning=!manual&&!closed;/,'only in-progress states spin');
+  assert.match(bar,/const spinning=!manual&&!closed&&!sleeping;/,'only in-progress states spin');
   assert.match(bar,/className:spinning\?'rssh-connection-icon-spin':undefined/,'the class is conditional, never on warning/shield');
   const css=readFileSync(new URL('../src/client/connection-status.css',import.meta.url),'utf8');
   assert.match(css,/\.rssh-connection-icon-spin\s*\{[^}]*animation:\s*rssh-connection-spin/,'the spin class is actually animated');

@@ -1,4 +1,4 @@
-import {activeRootScope,connectionPresentation,remoteConnectionPresentation} from './stream-view-model.js';
+import {activeRootScope,connectionPresentation,remoteConnectionPresentation,remoteSleeping} from './stream-view-model.js';
 import {transcriptScope} from './transcript-model.js';
 import {toolFlowModel} from './tool-model.js';
 import {acpNativeState} from './presentation.js';
@@ -45,6 +45,8 @@ function retryReported(items) {
 // observed: only while the status bar is showing why it cannot be does the line stand at it.
 export function runningTailPresentation(state, now=Date.now(), saved=now) {
   if(remoteConnectionPresentation(state).closed)return null;
+  // An owner that sleeps has nothing running: the line is not to be watched, and stays still.
+  if(remoteSleeping(state))return {scope:null,startedAt:null,unobservable:true,holding:false,waiting:false,seconds:null,ticking:false};
   const unobservable=connectionPresentation(state,{now:()=>now})!==null;
   const root=state.binding?.sessionId,open=root?activeRootScope(state.turns,root):null;
   // A turn's Host event timestamp, never Session age or component mount time.

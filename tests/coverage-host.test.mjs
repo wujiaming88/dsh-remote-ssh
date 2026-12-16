@@ -1218,13 +1218,14 @@ test('remote actions are cancelled by an abort signal, a Kerberos failure or a t
   const pending = probeRemoteAcp({ profile, agent: 'claude', spawn: hanging.spawn, signal: controller.signal });
   controller.abort();
   await assert.rejects(pending, code('remote_cancelled'));
-  assert.deepEqual(hanging.child.killed, ['SIGKILL']);
+  // The process group first, then the process itself: a group that cannot be signalled must not leave ssh alive.
+  assert.deepEqual(hanging.child.killed, ['SIGKILL', 'SIGKILL']);
   const aborted = remoteActionFixture({ hang: true });
   await assert.rejects(probeRemoteAcp({ profile, agent: 'claude', spawn: aborted.spawn, signal: AbortSignal.abort() }), code('remote_cancelled'));
   assert.equal(aborted.spawned.length, 0, 'an already-aborted request never starts SSH');
   const slow = remoteActionFixture({ hang: true });
   await assert.rejects(probeRemoteAcp({ profile, agent: 'claude', spawn: slow.spawn, timeoutMs: 30 }), code('timeout'));
-  assert.deepEqual(slow.child.killed, ['SIGKILL']);
+  assert.deepEqual(slow.child.killed, ['SIGKILL', 'SIGKILL']);
   let kerberos = 0;
   const kerberosFailure = remoteActionFixture({ hang: true });
   await assert.rejects(probeRemoteAcp({ profile, agent: 'claude', spawn: kerberosFailure.spawn, beforeSsh: async () => { kerberos++; throw Object.assign(new Error('no ticket'), { code: 'ssh_cancelled' }); } }), code('remote_cancelled'));

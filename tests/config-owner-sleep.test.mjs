@@ -7,7 +7,7 @@ const GIB = 1024 ** 3;
 test('owner sleep settings default to automatic sleeping for the five probed Agents, one completed turn and half an hour idle', () => {
   assert.deepEqual(ownerSleepDefaults(), { enabled: true, autoAgents: ['claude', 'codex', 'pi', 'traecli', 'hermes'], minPromptedTurns: 1, idleMs: 1_800_000,
     residentOwnersPerHost: 8, residentOwnersGlobal: 32, memoryHighWaterBytes: 4 * GIB, hardQuota: false, sweepIntervalMs: 60_000, hibernateSpacingMs: 5000,
-    wakeConcurrencyPerHost: 1, wakeConcurrencyGlobal: 2, wakeRetryJitter: 0.25 });
+    wakeConcurrencyPerHost: 1, wakeConcurrencyGlobal: 2, wakeRetryJitter: 0.25, verifyPerSweepPerHost: 2 });
   assert.deepEqual(Object.keys(ownerSleepDefaults()), [...OWNER_SLEEP_KEYS]);
   assert.deepEqual(normalizeOwnerSleep(undefined), ownerSleepDefaults());
   assert.deepEqual(normalizeOwnerSleep(null), ownerSleepDefaults());
@@ -15,9 +15,9 @@ test('owner sleep settings default to automatic sleeping for the five probed Age
   value.autoAgents.push('other');
   assert.deepEqual(ownerSleepDefaults().autoAgents, ['claude', 'codex', 'pi', 'traecli', 'hermes'], 'the default allow-list is a fresh array every time');
   assert.deepEqual(normalizeOwnerSleep({ enabled: false, autoAgents: ['pi'], minPromptedTurns: 0, idleMs: 5, residentOwnersPerHost: 0, residentOwnersGlobal: 1, memoryHighWaterBytes: 0,
-    hardQuota: true, sweepIntervalMs: 0, hibernateSpacingMs: 1, wakeConcurrencyPerHost: 3, wakeConcurrencyGlobal: 0, wakeRetryJitter: 0 }),
+    hardQuota: true, sweepIntervalMs: 0, hibernateSpacingMs: 1, wakeConcurrencyPerHost: 3, wakeConcurrencyGlobal: 0, wakeRetryJitter: 0, verifyPerSweepPerHost: 0 }),
     { enabled: false, autoAgents: ['pi'], minPromptedTurns: 0, idleMs: 5, residentOwnersPerHost: 0, residentOwnersGlobal: 1, memoryHighWaterBytes: 0,
-      hardQuota: true, sweepIntervalMs: 0, hibernateSpacingMs: 1, wakeConcurrencyPerHost: 3, wakeConcurrencyGlobal: 0, wakeRetryJitter: 0 });
+      hardQuota: true, sweepIntervalMs: 0, hibernateSpacingMs: 1, wakeConcurrencyPerHost: 3, wakeConcurrencyGlobal: 0, wakeRetryJitter: 0, verifyPerSweepPerHost: 0 });
   assert.deepEqual(normalizeOwnerSleep({ autoAgents: ['claude', 'codex', 'pi', 'traecli', 'hermes', 'another-agent'] }).autoAgents.length, 6, 'an Agent not built into the plugin is kept on the list; it simply never matches');
   const listed = normalizeOwnerSleep({ autoAgents: ['pi'] });
   assert.deepEqual(normalizeOwnerSleep({ autoAgents: ['pi'] }), listed);

@@ -115,6 +115,32 @@ test('with a reconnect gate a dropped link attaches again only once the host gra
   assert.equal(turns[0].released,true,'the turn went back once the new attach answered');
 });
 
+test('the link reports how long it was gone once it is back, and nothing for a first attach',{timeout:5000},async t=>{
+  const {turns,reconnectGate}=gateHarness();const reported=[];
+  const {link,children}=harness(t,{reconnectGate,reconnectKey:'host|user|22',onReconnected:ms=>reported.push(ms)});
+  await link.start();
+  assert.deepEqual(reported,[],'a first attach is not a recovery');
+  children[0].stdout.emit('error',Error('network reset'));
+  await tick();
+  assert.deepEqual(reported,[],'nothing is reported while the link is down');
+  turns[0].grant();await tick();await tick();
+  assert.equal(children.length,2);
+  assert.equal(reported.length,1,'the recovery is reported once the link is back');
+  assert.ok(Number.isFinite(reported[0])&&reported[0]>=0,'as the milliseconds the person was without the link');
+});
+
+// A report that throws is not the link's to fail: the recovery stands.
+test('a recovery report that throws does not fail the recovered link',{timeout:5000},async t=>{
+  const {turns,reconnectGate}=gateHarness();
+  const {link,children}=harness(t,{reconnectGate,reconnectKey:'host|user|22',onReconnected:()=>{throw new Error('reporter broke');}});
+  await link.start();
+  children[0].stdout.emit('error',Error('network reset'));
+  await tick();
+  turns[0].grant();await tick();await tick();
+  assert.equal(children.length,2);
+  assert.equal(turns[0].released,true,'the turn went back once the recovered attach answered, as for any recovery');
+});
+
 test('a turn the host grants after the link closed is given back at once, and nothing attaches', { timeout: 5000 }, async t => {
   const { turns, reconnectGate } = gateHarness();
   const { link, children } = harness(t, { reconnectGate, reconnectKey: 'h' });

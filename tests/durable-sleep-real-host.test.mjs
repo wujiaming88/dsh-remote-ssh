@@ -97,6 +97,7 @@ if (!target) {
       assert.equal(sleep.v, 1); assert.equal(sleep.id, sleeping.id); assert.equal(sleep.epoch, sleeping.sleepingEpoch); assert.equal(sleep.headSeq, sleeping.sleepHeadSeq);
       assert.equal(sleep.sessionId, session.sessionId); assert.equal(sleep.resumeSessionId, session.sessionId, 'the record names the Agent session to resume');
       assert.ok(Number.isSafeInteger(sleep.pid) && sleep.pid > 1, 'the record names the owner process');
+      assert.ok(Number.isSafeInteger(sleep.pidStart) && sleep.pidStart > 0, 'the record names when the owner process started, as a Linux host tells it');
       assert.equal((await onHost(`kill -0 ${sleep.pid} 2>/dev/null && echo alive || echo gone`)).trim(), 'gone', 'the owner process is gone');
       const after = await list('processes-after-hibernate.txt');
       record.steps.after = { processes: after.processes.map(process => process.command.slice(0, 160)) };
