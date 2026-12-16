@@ -49,7 +49,7 @@ import queueCss from './native-queue-view.css';
 import nativeAttachmentCss from './native-attachment-view.css';
 import outputImageCss from './output-image.css';
 import connectionCss from './connection-status.css';
-import { SideChatSidebar, sideChatMessages } from './side-chat.js';
+import { SideChatPanel, sideChatMessages } from './side-chat.js';
 import { createSideChatBridge } from './side-chat-model.js';
 import { composerState } from './draft-bridge.js';
 import { PATH_MENU_TARGET, MENU_ICONS, MENU_ICON_PREFIX, pathMenuActions, pathMenuPage } from './workspace-path-menu.js';
@@ -214,8 +214,11 @@ export function apply(ctx) {
     }) }), 'remote files: the menu of a path');
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
-    inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles, useRemoteSessionStatuses: sessionStatuses,
-      hooks: { chatPreferences: ctx.configForms.get('ui-chat') } }) }, guarded(SideChatSidebar)));
+    // The page's record of a conversation's status is a store: as for the files above and the conversation's page, it is named under
+    // `hooks`, and the app binds a hook from it (useRemoteSessionStatuses). Passed at the top level it reached the panel as the store
+    // itself — not a function — and the panel, thrown in its first line, was left blank (3.0.0-rc.136 to 3.0.0-rc.164).
+    inject: () => ({ bridge: sideChatBridge, openRemoteFile: openFiles,
+      hooks: { chatPreferences: ctx.configForms.get('ui-chat'), remoteSessionStatuses: sessionStatuses } }) }, guarded(SideChatPanel)));
 
   slots.inject('main.conversation', () => {
     let live = true;

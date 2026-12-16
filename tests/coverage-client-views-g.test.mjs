@@ -195,7 +195,7 @@ if (!installed || !uiDeps) {
   const scroll = element => use(element, new window.Event('scroll'));
   const wheel = (element, deltaY) => use(element, new window.WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }));
   const sizes = (element, values) => { for (const [name, value] of Object.entries(values)) element[name] = value; return element; };
-  const { SideChatSidebar } = await import('../src/client/side-chat.js');
+  const { SideChatSidebar, SideChatPanel } = await import('../src/client/side-chat.js');
   const { messages: statusMessages } = await import('../src/client/status.js');
   Object.assign(table, statusMessages.zh);
   const SessionClient = globalThis.__sideChatSessionStandIn;
@@ -255,6 +255,25 @@ if (!installed || !uiDeps) {
         assert.equal(find(other.menu, '.rssh-native-menu-detail, .rssh-native-menu-separator, [role="note"]').length, 0, `${agent ?? 'no record'}: no description, no rule and no notice`);
       } finally { await other.page.unmount(); }
     }
+  });
+
+  test('a side chat panel that cannot be drawn says so with its reason, and is drawn again on retry; it is never a blank tab', async () => {
+    const boom = new Error('Cannot read properties of undefined (reading \'byId\')');
+    let throwing = true;
+    const hooks = () => ({ useRemoteSessionStatuses: selector => { if (throwing) throw boom; return selector({ byId: {} }); } });
+    const page = await mount(SideChatPanel, { sessionId: 'dsh1', ...hooks() });
+    try {
+      const alert = page.container.querySelector('[role="alert"]');
+      assert.ok(alert, 'the failure is said in the panel');
+      // Said in the words of the interface language; the reason follows them in the words of the error.
+      assert.match(text(alert), /没能显示|could not be shown/); assert.match(text(alert), /reading 'byId'/, 'with the reason');
+      assert.equal(page.container.querySelector('.rssh-side-chat'), null, 'nothing half drawn beside it');
+      throwing = false; answer('sideChatLookup', { ok: true, sideChat: null, inherited: null });
+      const retry = [...alert.querySelectorAll('button')].find(button => /retry|重试/i.test(button.textContent));
+      assert.ok(retry, 'a way to try again'); await clickOn(retry);
+      assert.ok(page.container.querySelector('.rssh-side-chat'), 'drawn again: the panel, with nothing said to have failed');
+      assert.equal(page.container.querySelector('[role="alert"]'), null);
+    } finally { await page.unmount(); }
   });
 
   test('nothing is shown beside no conversation; while the side chat is being looked for that is said; and when there is none yet, the panel invites a question and the first question starts the side chat', async () => {

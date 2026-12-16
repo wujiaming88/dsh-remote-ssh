@@ -29,7 +29,7 @@ const settled = async (read, what, limitMs = 90000) => {
 };
 const said = (store, id) => store.readEvents(id, { tail: true, limit: 400 }).events.filter(event => event.type === 'text').map(event => event.text).join('');
 
-test('on a real host: a side conversation is opened beside a busy conversation, knows what was said there, and ends when it is closed', options, async () => {
+test('on a real host: a side conversation is opened beside a busy conversation — beside Hermes once its turn has ended, it refusing while the conversation answers — knows what was said there, and ends when it is closed', options, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-side-chat-real-'));
   const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos',
     keyPath: '', proxyJump: '', remoteRoot: target.remoteRoot || '~' };
@@ -45,11 +45,19 @@ test('on a real host: a side conversation is opened beside a busy conversation, 
     const busy = main.prompt('Count from 1 to 300, one number on each line, and write nothing else.').catch(() => {});
     await settled(() => main.busy, 'the main conversation being in a turn');
 
+    // Hermes refuses to fork a conversation that is answering (session_busy), and the page says so in its own words
+    // (side.failed.busy): beside Hermes a side chat is opened once the main conversation's turn has ended.
+    if (agent === 'hermes') {
+      await assert.rejects(runtime.sideChats.open({ sourceId: main.id }), error => error?.reason === 'session_busy' || /session_busy/.test(String(error?.message)));
+      assert.equal(main.busy, true, 'the refusal left the main conversation in its turn');
+      await main.cancel(); await busy;
+    }
+
     const opened = Date.now();
     const side = await runtime.sideChats.open({ sourceId: main.id });
     const forkMs = Date.now() - opened;
     assert.equal(side.side.sourceSessionId, main.sessionId);
-    assert.equal(main.busy, true, 'the main conversation was not interrupted by the side conversation being opened');
+    if (agent !== 'hermes') assert.equal(main.busy, true, 'the main conversation was not interrupted by the side conversation being opened');
     // A fork begins with the permission mode of the main conversation. Measured for Codex, Claude Code and TRAE on one host,
     // each after the main conversation was switched to a mode that is not the adapter's first; Pi reports no modes at all.
     const modeOf = session => session.config?.modes?.currentModeId ?? null;

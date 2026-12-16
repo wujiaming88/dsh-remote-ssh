@@ -702,6 +702,14 @@ if (!installed || !uiDeps) {
         const sideChat = app.entries('sidebar.right.pane.tab').find(entry => entry.options.key.endsWith('/side-chat'));
         const face = sideChat.face ?? (sideChat.face = sideChat.options.inject());
         assert.deepEqual([face.bridge.take('s1'), face.bridge.take('s1'), app.calls.openTab.at(-1)], [['`a.txt`'], [], ['remote-side-chat', { preferNewPane: true }]]);
+        // The panel as the seat draws it: the record of a conversation's status is a store the app binds into a hook because the entry
+        // names it under `hooks`. Passed as the hook itself (3.0.0-rc.136 to 3.0.0-rc.164), it reached the panel as a store, the panel
+        // threw in its first line and was left blank. Drawn here, it opens on its invitation.
+        answer('sideChatLookup', { ok: true, sideChat: null, inherited: null });
+        const side = await mount(Outlet, { app, name: 'sidebar.right.pane.tab', owner: { sessionId: 's1', useTabInfo: () => ({}) }, pick: entry => entry === sideChat });
+        try {
+          assert.deepEqual([drawn(side, 'sidebar.right.pane.tab'), !!side.container.querySelector('.rssh-side-chat'), app.crashed.length], ['plugin', true, 0], 'the side chat panel is drawn, and nothing of it failed');
+        } finally { await side.unmount(); }
       } finally { sidebar.remove(); }
       assert.deepEqual([$('textarea.rssh-native-composer-input', conversation.container).value, asked('acpPrompt').length], ['`a.txt`', 0], 'the draft of the conversation is not written to by a question to its side chat, and nothing is sent');
       // The way to a file the conversation\u2019s page is given: the files are opened at the line named with the path; a line that is no line of a file is not passed on.

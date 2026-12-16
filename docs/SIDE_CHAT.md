@@ -39,6 +39,15 @@ clicked. With the first message the invitation goes, and the conversation has
 the whole height. Nothing is read from anywhere to write the questions: they
 are the interface's own (`sideChatStarters`).
 
+A panel that cannot be drawn says so. The panel is drawn behind a boundary of
+its own: when a part of it throws while it is drawn, the panel says that some
+of it could not be shown, gives the reason in the words of the error, and
+offers a retry that draws it again — never a blank tab. What the app binds for
+the panel follows the app's contract: a store is named under `hooks` and
+reaches the panel as a hook (`remoteSessionStatuses` → `useRemoteSessionStatuses`).
+From 3.0.0-rc.136 to 3.0.0-rc.164 the store was passed as the hook itself, the
+panel threw in its first line and was left blank.
+
 ## Rules that always hold
 
 1. **A side chat never interrupts the main conversation.** It is a separate
