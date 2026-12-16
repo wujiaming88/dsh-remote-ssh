@@ -513,7 +513,16 @@ export class SessionClient {
     this.acknowledgements.clear();
     if (this.state.connected) this.publish({ connected: false });
   }
-  resume() { this.suspended = false; }
+  // A reader taken back from the pool waits from its return. The grace window
+  // of a re-attach (stream-view-model.js) is not spent while the page is away,
+  // or every return to a conversation would open on a notice.
+  resume() {
+    this.suspended = false;
+    const {disconnectedAt,connectingAt}=this.state;
+    if(disconnectedAt==null&&typeof connectingAt!=='number')return;
+    const now=Date.now();
+    this.state={...this.state,...(disconnectedAt==null?{}:{disconnectedAt:now}),...(typeof connectingAt==='number'?{connectingAt:now}:{})};
+  }
   // Called when the page becomes visible again. Timers were throttled while it
   // was hidden (background tabs get one tick a minute), so a scheduled probe or
   // reconnect may be long overdue. Two cases, both reusing existing paths so

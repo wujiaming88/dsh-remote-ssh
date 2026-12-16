@@ -313,7 +313,7 @@ if (!installed || !uiDeps) {
     } finally { await again.unmount(); }
   });
 
-  test('the first connection of a page is silent inside the grace window while the Host already holds the link, is named once the window has lapsed, and is named at once over a link that has to be built', async t => {
+  test('the first connection of a page is silent inside the grace window, whether the Host already holds the link or has to attach it again, and is named once the window has lapsed', async t => {
     const resuming = deferred();
     const page = await open(t, { backend: session({ binding: agent() }), answered: { acpResume: () => resuming.promise } });
     try {
@@ -338,18 +338,55 @@ if (!installed || !uiDeps) {
       await typeInto(page.editor(), 'hello');
       assert.equal(buttonLabelled(page.view(), '发送').disabled, false, 'and the composer is unlocked');
     } finally { await page.unmount(); }
-    // A conversation the Host holds no link for — its record as the Host lists it when nothing is attached: the link
-    // has to be built, and the wait is said from its first moment.
+    // A conversation the Host holds no link for — its record as the Host lists it when nothing is attached. Its link
+    // is attached again (0.8 s on devbox, 2.4 s on devbox_sg) while the page of history is read beside it, so the
+    // page has the conversation to show: the wait is silent inside the same window, and is named once it has lapsed.
     const cold = agent({ status: 'detached', transportState: 'detached', remoteExecution: { id: 'owner', protocol: 'dsh-acp-broker/1', epoch: 'epoch-1', taskStatus: 'ready' } });
     const again = await open(t, { backend: session({ sessionId: 'dsh-2', binding: cold }), snapshot: cold, answered: { acpResume: () => new Promise(() => {}) } });
     try {
       await settle();
-      assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在连接/, 'a cold attach is named at once');
+      assert.equal(one(again.view(), '.rssh-connection-bar'), null, 'inside the window a link that is being attached again is not named');
+      assert.equal(buttonLabelled(again.view(), '发送').disabled, true, 'and nothing can be sent before the subscription is up');
+      await settle(1500);
+      assert.match(text(one(again.view(), '.rssh-connection-bar')), /正在连接/, 'once the window has lapsed the wait is named, as it is on devbox_sg');
       assert.ok(one(again.view(), '.rssh-connection-icon-spin'), 'with its spinner');
       // The composer keeps its own sentence (inventory 3.7); what cannot be sent is said by the bar above and by Send being disabled.
       assert.equal(one(again.container, '[data-composer-placeholder]').textContent, '发消息，/ 调用指令，@ 文件或对话');
       assert.equal(buttonLabelled(again.view(), '发送').disabled, true);
     } finally { await again.unmount(); }
+  });
+
+  test('a conversation taken back from the pool is not drawn as out of date for the draw before its resume, and is named only once its new grace window has lapsed', async t => {
+    const pool = new SessionClientPool(); disposers.push(() => pool.dispose());
+    const first = await open(t, { pool }); await untilConnected(first); await first.unmount();
+    const second = await open(t, { backend: session({ sessionId: 'dsh-2' }), pool }); await untilConnected(second); await second.unmount();
+    const third = await open(t, { backend: session({ sessionId: 'dsh-3' }), pool }); await untilConnected(third);
+    assert.ok(pool.suspended.has('dsh-1'), 'the first reader was suspended when the third conversation was opened');
+    // The page was on other conversations for a minute: measured from the moment this reader's subscription closed,
+    // its grace window is long over.
+    const rested = pool.suspended.get('dsh-1').client;
+    rested.state = { ...rested.state, disconnectedAt: Date.now() - 60000 };
+    // Back to the first conversation, whose subscription is slow to open this time. The draw before the resume is
+    // replaced before the page can be read, and it is the one that showed the bar in the window: a probe that reads
+    // the DOM at the end of each commit is what sees it.
+    const commits = [];
+    const Probe = () => { React.useLayoutEffect(() => { commits.push(text(one(document, '.rssh-connection-bar'))); }); return null; };
+    let again;
+    try {
+      const the = host(agent());
+      again = await mount(() => React.createElement('div', null, React.createElement(Probe), React.createElement(ChatPane, { backend: session({ sessionId: 'dsh-1' }), clients: pool,
+        preferences: { transcriptView: 'standard' }, busyEnter: 'queue', renderFactorySlot: () => null, openRemoteFile() {}, inputActions: { insertQuote() {} },
+        askInSideChat: () => true, notify() {} })), {});
+      await settle();
+      assert.deepEqual(commits[0], '', 'the commit before the resume draws no notice: in the window this bar read "正在同步最新消息" for about 0.13 s on every return');
+      assert.equal(buttonLabelled(again.container, '发送').disabled, true, 'and nothing can be sent before the subscription is up');
+      await settle(1500);
+      assert.match(text(one(again.container, '.rssh-connection-bar')), /正在同步最新消息/, 'once the window that started at the return has lapsed, the wait is named');
+      const backend = session({ sessionId: 'dsh-1' });
+      const live = { ...again, the, pool, backend, container: again.container };
+      await untilConnected(live);
+      assert.equal(one(again.container, '.rssh-connection-bar'), null);
+    } finally { await again?.unmount(); await third.unmount(); }
   });
 
   test('when the remote runtime is not ready the way to prepare it is offered with the plan the Host gives; a refusal is said on the same screen, and is replaced by the next attempt', async t => {

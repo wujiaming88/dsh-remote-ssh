@@ -377,14 +377,31 @@ test('the first connection of a page is silent inside the grace window while the
   assert.equal(connectionGraceRemaining(state({binding,connected:false,everConnected:true,disconnectedAt:1000}),{now:()=>1100}),SYNC_GRACE_MS-100,'a re-attach keeps its window');
 });
 
-test('a first connection over a link that is not up is shown from its first moment',()=>{
-  // What the Host says of a conversation it holds no link for, and of one it is starting.
-  for(const binding of [{remoteExecution:{id:'owner'},transportState:'detached',status:'detached'},{status:'starting'},{remoteExecution:{id:'owner'},transportState:'reconnecting',status:'ready'}]){
+// Measured 2026-12-17 with the real host: attaching again the link of a conversation the Host holds no link for took
+// 0.8 s on devbox and 2.4 s on devbox_sg, with the owner awake. Until rc.166 such an opening — every conversation's
+// first opening after the Host let go of its link, which it does after half an hour unused and at every start — was
+// named "Connecting" from its first moment. The page of history is read beside that resume, so the page has something
+// to show: the wait is silent inside the same window, and is named only once the window has lapsed.
+test('a first connection of a conversation the Host holds a record of is silent inside the grace window; one it has no record of is shown from its first moment',()=>{
+  // What the Host says of a conversation it holds no link for (its owner awake on the host), and of one it is starting.
+  for(const binding of [{id:'a',remoteExecution:{id:'owner',taskStatus:'ready'},transportState:'detached',status:'detached'},{id:'a',status:'starting'}]){
+    const asking=state({binding,connecting:true,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
+    assert.equal(connectionPresentation(asking,{now:()=>1001}),null,JSON.stringify(binding));
+    assert.equal(connectionGraceRemaining(asking,{now:()=>1001}),SYNC_GRACE_MS-1,'the window runs from the moment the connection was asked for');
+    assert.equal(connectionPresentation(asking,{now:()=>2500}).titleKey,'flow.connectingTitle','once the window has lapsed the wait is named: on devbox_sg it is still seen');
+    // The owner has answered and the Host now holds the link: the subscription's first frame is awaited, in the same window.
+    const syncing=state({binding:{...binding,transportState:'connected'},connecting:false,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
+    assert.equal(connectionPresentation(syncing,{now:()=>1001}),null,JSON.stringify(binding));
+    assert.equal(connectionPresentation(syncing,{now:()=>2500}).titleKey,'flow.syncingTitle');
+    assert.equal(connectionGraceRemaining(syncing,{now:()=>2400}),100);
+  }
+  // No record to resume: nothing is on the page, so the wait is said at once.
+  for(const binding of [{status:'detached',transportState:'detached'},{remoteExecution:{id:'owner'},transportState:'reconnecting',status:'ready'}]){
     const asking=state({binding,connecting:true,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
     const shown=connectionPresentation(asking,{now:()=>1001});
     assert.notEqual(shown,null,JSON.stringify(binding));
     assert.equal(shown.manual,false);
-    assert.equal(connectionGraceRemaining(asking,{now:()=>1001}),null,'no silence is owed to a link that has to be built');
+    assert.equal(connectionGraceRemaining(asking,{now:()=>1001}),null,'no silence is owed to a page with nothing on it');
     const syncing=state({binding,connecting:false,connected:false,everConnected:false,connectingAt:1000,subscriptionDiagnostic:null});
     assert.notEqual(connectionPresentation(syncing,{now:()=>1001}),null,JSON.stringify(binding));
     assert.equal(connectionGraceRemaining(syncing,{now:()=>1001}),null);

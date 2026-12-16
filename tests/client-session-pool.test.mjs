@@ -5,6 +5,7 @@ import {SessionClient} from '../src/client/session.js';
 import {SessionClientPool} from '../src/client/session-pool.js';
 import {ComposerSession} from '../src/client/composer-session.js';
 import {api,stream} from '../src/client/api.js';
+import {connectionGraceRemaining,SYNC_GRACE_MS} from '../src/client/stream-view-model.js';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const backend=id=>({sessionId:id,remote:true,workspace:{id:'w',profileId:'p',mirrorPath:'/local',remotePath:'/remote'},cwd:'/local',remoteCwd:'/remote',backend:{type:'claude'},binding:null});
 const snapshot=id=>({id:`acp:${id}`,sessionId:id,status:'ready',busy:false,pendingPermissions:[],pendingElicitations:[],config:{},capabilities:{}});
@@ -47,6 +48,30 @@ test('A → B → A reuses a healthy client, transcript and one attach without r
   assert.equal(back.client,a.client);assert.equal(back.client.state.items[0].text,'retained');assert.equal(back.client.state.connected,true);
   assert.equal(h.calls.filter(c=>c.method==='acpStart'&&c.args.dshSessionId==='a').length,1);
   assert.equal(h.streams.filter(s=>s.method==='acpAttach'&&s.args.id==='acp:a').length,1);
+});
+// A reader that comes back from the pool waits for its subscription again. Measured from the moment that
+// subscription was closed on leaving, the grace window (stream-view-model.js) is long over by the return, and every
+// return to a conversation opened on a notice for the few hundred milliseconds the attach took. The window starts at
+// the return instead.
+test('a reader taken back from the pool waits from its return: the grace window of its re-attach starts again',async t=>{
+  const pending=harness(t,{manualAttach:true}),first=await pending.acquire('a');
+  const away=Date.now()-60000;
+  first.client.suspend();first.client.state={...first.client.state,connectingAt:away};
+  assert.equal(connectionGraceRemaining(first.client.state,{now:()=>away+60001}),0,'before the return the window is over');
+  first.client.resume();
+  const fresh=connectionGraceRemaining(first.client.state,{now:()=>Date.now()+1});assert.ok(fresh>=SYNC_GRACE_MS-50&&fresh<=SYNC_GRACE_MS,'from the return it starts again: '+fresh);
+  const live=harness(t),second=await live.acquire('a');
+  assert.equal(second.client.state.connected,true);
+  second.client.suspend();
+  assert.equal(typeof second.client.state.disconnectedAt,'number','leaving closes the subscription');
+  second.client.state={...second.client.state,disconnectedAt:away};
+  assert.equal(connectionGraceRemaining(second.client.state,{now:()=>away+60001}),0);
+  second.client.resume();
+  const again=connectionGraceRemaining(second.client.state,{now:()=>Date.now()+1});assert.ok(again>=SYNC_GRACE_MS-50&&again<=SYNC_GRACE_MS,'from the return it starts again: '+again);
+  const settled=harness(t),third=await settled.acquire('a');
+  third.client.suspend();third.client.state={...third.client.state,disconnectedAt:null,connectingAt:null};
+  third.client.resume();
+  assert.equal(connectionGraceRemaining(third.client.state,{now:()=>Date.now()+60000}),null,'a live reader that never waited owes no window and no notice');
 });
 test('pool forwards the durable DSH Session id when its remote root turn starts',async t=>{
   const starts=[],h=harness(t,{onTurnStart:id=>starts.push(id)}),a=await h.acquire('a');h.attached('a').emit(ev(1,{type:'turn_start',turnId:'t'}));
