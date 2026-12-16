@@ -247,7 +247,9 @@ export function RemoteFilesSidebar(props) {
       // A listing of the root is kept for the tree — what it holds, or why it could not be read.
       if (!read) { keepListing(ROOT, r); return; }
       if (!r || !r.ok) {
-        if (read && r?.code === 'file_too_large') { keep(); setPreview({ path, binary: true, tooLarge: true }); setContent(''); return; }
+        // The limit is on text a page can hold and edit. An image is not read into the page at all: it is shown from the download
+        // stream (remoteFileUrl), which carries a file of any size, so an image past the text limit is previewed as any other.
+        if (read && r?.code === 'file_too_large') { keep(); setPreview({ path, binary: true, tooLarge: filePreviewKind(path) !== 'image', viewRevision: version }); setContent(''); return; }
         setError(formatError(r, t("files.failed"))); return;
       }
       keep();
@@ -524,7 +526,8 @@ export function RemoteFilesSidebar(props) {
   const note = item => h('li', { key: item.path + ':' + item.note, className: 'rssh-files-note', 'data-note': item.note, style: atDepth(item.depth),
       role: item.note === 'failed' ? 'alert' : 'status' },
     item.note === 'loading' ? h(ui.StateDot, { state: 'ongoing' }) : null,
-    h('span', null, item.note === 'failed' ? unreadable(item.error) : t(item.note === 'empty' ? 'files.empty' : item.note === 'truncated' ? 'files.treeTruncated' : 'agents.loading')),
+    // The text takes the row's width; the state dot before it keeps its own size (its class is named so that the rule for the text does not reach it).
+    h('span', { className: 'rssh-files-note-text' }, item.note === 'failed' ? unreadable(item.error) : t(item.note === 'empty' ? 'files.empty' : item.note === 'truncated' ? 'files.treeTruncated' : 'agents.loading')),
     item.note === 'failed' ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-files-retry', onClick: () => readFolder(item.path) }, t('files.folderRetry')) : null);
   // A row of the tree: a folder opens and closes in place, a file opens in the view below. The file open in the view is the current one,
   // a file with unsaved edits says so, and what Git reported of a file is said beside its name when a report is on hand.

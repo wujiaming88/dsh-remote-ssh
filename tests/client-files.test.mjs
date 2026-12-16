@@ -427,3 +427,18 @@ test('when a turn of the conversation ends Git\u2019s report is read again: once
   h.all().find(n=>n.type===WorkspaceGit).props.onView(view=>({...view,read:statusRead({ok:true,unstaged:[],staged:[]},1)}));h.render();
   assert.equal(h.requests.filter(request=>request.method==='gitStatus').length,0);
 });
+test('an image past the text limit is previewed from the download stream, with no limit said; the stream, not a read, is what shows it',async t=>{
+  const f=fixture(t,'diagrams/map.png');await f.reply({ok:false,code:'file_too_large'},1);f.render();
+  assert.doesNotMatch(text(f.tree),/acp.previewTooLarge/,'no limit is said of an image');
+  const image=f.byClass('rssh-files-image');
+  assert.ok(image,'the image is on the page');assert.equal(image.type,'img');assert.match(image.props.src,/session-download\?/);assert.match(image.props.src,/inline=1/);assert.match(image.props.src,/diagrams%2Fmap\.png/);
+  assert.ok(f.button('agents.download'),'and it can still be downloaded');
+});
+test('a folder being read shows a state dot of its own size before the words: only the words take the row',async t=>{
+  const f=fixture(t);await f.reply({ok:true,entries:[{name:'src',type:'directory'}]});
+  treeRow(f,'src').props.onClick();f.render();
+  const [note]=treeNotes(f);assert.equal(note.props['data-note'],'loading');
+  const [dot,words]=note.children;
+  assert.equal(dot?.props?.state,'ongoing','the dot comes first');assert.ok(!dot.props.className,'and nothing asks it to take the width of the row');
+  assert.equal(words?.type,'span');assert.equal(words.props.className,'rssh-files-note-text','the words alone do');
+});

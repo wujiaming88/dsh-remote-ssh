@@ -87,7 +87,8 @@
 .rssh-files-row[aria-current="page"] { background: var(--dsw-alias-interactive-bg-active); }
 /* A line under an open folder saying how it stands: being read, not read, empty, or cut short. */
 .rssh-files-note { display: flex; align-items: center; gap: 6px; margin: 0; padding: 3px 10px 3px calc(18px + var(--rssh-files-depth, 0) * 16px); font-size: 12px; color: var(--dsw-alias-label-tertiary); }
-.rssh-files-note > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Only the text stretches; a state dot before it is a span too and would otherwise be drawn as a wide ellipse. */
+.rssh-files-note > .rssh-files-note-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rssh-files-note[role="alert"] { color: var(--dsw-alias-state-error-primary); }
 .rssh-files-retry { flex: none; height: 22px; padding: 0 6px; font-size: 12px; }
 .rssh-files-footer {

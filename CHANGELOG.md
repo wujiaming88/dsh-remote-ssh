@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.0-rc.164 — An image in a remote workspace is previewed at any size, and the loading dot of a folder being read keeps its shape
+
+**Symptom.** Opening a PNG of more than 4 MiB in the remote workspace's file panel (`docs/diagrams/agentkit-cli-capability-map-lifecycle-dark-dense.png`) showed “文件超过 4 MiB 预览上限，可直接下载。” and no picture. Separately, under a folder of that panel being read, the dot before “加载中…” was drawn as an ellipse as wide as the row. The image was never going to be read into the page: an image is shown from the download stream, which carries a file of any size. What refused it was the text read that precedes a preview — bounded at 4 MiB because its content is held and edited in the page — and its refusal was taken as the image's.
+
+**Changes.** `src/client/files.js`: when that read answers `file_too_large` for an image, the image is previewed as any other, from the stream; the limit is said only of text and other binary files, for which it holds. The stream checks the file's digest as before and shows the image whole.
+
+The loading dot. `src/client/files.css`, `src/client/files.js`: the rule that lets the words of a note line take the width of the row reached the state dot before them, which is a `span` as well; the words carry a class of their own, and only they stretch.
+
+**Trade-offs.** An image of any size now decoded by the page when opened: a very large picture costs the browser the memory to decode it, as opening the same file locally would. Text files keep the 4 MiB limit — a larger one is not held in the page's editor — and other binary files are still said to be over the limit, with the download offered.
+
+**Verification.** One full run of `npm run test:full` with the real host (`DSH_REAL_HOST` devbox, `DSH_REAL_AGENT=claude`, `DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes`): **2547 tests, 2547 pass, 0 fail, 0 skipped** (19 min), on the tree with both changes. The new case is in `tests/client-files.test.mjs`: an image whose read answers `file_too_large` is on the page as an image from the download stream with no limit said, while the existing case keeps the limit said of a non-image; a folder being opened shows the dot and the words as two elements, the words alone with the class that stretches. Changed lines: `src/client/files.js` 5/5 (the file 601/609 in the four files that import it); five further changed lines are generated copies in `lib/client.js`, and two are the stylesheet.
+
+**Not confirmed.** The two changes were seen in the GUI by the owner after the install of this release, not by the agent: the picture of more than 4 MiB is previewed and the loading dot keeps its shape. How a picture of many tens of MiB behaves in the page (memory, time to decode) was not measured.
+
 ## 3.0.0-rc.163 — The open questions of rc.162 answered: a slow reuse master no longer holds every command for 20 s, two wakes at once per host, and a Host closing or releasing twenty sessions no longer holds the event loop
 
 **Symptom.** rc.162 left six things open. A reuse master that was slow to establish held every command for up to 20 s and said nothing about why; the cause was unknown. Wakes on one host went one at a time, and two permits had not been measured. Closing a Host that held twenty attached sessions stopped the event loop for about 0.4 s and releasing twenty at once for 0.39 s. One run of the latency test with Pi reported two `link.reconnect` samples of about 16 s. The TRAE CLI probe timed out twice in 30 s. About sixty owner processes stood on devbox with no known owner.
