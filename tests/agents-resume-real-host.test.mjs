@@ -14,7 +14,11 @@
 // plugin's own resume of the record is asked for as well, in another new process, with no prompt.
 // What was recorded is written to a directory of this machine, named in the output. On the host the test makes one
 // directory of its own, works only there, and removes it at the end; it ends no other process.
-import test from 'node:test';
+import nodeTest from 'node:test';
+import { realHostTest } from './helpers/real-host-lock.mjs';
+
+// Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
+const test = realHostTest(nodeTest);
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { AcpSession, AcpStore, createAcpRuntime } from '../lib/acp.js';
-import { createDurableSession } from '../lib/durable-session.js';
+import { createDurableSession, publicRemoteExecution } from '../lib/durable-session.js';
 import { createWorkspaces } from '../lib/workspaces.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -110,7 +110,7 @@ function fixture(t) {
   const runtimeOptions = { storePath: join(dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: build, createDurableLink: createLink };
   function newRuntime() { runtime = createAcpRuntime(runtimeOptions); return runtime; }
   const args = { id: 'host-session', profile, workspaceId: 'workspace', dshSessionId: 'native-session', cwd: dir, remotePath: '/remote/repo', agent: 'claude', permission: 'plan' };
-  return { dir, args, owners, links, launches, dispatched, newRuntime, settled, get runtime() { return runtime; } };
+  return { dir, args, owners, links, launches, dispatched, newRuntime, settled, build, track, broadcast, snapshot, get runtime() { return runtime; }, set runtime(value) { runtime = value; } };
 }
 
 test('SSH loss preserves active prompt and pending permissions; replay never reinitializes or resubmits', async t => {
@@ -463,4 +463,221 @@ test('a turn the Agent began reaches the Host facade as a running Session, is st
   assert.equal(resumed.state().busy, true, 'the resumed facade replays the open turn and reports the Session running');
   assert.equal(resumed.eventsSince(null).events.filter(event => event.type === 'turn_start' && event.initiator === 'agent').length, 2, 'both turns the Agent began are in the journal');
   await restored.shutdown();
+});
+
+// ---- Sleeping protocol: wake on resume, hibernate, and a facade asked not to wake ----
+
+// What stands behind the links: an owner (a real AcpSession behind a fake controller), the standalone helper
+// serving a sleeping owner's durable record, an owner still exiting after it began to hibernate, or no owner at
+// all. Every attach reports what it was asked for, so a test can read the wake the facade sent.
+async function sleepFixture(t, hooks = {}) {
+  const base = fixture(t);
+  const world = { sleeping: 'awake', exitingFor: 0, ownerAlive: false, headSeq: 0, sleptAt: 5, epoch: 'sleeping-epoch', attaches: [], hibernates: [], closes: [], failResume: false, afterHibernate: hooks.afterHibernate || (() => 'helper') };
+  let owners = 0;
+  const state = status => ({ status, sessionId: 'remote-session', cursor: { generation: world.generation, seq: world.headSeq }, generation: world.generation, busy: false, pendingTurns: 0, pendingPermissions: [], pendingElicitations: [], queuedMessages: [], config: { mode: 'plan' }, capabilities: {}, lastError: status === 'error' ? 'No conversation found' : null, lastErrorCode: status === 'error' ? 'session_not_found' : null });
+  const sleepingFrame = () => ({ type: 'attached', epoch: world.epoch, headSeq: world.headSeq, sleeping: true, ...(world.sleeping === 'helper' ? { terminal: false, ownerAlive: world.ownerAlive, sleptAt: world.sleptAt } : {}), state: state('detached'), requests: [], forkReservation: null });
+  function createLink(options) {
+    const local = { options, network: true, closed: false, calls: [] };
+    base.links.push(local);
+    local.start = async () => {
+      const wake = options.launchSpec.options?.wake || null;
+      world.attaches.push({ wake: wake || undefined, create: options.create, epoch: options.identity.epoch, sessionOptions: options.launchSpec.options?.sessionOptions });
+      if (world.sleeping === 'lost') { options.onConnection({ state: 'error', code: 'remote_broker_lost', message: 'Owner lost' }); throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' }); }
+      options.onConnection({ state: 'connected' });
+      // A wake replaces the sleeping owner: its directory is set aside and a new worker is started.
+      if (wake) world.sleeping = 'awake';
+      // An owner that is exiting answers a few attaches itself, then is gone and only the helper answers.
+      if (world.sleeping === 'exiting' && world.exitingFor-- <= 0) world.sleeping = 'helper';
+      if (world.sleeping !== 'awake') { const frame = sleepingFrame(); options.onIdentity({ ...options.identity, epoch: world.epoch }); await options.onState(frame); return frame; }
+      let owner = base.owners.get(options.identity.id);
+      if (wake || !owner) {
+        if (!owner && !options.create) throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' });
+        owner = { epoch: 'owner-epoch-' + ++owners, operations: new Map(), prompts: [], starts: 0, cancelled: 0, closed: 0, forkReservation: null };
+        const source = options.launchSpec.options.sessionOptions;
+        const controller = { ready: Promise.resolve({ sessionId: 'remote-session', protocolCwd: '/remote/repo', capabilities: { agentCapabilities: { promptCapabilities: { image: true } } }, sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }] } } }),
+          async setMode() { return {}; }, prompt() { return new Promise(() => {}); }, async cancel() { return true; }, async close() {}, async dispose() { this.disposed = true; } };
+        if (world.failResume) controller.ready = Promise.reject(Object.assign(new Error('No conversation found'), { code: 'session_not_found' }));
+        owner.session = new AcpSession({ ...source, id: source.id, profile, connectImpl: () => { owner.starts++; return controller; }, onEvent: event => base.broadcast(owner, event) });
+        base.owners.set(options.identity.id, owner);
+        local.owner = owner;
+        try { await owner.session.start(); } catch (error) { owner.startError = error; }
+      }
+      // As the link does: the frame's identity is adopted before any state of the owner is applied.
+      options.onIdentity({ ...options.identity, epoch: owner.epoch });
+      world.generation = owner.session.generation;
+      for (const event of owner.session.eventsSince({ generation: owner.session.generation, seq: options.getCursor() }).events) base.track(options.onEvent(event));
+      await base.settled();
+      const frame = base.snapshot(owner); await options.onState(frame);
+      return frame;
+    };
+    local.call = (method, args = {}, { opId } = {}) => {
+      local.calls.push({ method, args, opId });
+      if (local.closed) return Promise.reject(Object.assign(new Error('detached'), { code: 'remote_detached' }));
+      if (world.sleeping !== 'awake' && !local.owner) {
+        if (method === 'status') return Promise.resolve(sleepingFrame());
+        if (method === 'close') { world.closes.push(opId); world.sleeping = 'closed'; return Promise.resolve({ closed: true, sleeping: true }); }
+        return Promise.reject(Object.assign(new Error('hibernated'), { code: 'owner_hibernated' }));
+      }
+      if (method === 'status') return Promise.resolve(base.snapshot(local.owner));
+      if (method === 'hibernate') {
+        world.hibernates.push(opId);
+        const epoch = local.owner.epoch;
+        return local.owner.session.dispose().then(() => { world.sleeping = world.afterHibernate(); world.headSeq = local.owner.session.eventSeq; world.epoch = epoch; local.owner = null; return { ok: true, headSeq: world.headSeq, sessionId: 'remote-session', pid: 4242 }; });
+      }
+      if (method === 'close') { world.closes.push(opId); return Promise.resolve({ closed: true }); }
+      return Promise.resolve({});
+    };
+    local.close = async () => { local.closed = true; local.network = false; };
+    return local;
+  }
+  const runtimeOptions = { storePath: join(base.dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: base.build, createDurableLink: createLink, exitRetryMs: 1, ...hooks };
+  const runtime = createAcpRuntime(runtimeOptions);
+  // The fixture's launch builder reads the record it is launched for from the runtime it is given.
+  base.runtime = runtime;
+  return { ...base, world, runtime };
+}
+async function putToSleep(f, session) {
+  f.world.sleeping = 'helper'; f.world.headSeq = session.eventSeq; f.world.epoch = session.remoteExecution.epoch;
+  f.runtime.store.upsert({ ...f.runtime.store.get(session.id), remoteExecution: { ...session.remoteExecution, sleeping: true, sleepingEpoch: session.remoteExecution.epoch, sleepHeadSeq: session.eventSeq, sleptAt: 1 } });
+  await f.runtime.detach(session.id, 'test');
+}
+
+test('a sleeping record is woken on resume: the launcher gets the sleeping receipt, the Agent session resumes and the record forgets it slept', async t => {
+  const f = await sleepFixture(t), session = await f.runtime.create(f.args), owner = f.links[0].owner;
+  await putToSleep(f, session);
+  const woken = await f.runtime.resume(session.id);
+  const launch = f.world.attaches.at(-1);
+  assert.deepEqual(launch.wake, { epoch: owner.epoch, headSeq: f.world.headSeq }, 'the receipt of the sleep: its epoch and head sequence');
+  assert.equal(launch.create, false); assert.equal(launch.epoch, undefined, 'the dead epoch does not travel with the identity');
+  assert.equal(launch.sessionOptions.resumeSessionId, 'remote-session', 'a wake resumes; only a rebuild starts afresh');
+  assert.deepEqual(launch.sessionOptions.replayedIds, { toolCalls: [], messages: [] }, 'the ids the journal holds travel to the owner');
+  assert.notEqual(woken.remoteExecution.epoch, owner.epoch, 'the woken owner has a new epoch');
+  for (const key of ['sleeping', 'sleepingEpoch', 'sleepHeadSeq', 'sleptAt']) assert.equal(woken.remoteExecution[key], undefined, key);
+  assert.equal(woken.status, 'ready'); assert.equal(woken.state().resumable, true);
+  assert.equal(f.owners.get(woken.remoteExecution.id).session.resumeSessionId, 'remote-session');
+  assert.equal(f.runtime.store.get(session.id).remoteExecution.sleeping, undefined);
+  await f.runtime.shutdown();
+});
+
+test('an ordinary attach that finds a sleeping owner marks the record from the helper\'s answer and then wakes it; an owner still exiting is waited for', async t => {
+  const f = await sleepFixture(t), session = await f.runtime.create(f.args);
+  await f.runtime.detach(session.id, 'test');
+  // The Host never wrote the record (it crashed before it could): the helper's answer is what tells it.
+  f.world.sleeping = 'helper'; f.world.headSeq = session.eventSeq; f.world.epoch = session.remoteExecution.epoch;
+  const woken = await f.runtime.resume(session.id);
+  assert.deepEqual(f.world.attaches.map(attach => attach.wake), [undefined, undefined, { epoch: session.remoteExecution.epoch, headSeq: f.world.headSeq }], 'the first attach learns, the second wakes');
+  assert.equal(woken.remoteExecution.sleeping, undefined); assert.equal(woken.status, 'ready');
+  // The same through an attach that reaches the owner while it is still exiting: nothing is marked until it is gone.
+  await f.runtime.detach(woken.id, 'test');
+  f.world.sleeping = 'exiting'; f.world.exitingFor = 1; f.world.headSeq = woken.eventSeq; f.world.epoch = woken.remoteExecution.epoch;
+  const again = await f.runtime.resume(woken.id);
+  assert.deepEqual(f.world.attaches.slice(3).map(attach => attach.wake), [undefined, undefined, { epoch: woken.remoteExecution.epoch, headSeq: f.world.headSeq }], 'still exiting, then gone, then woken');
+  assert.equal(again.remoteExecution.sleeping, undefined);
+  // An owner that never exits is not called sleeping: the resume is refused and nothing is rebuilt.
+  await f.runtime.detach(again.id, 'test');
+  f.world.sleeping = 'exiting'; f.world.exitingFor = Infinity; f.world.epoch = again.remoteExecution.epoch; const before = f.world.attaches.length;
+  await assert.rejects(f.runtime.resume(again.id), { code: 'remote_owner_alive' });
+  assert.equal(f.world.attaches.length - before, 7, 'one attach and six retries');
+  assert.equal(f.runtime.store.get(again.id).remoteExecution.sleeping, undefined);
+  await f.runtime.shutdown();
+});
+
+test('a facade asked not to wake stays on the helper, where a query and an explicit close are answered', async t => {
+  const f = await sleepFixture(t), session = await f.runtime.create(f.args);
+  await f.runtime.detach(session.id, 'test');
+  f.world.sleeping = 'helper'; f.world.headSeq = session.eventSeq; f.world.epoch = session.remoteExecution.epoch;
+  const sleeping = await f.runtime.resume(session.id, { wake: false });
+  assert.equal(f.world.attaches.at(-1).wake, undefined, 'nothing is woken');
+  assert.equal(sleeping.remoteExecution.sleeping, true); assert.equal(sleeping.remoteExecution.sleepHeadSeq, f.world.headSeq); assert.equal(sleeping.remoteExecution.sleptAt, 5);
+  assert.equal(sleeping.status, 'detached'); assert.equal(sleeping.state().remoteExecution.sleeping, true, 'the page is told it sleeps');
+  await assert.rejects(sleeping.prompt('x'), { code: 'owner_hibernated' });
+  // A facade asked not to wake that reaches an owner still exiting keeps that link; nothing is marked.
+  await f.runtime.detach(session.id, 'test');
+  f.world.sleeping = 'exiting'; f.world.exitingFor = Infinity; f.world.epoch = 'owner-epoch-1';
+  const exiting = await f.runtime.resume(session.id, { wake: false });
+  assert.equal(f.world.attaches.length, 3, 'no retry: it stays on the owner it reached');
+  assert.equal(exiting.remoteExecution.sleeping, true, 'the record said so before and nothing contradicts it');
+  await f.runtime.detach(session.id, 'test');
+  f.world.sleeping = 'helper';
+  const again = await f.runtime.resume(session.id, { wake: false });
+  await again.close();
+  assert.deepEqual(f.world.closes, ['close:' + session.remoteExecution.id], 'the stable close identity');
+  const record = f.runtime.store.get(session.id).remoteExecution;
+  assert.equal(record.taskStatus, 'closed'); assert.equal(record.sleeping, undefined, 'a closed record is no longer sleeping');
+  assert.equal(f.runtime.list().find(item => item.id === session.id).remoteExecution.sleeping, undefined);
+  await f.runtime.shutdown();
+});
+
+test('cold list projections report a sleeping record without the sleeping receipt', async t => {
+  const f = await sleepFixture(t), session = await f.runtime.create(f.args);
+  await f.runtime.detach(session.id, 'test');
+  f.runtime.store.upsert({ ...f.runtime.store.get(session.id), remoteExecution: { ...session.remoteExecution, sleeping: true, sleptAt: 7, sleepingEpoch: 'e', sleepHeadSeq: 3 } });
+  const cold = f.runtime.list().find(item => item.id === session.id);
+  assert.equal(cold.remoteExecution.sleeping, true); assert.equal(cold.remoteExecution.sleptAt, 7); assert.equal(cold.remoteExecution.sleepingEpoch, undefined); assert.equal(cold.remoteExecution.token, undefined);
+  assert.deepEqual(Object.keys(publicRemoteExecution({ protocol: 1, id: 'i', token: 'secret', sleeping: true, sleptAt: 2, sleepingEpoch: 'e' })).sort(), ['id', 'protocol', 'sleeping', 'sleptAt']);
+  await f.runtime.shutdown();
+});
+
+test('a wake whose Agent cannot resume its session closes the empty owner and leaves the outcome unknown, for an explicit rebuild', async t => {
+  const f = await sleepFixture(t), session = await f.runtime.create(f.args);
+  await putToSleep(f, session);
+  f.world.failResume = true;
+  await assert.rejects(f.runtime.resume(session.id), error => /No conversation found/.test(error.message) && error.code === 'session_not_found');
+  assert.deepEqual(f.world.closes, ['close:' + session.remoteExecution.id], 'the empty owner is closed under its stable identity');
+  const record = f.runtime.store.get(session.id).remoteExecution;
+  assert.equal(record.outcome, 'unknown'); assert.equal(record.sleeping, undefined); assert.equal(record.taskStatus, 'error');
+  assert.equal(f.world.attaches.filter(attach => attach.wake).length, 1, 'no automatic retry or rebuild');
+  // A sleeping record whose owner left no sleep record is lost, not sleeping: the rebuild is allowed.
+  f.world.sleeping = 'lost'; f.world.epoch = record.epoch;
+  f.runtime.store.upsert({ ...f.runtime.store.get(session.id), remoteExecution: { ...record, sleeping: true, sleepingEpoch: record.epoch, sleepHeadSeq: 3 } });
+  await assert.rejects(f.runtime.resume(session.id), { code: 'remote_broker_lost' });
+  const lost = f.runtime.store.get(session.id).remoteExecution;
+  assert.equal(lost.sleeping, undefined); assert.equal(lost.outcome, 'unknown');
+  await f.runtime.shutdown();
+});
+
+test('hibernate asks the owner, confirms through the helper that it is gone, completes the native record, and only then writes sleeping and lets go', async t => {
+  const order = [];
+  const f = await sleepFixture(t, { settleRecording: async s => { order.push('record:' + s.remoteExecution.sleeping); }, onRecordingError: () => { order.push('error'); }, onHibernated: async s => { order.push('detach:' + s.remoteExecution.sleeping); } });
+  const session = await f.runtime.create(f.args), link = f.links[0], epoch = session.remoteExecution.epoch;
+  const result = await session.hibernate();
+  assert.deepEqual(f.world.hibernates, ['hibernate:' + session.remoteExecution.id + ':' + epoch]);
+  assert.deepEqual(result, { ok: true, sleeping: true, hibernated: true, headSeq: session.eventSeq, sessionId: 'remote-session' });
+  assert.equal(link.closed, true, 'the link is let go so that the owner can exit');
+  assert.equal(f.world.attaches.length, 2, 'one fresh attach confirmed the exit');
+  assert.deepEqual(order, ['record:undefined', 'detach:true'], 'the native record completes before sleeping is written; the Host lets go afterwards');
+  assert.equal(session.remoteExecution.sleeping, true); assert.equal(session.remoteExecution.sleepingEpoch, epoch); assert.equal(session.remoteExecution.sleepHeadSeq, session.eventSeq); assert.equal(session.remoteExecution.sleptAt, 5);
+  assert.equal(f.runtime.store.get(session.id).remoteExecution.sleeping, true);
+  assert.equal(session.events.filter(event => event.type === 'lifecycle').length, 1, 'the lifecycle event is journaled once');
+  assert.equal(session.events.at(-1).status, 'detached');
+  // A recorder failure keeps its diagnosis and leaves `sleeping` unwritten; the Host still lets go.
+  order.length = 0;
+  const g = await sleepFixture(t, { settleRecording: async () => { throw Object.assign(new Error('native writer gone'), { code: 'native_unavailable' }); }, onRecordingError: (s, error) => { order.push('error:' + error.code); }, onHibernated: async () => { order.push('detach'); } });
+  const second = await g.runtime.create(f.args);
+  assert.deepEqual(await second.hibernate(), { ok: true, sleeping: false, hibernated: true, headSeq: second.eventSeq, sessionId: 'remote-session', recordingError: { code: 'native_unavailable', message: 'native writer gone' } });
+  assert.deepEqual(order, ['error:native_unavailable', 'detach']);
+  assert.equal(second.remoteExecution.sleeping, undefined); assert.equal(g.runtime.store.get(second.id).remoteExecution.sleeping, undefined);
+  await g.runtime.shutdown();
+});
+
+test('hibernate is refused or left unconfirmed when the owner is not gone: nothing is marked and the Host is not told to let go', async t => {
+  let letGo = 0;
+  const f = await sleepFixture(t, { afterHibernate: () => 'exiting', onHibernated: async () => { letGo++; } });
+  const session = await f.runtime.create(f.args);
+  f.world.exitingFor = Infinity;
+  await assert.rejects(session.hibernate(), { code: 'remote_owner_alive' });
+  assert.equal(f.world.attaches.length, 8, 'besides the initial attach: one probe and six retries reach the owner that is still exiting');
+  assert.equal(session.remoteExecution.sleeping, undefined); assert.equal(letGo, 0);
+  // Not attached, or attached without an owner identity: nothing is sent.
+  await assert.rejects(createDurableSession(f.args).hibernate(), { code: 'remote_detached' });
+  const g = await sleepFixture(t), attached = await g.runtime.create(f.args);
+  delete attached.remoteExecution.epoch;
+  await assert.rejects(attached.hibernate(), { code: 'not_ready' });
+  await f.runtime.shutdown(); await g.runtime.shutdown();
+  // The owner is lost while confirming: the outcome is unknown, nothing is sleeping.
+  const h = await sleepFixture(t, { afterHibernate: () => 'lost' });
+  const third = await h.runtime.create(f.args);
+  await assert.rejects(third.hibernate(), { code: 'remote_broker_lost' });
+  assert.equal(third.remoteExecution.outcome, 'unknown'); assert.equal(third.remoteExecution.sleeping, undefined);
+  await h.runtime.shutdown();
 });

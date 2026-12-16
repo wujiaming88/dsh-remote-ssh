@@ -101,3 +101,51 @@ test('the limit is on what is attached: a conversation passed over does not use 
   await work.start(); await work.stop();
   assert.deepEqual(attached, ['a1', 'a2'], 'the first two that have something to attach, not the first two of the list');
 });
+
+// Given an `acquire` — the Host's scheduler, asked for a permit of its attach lane — each attachment waits for that
+// permit instead of the chain kept here, and the limit and the sifting of candidates are as they were.
+function scheduled(t, records, { acquire, attach } = {}) {
+  const aborted = new AbortController(), warned = [], attached = [], acquired = [], released = [];
+  const work = createPreAttach({ signal: aborted.signal, candidates: () => records,
+    place: async value => value.host ? { host: value.host } : null, acquire: async (where, record) => { acquired.push([where.host, record.id]); return acquire ? acquire(where, record) : { release: () => released.push(record.id) }; },
+    attach: attach || (async value => { attached.push(value.id); await tick(); }), warn: (value, error) => warned.push([value?.id, error.message]) });
+  t.after(async () => { aborted.abort(); await work.stop(); });
+  return { work, warned, attached, acquired, released, abort: () => aborted.abort() };
+}
+
+test('given an acquire, the scheduler admits each attach, a host\'s conversations are still attached one at a time, and the limit is still on what is attached', async t => {
+  let onA = 0, most = 0;
+  const f = scheduled(t, [record('a1', 'A'), record('a2', 'A'), record('archived'), record('a3', 'A'), record('b1', 'B'), record('c1', 'C')],
+    { attach: async value => { f.attached.push(value.id); if (value.host === 'A') most = Math.max(most, ++onA); await tick(); if (value.host === 'A') onA--; } });
+  await f.work.start(); await f.work.stop();
+  assert.equal(f.attached[0], 'a1');
+  assert.deepEqual(f.attached.filter(id => id !== 'b1'), ['a1', 'a2', 'a3'], 'host A attaches its conversations one after another, while host B does not wait for them');
+  assert.equal(most, 1, 'one link at a time on host A, as without a scheduler: the permit is taken inside the host\'s turn');
+  assert.deepEqual([...f.attached].sort(), ['a1', 'a2', 'a3', 'b1'], 'four are attached; the one passed over did not use up the limit');
+  assert.deepEqual(f.acquired.map(([host, id]) => [host, id]).filter(([host]) => host === 'A'), [['A', 'a1'], ['A', 'a2'], ['A', 'a3']], 'the permit is asked for with what place said, and the record');
+  assert.deepEqual([...f.released].sort(), ['a1', 'a2', 'a3', 'b1'], 'every permit is released once its link is made');
+  assert.deepEqual(f.warned, []);
+});
+
+test('a permit that is not granted is reported and that conversation is not attached; a permit is released when its attach fails too', async t => {
+  const released = [];
+  const f = scheduled(t, [record('a1', 'A'), record('a2', 'A'), record('b1', 'B')], {
+    acquire: async (where, value) => { if (value.id === 'a1') throw Object.assign(new Error('The host\'s circuit is open'), { code: 'remote_host_circuit_open' }); return () => released.push(value.id); },
+    attach: async value => { f.attached.push(value.id); if (value.id === 'a2') throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' }); } });
+  await f.work.start(); await f.work.stop();
+  assert.deepEqual([...f.attached].sort(), ['a2', 'b1']);
+  assert.deepEqual(f.warned, [['a1', 'The host\'s circuit is open'], ['a2', 'Owner lost']]);
+  assert.deepEqual(released.sort(), ['a2', 'b1'], 'a release function is accepted as the permit');
+});
+
+test('while a permit is waited for, stop waits; the Host letting go meanwhile attaches nothing and reports nothing', async t => {
+  const gate = deferred();
+  const f = scheduled(t, [record('a1', 'A'), record('a2', 'A')], { acquire: async () => { await gate.promise; return null; } });
+  f.work.start(); await tick();
+  assert.deepEqual(f.attached, []);
+  let stopped = false;
+  const stopping = f.work.stop().then(() => { stopped = true; });
+  await tick(); assert.equal(stopped, false, 'stop waits for the permit being waited for');
+  f.abort(); gate.resolve(); await stopping;
+  assert.deepEqual(f.attached, []); assert.deepEqual(f.warned, []);
+});

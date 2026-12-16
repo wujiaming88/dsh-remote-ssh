@@ -173,7 +173,10 @@ test('remote subagent settings default, validate and persist on an old configura
   assert.deepEqual(normalizeRemoteSubagents(undefined), remoteSubagentDefaults());
   assert.deepEqual(normalizeRemoteSubagents({ claude: { enabled: false } }), { ...remoteSubagentDefaults(), claude: { enabled: false, permission: 'bypass' } });
   assert.deepEqual(normalizeRemoteSubagents({ codex: { permission: 'plan' }, pi: { enabled: false }, defaultWorkspaceId: 'w1', maxDurationMinutes: 5, maxResultKiB: 8, maxConcurrent: 2, startTimeoutSeconds: 30 }),
-    { claude: { enabled: true, permission: 'bypass' }, codex: { enabled: true, permission: 'plan' }, pi: { enabled: false }, defaultWorkspaceId: 'w1', maxDurationMinutes: 5, maxResultKiB: 8, maxConcurrent: 2, startTimeoutSeconds: 30 });
+    { claude: { enabled: true, permission: 'bypass' }, codex: { enabled: true, permission: 'plan' }, pi: { enabled: false }, defaultWorkspaceId: 'w1', maxDurationMinutes: 5, maxResultKiB: 8, maxConcurrent: 2, maxConcurrentPerHost: 2, startTimeoutSeconds: 30 });
+  // Unset takes the production default; an explicit 0 keeps unlimited, per host as well.
+  assert.equal(normalizeRemoteSubagents({}).maxConcurrent, 4); assert.equal(normalizeRemoteSubagents({ maxConcurrent: 0 }).maxConcurrent, 0);
+  assert.equal(normalizeRemoteSubagents({}).maxConcurrentPerHost, 2); assert.equal(normalizeRemoteSubagents({ maxConcurrentPerHost: 0 }).maxConcurrentPerHost, 0);
   for (const bad of ['x', [], { claude: 'x' }, { claude: [] }, { claude: { enabled: 'yes' } }, { claude: { permission: 'default' } }, { pi: { permission: 'plan' } }, { unknown: true }, { defaultWorkspaceId: 4 }, { defaultWorkspaceId: 'a\nb' }, { defaultWorkspaceId: 'a'.repeat(1025) },
     { maxDurationMinutes: -1 }, { maxDurationMinutes: 1.5 }, { maxResultKiB: '1' }, { maxConcurrent: NaN }, { startTimeoutSeconds: 0 }]) {
     assert.throws(() => normalizeRemoteSubagents(bad), { code: 'invalid_remote_subagents' }, JSON.stringify(bad));
@@ -417,6 +420,15 @@ test('the runner validates its agent, enabled switch, prompt and concurrency lim
   await tick(); controllers[0].promptGate.resolve({ stopReason: 'end_turn' });
   await first.result; await first.dispose();
   assert.equal(remote.activeCount, 0);
+
+  // The per-host bound is separate from the global one: one host cannot take every slot.
+  const hostControllers = [];
+  const perHost = createRemoteSubagents({ configuration: configWith(options({ maxConcurrentPerHost: 1 })), connectAcp: async () => { const c = fakeController(); hostControllers.push(c); return c; }, canonicalize: async p => p });
+  const firstOnHost = await perHost.start('claude', { cwd: '/local/mirror', prompt: goodPrompt, signal: new AbortController().signal });
+  await assert.rejects(perHost.start('codex', { cwd: '/local/mirror', prompt: goodPrompt, signal: new AbortController().signal }), { code: 'remote_subagent_concurrency_limit', message: /limit for this host \(1\)/ });
+  await tick(); hostControllers[0].promptGate.resolve({ stopReason: 'end_turn' });
+  await firstOnHost.result; await firstOnHost.dispose();
+  assert.equal(perHost.activeCount, 0);
   const second = await remote.start('claude', { cwd: '/local/mirror', prompt: goodPrompt, signal: new AbortController().signal });
   await tick(); controllers[1].promptGate.resolve({ stopReason: 'end_turn' }); await second.result; await second.dispose();
 

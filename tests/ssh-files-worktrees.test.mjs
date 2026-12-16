@@ -444,17 +444,19 @@ test('Workspace unregister preserves remote worktree and local mirror; invalid b
   for (const branch of ['-option', 'bad\nbranch', '']) await assert.rejects(f.create(branch), code('invalid_worktree'));
 });
 
-// The owner found 2 MiB too little for an image attached by its path — a high-resolution screenshot exceeds it.
-// It may now be as large as one sent inline, 5 MiB, and no larger: the block it becomes stays under the 8 MiB any
-// one content block may take.
-test('an image attached by its path is taken up to 5 MiB, whole, and refused beyond with its own reason', async t => {
+// One contract for every image sent to an Agent, inline or by its path: 2 MiB, the limit an image meets as it enters a
+// prompt and the one the composer holds itself to. The path limit was 5 MiB for a while; an image between the two was
+// read in full and then refused. It is now refused by its size before a byte of it is read — shown by a file that could
+// not be read at all: it is still said to be too large, not unreadable.
+test('an image attached by its path is taken up to 2 MiB, whole, and refused beyond with its own reason before it is read', async t => {
   const f = await filesFixture(t);
-  const limit = 5 * 1024 * 1024;
+  const limit = 2 * 1024 * 1024;
   await writeFile(join(f.remoteRoot, 'large-shot.png'), Buffer.alloc(limit, 66));
   const taken = await f.files.snapshotAttachment({ sessionId: 'session', path: 'large-shot.png' });
   assert.equal(taken.type, 'image'); assert.equal(taken.mimeType, 'image/png'); assert.equal(taken.name, 'large-shot.png');
   assert.equal(Buffer.from(taken.data, 'base64').length, limit, 'the whole image, not a part of it');
   await writeFile(join(f.remoteRoot, 'too-large-shot.png'), Buffer.alloc(limit + 1, 66));
+  await chmod(join(f.remoteRoot, 'too-large-shot.png'), 0o000);
   await assert.rejects(f.files.snapshotAttachment({ sessionId: 'session', path: 'too-large-shot.png' }), code('attachment_too_large'));
   // An image that cannot be read for another reason keeps that reason: it is not said to be too large.
   await writeFile(join(f.remoteRoot, 'unreadable-shot.png'), Buffer.from('an image'));
@@ -464,4 +466,3 @@ test('an image attached by its path is taken up to 5 MiB, whole, and refused bey
   await writeFile(join(f.remoteRoot, 'notes.txt'), Buffer.alloc(1024 * 1024 + 1, 65));
   await assert.rejects(f.files.snapshotAttachment({ sessionId: 'session', path: 'notes.txt' }), code('attachment_too_large'));
 });
-

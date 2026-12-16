@@ -388,7 +388,8 @@ test('a store without the means to keep a file still answers, by reading the jou
 test('the Host starts the pass as it comes up, most recently used first, and stops it as it goes', () => {
   const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
   assert.match(source, /createTurnLedger\(\{ store: runtime\.store \}\)/);
-  assert.match(source, /ctx\.effect\(\(\) => turnLedger\.prewarm\(typeof runtime\.store\.list === 'function'\s*\? runtime\.store\.list\(\)\.sort\(\(a, b\) => b\.updatedAt - a\.updatedAt\)\.map\(session => session\.id\) : \[\]\)\);/,
+  // The pass is the recorder's own and ends with the Host (lib/remote-turn-recorder.js prewarm(ids, signal)).
+  assert.match(source, /ctx\.effect\(\(\) => recorder\.prewarm\(typeof runtime\.store\.list === 'function'\s*\? runtime\.store\.list\(\)\.sort\(\(a, b\) => b\.updatedAt - a\.updatedAt\)\.map\(session => session\.id\) : \[\], lifetime\.signal\)\);/,
     'one effect: the pass runs while the plugin lives and is stopped when it is disposed');
   assert.match(source, /acpTurnBoundaries: async args => \{\s*validateTurnBoundaryArgs\(args\);\s*await record\(args\);/,
     'asked only after the binding is recorded, like every other read of a Session');

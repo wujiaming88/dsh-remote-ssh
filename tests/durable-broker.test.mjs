@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { mkdtempSync, realpathSync, chmodSync, rmSync, readFileSync, statSync, symlinkSync, mkdirSync, fsyncSync, ftruncateSync } from 'node:fs';
+import { mkdtempSync, realpathSync, chmodSync, rmSync, readFileSync, statSync, symlinkSync, mkdirSync, fsyncSync, ftruncateSync, writeFileSync, fstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { createDurableBroker } from '../lib/durable-broker.js';
+import { createDurableBroker, processTreeRss } from '../lib/durable-broker.js';
+import { AcpSession } from '../lib/acp.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+// The idle judgement of hibernation reads the AcpSession's own fields (lib/acp.js); the fake carries them
+// under the same names, and a test below locks those names against the real class.
+const IDLE_FIELDS = { sessionId: 'agent-session', busy: false, agentTurn: null, activeTurn: null, pendingTurns: 0, turnQueue: [], queuedPromotion: null, cancelling: false, steeringUncertain: false, modeChanging: false, configChanging: 0, titlePending: 0, titleBlocked: false, runningTools: new Set(), forking: false, pendingElicitations: new Map() };
 class FakeSession {
-  constructor(hooks, base = 0) { this.hooks = hooks; this.status = 'idle'; this.eventSeq = base; this.generation = 'generation'; this.requests = new Map(); this.calls = []; this.pending = []; this.permissions = [{ requestId: 'permission-1' }]; this.starts = 0; this.disposed = 0; }
+  constructor(hooks, base = 0) { this.hooks = hooks; this.status = 'idle'; this.eventSeq = base; this.generation = 'generation'; this.requests = new Map(); this.calls = []; this.pending = []; this.permissions = [{ requestId: 'permission-1' }]; this.starts = 0; this.disposed = 0; Object.assign(this, IDLE_FIELDS, { runningTools: new Set(), pendingElicitations: new Map(), turnQueue: [] }); }
   state() { return { status: this.status, cursor: { generation: this.generation, seq: this.eventSeq }, pendingPermissions: this.permissions, pendingElicitations: [], busy: this.pending.length > 0 }; }
   event(type, extra = {}) { const event = { eventVersion: 1, generation: this.generation, seq: ++this.eventSeq, type, ...extra }; this.hooks.onEvent(event); return event; }
   async start() { this.starts++; this.status = 'ready'; this.event('session'); }
@@ -19,8 +23,10 @@ class FakeSession {
   async permission(args) { this.calls.push({ method: 'permission', args }); this.permissions = []; this.event('permission_resolved'); return { ok: true, requestId: args.requestId }; }
   async elicitation(args) { this.calls.push({ method: 'elicitation', args }); return { ok: true, requestId: args.requestId, action: args.action, content: args.content }; }
   async cancel() { this.calls.push({ method: 'cancel' }); return { ok: true }; }
-  async dispose() { this.disposed++; }
+  // As the real one: closed first, then one `lifecycle detached` event, with the adapter released in between.
+  async dispose() { this.disposed++; this.closed = true; this.status = 'detached'; try { this.event('lifecycle', { status: 'detached' }); } catch (error) { this.persistenceError = error.message; } }
   async close() {
+    if (this.closed) return; // as the real one: a session that was disposed is already closed
     if (this.forking) throw Object.assign(new Error('Fork in progress'), { code: 'fork_busy' });
     this.closeCount = (this.closeCount || 0) + 1; this.status = 'closed';
     while (this.pending.length) this.pending.shift()({ stopReason: 'cancelled' });
@@ -609,4 +615,154 @@ test('the in-memory event store pages on turn boundaries exactly like the journa
   // The ceiling still applies to a turn-aligned request.
   const capped = store.readEvents('ignored', { tail: true, limit: 5, turnWindow: { minTurns: 2 } });
   assert.equal(capped.events.length, 5); assert.equal(capped.hasEarlier, true);
+});
+
+// ---- Hibernation (sleeping protocol) ----
+
+test('the idle judgement reads the AcpSession fields by the names the real class gives them', () => {
+  // A renamed field would make `undefined` look idle; this locks every name the broker's judgement reads.
+  const session = new AcpSession({ profile: { id: 'p', host: 'h', user: 'u', authMethod: 'key' }, agent: 'claude', cwd: '/tmp', remotePath: '/remote' });
+  for (const key of Object.keys(IDLE_FIELDS)) assert.equal(session[key] === undefined, false, 'AcpSession.' + key + ' must exist');
+  assert.equal(session.busy, false); assert.equal(session.pendingTurns, 0); assert.equal(session.configChanging, 0);
+  assert.equal(typeof session.state, 'function'); assert.deepEqual(session.state().pendingPermissions, []); assert.equal(session.pendingElicitations.size, 0);
+  assert.equal(session.turnQueue.length, 0); assert.equal(session.runningTools.size, 0);
+});
+
+test('processTreeRss sums the resident memory of a process and its descendants from a proc filesystem', () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-proc-')); t_cleanup(root);
+  const stat = (pid, ppid) => { mkdirSync(join(root, String(pid)), { recursive: true }); writeFileSync(join(root, String(pid), 'stat'), `${pid} (node (worker) with) spaces) S ${ppid} ${pid} 0 0`); };
+  const rss = (pid, kb) => writeFileSync(join(root, String(pid), 'status'), `Name:\tnode\nVmRSS:      ${kb} kB\nThreads:\t2\n`);
+  stat(10, 1); stat(11, 10); stat(12, 11); stat(13, 1); stat(14, 13); rss(10, 100); rss(11, 200); rss(12, 50); rss(13, 9999); writeFileSync(join(root, '14', 'status'), 'Name:\tzombie\n'); writeFileSync(join(root, 'not-a-pid'), '');
+  assert.equal(processTreeRss(10, root), (100 + 200 + 50) * 1024, 'the process, its child and grandchild; a sibling and a process without memory are left out');
+  assert.equal(processTreeRss(13, root), 9999 * 1024);
+  assert.equal(processTreeRss(14, root), 0, 'a process without a resident size counts as nothing');
+  assert.equal(processTreeRss(99, root), 0, 'a process that is not listed');
+  assert.equal(processTreeRss(10, join(root, 'missing')), null, 'no proc filesystem');
+  assert.equal(processTreeRss(0, root), null); assert.equal(processTreeRss('10', root), null); assert.equal(processTreeRss(-1, root), null);
+  mkdirSync(join(root, '15')); stat(15, 10); mkdirSync(join(root, '15', 'status'));
+  assert.equal(processTreeRss(10, root), null, 'an entry that cannot be read is reported as unknown, never as a number');
+});
+function t_cleanup(root) { rmSync(root, { recursive: true, force: true }); }
+
+async function hibernateFixture(t, options = {}) {
+  const f = await fixture(t, options), a = await client(t, f);
+  // The fake is idle and ready once its permission is answered.
+  await a.call('answer', 'permission', { requestId: 'permission-1', optionId: 'allow' }); await a.next(m => m.type === 'result' && m.opId === 'answer');
+  return { ...f, a };
+}
+
+test('an idle owner hibernates: the fence rejects new work without admitting it, the session is disposed once, and sleeping is ready only after the durable receipt', async t => {
+  const f = await fixture(t), a = await client(t, f);
+  assert.equal(a.attached.sleeping, undefined, 'an awake owner does not say it is sleeping'); assert.equal(f.broker.sleepingSnapshot, null);
+  assert.equal(typeof a.attached.resourceUsage?.rss, 'number', 'the attached frame reports the owner\'s resident memory');
+  assert.ok(a.attached.resourceUsage.rss > 0); assert.equal(a.attached.resourceUsage.adapterRss, null, 'the fake has no adapter process');
+  assert.equal(a.attached.state.resourceUsage, undefined, 'the persisted state carries no telemetry');
+  // A pending permission keeps the owner awake: not idle, nothing fenced.
+  a.call('hibernate-permission', 'hibernate');
+  const refused = await a.next(m => m.type === 'result' && m.opId === 'hibernate-permission');
+  assert.equal(refused.ok, false); assert.equal(refused.error.code, 'not_idle'); assert.match(refused.error.message, /input/);
+  assert.equal(f.session.disposed, 0); assert.equal(f.broker.sleepingSnapshot, null);
+  await a.call('answer', 'permission', { requestId: 'permission-1', optionId: 'allow' }); await a.next(m => m.type === 'result' && m.opId === 'answer'); await tick();
+  const before = f.broker.headSeq;
+  a.call('hibernate-once', 'hibernate'); await a.next(m => m.type === 'accepted' && m.opId === 'hibernate-once');
+  await tick();
+  assert.equal(f.session.disposed, 1);
+  const result = await a.next(m => m.type === 'result' && m.opId === 'hibernate-once');
+  assert.deepEqual(result.value, { ok: true, headSeq: before + 1, sessionId: 'agent-session', pid: process.pid });
+  assert.equal(f.broker.headSeq, before + 1, 'exactly one lifecycle event');
+  // The hibernation seals the journal; what the client received is what was written.
+  const events = a.messages.filter(m => m.type === 'event').map(m => m.event);
+  assert.deepEqual(events.slice(-1).map(event => [event.type, event.status]), [['lifecycle', 'detached']]);
+  assert.equal(events.filter(event => event.type === 'lifecycle').length, 1, 'the lifecycle event is written once');
+  const sleeping = f.broker.sleepingSnapshot;
+  assert.equal(sleeping.state.status, 'detached'); assert.equal(sleeping.headSeq, before + 1); assert.equal(sleeping.sessionId, 'agent-session'); assert.equal(sleeping.forkReservation, null);
+  assert.equal(sleeping.pid, process.pid); assert.equal(typeof sleeping.sleptAt, 'number'); assert.equal(sleeping.epoch, f.identity.epoch); assert.equal(sleeping.binding.agent, 'claude');
+  assert.equal(sleeping.requests.length, 0);
+  const state = await (async () => { a.call('after', 'status'); return a.next(m => m.opId === 'after'); })();
+  assert.equal(state.value.sleeping, true); assert.equal(state.value.state.status, 'detached');
+  assert.match(readFileSync(join(f.directory, 'broker-state.json'), 'utf8'), /"sleeping":true/);
+  // The fence: nothing new is admitted, and the operation ledger proves it.
+  a.call('late-prompt', 'prompt', { text: 'too late', requestId: 'late' });
+  assert.equal((await a.next(m => m.type === 'error' && m.opId === 'late-prompt')).error.code, 'owner_hibernating');
+  assert.doesNotMatch(readFileSync(join(f.directory, 'broker-operations.ndjson'), 'utf8'), /late-prompt/);
+  for (const method of ['steer', 'queue', 'setMode', 'cancel', 'stop']) { a.call('late-' + method, method, method === 'steer' || method === 'queue' ? { text: 'x', requestId: 'r' } : method === 'setMode' ? { modeId: 'plan' } : {}); assert.equal((await a.next(m => m.type === 'error' && m.opId === 'late-' + method)).error.code, 'owner_hibernating'); }
+  assert.equal(f.session.calls.filter(call => call.method === 'prompt').length, 0);
+  // A retry of the hibernate itself still reads its own receipt; explicit close remains available.
+  a.call('hibernate-once', 'hibernate'); assert.equal((await a.next(m => m.type === 'result' && m.opId === 'hibernate-once')).value.ok, true);
+  a.call('close', 'close'); const closed = await a.next(m => m.type === 'result' && m.opId === 'close');
+  assert.equal(closed.ok, true); assert.equal(f.broker.terminalSnapshot, null, 'a hibernating owner is not a closed one');
+});
+
+test('a busy, pending, fork-reserved or otherwise occupied owner answers not_idle and is left as it was', async t => {
+  const f = await fixture(t), a = await client(t, f);
+  await a.call('answer', 'permission', { requestId: 'permission-1', optionId: 'allow' }); await a.next(m => m.type === 'result' && m.opId === 'answer');
+  const attempt = async (opId, expected) => { a.call(opId, 'hibernate'); const reply = await a.next(m => m.type === 'result' && m.opId === opId); assert.equal(reply.ok, false); assert.equal(reply.error.code, 'not_idle'); assert.match(reply.error.message, expected); };
+  f.session.busy = true; await attempt('busy', /turn/); f.session.busy = false;
+  f.session.activeTurn = { id: 'turn' }; await attempt('turn', /turn/); f.session.activeTurn = null;
+  f.session.turnQueue.push({ id: 'queued' }); await attempt('queue', /turn/); f.session.turnQueue.length = 0;
+  f.session.titlePending = 1; await attempt('title', /pending/); f.session.titlePending = 0;
+  f.session.configChanging = 1; await attempt('config', /pending/); f.session.configChanging = 0;
+  f.session.cancelling = true; await attempt('cancelling', /pending/); f.session.cancelling = false;
+  f.session.runningTools.add('tool'); await attempt('tools', /tools/); f.session.runningTools.clear();
+  f.session.permissions.push({ requestId: 'permission-2' }); await attempt('permission', /input/); f.session.permissions.pop();
+  f.session.pendingElicitations.set('form', {}); await attempt('form', /input/); f.session.pendingElicitations.clear();
+  f.session.status = 'prompting'; await attempt('status', /status/); f.session.status = 'ready';
+  f.session.sessionId = ''; await attempt('session', /status/); f.session.sessionId = 'agent-session';
+  a.call('begin', 'beginFork', { operationId: 'fork-1', childId: 'child-1' }); await a.next(m => m.type === 'result' && m.opId === 'begin');
+  await attempt('fork', /fork/);
+  a.call('end', 'endFork', { operationId: 'fork-1', childId: 'child-1' }); await a.next(m => m.type === 'result' && m.opId === 'end');
+  // Another operation still in flight — admitted but not yet returned — keeps the owner awake too.
+  a.call('slow-prompt', 'prompt', { text: 'in flight', requestId: 'in-flight' }); await a.next(m => m.type === 'accepted' && m.opId === 'slow-prompt'); await tick();
+  f.session.status = 'ready'; f.session.busy = false; f.session.pendingTurns = 0;
+  await attempt('operation', /operation/);
+  f.session.finish(); await a.next(m => m.type === 'result' && m.opId === 'slow-prompt'); await tick();
+  assert.equal(f.session.disposed, 0); assert.equal(f.broker.sleepingSnapshot, null);
+  const snapshot = await (async () => { a.call('final', 'status'); return a.next(m => m.opId === 'final'); })();
+  assert.equal(snapshot.value.sleeping, undefined);
+});
+
+test('sleeping is not ready until the hibernate receipt is durable; a hibernation that cannot be persisted is reported as that', async t => {
+  // Case 1: the lifecycle event of the dispose cannot be synced. The hibernation answers persistence_failed.
+  let failing = 0, opInode;
+  const f = await fixture(t, { syncFile(fd) {
+    // `failing` counts from 1: the fsync of the hibernate admission, then that of its receipt.
+    if (failing && fstatSync(fd).ino === opInode && ++failing === 3) throw Object.assign(new Error('receipt fsync failure'), { code: 'EIO' });
+    if (failing === 1 && fstatSync(fd).ino === opInode) failing = 2;
+    if (failing === 'event') throw Object.assign(new Error('lifecycle fsync failure'), { code: 'EIO' });
+    fsyncSync(fd);
+  } }), a = await client(t, f);
+  opInode = statSync(join(f.directory, 'broker-operations.ndjson')).ino;
+  await a.call('answer', 'permission', { requestId: 'permission-1', optionId: 'allow' }); await a.next(m => m.type === 'result' && m.opId === 'answer'); await tick();
+  failing = 1; a.call('hibernate-failed', 'hibernate');
+  const unknown = await a.next(m => m.type === 'result' && m.opId === 'hibernate-failed');
+  assert.equal(unknown.ok, false); assert.equal(unknown.durable, false); assert.equal(unknown.error.code, 'remote_outcome_unknown');
+  assert.equal(f.session.disposed, 1); assert.equal(f.broker.sleepingSnapshot, null, 'no durable receipt, nothing to publish');
+  assert.equal(f.broker.operations.get('hibernate-failed').status, 'unknown');
+  assert.equal(f.broker.terminalSnapshot, null);
+  await f.broker.dispose();
+  // Case 2: the dispose's own event cannot be synced. The Agent session is released, the hibernation says so,
+  // and the fence stays up: close is answered, nothing else is.
+  let eventInode = 0;
+  const g = await fixture(t, { syncFile(fd) { if (failing === 'event' && fstatSync(fd).ino === eventInode) throw Object.assign(new Error('lifecycle fsync failure'), { code: 'EIO' }); fsyncSync(fd); } }), b = await client(t, g);
+  eventInode = statSync(join(g.directory, 'broker-events.ndjson')).ino;
+  await b.call('answer', 'permission', { requestId: 'permission-1', optionId: 'allow' }); await b.next(m => m.type === 'result' && m.opId === 'answer'); await tick();
+  failing = 'event'; b.call('hibernate-event', 'hibernate');
+  const failed = await b.next(m => m.type === 'result' && m.opId === 'hibernate-event');
+  assert.equal(failed.ok, false); assert.equal(failed.error.code, 'remote_outcome_unknown', 'a persistence failure makes the pending hibernation unknown, like any operation');
+  assert.equal(g.session.disposed, 1); assert.equal(g.broker.sleepingSnapshot, null);
+  b.call('state-after-failure', 'status'); assert.equal((await b.next(m => m.opId === 'state-after-failure')).value.sleeping, undefined, 'an owner whose hibernation could not be receipted is not reported sleeping');
+  b.call('after-failure', 'prompt', { text: 'x', requestId: 'r' });
+  assert.equal((await b.next(m => m.type === 'error' && m.opId === 'after-failure')).error.code, 'owner_hibernating', 'the fence is up');
+  b.call('close', 'close'); const close = await b.next(m => m.type === 'result' && m.opId === 'close');
+  assert.equal(close.ok, true); assert.equal(close.durable, false); assert.equal(close.value.outcome, 'unknown');
+});
+
+test('stopListening refuses new attaches while the clients already served keep their socket', async t => {
+  const f = await fixture(t), a = await client(t, f);
+  f.broker.stopListening();
+  const refused = new Promise(resolve => { const socket = net.createConnection(f.socketPath); socket.on('error', error => resolve(error.code)); socket.on('connect', () => { socket.destroy(); resolve('connected'); }); });
+  assert.ok(['ECONNREFUSED', 'ENOENT'].includes(await refused), 'a new connection is refused (the socket path is removed on some platforms)');
+  a.call('still-served', 'status'); assert.ok((await a.next(m => m.opId === 'still-served')).value);
+  f.broker.stopListening(); await tick();
+  assert.equal(f.broker.clients, 1);
 });

@@ -1,7 +1,11 @@
 // Search, the Git view, port forwards and the terminal launcher on real hosts, over real SSH.
 // Opt in with the hosts to use: DSH_REAL_HOSTS=devbox,devbox2,10.251.254.29 node --test tests/real-host-host-access.test.mjs
 // Everything this creates on a host is in one temporary directory of its own, removed at the end.
-import test from 'node:test';
+import nodeTest from 'node:test';
+import { realHostTest } from './helpers/real-host-lock.mjs';
+
+// Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
+const test = realHostTest(nodeTest);
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';

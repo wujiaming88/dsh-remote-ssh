@@ -1208,7 +1208,8 @@ test('when the owner socket is unreachable, the helper serves the closed journal
   assert.deepEqual(messages[3], { v: 1, type: 'operations', operations: [
     { opId: 'op-done', method: 'prompt', digest, status: 'completed', result: recorded }, { opId: 'op-unknown', method: 'prompt', digest: operationDigest('prompt', { text: 'unanswered' }), status: 'unknown' }, { opId: 'op-missing', status: 'not_found' },
   ] }, 'the newest record of an operation wins');
-  assert.deepEqual(messages[4], { v: 1, type: 'result', opId: 'status-1', ok: true, value: { state, requests: [], headSeq: 3, generation: 'g', forkReservation: null } });
+  // The helper of a terminal owner says so with every answer (lib/durable-launch.js serveTerminal).
+  assert.deepEqual(messages[4], { v: 1, type: 'result', opId: 'status-1', ok: true, value: { terminal: true, state, requests: [], headSeq: 3, generation: 'g', forkReservation: null } });
   assert.equal(messages.length, 5);
   // A cursor at the head has nothing left to replay; an owner that closed before any event has only its snapshot.
   const current = remoteShell(t);

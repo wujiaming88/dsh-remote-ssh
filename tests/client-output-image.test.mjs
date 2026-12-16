@@ -273,7 +273,8 @@ test('transcript and Host wiring carry the current message proof to the scoped o
   assert.match(body,/renderImage: \(token, index\) => h\(Image, \{key: `\$\{index\}:\$\{token\.href\}`, href: token\.href, alt: markdownImageAlt\(token\), title: token\.title, request: imageRequest, t\}\)/);
   assert.match(body,/const source = outputImageSource\(imageRequest, value\); return source \? absolute\(source\.src\) : undefined;/);
   assert.match(body,/Image: OutputImage, Mention: PathMention, primitives: uiPrimitives/);
-  assert.match(host,/createOutputImages\(\{ record, runtime, configuration, ssh \}\)/);
+  // The image store shares bytes through the Host's cache (lib/image-cache.js); the read itself is the ssh executor's raw stream.
+  assert.match(host,/createOutputImages\(\{ record, runtime, configuration, ssh, cache: imageCache \}\)/);
   assert.match(host,/HTTP_BASE \+ '\/output-image'/);
   assert.match(host,/outputImageHandler\(\{ authorize, images: host\.outputImages \}\)/);
 });

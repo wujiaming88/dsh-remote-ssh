@@ -14,6 +14,7 @@ let locator = JSON.parse(readFileSync(locatorPath, 'utf8'));
 const helperSource=locator.helperSource||durableRemoteHelper.toString();
 const helperProgram=' '.repeat(helperPrefix)+'('+helperSource+')()';
 process.title = 'dsh-durable-test-host:' + locator.marker;
+
 const emit = message => { if (process.connected) process.send(message); };
 function persist() {
   const temp = locatorPath + '.' + process.pid + '.tmp';
@@ -25,13 +26,18 @@ const children = [];
 const launchSpec = buildDurableLaunchSpec({
   profile: { id: 'test', host: 'example.invalid', user: 'test', authMethod: 'key' },
   agent: 'claude', agentPath: process.execPath, remotePath: locator.workspace,
-  remoteRuntimeDir: locator.runtime, identity: locator.identity,
-  sessionOptions: locator.sessionOptions, create: !locator.identity.epoch,
+  // As the facade does for a wake (lib/durable-session.js retainedIdentity): the dead epoch does not travel with the identity.
+  remoteRuntimeDir: locator.runtime, identity: locator.wake ? { id: locator.identity.id, token: locator.identity.token, binding: locator.identity.binding } : locator.identity,
+  // A new owner inherits the Host's cursor, as the facade's ownerOptions does: its events continue the same sequence.
+  sessionOptions: { ...locator.sessionOptions, eventSeq: locator.cursor, resumeSessionId: locator.wake ? 'same-remote-session' : locator.sessionOptions.resumeSessionId }, create: !locator.identity.epoch,
   recover: locator.recover, workerSource: locator.workerSource,
   eventBlockBytes: locator.eventBlockBytes, eventMaxSealBytes: locator.eventMaxSealBytes, readyWaitMs: locator.readyWaitMs,
+  // A Host that resumes a hibernated owner asks the launcher to wake it (lib/durable-session.js start()).
+  wake: locator.wake, exitWaitMs: locator.exitWaitMs,
 });
 const link = createDurableLink({
-  identity: locator.identity, launchSpec, afterSeq: locator.cursor,
+  // The link stamps the bootstrap with the identity it is given, as the facade's link does.
+  identity: launchSpec.bootstrap.identity, launchSpec, afterSeq: locator.cursor,
   getCursor: () => locator.cursor,
   retryDelays: [20, 40, 80], heartbeatMs: 1000, heartbeatTimeoutMs: 10000, startTimeoutMs: 15000,
   spawn(_command, _args, options) {
