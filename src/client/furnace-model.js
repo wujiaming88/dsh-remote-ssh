@@ -1,0 +1,138 @@
+// The overview page's own arithmetic: what the Host's snapshot becomes on screen. Pure functions — no React, no DOM —
+// so that what is shown can be checked without a page. Nothing here makes a figure: a value the Host did not report
+// is null, and the page shows it as "—".
+import { formatElapsed } from './usage-model.js';
+
+/** The page's id among the app's main panels, and the id of its entry in the sidebar's plugin list. */
+export const PANEL_ID = 'alchemy-furnace';
+/** The ranges the page is read in; the first is the page's default. */
+export const RANGES = Object.freeze(['today', '7d']);
+/** How often an idle host may be asked for its resources, whatever the page does. */
+export const RESOURCE_INTERVAL_MS = 60 * 1000;
+/** How long a reading stays current: the Host's own limit (lib/furnace.js, RESOURCES_STALE_MS). */
+export const RESOURCE_STALE_MS = 10 * 60 * 1000;
+
+const nonnegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+
+/** The Agents the plugin knows, in the order the chart and the tables colour them; one it does not know keeps a colour of its own by its name. */
+export const AGENT_ORDER = Object.freeze(['claude', 'codex', 'hermes', 'pi', 'traecli']);
+export function agentOrder(agent) {
+  const at = AGENT_ORDER.indexOf(agent);
+  if (at >= 0) return at;
+  let hash = 0; for (const letter of String(agent || '')) hash = (hash * 31 + letter.codePointAt(0)) >>> 0;
+  return AGENT_ORDER.length + (hash % 4);
+}
+
+/** The names of the hosts, by the id the rows of the tables name them by. */
+export function hostNames(snapshot) {
+  return new Map((snapshot?.hosts || []).map(host => [String(host.id), hostName(host)]));
+}
+
+/** The Host's answer as the page takes it, or null when it is not an answer the page can show. */
+export function takeSnapshot(result) {
+  if (result?.ok !== true || !Array.isArray(result.hosts) || !Array.isArray(result.running) || !Array.isArray(result.recent) || !result.attention
+    || !Number.isSafeInteger(result.generatedAt) || !RANGES.includes(result.range)) return null;
+  return result;
+}
+
+/** The Host's answer about one host's resources, or null when it is not one. */
+export function takeResources(result) {
+  if (result?.ok !== true || typeof result.reason !== 'string') return null;
+  return result;
+}
+
+/** What a host's card shows of its resources: the Host's last answer, corrected at once for a Session that has begun since — such a host is
+ * not asked, whoever asks — with a reading shown only while it is current. */
+export function resourceView(host, held, now) {
+  const sessions = host?.sessions || {};
+  const busy = (sessions.running || 0) + (sessions.waiting || 0) > 0;
+  const metrics = held?.metrics && Number.isSafeInteger(held.metrics.at) && now - held.metrics.at <= RESOURCE_STALE_MS ? held.metrics : null;
+  if (host?.state === 'unreachable') return { reason: 'unreachable', metrics: null };
+  if (busy) return { reason: 'busy', metrics };
+  return { reason: held?.reason || 'none', metrics };
+}
+
+/** Whether a host may be asked for its resources now: the Host decides what a reading costs; the page only keeps from asking more than once a minute. */
+export function shouldReadResources(host, held, now) {
+  if (host.state === 'unreachable') return false;
+  return !(held && Number.isSafeInteger(held.at) && now - held.at < RESOURCE_INTERVAL_MS);
+}
+
+/** The processor, memory and disk of a host as three bars, or fewer where a part was not reported. */
+export function resourceBars(metrics) {
+  const bar = (part, detail) => nonnegative(part?.percent) === null ? null : { percent: Math.min(100, part.percent), detail: detail || null };
+  return {
+    cpu: bar(metrics?.cpu, Number.isSafeInteger(metrics?.cpu?.cores) && metrics.cpu.cores > 0 ? metrics.cpu.cores : null),
+    memory: bar(metrics?.memory, nonnegative(metrics?.memory?.totalBytes) !== null ? metrics.memory.totalBytes : null),
+    disk: bar(metrics?.disk, nonnegative(metrics?.disk?.totalBytes) !== null ? metrics.disk.totalBytes : null),
+  };
+}
+
+/** The chart of turns by day and by Agent: one bar per day of the range, each cut into the Agents' shares. */
+export function chartModel(stats) {
+  if (!stats || !Array.isArray(stats.byDay)) return null;
+  const agents = [...new Set(stats.byDay.flatMap(day => Object.keys(day.byAgent || {})))].sort();
+  const max = stats.byDay.reduce((most, day) => Math.max(most, day.turns || 0), 0);
+  const days = stats.byDay.map(day => {
+    const segments = agents.map(agent => ({ agent, index: agentOrder(agent), turns: day.byAgent?.[agent] || 0 })).filter(segment => segment.turns > 0);
+    return { day: day.day, turns: day.turns || 0, toolCalls: day.toolCalls || 0, segments,
+      shares: segments.map((segment, at, all) => ({ ...segment, percent: day.turns ? Math.round(segment.turns / day.turns * 1000) / 10 : 0, first: at === 0, last: at === all.length - 1 })) };
+  });
+  return { agents: agents.map(agent => ({ agent, index: agentOrder(agent) })), max: Math.max(max, 1), days, total: stats.turns || 0 };
+}
+
+/** The last twelve hours of a host as bars, each a share of the busiest hour. */
+export function sparkline(hourly) {
+  if (!Array.isArray(hourly) || !hourly.length) return [];
+  const max = Math.max(1, ...hourly.map(value => nonnegative(value) ?? 0));
+  return hourly.map((value, index) => ({ index, value: nonnegative(value) ?? 0, percent: Math.round((nonnegative(value) ?? 0) / max * 100) }));
+}
+
+/** How long a turn took on average, in the words the composer uses; "—" where no turn was measured. */
+export function averageTurn(stats) {
+  return nonnegative(stats?.durations?.averageMs) === null ? null : formatElapsed(stats.durations.averageMs);
+}
+
+/** The tokens of a range as input and output, each null where no Agent reported it. */
+export function tokenTotals(stats) {
+  return { input: nonnegative(stats?.tokens?.input), output: nonnegative(stats?.tokens?.output) };
+}
+
+/** The count of what is on the page's header: Sessions running, items needing a person, hosts online. */
+export function headerCounts(snapshot) {
+  return { running: snapshot.running.length, pending: snapshot.attentionCount || 0,
+    online: snapshot.hosts.filter(host => host.state === 'online').length };
+}
+
+/** A host's name as the page shows it. */
+export function hostName(host) {
+  return typeof host?.name === 'string' && host.name ? host.name : host?.host || host?.id || '';
+}
+
+/** The session a row opens, or null when the Host named none. */
+export function rowSessionId(row) {
+  return typeof row?.dshSessionId === 'string' && row.dshSessionId ? row.dshSessionId : null;
+}
+
+/** The items that need a person, the one being viewed left out — its own conversation asks for the answer itself. */
+export function attentionItems(snapshot, viewedSessionId) {
+  const all = [...(snapshot?.attention?.waiting || []), ...(snapshot?.attention?.failed || []), ...(snapshot?.attention?.unreachable || [])];
+  return all.filter(item => item.kind !== 'waiting' || rowSessionId(item) !== viewedSessionId);
+}
+
+/** Which of a running Session's words are shown: what it is doing, and for how long. */
+export function runningProgress(row, now) {
+  const since = Number.isSafeInteger(row?.since) ? row.since : null;
+  const waitingSince = Number.isSafeInteger(row?.waitingSince) ? row.waitingSince : null;
+  return { elapsed: since !== null ? formatElapsed(Math.max(0, now - since)) : null, waiting: waitingSince !== null ? formatElapsed(Math.max(0, now - waitingSince)) : null };
+}
+
+/** The day labels of the chart, by the range: the last is "today". */
+export function dayLabel(day, index, last, t) {
+  return index === last ? t('furnace.chart.today') : day.slice(5).replace('-', '/');
+}
+
+/** How long ago a moment was, in whole minutes, or null. */
+export function minutesAgo(ts, now) {
+  return Number.isSafeInteger(ts) ? Math.max(0, Math.floor((now - ts) / 60_000)) : null;
+}

@@ -55,6 +55,8 @@ import { composerState } from './draft-bridge.js';
 import { PATH_MENU_TARGET, MENU_ICONS, MENU_ICON_PREFIX, pathMenuActions, pathMenuPage } from './workspace-path-menu.js';
 import { openSurface, openSidebar, toggleFiles as showFiles } from './sidebar-placement.js';
 import sideChatCss from './side-chat.css';
+import { installFurnace, messages as furnaceMessages } from './furnace.js';
+import furnaceCss from './furnace.css';
 
 // What fails while the conversation is drawn is left out, and the rest stays. A failure this plugin cannot place
 // costs it the page for that conversation on purpose — the app then draws its own — so that the plugin never
@@ -91,6 +93,8 @@ function RemoteConversation(props) {
 
 export function apply(ctx) {
   const { slots } = ctx;
+  // The overview page — "炼丹炉" — and its entry in the sidebar's plugin list (src/client/furnace.js).
+  installFurnace(ctx);
   const clients=new SessionClientPool({onTurnStart:sessionId=>refreshRemoteSessionListForTurn(ctx,sessionId)});
   ctx.effect(()=>()=>clients.dispose());
   // Background tabs throttle timers to one tick a minute, which outlasts the
@@ -103,8 +107,8 @@ export function apply(ctx) {
     return()=>document.removeEventListener('visibilitychange',onVisible);
   });
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
-    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...headerMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh, ...sideChatMessages.zh },
-    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...headerMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en, ...sideChatMessages.en },
+    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...headerMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh, ...sideChatMessages.zh, ...furnaceMessages.zh },
+    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...headerMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en, ...sideChatMessages.en, ...furnaceMessages.en },
   }));
   locale.t = ctx.locale.bind(NAMESPACE);
   locale.subscribe = listener => ctx.locale.subscribe(listener);
@@ -118,7 +122,7 @@ export function apply(ctx) {
   installSessionStatus(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 
