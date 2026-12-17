@@ -76,7 +76,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // stream still down, the bar has to appear. State does not change on its own
   // at that moment, so the page is drawn once more at the deadline.
   useConnectionGrace(state);
-  const connection=connectionPresentation(state,{now:Date.now});
+  // A reader taken back from the pool is drawn once before it is resumed (useClient peeks it first). Its state still
+  // says it has been out of date since it left the page, minutes ago, and the bar would be drawn for that one draw
+  // before the resume starts its grace window (session.js). A suspended reader is not waiting for anything.
+  const connection=client.suspended?null:connectionPresentation(state,{now:Date.now});
   const composer=client.composer;
   const composerState=React.useSyncExternalStore(composer.subscribe,composer.getSnapshot,composer.getSnapshot);
   const {draft,quotes,attachments,sending,readingFiles,uploads,pendingKind}=composerState;

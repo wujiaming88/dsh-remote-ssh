@@ -208,14 +208,21 @@ export function connectionLabelKey(state) {
 export const SYNC_GRACE_MS = 1500;
 // How much longer a connection may stay silent, or null when it owes a notice
 // now. Two waits are silent inside the grace window. One is a subscription
-// that was up before and is being opened again. The other is the first
-// connection of a page that has never been connected — only while the Host's
-// link to the owner is already up, which makes that connection a local round
-// trip; over a link that still has to be built, the first connection is shown
-// from its first moment. The silence ends at the subscription in any case:
-// nothing is drawn or enabled before a part has reported it.
+// that was up before and is being opened again — for a reader taken back from
+// the pool, from its return, not from the moment it left (session.js). The
+// other is the first connection of a page that has never been connected: while
+// the Host's link to the owner is already up, which makes that connection a
+// local round trip; and, since 3.0.0-rc.166, while the Host holds a record of
+// the conversation, whose link is attached again while the page of history is
+// read beside it. Until then such an opening was named "Connecting" from its
+// first moment, and on devbox it takes 0.8 s and on devbox_sg 2.4 s (measured
+// 2026-12-17), so most openings of a conversation not used for a while showed
+// it. A conversation the Host has no record of has nothing on its page yet:
+// its first connection is shown from its first moment. The silence ends at the
+// subscription in any case: nothing is drawn or enabled before a part has
+// reported it.
 export function connectionGraceRemaining(state,{now=Date.now}={}) {
-  const first=!state.everConnected&&state.binding?.transportState==='connected';
+  const first=!state.everConnected&&(state.binding?.transportState==='connected'||!!state.binding?.id);
   const since=state.connecting?(first?state.connectingAt:undefined):state.everConnected?state.disconnectedAt:first?state.connectingAt:undefined;
   return typeof since==='number'?Math.max(0,SYNC_GRACE_MS-(now()-since)):null;
 }
