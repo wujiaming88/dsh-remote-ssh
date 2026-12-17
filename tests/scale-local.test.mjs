@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('scale-local.test.mjs');
+
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
@@ -50,7 +53,7 @@ if (!installed) {
   // The contracts need the installed runtime; this process starts it, as tests/real-host-rebuild.test.mjs does.
   test('scale contracts execute against the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     // The whole file is kept under three minutes; a run that does not end by itself is a failure, not a wait.
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 180_000, killSignal: 'SIGKILL' });
     assert.equal(result.status, 0, (result.stderr || '') + (result.stdout || '') + (result.error ? String(result.error) : ''));

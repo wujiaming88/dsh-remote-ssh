@@ -5,6 +5,9 @@
 //
 // The unclean stop is a real process exit: this test spawns itself in a child, creates a remote conversation and a
 // remote turn, and exits without disposing its Host. The parent then starts a new Host on the same temporary data.
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('crash-auto-resume.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -21,7 +24,7 @@ const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (!installed) {
   test('a remote conversation survives an unclean Host stop and the application\'s session auto-resume on the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 240000 });
     assert.equal(result.status, 0, result.stdout + result.stderr); process.stdout.write(result.stdout);
   });
@@ -141,7 +144,7 @@ if (!installed) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'crash-auto-resume-')));
     const roots = []; t.after(async () => { for (const root of roots) { try { await root.fiber.dispose(); } catch {} } });
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CRASH_AUTO_RESUME_PHASE: 'open', CRASH_AUTO_RESUME_DIR: dir };
-    delete env.NODE_TEST_CONTEXT;
+    markRenderChild(env);
     const child = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 60000 });
     assert.equal(child.status, 0, child.stdout + child.stderr);
     const line = child.stdout.split('\n').find(value => value.startsWith('CRASH_RESULT '));
@@ -180,7 +183,7 @@ if (!installed) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'crash-auto-resume-inflight-')));
     const roots = []; t.after(async () => { for (const root of roots) { try { await root.fiber.dispose(); } catch {} } });
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', CRASH_AUTO_RESUME_PHASE: 'open', CRASH_AUTO_RESUME_DIR: dir };
-    delete env.NODE_TEST_CONTEXT;
+    markRenderChild(env);
     const child = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 60000 });
     assert.equal(child.status, 0, child.stdout + child.stderr);
     const { id, conversationId } = JSON.parse(child.stdout.split('\n').find(value => value.startsWith('CRASH_RESULT ')).slice('CRASH_RESULT '.length));

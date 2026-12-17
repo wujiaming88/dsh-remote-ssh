@@ -5,6 +5,9 @@
 // app around the Host: the Agent's ACP connection records what it is prompted with, and admission, the access policy and the SessionController are stand-ins.
 // Nothing is contacted and no model runs; nothing was seen in any app's window.
 
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('session-reference-remote-host.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
@@ -22,7 +25,7 @@ const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (!installed) {
   test('a reference to another conversation is listed, prepared, sent and journaled on the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 240000 });
     assert.equal(result.status, 0, result.stdout + result.stderr); process.stdout.write(result.stdout);
   });

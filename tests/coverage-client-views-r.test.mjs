@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('coverage-client-views-r.test.mjs');
+
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -35,7 +38,7 @@ if (installed && uiDeps) (await import('./helpers/ui-primitives.mjs')).installUi
 
 if (!installed || !uiDeps) {
   test('the plugin\u2019s entry is loaded as the app loads it and its pages are used as a person uses them', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\'s Electron) and DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' } : {}, () => {
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 300000 });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);

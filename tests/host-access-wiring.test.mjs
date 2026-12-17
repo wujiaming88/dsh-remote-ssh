@@ -1,5 +1,8 @@
 // The Host exposes search, the Git view, port forwards and the terminal launcher as thin routes, and ends them with itself.
 // Runs against the installed DSH runtime, as the other Host contracts do.
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('host-access-wiring.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -67,7 +70,7 @@ async function fixture() {
 if (!installed) {
   test('host access routes are wired as the Host contracts say, on the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 60000 });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);

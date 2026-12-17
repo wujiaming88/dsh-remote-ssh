@@ -10,6 +10,9 @@
 // What is stood in here: the remote Agent (an ACP connection that records what it is asked), the access policy, the SessionController, the
 // profile's config editor, the Web server's two faces (it keeps the routes; the app's Web server admits a request itself and hands the
 // admitted Peer to the handler) and the credential store (memory-only, this file's own secret). Nothing is contacted and no model runs.
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('plugin-as-loaded.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -29,7 +32,7 @@ const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (!installed) {
   test('the plugin loaded as the app loads it answers its page\'s requests on the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 240000 });
     assert.equal(result.status, 0, result.stdout + result.stderr); process.stdout.write(result.stdout);
   });

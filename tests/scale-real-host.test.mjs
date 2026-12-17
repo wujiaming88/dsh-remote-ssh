@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('scale-real-host.test.mjs');
+
 import test from 'node:test';
 import { realHostTest, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
 
@@ -61,7 +64,7 @@ if (!installed && target) {
   // The contracts need the installed runtime; this process starts it.
   test(NAME, () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: FILE_LIMIT_MS + REAL_HOST_LOCK_WAIT_MS, killSignal: 'SIGKILL' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     process.stdout.write(result.stdout);

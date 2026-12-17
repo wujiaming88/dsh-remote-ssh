@@ -9,6 +9,9 @@
 //   DSH_INSTALL_DIR    the DSH installation its own packages are resolved from
 // and the DSH's own Electron as the runtime (ELECTRON_RUN_AS_NODE=1), as the app runs them. Under plain node this file
 // is run once more in that Electron, named by DSH_NODE_EXECUTABLE, and its summary is checked here.
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('coverage-client-views-furnace.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
@@ -412,11 +415,8 @@ if (installed && uiDeps) {
     assert.equal(app.calls.filter(([method]) => method === 'overviewHostMetrics').length, 0, 'no host, nothing to read');
   });
 } else {
-  // A child that is not the DSH's Electron says so at once instead of asking for a child of its own: run in circles is
-  // what a plain node in DSH_NODE_EXECUTABLE would otherwise make of this file.
-  if (process.env.DSH_FURNACE_RENDER_CHILD) throw new Error('DSH_NODE_EXECUTABLE does not name the DSH\x27s Electron, so the page cannot be drawn there');
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_FURNACE_RENDER_CHILD: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 180000 });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);
