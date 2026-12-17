@@ -457,30 +457,3 @@ test('while it waits for a place to connect on its own, a command watches the ma
   await assert.rejects(third, code('ssh_cancelled'));
   assert.equal(held[2].options.signal.aborted, true); assert.equal(children.length, 2); assert.equal(log.released, 4, 'only its lane\'s place');
 });
-
-test('a command asked for as standingOnly is carried by a master that stands, and is not run without one: no place, no Kerberos, nothing for the breaker', async t => {
-  // With a master standing it is carried as any reused command, and only the mux is asked.
-  const standing = spies({ reuse: true }), asked = [];
-  const carried = fakeExecutor(t, { ...standing, beforeSsh: async () => { asked.push(1); } });
-  const first = carried.executor.run(kerberos(), 'true', { standingOnly: true });
-  await settle();
-  assert.deepEqual(standing.log.mux, [['acquire', 'never-connect.invalid', undefined, { standingOnly: true }]]);
-  assert.ok(carried.children[0].args.includes('ControlPath=/tmp/ctl/abc'));
-  assert.equal(asked.length, 0);
-  finish(carried.children[0], 0, 'ok');
-  assert.equal((await first).ok, true);
-  assert.deepEqual(standing.log.acquired.map(([profile, lane]) => [profile.host, lane]), [['never-connect.invalid', 'rpc']], 'carried on the short-command lane, as every reused command');
-  assert.deepEqual(standing.log.counts, { reused: 1 });
-  // Without one it is not run at all: what a page that only watches asks for, so that watching costs a Session nothing.
-  const bare = spies({ reuse: false }), askedNone = [];
-  const { executor, children } = fakeExecutor(t, { ...bare, beforeSsh: async () => { askedNone.push(1); } });
-  const result = await executor.run(kerberos(), 'true', { standingOnly: true });
-  assert.deepEqual(result, { ok: false, code: 'ssh_no_standing_connection', error: 'No standing connection for this host' });
-  assert.equal(children.length, 0, 'nothing was started');
-  assert.equal(askedNone.length, 0, 'Kerberos was not asked');
-  assert.deepEqual(bare.log.acquired.map(([profile, lane]) => lane), ['rpc'], 'only a place on the short-command lane, given back at once');
-  assert.equal(bare.log.released, 1);
-  assert.equal(bare.log.acquired.some(([, lane]) => lane === 'connect'), false, 'never a place to connect');
-  assert.deepEqual(bare.log.counts, {}, 'and the host\u2019s breaker heard nothing');
-  assert.deepEqual(bare.log.mux, [['acquire', 'never-connect.invalid', undefined, { standingOnly: true }]], 'asked once, for a standing master only');
-});

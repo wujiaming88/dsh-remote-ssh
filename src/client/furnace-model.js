@@ -42,19 +42,28 @@ export function takeResources(result) {
 }
 
 /** What a host's card shows of its resources: the Host's last answer, corrected at once for a Session that has begun since — such a host is
- * not asked, whoever asks — with a reading shown only while it is current. */
+ * not asked, whoever asks — with a reading shown only while it is current. `none` is a host not yet asked for. */
 export function resourceView(host, held, now) {
   const sessions = host?.sessions || {};
   const busy = (sessions.running || 0) + (sessions.waiting || 0) > 0;
   const metrics = held?.metrics && Number.isSafeInteger(held.metrics.at) && now - held.metrics.at <= RESOURCE_STALE_MS ? held.metrics : null;
-  if (host?.state === 'unreachable') return { reason: 'unreachable', metrics: null };
+  if (host?.state === 'unreachable') return { reason: 'unreachable', metrics: null, error: null };
   if (busy) return { reason: 'busy', metrics };
-  return { reason: held?.reason || 'none', metrics };
+  if (!held) return { reason: 'none', metrics: null };
+  if (held.reason === 'unreachable') return { reason: 'unreachable', metrics: null, error: typeof held.error === 'string' ? held.error : null };
+  return { reason: 'read', metrics };
 }
 
-/** Whether a host may be asked for its resources now: the Host decides what a reading costs; the page only keeps from asking more than once a minute. */
+/** How a host stands for the page, as far as the page knows now: the Host's picture, or its last reading when that is newer — a host that has
+ * just answered a reading is online without waiting for the next picture, and one that has just refused is not. */
+export function hostStanding(host, held) {
+  if (held?.reason === 'read') return 'online';
+  if (held?.reason === 'unreachable') return 'unreachable';
+  return host?.state || 'unknown';
+}
+
+/** Whether a host may be asked for its resources now: the page keeps from asking more than once a minute; what a reading costs is the Host's to decide. */
 export function shouldReadResources(host, held, now) {
-  if (host.state === 'unreachable') return false;
   return !(held && Number.isSafeInteger(held.at) && now - held.at < RESOURCE_INTERVAL_MS);
 }
 
@@ -93,9 +102,20 @@ export function averageTurn(stats) {
   return nonnegative(stats?.durations?.averageMs) === null ? null : formatElapsed(stats.durations.averageMs);
 }
 
-/** The tokens of a range as input and output, each null where no Agent reported it. */
+/** The tokens of a range or of a group as their parts: input, output, and the cache as far as it was named — each null where nothing reported it. */
+export function tokenParts(tokens) {
+  return { input: nonnegative(tokens?.input), output: nonnegative(tokens?.output), cachedRead: nonnegative(tokens?.cachedRead), cachedWrite: nonnegative(tokens?.cachedWrite) };
+}
 export function tokenTotals(stats) {
-  return { input: nonnegative(stats?.tokens?.input), output: nonnegative(stats?.tokens?.output) };
+  return tokenParts(stats?.tokens);
+}
+
+/** The rows of the statistics' breakdown, by Agent or by model: the most turns first, then by name; each with its figures as the Host summed them. */
+export function breakdownRows(stats, by) {
+  const groups = by === 'model' ? stats?.byModel : stats?.byAgent;
+  if (!groups || typeof groups !== 'object') return [];
+  return Object.entries(groups).map(([key, group]) => ({ key, agent: by === 'agent' ? key : null, sessions: group.sessions || 0, turns: group.turns || 0, toolCalls: group.toolCalls || 0,
+    asks: group.asks || 0, averageMs: nonnegative(group.durations?.averageMs), tokens: tokenParts(group.tokens) })).sort((left, right) => right.turns - left.turns || (left.key < right.key ? -1 : 1));
 }
 
 /** The count of what is on the page's header: Sessions running, items needing a person, hosts online. */
