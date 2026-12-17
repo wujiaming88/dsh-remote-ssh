@@ -2,7 +2,7 @@
 // Session runtime and ssh command, the remote bootstrap and the Agent behind it. Opt in by naming the host and the
 // Agents:
 //   DSH_REAL_HOST='{"id":"devbox","host":"10.0.0.1","user":"me","authMethod":"kerberos","remoteRoot":"~"}' \
-//   DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes node --test tests/agents-capabilities-real-host.test.mjs
+//   DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes node --test tests/agents-capabilities-real-host.test.mjs   (every Agent; Claude and Codex when it is not set)
 // For each Agent named, one test runs, in subtests: permission requests (`session/request_permission`) in the
 // state the Session starts in — before any mode is set — for an edit inside the workspace, one outside it, or a
 // shell command that writes a file, each answered where the Agent asks and the file it was about confirmed; the
@@ -17,7 +17,7 @@
 // directory, listed, ended and confirmed gone. It ends no other process.
 // Without DSH_REAL_HOST no test is registered.
 import nodeTest from 'node:test';
-import { realHostTest } from './helpers/real-host-lock.mjs';
+import { realHostTest, realHostKeys } from './helpers/real-host-lock.mjs';
 
 // Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
 const test = realHostTest(nodeTest);
@@ -30,8 +30,9 @@ import { PERMISSION_MODES } from '../lib/acp-config.js';
 import { realHostKit, permissionFor, settled, said, describe, journalOf, listing, modelFailure } from './helpers/real-host-agents.mjs';
 
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
-// The Agents to ask, comma-separated; none named, nothing of this file runs.
-const agents = (process.env.DSH_REAL_AGENTS || '').split(',').map(name => name.trim()).filter(Boolean);
+// The Agents to ask, comma-separated: Claude and Codex when DSH_REAL_AGENTS is not set (AGENTS.md), and every Agent
+// named. Tests of different Agents hold different locks and run at once (tests/helpers/real-host-lock.mjs).
+const agents = (process.env.DSH_REAL_AGENTS || 'claude,codex').split(',').map(name => name.trim()).filter(Boolean);
 const DIRECTORY_PREFIX = 'dsh-agents-caps.';
 const DIRECTORY_PATTERN = /\/dsh-agents-caps\.[A-Za-z0-9]+$/;
 const START_LIMIT_MS = 240000, PROMPT_LIMIT_MS = 240000;
@@ -87,7 +88,7 @@ let evidenceRoot = '';
 const evidenceDirectory = () => evidenceRoot || (evidenceRoot = mkdtempSync(join(tmpdir(), 'dsh-agents-caps-')));
 
 if (target) {
-  for (const agent of agents) test(`${agent} on a real host: permission requests, modes and a forked conversation, as the Agent itself behaves`, { timeout: 900000 }, async t => {
+  for (const agent of agents) realHostTest(nodeTest, { keys: realHostKeys(agent) })(`${agent} on a real host: permission requests, modes and a forked conversation, as the Agent itself behaves`, { timeout: 900000 }, async t => {
     assert.ok(Object.hasOwn(ACP_AGENTS, agent), 'DSH_REAL_AGENTS names an Agent the catalog does not know: ' + agent);
     assert.ok(Object.hasOwn(ASKS_AT_START, agent), 'the Agent is not in the matrix of this test: ' + agent);
     const evidence = join(evidenceDirectory(), agent);

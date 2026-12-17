@@ -1,9 +1,10 @@
 import test from 'node:test';
-import { realHostTest, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
+import { realHostTest, realHostKeys, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
 
 // The test itself works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs); the wrapper
 // that runs it on the installed runtime does not hold the host while it waits for that lock.
-const hostTest = realHostTest(test);
+// One Agent: its lock alone, so that another Agent's tests run at the same time.
+const hostTest = realHostTest(test, { keys: realHostKeys(process.env.DSH_REAL_AGENT || 'traecli') });
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';

@@ -191,6 +191,10 @@ DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps \
 npm run test:full
 # 仅在需要串行对照时：
 # DSH_REAL_HOST=… DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps npm run test:full:serial
+
+# 真机测试默认只跑 Claude 和 Codex（DSH_REAL_AGENTS 未设置时），不同 Agent 的测试并行运行；
+# 发布前或改动 Agent 相关代码时，用 DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes 跑全部五个。
+# 发布前的这一次同时设 DSH_REAL_HOST_LOCK=host，让真机测试逐个运行（五个同时运行会超出时限）。
 ```
 
 全量发现问题后，只重跑失败文件和相关定向用例；不要把每个子代理的全量运行当作必要的集体验证。完整门禁仍要求真实主机用例执行且 `skipped` 为 0。

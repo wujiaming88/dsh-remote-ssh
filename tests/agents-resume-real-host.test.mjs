@@ -2,7 +2,7 @@
 // stood in — the plugin's own Session runtime and ssh command, the remote bootstrap and the Agent behind it.
 // Opt in by naming the host, and the Agents:
 //   DSH_REAL_HOST='{"id":"devbox","host":"10.0.0.1","user":"me","authMethod":"kerberos","remoteRoot":"~"}' \
-//   DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes node --test tests/agents-resume-real-host.test.mjs
+//   DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes node --test tests/agents-resume-real-host.test.mjs   (every Agent; Claude and Codex when it is not set)
 // For each Agent named, one test runs. A Session is started through the plugin and told a word; the Agent's
 // processes on the host — those whose command line names this test's directory or the Session, and their children —
 // are listed, ended with SIGKILL and confirmed gone; a new transport then initializes and asks the Agent to resume
@@ -15,7 +15,7 @@
 // What was recorded is written to a directory of this machine, named in the output. On the host the test makes one
 // directory of its own, works only there, and removes it at the end; it ends no other process.
 import nodeTest from 'node:test';
-import { realHostTest } from './helpers/real-host-lock.mjs';
+import { realHostTest, realHostKeys } from './helpers/real-host-lock.mjs';
 
 // Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
 const test = realHostTest(nodeTest);
@@ -33,8 +33,9 @@ import { cancelledOutcome } from '../lib/acp-requests.js';
 import { buildRemoteAcpLaunchSpec, connectAcp, supportsSessionAction } from '../lib/acp-transport.js';
 
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
-// The Agents to ask, comma-separated; none named, nothing of this file runs.
-const agents = (process.env.DSH_REAL_AGENTS || '').split(',').map(name => name.trim()).filter(Boolean);
+// The Agents to ask, comma-separated: Claude and Codex when DSH_REAL_AGENTS is not set (AGENTS.md), and every Agent
+// named. Tests of different Agents hold different locks and run at once (tests/helpers/real-host-lock.mjs).
+const agents = (process.env.DSH_REAL_AGENTS || 'claude,codex').split(',').map(name => name.trim()).filter(Boolean);
 const DIRECTORY = 'dsh-agents-resume.';
 const DIRECTORY_PATTERN = /\/dsh-agents-resume\.[A-Za-z0-9]+$/;
 // A permission each Agent can honour: its own policy where it has one, `default` where that is a mode of its own
@@ -139,7 +140,7 @@ const listing = processes => processes.map(process => process.pid ? `${process.p
 if (!target) {
   test('each Agent on a real host: skipped — name the host with DSH_REAL_HOST and the Agents with DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes to run it', { skip: true }, () => {});
 } else {
-  for (const agent of agents) test(`${agent} on a real host: a Session is resumed by a new process after the one that served it was killed, and is asked for what it was told`, { timeout: 600000 }, async t => {
+  for (const agent of agents) realHostTest(nodeTest, { keys: realHostKeys(agent) })(`${agent} on a real host: a Session is resumed by a new process after the one that served it was killed, and is asked for what it was told`, { timeout: 600000 }, async t => {
     assert.ok(Object.hasOwn(ACP_AGENTS, agent), 'DSH_REAL_AGENTS names an Agent the catalog does not know: ' + agent);
     const evidence = join(evidenceDirectory(), agent);
     mkdirSync(evidence, { recursive: true });
