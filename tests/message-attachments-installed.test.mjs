@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('message-attachments-installed.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +16,7 @@ import { createNativeSession } from './helpers/native-session.mjs';
 if (!process.versions.electron) {
   test('installed DSH durable image/query integration', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE);
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);

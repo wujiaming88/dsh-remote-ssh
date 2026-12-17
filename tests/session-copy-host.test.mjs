@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('session-copy-host.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -10,7 +13,7 @@ const installed=!!process.versions.electron&&!!process.env.DSH_INSTALL_DIR;
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
 if(!installed){
   test('context-copy Host contracts run against installed DSH',()=>{
-    const env={...process.env,ELECTRON_RUN_AS_NODE:'1'};delete env.NODE_TEST_CONTEXT;
+    const env={...process.env,ELECTRON_RUN_AS_NODE:'1'};markRenderChild(env);
     const result=spawnSync(process.env.DSH_NODE_EXECUTABLE,[fileURLToPath(import.meta.url)],{env,encoding:'utf8',timeout:60000});
     assert.equal(result.status,0,result.stdout+result.stderr);process.stdout.write(result.stdout);
   });

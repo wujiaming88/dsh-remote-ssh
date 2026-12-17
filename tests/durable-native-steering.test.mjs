@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('durable-native-steering.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -16,7 +19,7 @@ if (!process.versions.electron) {
   test('installed DSH durable native steering integration', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required for installed-version integration');
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-    delete env.NODE_TEST_CONTEXT;
+    markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], {
       env, encoding: 'utf8', timeout: 70000,
     });

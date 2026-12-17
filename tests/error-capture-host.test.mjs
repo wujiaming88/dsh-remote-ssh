@@ -3,6 +3,9 @@
 // the real ones of lib/index.js, registered the way the app registers them, on the installed DSH runtime; what is stood
 // in for is what the Host owns: the Session runtime (through the replacement createHost takes for it) and the transport
 // of every route (a request and a response of Node, as the other Host contract tests use).
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('error-capture-host.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
@@ -46,7 +49,7 @@ function exchange(route, method, args) {
 if (!installed) {
   test('the Host answers a route whose work fails, and its listeners keep the app\u2019s flow, on the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 120000 });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);

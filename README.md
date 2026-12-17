@@ -212,7 +212,7 @@ npm run test:full
 # 发布前的这一次同时设 DSH_REAL_HOST_LOCK=host，让真机测试逐个运行（五个同时运行会超出时限）。
 ```
 
-`DSH_NODE_EXECUTABLE` 要指向 DSH 自带的 Electron（`/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness`），渲染类测试会在它里面重新运行自己。不要设成系统的 `node`：子进程会被当成普通测试再跑一遍，无限递归生成进程。
+`DSH_NODE_EXECUTABLE` 要指向 DSH 自带的 Electron（`/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness`），有 44 个测试文件会在它里面重新运行自己（渲染页面或启动已安装的运行时）。不要设成系统的 `node`：子进程会落回和父进程一样的分支。遇到这种情况，子进程会在 [tests/helpers/render-child.mjs](./tests/helpers/render-child.mjs) 处立刻报错退出并说明原因，不会再生成进程（2026-12-17 曾因此在一台机器上堆出两千多个进程）。
 
 全量发现问题后，只重跑失败文件和相关定向用例；不要把每个子代理的全量运行当作必要的集体验证。完整门禁仍要求真实主机用例执行且 `skipped` 为 0。
 

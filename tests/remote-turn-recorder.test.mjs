@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('remote-turn-recorder.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +16,7 @@ if (!process.versions.electron) {
   test('installed DSH offline RemoteTurnRecorder integration', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required for installed-version integration');
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
-    delete env.NODE_TEST_CONTEXT;
+    markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], {
       env, encoding: 'utf8', timeout: 30000,
     });

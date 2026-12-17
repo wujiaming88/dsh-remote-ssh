@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0-rc.171 — A test that runs itself again in the DSH's Electron stops when it is named a plain node
+
+**Symptom (the owner's machine, 2026-12-17).** `DSH_NODE_EXECUTABLE` was set to the system's `node` instead of the DSH's Electron, and `npm run test:full` ran four files at once. Forty-four test files draw a page or start the installed runtime by running themselves again in the executable that variable names, and tell the child from the parent by being Electron. Under a plain node the child took the parent's branch and asked for a child of its own, without end: four such chains piled up some 2,600 processes, the load reached 48, the swap filled, and the machine stalled until the processes were killed by hand.
+
+**What changed.** `tests/helpers/render-child.mjs` has two functions. `markRenderChild(env)` replaces the `delete env.NODE_TEST_CONTEXT` line before each such spawn: it sets `ELECTRON_RUN_AS_NODE`, drops the test-runner context and marks the environment with `DSH_TEST_CHILD`. `stopUnlessElectron(file)` stands at the top of each of the forty-four files: a marked process that is not the DSH's Electron throws at once, naming the file and the variable, so no child is ever asked for. The files are otherwise as they were.
+
+**Checked.** `tests/self-spawn-guard.test.mjs` runs a small file of the same shape, held to a depth of two, under a plain node: it fails at once with the guard's words, and the test fails if the guard is removed. Two real files (`coverage-client-views-furnace`, `client-focus-ring`) named a plain node: both fail in 0.2 s with the guard's words and no process is left behind. With the DSH's Electron named they pass as before. The whole suite, `npm run test:full` with the DSH's Electron and the real host named: 2552 tests, 2551 passed, 0 skipped, and one failure — `side-chat-real-host`, a stream written after its end while the host was busy under the run, in a file this change does not touch; run alone afterwards, the file passes (14.6 s).
+
+**Not confirmed.** The guard's other side — a marked child that is Electron goes on — was exercised only by the real files passing under the Electron named; no test says so in isolation.
+
 ## 3.0.0-rc.170 — The Alchemy Furnace on the owner's five notes: a host that can be reached is online, idle hosts are read, the statistics are broken down, and a card has no way in
 
 **Symptoms (the owner's window, 2026-12-17, on rc.169).** Five notes on the page. (1) The header said “机器在线 0” while all three hosts could be reached — “理论上能连上就是在线的”. (2) Every card said “空闲 · 没有可用的连接，未读取” and showed “—” for processor, memory and disk: the page would not read a host unless a connection already stood for it. (3) The statistics said too little of the Sessions, the tokens and the models. (4) The cards' “新建会话” and “文件” were not wanted. (5) The type, the colours and the layout wanted more care.

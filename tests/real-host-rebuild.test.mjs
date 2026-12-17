@@ -1,3 +1,6 @@
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('real-host-rebuild.test.mjs');
+
 import test from 'node:test';
 import { realHostTest, realHostKeys, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
 import { ending } from './helpers/real-host-agents.mjs';
@@ -46,7 +49,7 @@ if (!installed && target) {
   // The contracts need the installed runtime; this process starts it.
   test('on a real host: a Session whose owner is lost is refused, then rebuilt, and answers again', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, ['--test', fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 280000 + REAL_HOST_LOCK_WAIT_MS, killSignal: 'SIGKILL' });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     process.stdout.write(result.stdout);

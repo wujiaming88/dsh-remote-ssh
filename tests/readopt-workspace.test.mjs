@@ -11,6 +11,9 @@
 // editor (it keeps in memory what the Host saves), the Web server (it keeps the routes), the owner's admission and three gateway
 // faces of the application's session controller. Everything else is the application's own: its workspace registry and store, its
 // session controller, its Session store and loader, its projections and its Agent loop.
+import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
+stopUnlessElectron('readopt-workspace.test.mjs');
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
@@ -29,7 +32,7 @@ const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (!installed) {
   test('a managed remote workspace is taken up again after the plugin was removed and installed again, on the installed DSH runtime', () => {
     assert.ok(process.env.DSH_NODE_EXECUTABLE, 'DSH_NODE_EXECUTABLE is required');
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; delete env.NODE_TEST_CONTEXT;
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
     const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 240000 });
     assert.equal(result.status, 0, result.stdout + result.stderr); process.stdout.write(result.stdout);
   });
