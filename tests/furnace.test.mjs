@@ -1,0 +1,269 @@
+// The overview page's figures: arithmetic over records that exist (furnace-model.js), and the gathering of them on
+// the Host (furnace.js) — which asks nothing of a remote host except, under its own rules, one reading of an idle one.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { aggregateActivity, contextUsage, hostCondition, hourlyTurns, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
+import { createFurnace, HOST_CHART_HOURS, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
+
+// A fixed "now": 2026-12-17 10:30:00 by this machine's clock, so that the days below are what the calendar says.
+const NOW = new Date(2026, 11, 17, 10, 30, 0, 0).getTime();
+const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const event = (type, at, extra = {}) => ({ type, seq: at % 1000 + 1, ts: at, ...extra });
+// A turn: begun by the person, two tools, an answer asked for and given after `wait` ms, ended `duration` ms after it began.
+function turn(at, id, { duration = 60_000, wait = 5000, stopReason = 'end_turn', usage = { input: 100, output: 20 }, error } = {}) {
+  const events = [event('turn_start', at, { turnId: id, submitted: true }), event('tool_call', at + 1000, { turnId: id, title: 'Bash: ls' }),
+    event('permission', at + 2000, { turnId: id, requestId: 'r-' + id }), event('permission_resolved', at + 2000 + wait, { turnId: id, requestId: 'r-' + id, outcome: 'selected' }),
+    event('tool_call', at + 3000 + wait, { turnId: id, title: 'Read' })];
+  if (error) events.push(event('error', at + 4000, { turnId: id, code: 'model_error' }));
+  events.push(event('stop', at + duration, { turnId: id, stopReason, ...(usage ? { usage } : {}) }));
+  return events;
+}
+
+/* ---------- the range ---------- */
+
+test('a range is today or the last seven days, counted in calendar days from midnight', () => {
+  assert.equal(rangeDays('today'), 1);
+  assert.equal(rangeDays('7d'), 7);
+  assert.equal(rangeStart('today', NOW), new Date(2026, 11, 17).getTime());
+  assert.equal(rangeStart('7d', NOW), new Date(2026, 11, 11).getTime());
+  assert.deepEqual(rangeDayKeys('7d', NOW), ['2026-12-11', '2026-12-12', '2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17']);
+  assert.deepEqual(rangeDayKeys('today', NOW), ['2026-12-17']);
+  assert.equal(localDay(NOW), '2026-12-17');
+  assert.equal(localDay(new Date(2026, 0, 5).getTime()), '2026-01-05');
+  assert.throws(() => rangeDays('30d'), { code: 'invalid_furnace_range' });
+  assert.throws(() => rangeStart('month', NOW), { code: 'invalid_furnace_range' });
+});
+
+/* ---------- one Session ---------- */
+
+test('what one Session did inside a window: turns by when they ended, how long, with what tools, answers and tokens', () => {
+  const today = new Date(2026, 11, 17).getTime();
+  const events = [
+    ...turn(today - 2 * DAY, 'old', { duration: 10_000 }),
+    ...turn(today - 10_000, 't1', { duration: 90_000, wait: 10_000 }),   // begun before midnight, ended after it
+    ...turn(today + 2 * HOUR, 't2', { duration: 30_000, usage: null }),
+    ...turn(today + 3 * HOUR, 't3', { duration: 45_000, stopReason: 'error' }),
+    event('error', today + 3 * HOUR + 44_000, { turnId: 't3', code: 'model_error' }),
+    event('error', today + 3 * HOUR + 44_500, { turnId: 't3', code: 'model_error' }),
+    event('tool_call', today + 4 * HOUR, { turnId: 't4', title: 'a tool of a turn that is still running' }),
+    event('turn_start', today + 4 * HOUR - 5000, { turnId: 't4', submitted: true }),
+    event('turn_start', today + 4 * HOUR + 10_000, { turnId: 'side', submitted: false }),
+    event('usage', today + 4 * HOUR + 20_000, { used: 12_000, size: 200_000 }),
+    event('permission', today + 4 * HOUR + 25_000, { turnId: 't4', requestId: 'r-t4' }),
+  ];
+  const summary = summarizeActivity(events, { since: today, until: NOW });
+  assert.equal(summary.turns, 3, 'three turns ended today; the one from two days ago did not');
+  assert.deepEqual(summary.durations, [90_000, 30_000, 45_000]);
+  assert.equal(summary.toolCalls, 6, 'each call by its own time: five made today by the ended turns, one by the running turn; the call made before midnight belongs to yesterday');
+  assert.equal(summary.failedTurns, 1, 'the turn that stopped with an error, counted once with its two error events');
+  assert.deepEqual(summary.lastError, { at: today + 3 * HOUR + 44_500, reason: 'model_error' });
+  assert.deepEqual(summary.tokens, { input: 200, output: 40 }, 'the turns that reported; the turn that reported none added nothing, and is not a zero');
+  assert.equal(summary.tokenTurns, 2);
+  assert.equal(summary.asks, 3, 'the answer asked for before midnight belongs to yesterday');
+  assert.deepEqual(summary.waits, [5000, 5000], 'two answers given; the running turn has none yet');
+  assert.equal(summary.unansweredAsks, 1);
+  assert.deepEqual(summary.lastStop, { at: today + 3 * HOUR + 45_000, stopReason: 'error', durationMs: 45_000 });
+  assert.equal(summary.lastActivityAt, today + 4 * HOUR + 25_000);
+  assert.equal(summary.runningSince, today + 4 * HOUR - 5000, 'the turn the person started, not the Agent\x27s own');
+  assert.deepEqual(summary.lastTool, { at: today + 4 * HOUR, title: 'a tool of a turn that is still running' });
+  assert.deepEqual(summary.context, { used: 12_000, size: 200_000 });
+  assert.deepEqual(summary.days['2026-12-17'], { turns: 3, toolCalls: 6 });
+  assert.equal(summary.days['2026-12-15'], undefined, 'a day outside the window has no bucket');
+  const week = summarizeActivity(events, { since: rangeStart('7d', NOW), until: NOW });
+  assert.equal(week.turns, 4, 'over the week the old turn is counted too');
+  assert.equal(week.days['2026-12-15'].turns, 1);
+  assert.deepEqual(summarizeActivity([], { since: 0, until: NOW }), { turns: 0, toolCalls: 0, durations: [], failedTurns: 0, asks: 0, waits: [], unansweredAsks: 0,
+    tokens: { input: null, output: null }, tokenTurns: 0, days: {}, lastStop: null, lastActivityAt: null, runningSince: null, lastTool: null, lastError: null, context: null });
+});
+
+test('a turn whose start was never seen is not a turn, and a stop without a reason is no failure', () => {
+  const events = [event('stop', NOW - 1000, { turnId: 'unseen', stopReason: 'end_turn' }), event('stop', NOW - 500, { stopReason: 'cancelled' })];
+  const summary = summarizeActivity(events, { since: 0, until: NOW });
+  assert.equal(summary.turns, 0);
+  assert.equal(summary.failedTurns, 0);
+  assert.equal(summary.lastStop.at, NOW - 500);
+  assert.equal(summary.lastStop.durationMs, null);
+});
+
+/* ---------- every Session ---------- */
+
+test('the totals: by day across the whole range, by Agent, with the spread of what was measured and nothing where nothing was', () => {
+  const entries = [
+    { agent: 'claude', summary: summarizeActivity(turn(NOW - HOUR, 'a'), { since: rangeStart('today', NOW), until: NOW }) },
+    { agent: 'codex', summary: summarizeActivity([...turn(NOW - 2 * HOUR, 'b', { duration: 100_000, usage: { input: 50, output: 5 } }), ...turn(NOW - 3 * HOUR, 'c', { usage: null })], { since: rangeStart('today', NOW), until: NOW }) },
+    { agent: 'hermes', summary: summarizeActivity([event('thought', NOW - HOUR)], { since: rangeStart('today', NOW), until: NOW }) },
+  ];
+  const totals = aggregateActivity(entries, { range: 'today', now: NOW });
+  assert.equal(totals.sessions, 2, 'a Session with no turn, tool or answer in the range is not counted as active');
+  assert.equal(totals.turns, 3);
+  assert.equal(totals.toolCalls, 6);
+  assert.deepEqual(totals.durations, { count: 3, averageMs: 73_333, medianMs: 60_000, maxMs: 100_000 });
+  assert.deepEqual(totals.waits, { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 5000 });
+  assert.deepEqual(totals.tokens, { input: 150, output: 25, agents: ['claude', 'codex'], turns: 2 });
+  assert.deepEqual(totals.byAgent, { claude: { turns: 1, toolCalls: 2 }, codex: { turns: 2, toolCalls: 4 } });
+  assert.deepEqual(totals.byDay, [{ day: '2026-12-17', turns: 3, toolCalls: 6, byAgent: { claude: 1, codex: 2 } }]);
+  const week = aggregateActivity(entries, { range: '7d', now: NOW });
+  assert.equal(week.byDay.length, 7);
+  assert.deepEqual(week.byDay.map(day => day.turns), [0, 0, 0, 0, 0, 0, 3], 'the days before the range\x27s turns are there, empty');
+  const empty = aggregateActivity([], { range: '7d', now: NOW });
+  assert.equal(empty.durations, null);
+  assert.equal(empty.waits, null);
+  assert.deepEqual(empty.tokens, { input: null, output: null, agents: [], turns: 0 });
+  assert.deepEqual(spread([5, 1, 3, null, NaN]), { count: 3, averageMs: 3, medianMs: 3, maxMs: 5 });
+  assert.equal(spread([]), null);
+});
+
+/* ---------- how a Session and a host stand ---------- */
+
+test('how a Session stands for the page', () => {
+  const waiting = [{ requestId: 'r', createdAt: NOW, tool: { title: 'Write' } }];
+  assert.equal(sessionBucket({ status: 'prompting' }), 'running');
+  assert.equal(sessionBucket({ status: 'starting' }), 'running');
+  assert.equal(sessionBucket({ status: 'prompting', pendingPermissions: waiting }), 'waiting');
+  assert.equal(sessionBucket({ status: 'idle', remoteExecution: { sleeping: true } }), 'sleeping');
+  assert.equal(sessionBucket({ status: 'error' }), 'error');
+  assert.equal(sessionBucket({ status: 'detached', lifecycle: 'detached' }), 'idle');
+  assert.equal(sessionBucket({ status: 'closed' }), 'closed');
+  assert.equal(sessionBucket({ lifecycle: 'closed', status: 'prompting', pendingPermissions: waiting }), 'closed', 'closed before anything else');
+  assert.equal(sessionBucket(null), 'idle');
+});
+
+test('how a host stands, from what the Host has seen and nothing it asks now', () => {
+  assert.equal(hostCondition({ breaker: 'open', standing: true, lastActivityAt: NOW, now: NOW }).state, 'unreachable', 'an open circuit is said first');
+  assert.equal(hostCondition({ breaker: 'half-open', standing: true, lastActivityAt: null, now: NOW }).state, 'online', 'a standing connection is online');
+  assert.equal(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: NOW - 60_000, now: NOW }).state, 'online', 'so is a command a minute old');
+  assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: NOW - 61_000, now: NOW }), { state: 'idle', lastActivityAt: NOW - 61_000 });
+  assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: null, now: NOW }), { state: 'unknown', lastActivityAt: null });
+  assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: 0, now: NOW }), { state: 'unknown', lastActivityAt: null });
+});
+
+test('a context reading and the hours of a host\x27s little chart', () => {
+  assert.deepEqual(contextUsage({ used: 50_000, size: 200_000 }), { used: 50_000, size: 200_000, percent: 25 });
+  assert.deepEqual(contextUsage({ used: 50_000 }), { used: 50_000, size: null, percent: null });
+  assert.deepEqual(contextUsage({ used: 300, size: 200 }), { used: 300, size: 200, percent: 100 }, 'never above the whole');
+  assert.deepEqual(contextUsage(null), { used: null, size: null, percent: null });
+  const hourStart = Math.floor(NOW / HOUR) * HOUR;
+  const events = [[...turn(hourStart - 3 * HOUR + 60_000, 'x'), ...turn(NOW - 1000, 'y', { duration: 500 })], [event('stop', hourStart + 60_000, { turnId: 'z' })], [event('stop', NOW - 14 * HOUR, { turnId: 'too-old' })]];
+  assert.deepEqual(hourlyTurns(events, { now: NOW, hours: 12 }), [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2]);
+  assert.deepEqual(hourlyTurns([], { now: NOW, hours: 12 }), new Array(12).fill(0));
+});
+
+/* ---------- the gathering on the Host ---------- */
+
+function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = {} } = {}) {
+  const calls = { ensure: [], prewarm: [], read: [] };
+  const activity = {
+    peek: id => held[id] || { events: [], complete: true },
+    ensure: id => { calls.ensure.push(id); return Promise.resolve(); },
+    prewarm: ids => { calls.prewarm.push(ids); const stop = () => {}; stop.done = Promise.resolve(); return stop; },
+  };
+  const hostMetrics = {
+    cached: id => readings[id] || null,
+    readProfile: async (profile, path, options) => { calls.read.push({ profile: profile.id, path, ...options }); return { cpu: { percent: 7 }, at: NOW }; },
+  };
+  const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox', host: '10.0.0.1', remoteRoot: '~' }, { id: 'p2', name: 'devbox2', host: '10.0.0.2', remoteRoot: '/data' }],
+    sessions: () => sessions, activity, breakerOf: profile => breaker[profile.id] || 'closed', standingOf: profile => standing[profile.id] || false, hostMetrics, now: () => NOW });
+  return { service, calls };
+}
+const base = (id, profileId, extra = {}) => ({ id, dshSessionId: 'dsh-' + id, title: 'Session ' + id, profileId, agent: 'claude', agentLabel: 'Claude Code', status: 'ready', lifecycle: 'active', config: { model: 'glm-5-4' }, updatedAt: NOW, remotePath: '/home/me/proj', ...extra });
+
+test('the snapshot: hosts with their counts and standing, the Sessions running, what needs a person, what ended, and the totals', async () => {
+  const today = new Date(2026, 11, 17).getTime();
+  const sessions = [
+    base('run', 'p1', { status: 'prompting' }),
+    base('wait', 'p1', { status: 'prompting', pendingPermissions: [{ requestId: 'r', createdAt: NOW - 120_000, tool: { title: 'Write' } }] }),
+    base('failed', 'p1', { agent: 'hermes', agentLabel: null, title: null }),
+    base('sleep', 'p1', { remoteExecution: { sleeping: true }, status: 'detached', lifecycle: 'detached' }),
+    base('gone', 'p1', { status: 'closed', lifecycle: 'closed' }),
+    base('orphan', 'p9', { title: 'On a connection that was removed' }),
+  ];
+  const { service, calls } = furnace({ sessions, held: {
+    run: { events: [event('turn_start', NOW - 60_000, { turnId: 't', submitted: true }), event('tool_call', NOW - 30_000, { turnId: 't', title: 'npm test' }), event('usage', NOW - 20_000, { used: 1000, size: 4000 })], complete: true },
+    wait: { events: [], complete: false },
+    failed: { events: [...turn(today + HOUR, 'f', { stopReason: 'error' })], complete: true },
+    gone: { events: [...turn(today + 2 * HOUR, 'g')], complete: true },
+  }, breaker: { p1: 'open' }, standing: { p2: true } });
+  const snapshot = await service.snapshot({ range: '7d' });
+  assert.equal(snapshot.range, '7d');
+  assert.equal(snapshot.generatedAt, NOW);
+  assert.equal(snapshot.pending, 1, 'one record is still being read');
+  assert.equal(snapshot.stats, null, 'and no total is given over the others meanwhile');
+  assert.deepEqual(calls.ensure, ['wait']);
+  assert.equal(calls.prewarm.length, 1, 'the journals are asked for once');
+  assert.deepEqual(snapshot.hosts.map(host => [host.id, host.name, host.state, host.sessions]), [
+    ['p1', 'devbox', 'unreachable', { running: 1, waiting: 1, idle: 1, sleeping: 1, error: 0 }],
+    ['p2', 'devbox2', 'online', { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 0 }],
+    ['p9', 'p9', 'unknown', { running: 0, waiting: 0, idle: 1, sleeping: 0, error: 0 }],
+  ], 'a host with no Session is shown; a closed one is counted nowhere; a Session on a removed connection keeps its own group');
+  assert.equal(snapshot.hosts[1].lastActivityAt, null);
+  assert.deepEqual(snapshot.hosts[0].latest, { sessionId: 'run', dshSessionId: 'dsh-run', title: 'Session run' }, 'the newest Session on the host: the first of those read at the same moment');
+  assert.equal(snapshot.hosts[1].latest, null, 'a host with no Session has none');
+  assert.equal(snapshot.hosts[0].hourly.length, HOST_CHART_HOURS);
+  assert.equal(snapshot.hosts[0].turnsToday, 2, 'the failed turn and the turn of the closed Session');
+  assert.deepEqual(snapshot.running.map(row => [row.sessionId, row.bucket, row.since, row.tool, row.waitingSince]), [
+    ['run', 'running', NOW - 60_000, 'npm test', null],
+    ['wait', 'waiting', null, null, NOW - 120_000],
+  ], 'oldest first');
+  assert.deepEqual(snapshot.running[0].context, { used: 1000, size: 4000, percent: 25 });
+  assert.equal(snapshot.running[0].title, 'Session run');
+  assert.equal(snapshot.running[1].waitingFor, 'Write');
+  assert.deepEqual(snapshot.attention.waiting.map(item => [item.kind, item.sessionId, item.since]), [['waiting', 'wait', NOW - 120_000]]);
+  assert.deepEqual(snapshot.attention.failed.map(item => [item.kind, item.sessionId, item.at, item.reason, item.title]), [['failed', 'failed', today + HOUR + 60_000, 'error', null]]);
+  assert.deepEqual(snapshot.attention.unreachable, [{ kind: 'unreachable', profileId: 'p1', name: 'devbox' }]);
+  assert.equal(snapshot.attentionCount, 3);
+  assert.deepEqual(snapshot.recent.map(row => [row.sessionId, row.stopReason, row.durationMs, row.turnsToday]), [['gone', 'end_turn', 60_000, 1], ['failed', 'error', 60_000, 1]], 'the newest ending first, closed Sessions included');
+
+  const complete = await furnace({ sessions, held: { failed: { events: [...turn(today + HOUR, 'f', { stopReason: 'error' })], complete: true }, gone: { events: [...turn(today + 2 * HOUR, 'g')], complete: true }, run: { events: [], complete: true, unavailable: true } } }).service.snapshot({ range: 'today' });
+  assert.equal(complete.pending, 0);
+  assert.equal(complete.stats.unavailable, 1, 'a record that could not be read is named');
+  assert.equal(complete.stats.turns, 2);
+  assert.equal(complete.attention.unreachable.length, 0);
+  await assert.rejects(service.snapshot({ range: '30d' }), { code: 'invalid_furnace_range' });
+});
+
+test('a host\x27s resources are read only for an idle host, over a connection that already stands, at most once a minute', async () => {
+  const running = [base('a', 'p1', { status: 'prompting' })];
+  let fake = furnace({ sessions: running, readings: { p1: { cpu: { percent: 3 }, at: NOW - 1000 } } });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'busy', metrics: { cpu: { percent: 3 }, at: NOW - 1000 } }, 'a host with a Session running is not asked; a recent reading of a header is shown');
+  assert.equal(fake.calls.read.length, 0);
+  fake = furnace({ sessions: running, readings: { p1: { cpu: { percent: 3 }, at: NOW - RESOURCES_STALE_MS - 1 } } });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'busy', metrics: null }, 'and one that is older than that is not');
+  fake = furnace({ sessions: [base('w', 'p1', { status: 'prompting', pendingPermissions: [{ createdAt: NOW }] })] });
+  assert.equal((await fake.service.resources({ profileId: 'p1' })).reason, 'busy', 'waiting for a person is busy too');
+  fake = furnace({ sessions: [], breaker: { p1: 'open' }, standing: { p1: true } });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null });
+  fake = furnace({ sessions: [base('idle', 'p1')], readings: { p1: { cpu: { percent: 9 }, at: NOW - 60_000 } } });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'no_standing_connection', metrics: { cpu: { percent: 9 }, at: NOW - 60_000 } }, 'no connection is made for the page; what was read before is shown with its time');
+  assert.equal(fake.calls.read.length, 0);
+  // Seen in the owner's window on 2026-12-17: figures beside a note saying they were not read — a reading older than ten minutes.
+  fake = furnace({ sessions: [base('idle', 'p1')], readings: { p1: { cpu: { percent: 9 }, at: NOW - RESOURCES_STALE_MS - 1 } } });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'no_standing_connection', metrics: null }, 'a reading older than ten minutes is not shown beside a note that says it was not read now');
+  assert.equal(fake.calls.read.length, 0);
+  fake = furnace({ sessions: [base('idle', 'p1', { remotePath: '/home/me/a', updatedAt: 1 }), base('newer', 'p1', { remotePath: '/home/me/b', updatedAt: 2 })], standing: { p1: true } });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'read', metrics: { cpu: { percent: 7 }, at: NOW } });
+  assert.deepEqual(fake.calls.read, [{ profile: 'p1', path: '/home/me/b', maxAgeMs: RESOURCES_INTERVAL_MS, priority: 'background', standingOnly: true }], 'the disk is the one the newest Session sits on');
+  fake = furnace({ sessions: [], standing: { p2: true } });
+  await fake.service.resources({ profileId: 'p2' });
+  assert.equal(fake.calls.read[0].path, '/data', 'with no Session, the connection\x27s own root');
+  await assert.rejects(fake.service.resources({ profileId: 'nope' }), { code: 'profile_not_found' });
+  // Asked for by hand, an idle host is read even where no connection stands — the connection is the person's own.
+  fake = furnace({ sessions: [] });
+  assert.deepEqual(await fake.service.resources({ profileId: 'p2', refresh: true }), { reason: 'read', metrics: { cpu: { percent: 7 }, at: NOW } });
+  assert.deepEqual(fake.calls.read, [{ profile: 'p2', path: '/data', maxAgeMs: 0 }], 'read anew, on the usual terms of any command');
+  fake = furnace({ sessions: [base('run', 'p1', { status: 'prompting' })] });
+  assert.equal((await fake.service.resources({ profileId: 'p1', refresh: true })).reason, 'busy', 'but a host with a Session running is never asked, by hand or otherwise');
+  assert.equal(fake.calls.read.length, 0);
+});
+
+test('a standing connection that gave way while the reading started is no failure of the page, and other failures are the Host\x27s', async () => {
+  const fail = code => async () => { throw Object.assign(new Error(code), { code }); };
+  let read = fail('ssh_no_standing_connection');
+  const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox' }], sessions: () => [], activity: {}, standingOf: () => true,
+    hostMetrics: { cached: () => null, readProfile: (...args) => read(...args) }, now: () => NOW });
+  assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'no_standing_connection', metrics: null });
+  read = fail('remote_host_circuit_open');
+  assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null });
+  read = fail('ssh_timeout');
+  await assert.rejects(service.resources({ profileId: 'p1' }), { code: 'ssh_timeout' });
+});

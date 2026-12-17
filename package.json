@@ -1,6 +1,6 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.168",
+  "version": "3.0.0-rc.169",
   "description": "Remote-only Claude Code, Codex, Pi, TRAE CLI and Hermes sessions over SSH, with Host-owned workspaces, durable lifecycle, human input and session-scoped files.",
   "keywords": [
     "dsh",
@@ -54,7 +54,9 @@
         "@deepseek-ai/dsh-client-ui-context-menu",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-chat",
-        "@deepseek-ai/dsh-client-ui-settings"
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
       ],
       "platform": "web"
     }

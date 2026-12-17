@@ -1,0 +1,134 @@
+/* The overview page (src/client/furnace.js). Its colours are the app's own theme variables, so that it follows the
+   light and dark theme as the rest of the interface does; the only colours of its own are the five that tell the
+   Agents apart in the chart, lighter on a dark theme. Nothing moves: no transition is needed to read a figure. */
+.rssh-furnace {
+  --fx-agent-0: hsl(215 85% 56%);
+  --fx-agent-1: hsl(160 62% 38%);
+  --fx-agent-2: hsl(30 88% 52%);
+  --fx-agent-3: hsl(272 58% 58%);
+  --fx-agent-4: hsl(345 70% 56%);
+  height: 100%;
+  overflow: auto;
+  padding: 22px 28px 48px;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: 1.5;
+}
+body[data-ds-dark-theme] .rssh-furnace {
+  --fx-agent-0: hsl(215 90% 70%);
+  --fx-agent-1: hsl(160 55% 52%);
+  --fx-agent-2: hsl(34 92% 62%);
+  --fx-agent-3: hsl(272 65% 72%);
+  --fx-agent-4: hsl(345 80% 68%);
+}
+.rssh-furnace-inner { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+
+/* Header: the name, three counts, the range and when the figures were read. */
+.rssh-furnace-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.rssh-furnace-title { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: .2px; }
+.rssh-furnace-counts { display: flex; flex-wrap: wrap; gap: 6px; }
+.rssh-furnace-count { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l1); font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); }
+.rssh-furnace-count[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.rssh-furnace-spacer { flex: 1; }
+.rssh-furnace-range { display: inline-flex; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md, 8px); overflow: hidden; }
+.rssh-furnace-range button { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); padding: 4px 12px; font: inherit;
+  font-size: var(--dsw-font-xxs-12, 12px); cursor: pointer; }
+.rssh-furnace-range button[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.rssh-furnace-range button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, currentColor); outline-offset: -2px; }
+.rssh-furnace-updated { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); }
+
+.rssh-furnace-section h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+.rssh-furnace-note { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); margin: 0 0 10px; }
+.rssh-furnace-empty { padding: 14px 16px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 10px); color: var(--dsw-alias-label-tertiary); font-size: var(--dsh-font-xxs-12, 12px); }
+
+/* Needs you: one row for each thing waiting for a person, marked by how urgent it is. */
+.rssh-furnace-attention { display: flex; flex-direction: column; gap: 6px; }
+.rssh-furnace-attention-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l1);
+  border-left: 3px solid var(--dsw-alias-state-warn-primary); border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); }
+.rssh-furnace-attention-row[data-kind="failed"] { border-left-color: var(--dsw-alias-state-error-primary); }
+.rssh-furnace-attention-row[data-kind="unreachable"] { border-left-color: var(--dsw-alias-state-error-primary); }
+.rssh-furnace-attention-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.rssh-furnace-attention-kind { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-state-warn-label); }
+.rssh-furnace-attention-row[data-kind="failed"] .rssh-furnace-attention-kind,
+.rssh-furnace-attention-row[data-kind="unreachable"] .rssh-furnace-attention-kind { color: var(--dsw-alias-state-error-primary); }
+.rssh-furnace-attention-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.rssh-furnace-attention-detail { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); }
+
+/* Hosts: a card for each, in as many columns as the width allows. */
+.rssh-furnace-hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.rssh-furnace-host { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-lg, 10px); background: var(--dsw-alias-bg-layer-1); min-width: 0; }
+.rssh-furnace-host[data-state="unreachable"] { border-color: var(--dsw-alias-state-error-primary); }
+.rssh-furnace-host-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rssh-furnace-host-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rssh-furnace-host-address { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.rssh-furnace-host-state { display: inline-flex; align-items: center; gap: 5px; font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.rssh-furnace-host-state[data-state="unreachable"] { color: var(--dsw-alias-state-error-primary); }
+.rssh-furnace-host-sessions { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.rssh-furnace-host-sessions [data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.rssh-fx-rows { display: flex; flex-direction: column; gap: 6px; }
+.rssh-fx-row { display: grid; grid-template-columns: 52px 1fr 44px; align-items: center; gap: 8px; font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); }
+.rssh-fx-bar { height: 6px; border-radius: 3px; background: var(--dsw-alias-border-l1); overflow: hidden; }
+.rssh-fx-bar > span { display: block; height: 100%; background: var(--dsw-alias-state-business-primary); border-radius: 3px; }
+.rssh-fx-bar[data-warn="true"] > span { background: var(--dsw-alias-state-warn-primary); }
+.rssh-fx-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); }
+.rssh-fx-value[data-missing="true"] { color: var(--dsw-alias-label-tertiary); }
+.rssh-furnace-host-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+.rssh-fx-spark { display: flex; align-items: flex-end; gap: 2px; height: 36px; width: 132px; }
+.rssh-fx-spark > span { flex: 1; min-width: 2px; background: var(--dsw-alias-state-business-primary); opacity: .7; border-radius: 2px 2px 0 0; min-height: 1px; }
+.rssh-fx-spark-label { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); margin-top: 4px; }
+.rssh-furnace-host-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.rssh-furnace-host-actions .rssh-native-button { font-size: var(--dsw-font-xxs-12, 12px); }
+.rssh-furnace-host-resources-note { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); }
+.rssh-furnace-host-action-error { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-state-error-primary); }
+
+/* Tables: what is running, and what ended. A row opens its Session. */
+.rssh-furnace-table { width: 100%; border-collapse: collapse; font-size: var(--dsh-content-font-size-secondary, 13px); }
+.rssh-furnace-table th { text-align: left; font-weight: 500; font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); padding: 6px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); white-space: nowrap; }
+.rssh-furnace-table td { padding: 8px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); vertical-align: middle; }
+.rssh-furnace-table tr:last-child td { border-bottom: 0; }
+.rssh-furnace-table tbody tr[data-openable="true"] { cursor: pointer; }
+.rssh-furnace-table tbody tr[data-openable="true"]:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.rssh-furnace-cell-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
+.rssh-furnace-cell-dim { color: var(--dsw-alias-label-tertiary); font-size: var(--dsw-font-xxs-12, 12px); }
+.rssh-furnace-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rssh-furnace-state[data-tone="waiting"] { color: var(--dsw-alias-state-warn-label); }
+.rssh-furnace-state[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.rssh-fx-meter { display: inline-flex; align-items: center; gap: 6px; min-width: 96px; }
+.rssh-fx-meter .rssh-fx-bar { flex: 1; height: 4px; }
+.rssh-furnace-agent { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rssh-fx-agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fx-agent-color, var(--dsw-alias-state-idle-primary)); flex: none; }
+
+/* Statistics: six tiles and the chart of turns by day and Agent. */
+.rssh-furnace-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 10px; }
+.rssh-furnace-tile { padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg, 10px); background: var(--dsw-alias-bg-layer-1); min-width: 0; }
+.rssh-furnace-tile-label { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); }
+.rssh-furnace-tile-value { font-size: 22px; font-weight: 600; line-height: 1.25; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.rssh-furnace-tile-value[data-missing="true"] { color: var(--dsw-alias-label-tertiary); }
+.rssh-furnace-tile-detail { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rssh-fx-chart { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: stretch; height: 172px; gap: 8px; margin-top: 6px; }
+.rssh-fx-day { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
+.rssh-fx-day-bar { width: 100%; max-width: 38px; display: flex; flex-direction: column-reverse; border-radius: 4px 4px 0 0; overflow: hidden;
+  background: var(--dsw-alias-border-l1); min-height: 2px; }
+.rssh-fx-day-bar > span { display: block; width: 100%; background: var(--fx-agent-color, var(--dsw-alias-state-business-primary)); }
+.rssh-fx-day-label { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.rssh-fx-day-label[data-today="true"] { color: var(--dsw-alias-label-secondary); font-weight: 600; }
+.rssh-fx-day-total { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.rssh-fx-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); }
+.rssh-fx-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.rssh-fx-legend-item .rssh-fx-agent-dot { border-radius: 2px; width: 10px; height: 10px; }
+
+/* Status: read, reading, failed. */
+.rssh-furnace-status { padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-lg, 10px); display: flex; align-items: center; gap: 10px; color: var(--dsw-alias-label-secondary); }
+.rssh-furnace-status[data-tone="error"] { color: var(--dsw-alias-state-error-primary); }
+.rssh-fx-skeleton { border-radius: var(--dsw-radius-md, 8px); background: var(--dsw-alias-bg-layer-1); min-height: 14px; }
+.rssh-fx-skeleton[data-lines="block"] { min-height: 84px; }
+
+@media (max-width: 720px) {
+  .rssh-furnace { padding: 16px 14px 32px; }
+  .rssh-furnace-cell-main { max-width: 160px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rssh-furnace *, .rssh-furnace *::before, .rssh-furnace *::after { transition: none !important; animation: none !important; }
+}
