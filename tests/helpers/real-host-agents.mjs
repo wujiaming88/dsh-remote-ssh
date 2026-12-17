@@ -94,10 +94,38 @@ export function profileFor(target) {
 // (Hermes asks before an edit), and plan otherwise — as tests/real-host-rebuild.test.mjs does.
 export const permissionFor = agent => agent === 'traecli' || agent === 'pi' || agent === 'hermes' ? 'default' : 'plan';
 
-/** Waits until `read()` is truthy; fails the test when that is not reached in time. */
-export async function settled(read, what, limitMs = 120000) {
+// How long a Session may produce nothing while a step waits for it. Measured over four full runs on 2026-12-17: the
+// longest step that did end took 24 s, and a turn that ended late on a loaded host 37 s at the ninetieth percentile;
+// every step that never ended had a Session silent from its first seconds to the end of a limit of 240–600 s, and the
+// waiting past the first minute and a half said nothing more.
+export const SILENT_LIMIT_MS = 90000;
+/** Waits until `read()` is truthy; fails the test when that is not reached in time — and, given the `session`, as soon as it has produced nothing for `silentMs`: an Agent that has gone silent does not end its turn. */
+export async function settled(read, what, limitMs = 120000, { session = null, silentMs = SILENT_LIMIT_MS } = {}) {
   const end = Date.now() + limitMs;
-  while (!read()) { if (Date.now() > end) assert.fail(what + ' was not reached in time'); await new Promise(resolve => setTimeout(resolve, 200)); }
+  // Only a Session that counts its events can be watched for silence.
+  let last = session?.eventSeq ?? null, since = Date.now();
+  while (!read()) {
+    const now = Date.now();
+    if (now > end) assert.fail(what + ' was not reached in time');
+    const seq = session ? session.eventSeq : null;
+    if (seq !== last) { last = seq; since = now; }
+    else if (last !== null && now - since > silentMs) assert.fail(what + ' was not reached in time: the Session has produced nothing for ' + Math.round((now - since) / 1000) + ' s');
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+}
+/** Awaits a turn's own promise — resolved when the turn ends — and fails first when the `session` has produced nothing for `silentMs`, as `settled` does for a wait. */
+export async function ending(turn, session, what, { silentMs = SILENT_LIMIT_MS } = {}) {
+  if (session?.eventSeq == null) return turn;
+  let timer;
+  const silent = new Promise((_, reject) => {
+    let last = session.eventSeq, since = Date.now();
+    timer = setInterval(() => {
+      const now = Date.now();
+      if (session.eventSeq !== last) { last = session.eventSeq; since = now; }
+      else if (now - since > silentMs) reject(new Error(what + ' was not reached in time: the Session has produced nothing for ' + Math.round((now - since) / 1000) + ' s'));
+    }, 1000);
+  });
+  try { return await Promise.race([turn, silent]); } finally { clearInterval(timer); }
 }
 /** Waits up to `limitMs` for `read()`; true when it was reached, false when the time passed. */
 export async function reached(read, limitMs) {

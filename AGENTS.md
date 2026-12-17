@@ -52,5 +52,5 @@
 - **全量只跑一次。** 子代理只跑与自己改动直接相关的定向测试，不各自跑全量；主会话在所有改动整合后运行一次 `npm run test:full`。全量发现问题后，先修复并重跑失败文件及相关定向用例；只有修复扩大了共享影响面时才再跑全量，并说明原因。报告要区分全量通过与修复后的定向复验，不能把未经全量的最终树说成全量通过。
 - 全量默认以 4 个测试文件并发执行（`npm run test:full`）；怀疑共享资源竞态时用 `npm run test:full:serial` 对照，不为每个分支重复全量。
 - **全量测试不得有跳过的测试。** 需要真实主机的测试也要运行：运行时用 `DSH_REAL_HOST`（一条 SSH 配置的 JSON）和 `DSH_REAL_AGENT` 指定主机与 Agent，取值用本机已配置的开发机；结果里 `skipped` 必须是 0。
-- **真机测试默认只跑 Claude 和 Codex，并且并行。** `DSH_REAL_AGENTS` 不设置时按 `claude,codex` 运行；不同 Agent 的真机测试各持一把锁、同时运行（`tests/helpers/real-host-lock.mjs`）。改动涉及所有 Agent 共用的代码（`lib/acp*.js`、`lib/durable-*.js`、远端 bootstrap）或某个 Agent 的适配时，以及发布之前，设 `DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes` 跑全部五个，并同时设 `DSH_REAL_HOST_LOCK=host`（五个 Agent 同时在一台主机上运行会超出时限，发布前的这次要逐个运行）。
+- **真机测试默认只跑 Claude 和 Codex，并且并行。** `DSH_REAL_AGENTS` 不设置时按 `claude,codex` 运行；不同 Agent 的真机测试各持一把锁、同时运行（`tests/helpers/real-host-lock.mjs`）。改动涉及所有 Agent 共用的代码（`lib/acp*.js`、`lib/durable-*.js`、远端 bootstrap）或某个 Agent 的适配时，以及发布包含这类改动的版本之前，设 `DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes` 跑全部五个，并同时设 `DSH_REAL_HOST_LOCK=host`（五个 Agent 同时在一台主机上运行会超出时限，这次要逐个运行）。不涉及这些的版本，以默认的全量作为发布检查。
 - 验证了什么、没验证什么，照实写。在 GUI 里没有看到的，不写成看到了。

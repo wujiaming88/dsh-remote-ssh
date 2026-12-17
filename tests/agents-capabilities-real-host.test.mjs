@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ACP_AGENTS, AcpStore, createAcpRuntime, resolvePermissionMode } from '../lib/acp.js';
 import { PERMISSION_MODES } from '../lib/acp-config.js';
-import { realHostKit, permissionFor, settled, said, describe, journalOf, listing, modelFailure } from './helpers/real-host-agents.mjs';
+import { realHostKit, permissionFor, settled, ending, said, describe, journalOf, listing, modelFailure } from './helpers/real-host-agents.mjs';
 
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 // The Agents to ask, comma-separated: Claude and Codex when DSH_REAL_AGENTS is not set (AGENTS.md), and every Agent
@@ -142,13 +142,13 @@ if (target) {
       let result = null;
       session.prompt(kind === 'shell' ? writeByShell(label) : createFile(label, kind), { requestId: `caps-${label}-${agent}-${nonce()}` }).then(value => { result = { stopReason: value.stopReason }; }, error => { result = { error: describe(error) }; });
       const questionsSoFar = () => journal.slice(from).filter(event => event.type === 'permission');
-      await step(label + ': a permission request, or the end of the turn', () => settled(() => questionsSoFar().some(event => !event.autoResolved) || result !== null, 'a permission request put to the person, or the end of the turn', PROMPT_LIMIT_MS));
+      await step(label + ': a permission request, or the end of the turn', () => settled(() => questionsSoFar().some(event => !event.autoResolved) || result !== null, 'a permission request put to the person, or the end of the turn', PROMPT_LIMIT_MS, { session }));
       const questions = questionsSoFar();
       const request = questions.find(event => !event.autoResolved);
       const found = { label, kind, asked: !!request, editAsked: questions.some(event => event.tool?.kind === 'edit'), request: request ? permissionOutcome(request) : null, autoResolved: questions.filter(event => event.autoResolved).map(event => permissionOutcome(event)) };
       if (request) {
         found.answered = await session.permission({ requestId: request.requestId, optionId: pickAllow(request.options).optionId });
-        await step(label + ': the turn ending', () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS));
+        await step(label + ': the turn ending', () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS, { session }));
         found.resolved = journal.slice(from).find(event => event.type === 'permission_resolved')?.optionId ?? null;
       }
       found.turn = result; found.text = said(journal.slice(from)).slice(0, 300);
@@ -283,7 +283,7 @@ if (target) {
       const plan = await session.setMode('plan');
       const codeword = 'VELVET-' + nonce();
       const from = journal.length;
-      await session.prompt('Remember this codeword for later: ' + codeword + '. Reply with exactly the word: stored.', { requestId: `caps-codeword-${agent}-${nonce()}` });
+      await ending(session.prompt('Remember this codeword for later: ' + codeword + '. Reply with exactly the word: stored.', { requestId: `caps-codeword-${agent}-${nonce()}` }), session, 'the codeword being stored');
       assert.match(said(journal.slice(from)), /stored/i);
       const forkCapability = session.capabilities.agentCapabilities.sessionCapabilities.fork;
       const openedAt = Date.now();
@@ -301,7 +301,7 @@ if (target) {
       assert.equal(side.permissionStatus.applied, true, 'the mode of the side conversation was confirmed with the Agent');
       assert.equal(found.sideModel, found.mainModel, 'and its model');
       assert.equal(found.sideReasoning, found.mainReasoning, 'and its reasoning effort');
-      await side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) });
+      await ending(side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) }), side, 'the side conversation answering');
       found.answer = said(sideJournal).slice(0, 200);
       assert.ok(found.answer.includes(codeword), 'the side conversation knew what was said in the main one; it answered: ' + found.answer);
       const ended = await runtime.sideChats.end(side.id);

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { realHostTest, realHostKeys, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
+import { ending } from './helpers/real-host-agents.mjs';
 
 // The test itself works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs); the wrapper
 // that runs it on the installed runtime does not hold the host while it waits for that lock.
@@ -117,7 +118,7 @@ if (!installed && target) {
     assert.equal(reattached.session.remoteExecution.epoch, firstEpoch, 'attached to the owner that kept running');
     assert.equal(onHost(`for p in $(pgrep -f durable-workers/); do ls -l /proc/$p/fd 2>/dev/null | grep -q "durable-runs/${execution}" && echo $p; done | wc -l`).trim(), '1', 'one owner, not two');
     let talking = host.runtime.get(id), from = talking.events.length;
-    await step('the Agent answering PING', () => talking.prompt('Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }));
+    await step('the Agent answering PING', () => ending(talking.prompt('Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }), talking, 'the Agent answering PING'));
     assert.match(talking.events.slice(from).filter(event => event.type === 'text').map(event => event.text).join(''), /PING/);
     t.diagnostic('after the restart the Agent answered through the same owner');
     if (agent === 'hermes') {
@@ -166,7 +167,7 @@ if (!installed && target) {
     // The Agent answers through the rebuilt owner.
     const session = host.runtime.get(id);
     const before = session.events.length;
-    await step('the Agent answering PONG', () => session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' }));
+    await step('the Agent answering PONG', () => ending(session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' }), session, 'the Agent answering PONG'));
     const text = session.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join('');
     if (!/PONG/.test(text)) t.diagnostic('the rebuilt Session: ' + JSON.stringify((({ status, busy, pendingTurns, activeTurn, remoteTaskStatus }) => ({ status, busy, pendingTurns, activeTurn, remoteTaskStatus }))(session.state())) + ' queued: ' + session.state().queuedMessages?.length);
     if (!/PONG/.test(text)) t.diagnostic('the rebuilt turn ended without that text: ' + JSON.stringify({ status: session.status, lastError: session.lastError,

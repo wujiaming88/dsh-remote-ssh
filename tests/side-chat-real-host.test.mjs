@@ -1,5 +1,6 @@
 import nodeTest from 'node:test';
 import { realHostTest, realHostKeys } from './helpers/real-host-lock.mjs';
+import { ending } from './helpers/real-host-agents.mjs';
 
 // Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
 // One Agent: its lock alone, so that another Agent's tests run at the same time.
@@ -39,7 +40,7 @@ test('on a real host: a side conversation is opened beside a busy conversation â
   try {
     const main = await runtime.create({ id: 'main', profile, agent, remotePath: profile.remoteRoot, permission });
     const codeword = 'VELVET-' + Math.random().toString(16).slice(2, 8).toUpperCase();
-    await main.prompt('Remember this codeword for later: ' + codeword + '. Reply with exactly the word: stored.');
+    await ending(main.prompt('Remember this codeword for later: ' + codeword + '. Reply with exactly the word: stored.'), main, 'the codeword being stored');
     assert.match(said(runtime.store, main.id), /stored/i);
 
     // The main conversation is kept busy, as it is when a side question is most useful.
@@ -70,7 +71,7 @@ test('on a real host: a side conversation is opened beside a busy conversation â
     assert.equal(inherited.models?.currentValue ?? null, main.config?.models?.currentValue ?? null);
     process.stdout.write(`  before a side chat starts, its composer can show ${inherited.modes?.availableModes.length ?? 0} permission modes and ${inherited.models?.options.length ?? 0} models\n`);
 
-    await side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) });
+    await ending(side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) }), side, 'the side conversation answering');
     const answer = said(runtime.store, side.id);
     assert.ok(answer.includes(codeword), 'the side conversation knew what was said in the main one; it answered: ' + answer.slice(0, 200));
     assert.equal(runtime.sideChats.preamble(side), '', 'the standing instructions went with its first message only');
@@ -91,7 +92,7 @@ test('on a real host: a side conversation is opened beside a busy conversation â
     const back = await runtime.sideChats.ensure(side.id);
     const resumeMs = Date.now() - backAt;
     assert.equal(back.id, side.id);
-    await back.prompt('Once more: reply with only the codeword you gave a moment ago in this conversation, nothing else.');
+    await ending(back.prompt('Once more: reply with only the codeword you gave a moment ago in this conversation, nothing else.'), back, 'the main conversation answering again');
     const again = said(runtime.store, back.id);
     assert.ok(again.includes(codeword), 'the side conversation went on as it was; it answered: ' + again.slice(0, 200));
     process.stdout.write(`  released with no process left on the host, resumed in ${resumeMs} ms, and it remembered the conversation\n`);
