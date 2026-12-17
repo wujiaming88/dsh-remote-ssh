@@ -77,7 +77,8 @@ if (!installed) {
     root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async () => ({ id: 'new-native', path: directory, title: '', setTitle: async () => {} }), delete: async () => true });
     root.provide('configEditor', { edit: async () => {} });
     const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'offline-entry' } }) });
-    const ssh = { calls: 0, run: async () => { ssh.calls++; return { ok: false, code: 'fixture', error: 'No SSH from the overview' }; }, shutdown() {} };
+    // The fixture's one host cannot be reached: every command to it fails as ssh fails.
+    const ssh = { calls: 0, run: async () => { ssh.calls++; return { ok: false, code: 'ssh_connect_failed', error: 'ssh: connect to host example.invalid port 22: No route to host' }; }, shutdown() {} };
     const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: () => runtimeFixture(options), sshFactory: () => ssh,
       sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
       kerberosManagerFactory: () => ({ state: () => ({ enabled: false, managed: false, supported: true, phase: 'disabled', credential: 'unknown' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }) });
@@ -91,7 +92,7 @@ if (!installed) {
     assert.equal(snapshot.ok, true);
     assert.equal(snapshot.range, '7d');
     assert.equal(snapshot.pending, 0, 'nothing is behind: the fixtures keep no journal');
-    assert.deepEqual(snapshot.hosts.map(item => [item.id, item.name, item.state, item.sessions]), [['p1', 'fixture', 'unknown', { running: 1, waiting: 1, idle: 0, sleeping: 1, error: 0 }]]);
+    assert.deepEqual(snapshot.hosts.map(item => [item.id, item.name, item.state, item.sessions]), [['p1', 'fixture', 'online', { running: 1, waiting: 1, idle: 0, sleeping: 1, error: 0 }]], 'a host with a Session running is online without being asked');
     assert.deepEqual(snapshot.hosts[0].latest, { sessionId: 'acp_running', dshSessionId: 'dsh-acp_running', title: 'A running turn' }, 'the newest kept Session: the first of those read at the same moment');
     // A host with a Session running is not asked, by the page or by hand.
     assert.deepEqual(await host.api.overviewHostMetrics({ profileId: 'p1' }), { ok: true, reason: 'busy', metrics: null });
@@ -106,11 +107,14 @@ if (!installed) {
     assert.equal(ssh.calls, 0, 'the picture costs no command');
   });
 
-  test('a host\x27s resources are not read without a standing connection, and a host that is not known is named', async t => {
+  test('an idle host is asked for its resources and, when it does not answer, is known as one that cannot be reached; a host that is not known is named', async t => {
     const { host, ssh, close } = await fixture({ idleOnly: true });
     t.after(close);
-    assert.deepEqual(await host.api.overviewHostMetrics({ profileId: 'p1' }), { ok: true, reason: 'no_standing_connection', metrics: null }, 'an idle host with no connection standing is not read');
-    assert.equal(ssh.calls, 0, 'no connection was made for the page');
+    assert.deepEqual(await host.api.overviewHostMetrics({ profileId: 'p1' }), { ok: true, reason: 'unreachable', metrics: null, error: 'ssh: connect to host example.invalid port 22: No route to host' }, 'ssh\x27s words are the page\x27s');
+    assert.equal(ssh.calls, 1, 'one command, on the plugin\x27s usual terms');
+    const snapshot = await host.api.overviewSnapshot({ range: '7d' });
+    assert.equal(snapshot.hosts[0].state, 'unreachable', 'and the host stands as unreachable in the picture');
+    assert.deepEqual(snapshot.attention.unreachable, [{ kind: 'unreachable', profileId: 'p1', name: 'fixture' }]);
     await assert.rejects(host.api.overviewHostMetrics({ profileId: 'nope' }), { code: 'profile_not_found' });
   });
 }

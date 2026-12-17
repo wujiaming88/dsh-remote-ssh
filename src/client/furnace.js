@@ -13,14 +13,12 @@
 import React from 'react';
 import { api, h, ui, useT, locale, NativeIcon, formatError } from './shared.js';
 import { guarded } from './guard.js';
-import { openSurface, openSidebar } from './sidebar-placement.js';
-import { createFreshSession } from './session-setup-model.js';
 import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
-import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, sparkline, averageTurn, tokenTotals,
-  headerCounts, hostName, hostNames, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder } from './furnace-model.js';
+import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, sparkline, averageTurn, tokenTotals, breakdownRows,
+  headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder } from './furnace-model.js';
 
 // How often the whole picture is read again while the page is on screen, and how often its elapsed times are redrawn.
 const REFRESH_MS = 15 * 1000, TICK_MS = 1000;
@@ -39,10 +37,12 @@ export function FurnaceIcon({ size = 20 }) {
 
 const Dash = () => h('span', { 'data-missing': 'true' }, '—');
 
-function RangeControl({ range, onChange, t }) {
-  return h('div', { className: 'rssh-furnace-range', role: 'group', 'aria-label': t('furnace.rangeLabel') },
-    RANGES.map(name => h('button', { key: name, type: 'button', 'aria-pressed': name === range, onClick: () => onChange(name) }, t(`furnace.range.${name}`))));
+function Segmented({ options, value, onChange, label, words }) {
+  return h('div', { className: 'rssh-furnace-range', role: 'group', 'aria-label': label },
+    options.map((name, index) => h('button', { key: name, type: 'button', 'aria-pressed': name === value, onClick: () => onChange(name) }, words[index])));
 }
+const RangeControl = ({ range, onChange, t }) => h(Segmented, { options: RANGES, value: range, onChange, label: t('furnace.rangeLabel'),
+  words: RANGES.map(name => t(`furnace.range.${name}`)) });
 
 function Section({ title, children }) {
   return h('section', { className: 'rssh-furnace-section' }, h('h2', null, title), children);
@@ -79,39 +79,40 @@ function ResourceRow({ name, part, t }) {
     part ? h('span', { className: 'rssh-fx-value', title: detail || undefined }, `${part.percent}%`) : h('span', { className: 'rssh-fx-value', 'data-missing': 'true' }, '—'));
 }
 
-/** One host: how it stands, its Sessions, its resources when they may be read, the turns of its last twelve hours, and its ways in. */
-function HostCard({ host, held, workspaceId, t, now, onRefresh, onNewSession, onFiles, refreshing, actionError }) {
+/** One host: how it stands, its Sessions, its resources when they may be read, and the turns of its last twelve hours. */
+function HostCard({ host, held, t, now, onRefresh, refreshing, actionError }) {
+  const standing = hostStanding(host, held);
   const view = resourceView(host, held, now), metrics = view.metrics, bars = resourceBars(metrics);
   const readAt = Number.isSafeInteger(metrics?.at) ? minutesAgo(metrics.at, now) : null;
-  // A host that cannot be reached is said so without being asked, and one with a Session running is not asked, whoever asks.
-  const note = view.reason === 'unreachable' ? t('furnace.host.resources.unreachable') : view.reason === 'none' ? t('furnace.host.resources.none') : view.reason === 'busy' ? t('furnace.host.resources.busy')
-    : view.reason === 'no_standing_connection' ? t('furnace.host.resources.no_standing_connection')
+  // A host that cannot be reached is said so — with ssh's words when it gave any — and one with a Session running is not asked, whoever asks.
+  const note = view.reason === 'unreachable' ? (view.error ? t('furnace.host.resources.unreachableDetail', { error: view.error }) : t('furnace.host.resources.unreachable'))
+    : view.reason === 'none' ? t('furnace.host.resources.none') : view.reason === 'busy' ? t('furnace.host.resources.busy')
     : readAt !== null ? t('furnace.host.resources.readAt', { minutes: readAt }) : '';
   const minutes = minutesAgo(host.lastActivityAt, now);
-  const lastActivity = host.state === 'online' ? t('furnace.host.lastActivityNow') : minutes !== null ? t('furnace.host.lastActivity', { minutes }) : '';
-  const state = host.state === 'online' ? 'done' : host.state === 'unreachable' ? 'warning' : 'idle';
-  return h('article', { className: 'rssh-furnace-host', 'data-state': host.state },
+  const lastActivity = minutes !== null ? t('furnace.host.lastActivity', { minutes }) : '';
+  const state = standing === 'online' ? 'done' : standing === 'unreachable' ? 'warning' : 'idle';
+  const chip = (tone, text) => h('span', { className: 'rssh-fx-chip', 'data-tone': tone || undefined }, text);
+  return h('article', { className: 'rssh-furnace-host', 'data-state': standing },
     h('div', { className: 'rssh-furnace-host-head' },
-      h('span', { className: 'rssh-furnace-host-name', title: hostName(host) }, hostName(host)),
-      host.host ? h('span', { className: 'rssh-furnace-host-address', title: host.host }, host.host) : null,
-      h('span', { className: 'rssh-furnace-host-state', 'data-state': host.state }, h(ui.StateDot, { state, label: t(`furnace.host.state.${host.state}`) }), t(`furnace.host.state.${host.state}`))),
+      h('div', { className: 'rssh-furnace-host-id' },
+        h('span', { className: 'rssh-furnace-host-name', title: hostName(host) }, hostName(host)),
+        host.host ? h('span', { className: 'rssh-furnace-host-address' }, host.host) : null),
+      h('span', { className: 'rssh-furnace-host-state', 'data-state': standing }, h(ui.StateDot, { state, label: t(`furnace.host.state.${standing}`) }), t(`furnace.host.state.${standing}`))),
     h('div', { className: 'rssh-furnace-host-sessions' },
-      h('span', null, t('furnace.host.sessions', host.sessions)),
-      host.sessions.error ? h('span', { 'data-tone': 'error' }, t('furnace.host.errors', { n: host.sessions.error })) : null,
-      lastActivity ? h('span', { className: 'rssh-furnace-cell-dim' }, lastActivity) : null),
+      chip(host.sessions.running ? 'accent' : null, t('furnace.host.running', { n: host.sessions.running })),
+      chip(null, t('furnace.host.idle', { n: host.sessions.idle })),
+      chip(null, t('furnace.host.sleeping', { n: host.sessions.sleeping })),
+      host.sessions.error ? chip('error', t('furnace.host.errors', { n: host.sessions.error })) : null,
+      lastActivity ? h('span', { className: 'rssh-furnace-host-activity' }, lastActivity) : null),
     h('div', { className: 'rssh-fx-rows' },
-      h(ResourceRow, { name: 'cpu', part: bars.cpu, t }), h(ResourceRow, { name: 'memory', part: bars.memory, t }), h(ResourceRow, { name: 'disk', part: bars.disk, t }),
-      h('div', { className: 'rssh-furnace-host-resources-note' }, note)),
+      h(ResourceRow, { name: 'cpu', part: bars.cpu, t }), h(ResourceRow, { name: 'memory', part: bars.memory, t }), h(ResourceRow, { name: 'disk', part: bars.disk, t })),
     h('div', { className: 'rssh-furnace-host-foot' },
-      h('div', null,
+      h('div', { className: 'rssh-fx-spark-wrap' },
         h('div', { className: 'rssh-fx-spark', role: 'img', 'aria-label': t('furnace.host.turns12h', { n: host.turnsToday }) },
-          sparkline(host.hourly).map(hour => h('span', { key: hour.index, style: { height: `${Math.max(4, hour.percent)}%` } }))),
+          sparkline(host.hourly).map(hour => h('span', { key: hour.index, style: hour.value ? { height: `${Math.max(4, hour.percent)}%` } : { display: 'none' } }))),
         h('div', { className: 'rssh-fx-spark-label' }, t('furnace.host.turns12h', { n: host.turnsToday }))),
       h('div', { className: 'rssh-furnace-host-actions' },
-        h(ui.Button, { size: 'sm', variant: 'ghost', disabled: !workspaceId, title: workspaceId ? undefined : t('furnace.host.noWorkspace'),
-          icon: h(NativeIcon, { name: 'plus-outline', size: 14 }), onClick: () => onNewSession(host) }, t('furnace.host.newSession')),
-        h(ui.Button, { size: 'sm', variant: 'ghost', disabled: !host.latest, title: host.latest ? undefined : t('furnace.host.noSession'),
-          icon: h(NativeIcon, { name: 'folder-open', size: 14 }), onClick: () => onFiles(host) }, t('furnace.host.files')),
+        h('span', { className: 'rssh-furnace-host-resources-note' }, note),
         h(ui.Button, { size: 'sm', variant: 'ghost', 'aria-label': t('furnace.host.resources.refresh'), title: t('furnace.host.resources.refresh'), loading: refreshing,
           icon: h(NativeIcon, { name: 'refresh-outline', size: 14 }), onClick: () => onRefresh(host) }))),
     actionError ? h('div', { className: 'rssh-furnace-host-action-error', role: 'alert' }, actionError) : null);
@@ -151,20 +152,46 @@ function Tile({ label, value, detail, missing }) {
     h('div', { className: 'rssh-furnace-tile-value', 'data-missing': missing ? 'true' : 'false' }, value), detail ? h('div', { className: 'rssh-furnace-tile-detail', title: detail }, detail) : null);
 }
 
-/** Six figures and the chart of turns by day and Agent; nothing where nothing was measured. */
+/** Six figures, the breakdown by Agent or by model, and the chart of turns by day and Agent; nothing where nothing was measured. */
 function Statistics({ stats, t, range }) {
+  const [by, setBy] = React.useState('agent');
   const average = averageTurn(stats), tokens = tokenTotals(stats), chart = chartModel(stats), last = chart.days.length - 1;
   const noTokens = tokens.input === null && tokens.output === null;
-  return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
+  const rows = breakdownRows(stats, by);
+  const words = { agent: t('furnace.breakdown.byAgent'), model: t('furnace.breakdown.byModel') };
+  const dash = h(Dash);
+  return h('div', { className: 'rssh-furnace-stats' },
     h('div', { className: 'rssh-furnace-tiles' },
       h(Tile, { label: t('furnace.stats.sessions'), value: stats.sessions }),
       h(Tile, { label: t('furnace.stats.turns'), value: stats.turns, detail: stats.failedTurns ? t('furnace.stats.failed', { n: stats.failedTurns }) : null }),
-      h(Tile, { label: t('furnace.stats.average'), value: average || '—', missing: !average,
+      h(Tile, { label: t('furnace.stats.average'), value: average || dash, missing: !average,
         detail: stats.durations ? `p50 ${elapsedText(stats.durations.medianMs)} · n = ${stats.durations.count}` : null }),
       h(Tile, { label: t('furnace.stats.asks'), value: stats.asks, detail: stats.asks ? t('furnace.stats.asksDetail', { count: stats.asks, wait: stats.waits ? elapsedText(stats.waits.averageMs) : '—' }) : null }),
       h(Tile, { label: t('furnace.stats.toolCalls'), value: stats.toolCalls }),
-      h(Tile, { label: t('furnace.stats.tokens'), value: noTokens ? '—' : formatCompactTokens((tokens.input || 0) + (tokens.output || 0)), missing: noTokens,
-        detail: noTokens ? null : `${t('furnace.stats.tokensDetail', { input: formatCompactTokens(tokens.input ?? 0), output: formatCompactTokens(tokens.output ?? 0) })} · ${stats.tokens.agents.join(' · ')}` })),
+      h(Tile, { label: t('furnace.stats.tokens'), value: noTokens ? dash : formatCompactTokens((tokens.input || 0) + (tokens.output || 0)), missing: noTokens,
+        detail: noTokens ? null : [t('furnace.stats.tokensDetail', { input: formatCompactTokens(tokens.input ?? 0), output: formatCompactTokens(tokens.output ?? 0) }),
+          tokens.cachedRead !== null ? t('furnace.stats.cacheRead', { n: formatCompactTokens(tokens.cachedRead) }) : null,
+          tokens.cachedWrite !== null && tokens.cachedWrite > 0 ? t('furnace.stats.cacheWrite', { n: formatCompactTokens(tokens.cachedWrite) }) : null,
+          t('furnace.stats.tokenTurns', { n: stats.tokens.turns })].filter(Boolean).join(' · ') })),
+    h('div', { className: 'rssh-fx-breakdown' },
+      h('div', { className: 'rssh-fx-breakdown-head' },
+        h('h3', { className: 'rssh-fx-subtitle' }, t('furnace.breakdown.title')),
+        h(Segmented, { options: ['agent', 'model'], value: by, onChange: setBy, label: t('furnace.breakdown.title'), words: [words.agent, words.model] })),
+      rows.length ? h('table', { className: 'rssh-furnace-table rssh-fx-breakdown-table' },
+        h('thead', null, h('tr', null, [by === 'agent' ? 'agent' : 'model', 'sessions', 'turns', 'toolCalls', 'average', 'tokens'].map(name => h('th', { key: name, scope: 'col', className: name === 'tokens' || name === 'average' ? 'rssh-fx-num' : undefined }, t(`furnace.breakdown.${name}`))))),
+        h('tbody', null, rows.map(row => h('tr', { key: row.key },
+          h('td', { className: 'rssh-furnace-cell-main' }, h('span', { className: 'rssh-furnace-agent' },
+            by === 'agent' ? h('span', { className: 'rssh-fx-agent-dot', style: agentStyle(agentOrder(row.key)) }) : null,
+            row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key)),
+          h('td', { className: 'rssh-fx-num' }, row.sessions),
+          h('td', { className: 'rssh-fx-num' }, row.turns),
+          h('td', { className: 'rssh-fx-num' }, row.toolCalls),
+          h('td', { className: 'rssh-fx-num' }, row.averageMs === null ? dash : elapsedText(row.averageMs)),
+          h('td', { className: 'rssh-fx-num rssh-fx-tokens' }, row.tokens.input === null && row.tokens.output === null ? dash
+            : h(React.Fragment, null, formatCompactTokens((row.tokens.input || 0) + (row.tokens.output || 0)),
+              h('span', { className: 'rssh-furnace-cell-dim' }, ` ${t('furnace.breakdown.tokensDetail', { input: formatCompactTokens(row.tokens.input ?? 0), output: formatCompactTokens(row.tokens.output ?? 0) })}`),
+              row.tokens.cachedRead !== null ? h('span', { className: 'rssh-furnace-cell-dim' }, ` · ${t('furnace.breakdown.cacheRead', { n: formatCompactTokens(row.tokens.cachedRead) })}`) : null))))))
+        : h('div', { className: 'rssh-furnace-empty' }, t('furnace.breakdown.empty'))),
     h('div', { className: 'rssh-fx-chart', role: 'img', 'aria-label': `${t('furnace.chart.title')} · ${t(`furnace.range.${range}`)}` },
       chart.days.map((day, index) => h('div', { key: day.day, className: 'rssh-fx-day',
         title: `${dayLabel(day.day, index, last, t)} · ${t('furnace.chart.turns', { n: day.turns })} · ${t('furnace.chart.toolCalls', { n: day.toolCalls })}` },
@@ -211,7 +238,7 @@ export function createFurnacePage(ctx) {
     const [resources, setResources] = React.useState({});
     const [actions, setActions] = React.useState({});
     const [now, setNow] = React.useState(() => Date.now());
-    const held = React.useRef(resources), workspaces = React.useRef(new Map());
+    const held = React.useRef(resources), asking = React.useRef(new Set()), shown = React.useRef(false);
     held.current = resources;
 
     // The whole picture: read when the page comes on screen, every quarter of a minute while it stays there, when it
@@ -237,57 +264,31 @@ export function createFurnacePage(ctx) {
     }, [visible, range, attempt]);
     // Elapsed times are redrawn each second while the page is on screen, and not otherwise.
     React.useEffect(() => { if (!visible) return; const timer = setInterval(() => setNow(Date.now()), TICK_MS); return () => clearInterval(timer); }, [visible]);
-    // Each host's resources, through the Host's rules, asked for at most once a minute for a host.
+    // An answer is shown while the page is on screen, and not after it has left or gone away.
+    React.useEffect(() => { shown.current = visible; return () => { shown.current = false; }; }, [visible]);
+    // Each host's resources, through the Host's rules, asked for at most once a minute for a host and never twice at once.
+    // A reading may take longer than the fifteen seconds between two pictures: its answer is kept across the next one,
+    // and the host is not asked again while the first reading is on its way.
     React.useEffect(() => {
       if (!visible || !snapshot) return;
-      let alive = true;
       for (const host of snapshot.hosts) {
-        if (!shouldReadResources(host, held.current[host.id], Date.now())) continue;
+        if (asking.current.has(host.id) || !shouldReadResources(host, held.current[host.id], Date.now())) continue;
+        asking.current.add(host.id);
         void api('overviewHostMetrics', { profileId: host.id }).then(result => {
+          asking.current.delete(host.id);
           const taken = takeResources(result);
-          if (!alive || !taken) return;
+          if (!shown.current || !taken) return;
           setResources(current => ({ ...current, [host.id]: { ...taken, at: Date.now() } }));
-        });
+        }, () => { asking.current.delete(host.id); });
       }
-      return () => { alive = false; };
     }, [visible, snapshot]);
-    // The workspaces of each host, for the way into a new Session; read once each time the page comes on screen.
-    React.useEffect(() => {
-      if (!visible) return;
-      let alive = true;
-      void api('listWorkspaces', {}).then(result => {
-        if (!alive || !Array.isArray(result?.workspaces)) return;
-        const byHost = new Map();
-        for (const workspace of result.workspaces) {
-          const id = String(workspace.profileId || '');
-          if (!byHost.has(id)) byHost.set(id, []);
-          byHost.get(id).push(workspace);
-        }
-        workspaces.current = byHost;
-      });
-      return () => { alive = false; };
-    }, [visible]);
-
     if (!visible && !snapshot) return null;
-    const counts = snapshot ? headerCounts(snapshot) : null;
+    const counts = snapshot ? { ...headerCounts(snapshot), online: snapshot.hosts.filter(host => hostStanding(host, held.current[host.id]) === 'online').length } : null;
     const items = snapshot ? attentionItems(snapshot, viewed) : [];
     const names = hostNames(snapshot);
-    const workspaceOf = host => workspaces.current.get(String(host.id))?.[0] || null;
     // What an action failed with, as words — an error object's own message when it has one.
     const report = (host, patch) => setActions(current => ({ ...current, [host.id]: { ...(current[host.id] || {}), ...patch,
       error: patch.error ? (patch.error.message || String(patch.error)) : patch.error === null ? null : current[host.id]?.error } }));
-    const newSession = host => {
-      const workspace = workspaceOf(host), workspaceId = workspace?.shellWorkspaceId || workspace?.id || null;
-      if (!workspaceId) return report(host, { error: t('furnace.host.noWorkspace') });
-      createFreshSession({ createSession: options => ctx.sessions.create(options), openSession: id => ctx.uiWorkspace.openSession(id), beginNavigation: navigation,
-        changed: patch => report(host, patch) }).run(workspaceId);
-    };
-    const files = host => {
-      const target = host.latest?.dshSessionId;
-      if (!target) return report(host, { error: t('furnace.host.noSession') });
-      open(target);
-      openSurface(ctx.sidebarRight, 'remote-files', { sidebar: openSidebar(globalThis.document) });
-    };
     const refresh = async host => {
       report(host, { refreshing: true, error: null });
       const result = await api('overviewHostMetrics', { profileId: host.id, refresh: true });
@@ -301,9 +302,9 @@ export function createFurnacePage(ctx) {
         h('header', { className: 'rssh-furnace-head' },
           h('h1', { className: 'rssh-furnace-title' }, t('furnace.title')),
           counts ? h('div', { className: 'rssh-furnace-counts' },
-            h('span', { className: 'rssh-furnace-count' }, t('furnace.header.running', { n: counts.running })),
-            h('span', { className: 'rssh-furnace-count', 'data-tone': counts.pending ? 'error' : undefined }, t('furnace.header.pending', { n: counts.pending })),
-            h('span', { className: 'rssh-furnace-count' }, t('furnace.header.online', { n: counts.online }))) : null,
+            h('span', { className: 'rssh-furnace-count' }, t('furnace.header.running'), h('b', null, counts.running)),
+            h('span', { className: 'rssh-furnace-count', 'data-tone': counts.pending ? 'error' : undefined }, t('furnace.header.pending'), h('b', null, counts.pending)),
+            h('span', { className: 'rssh-furnace-count', 'data-tone': counts.online ? 'done' : undefined }, t('furnace.header.online'), h('b', null, counts.online))) : null,
           h('span', { className: 'rssh-furnace-spacer' }),
           h(RangeControl, { range, onChange: setRange, t }),
           snapshot ? h('span', { className: 'rssh-furnace-updated' }, t('furnace.updated', { time: timeText(snapshot.generatedAt) })) : null),
@@ -317,8 +318,7 @@ export function createFurnacePage(ctx) {
             snapshot.stats?.unavailable ? h('p', { className: 'rssh-furnace-note' }, t('furnace.unavailable', { n: snapshot.stats.unavailable })) : null,
             items.length ? h(Section, { title: t('furnace.attention.title') }, h(Attention, { items, t, now, open })) : null,
             h(Section, { title: t('furnace.hosts.title') },
-              snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id],
-                workspaceId: workspaceOf(host) ? (workspaceOf(host).shellWorkspaceId || workspaceOf(host).id) : null, t, now, onRefresh: refresh, onNewSession: newSession, onFiles: files,
+              snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, now, onRefresh: refresh,
                 refreshing: actions[host.id]?.refreshing === true, actionError: actions[host.id]?.error || null })))
                 : h('div', { className: 'rssh-furnace-empty' }, t('furnace.noHosts'))),
             h(Section, { title: t('furnace.running.title') }, h(RunningTable, { rows: snapshot.running, names, t, now, open })),

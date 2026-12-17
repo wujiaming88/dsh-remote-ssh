@@ -7,17 +7,18 @@
 // person uses it, which needs two things this repository does not depend on, given by two variables:
 //   DSH_UI_DEPS        a directory whose node_modules hold react, react-dom and jsdom
 //   DSH_INSTALL_DIR    the DSH installation its own packages are resolved from
-// and the DSH's own Electron as the runtime (ELECTRON_RUN_AS_NODE=1), as the app runs them. Under plain node the
-// rendered tests are skipped.
+// and the DSH's own Electron as the runtime (ELECTRON_RUN_AS_NODE=1), as the app runs them. Under plain node this file
+// is run once more in that Electron, named by DSH_NODE_EXECUTABLE, and its summary is checked here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, rowSessionId, runningProgress, shouldReadResources, sparkline, takeResources, takeSnapshot, tokenTotals } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, sparkline, takeResources, takeSnapshot, tokenTotals } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -47,8 +48,10 @@ const snapshot = () => ({ ok: true, generatedAt: NOW, range: '7d', since: NOW - 
     failed: [{ kind: 'failed', sessionId: 'acp_d', dshSessionId: 'dsh-d', title: 'Broken', profileId: 'p1', at: NOW - HOUR, reason: 'model_error' }],
     unreachable: [{ kind: 'unreachable', profileId: 'p2', name: 'devbox2' }] },
   stats: { sessions: 4, turns: 12, toolCalls: 30, failedTurns: 1, asks: 3, durations: { count: 12, averageMs: 80_000, medianMs: 60_000, maxMs: 200_000 }, waits: { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 9000 },
-    tokens: { input: 1200, output: 300, agents: ['claude', 'codex'], turns: 5 },
-    byAgent: { claude: { turns: 8, toolCalls: 20 }, codex: { turns: 4, toolCalls: 10 } },
+    tokens: { input: 1200, output: 300, cachedRead: 900, cachedWrite: null, agents: ['claude', 'codex'], turns: 5 },
+    byAgent: { claude: { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } },
+      codex: { sessions: 1, turns: 4, toolCalls: 10, asks: 1, durations: { count: 4, averageMs: 120_000, medianMs: 120_000, maxMs: 150_000 }, tokens: { input: 200, output: 50, cachedRead: null, cachedWrite: null, turns: 1 } } },
+    byModel: { 'glm-5-4': { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } }, unknown: { sessions: 1, turns: 4, toolCalls: 10, asks: 1, durations: { count: 4, averageMs: 120_000, medianMs: 120_000, maxMs: 150_000 }, tokens: { input: 200, output: 50, cachedRead: null, cachedWrite: null, turns: 1 } } },
     byDay: [{ day: '2026-12-11', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-12', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-13', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-14', turns: 0, toolCalls: 0, byAgent: {} },
       { day: '2026-12-15', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-16', turns: 5, toolCalls: 12, byAgent: { claude: 5 } }, { day: '2026-12-17', turns: 7, toolCalls: 18, byAgent: { claude: 3, codex: 4 } }] } });
 
@@ -64,12 +67,12 @@ test('an answer is taken only when it is the whole picture; anything else is no 
   assert.equal(takeResources({ ok: true }), null, 'a reading says why it is what it is');
 });
 
-test('a host is asked for its resources at most once a minute and never when it cannot be reached', () => {
+test('a host is asked for its resources at most once a minute, whatever its standing: the Host decides what a reading costs', () => {
   const host = snapshot().hosts[0];
   assert.equal(shouldReadResources(host, undefined, NOW), true);
   assert.equal(shouldReadResources(host, { at: NOW - RESOURCE_INTERVAL_MS + 1 }, NOW), false);
   assert.equal(shouldReadResources(host, { at: NOW - RESOURCE_INTERVAL_MS }, NOW), true);
-  assert.equal(shouldReadResources({ ...host, state: 'unreachable' }, undefined, NOW), false);
+  assert.equal(shouldReadResources({ ...host, state: 'unreachable' }, undefined, NOW), true, 'a host that could not be reached is asked again: the answer is what tells whether it is back');
   assert.equal(shouldReadResources(host, { at: 'soon' }, NOW), true);
 });
 
@@ -80,11 +83,17 @@ test('what a host\'s card shows: a Session that has begun makes the host one tha
   const read = { reason: 'read', metrics: { cpu: { percent: 4 }, at: NOW - 30_000 } }, stale = { reason: 'read', metrics: { cpu: { percent: 4 }, at: NOW - RESOURCE_STALE_MS - 1 } };
   assert.deepEqual(resourceView(idle, null, NOW), { reason: 'none', metrics: null });
   assert.deepEqual(resourceView(idle, read, NOW), { reason: 'read', metrics: read.metrics });
-  assert.deepEqual(resourceView(busy, { reason: 'no_standing_connection', metrics: null }, NOW), { reason: 'busy', metrics: null }, 'said before the Host is asked again');
+  assert.deepEqual(resourceView(busy, null, NOW), { reason: 'busy', metrics: null }, 'said before the Host is asked');
+  assert.deepEqual(resourceView(idle, { reason: 'unreachable', metrics: null, error: 'ssh exited 255' }, NOW), { reason: 'unreachable', metrics: null, error: 'ssh exited 255' }, 'a host that did not answer is said so with ssh\x27s words');
   assert.deepEqual(resourceView(waiting, read, NOW), { reason: 'busy', metrics: read.metrics }, 'a reading of the last ten minutes stays');
   assert.deepEqual(resourceView(busy, stale, NOW), { reason: 'busy', metrics: null }, 'and one older than that does not');
   assert.deepEqual(resourceView(idle, stale, NOW), { reason: 'read', metrics: null }, 'an old reading is no figure on any host');
-  assert.deepEqual(resourceView({ ...busy, state: 'unreachable' }, read, NOW), { reason: 'unreachable', metrics: null }, 'a host that cannot be reached is said so first');
+  assert.deepEqual(resourceView({ ...busy, state: 'unreachable' }, read, NOW), { reason: 'unreachable', metrics: null, error: null }, 'a host that cannot be reached is said so first');
+  // Seen in the owner's window on 2026-12-17: three hosts read a moment before, and every one still "not checked" until the next picture.
+  assert.equal(hostStanding({ state: 'unknown' }, read), 'online', 'a host that has just answered is online at once');
+  assert.equal(hostStanding({ state: 'online' }, { reason: 'unreachable', metrics: null }), 'unreachable', 'and one that has just refused is not');
+  assert.equal(hostStanding({ state: 'online' }, null), 'online');
+  assert.equal(hostStanding(null, null), 'unknown');
 });
 
 test('the bars of a host\'s resources: a part not reported is no bar, and the disk is the whole of its file system', () => {
@@ -128,9 +137,14 @@ test('the small chart of a host, the figures of the statistics, the header and t
   assert.equal(averageTurn(snapshot().stats), '1m 20s');
   assert.equal(averageTurn({ durations: null }), null);
   assert.equal(averageTurn(null), null);
-  assert.deepEqual(tokenTotals(snapshot().stats), { input: 1200, output: 300 });
-  assert.deepEqual(tokenTotals({ tokens: { input: null, output: 5 } }), { input: null, output: 5 });
-  assert.deepEqual(tokenTotals(null), { input: null, output: null });
+  assert.deepEqual(tokenTotals(snapshot().stats), { input: 1200, output: 300, cachedRead: 900, cachedWrite: null }, 'the cache is summed where an Agent named it, and left unsaid otherwise');
+  assert.deepEqual(tokenTotals({ tokens: { input: null, output: 5 } }), { input: null, output: 5, cachedRead: null, cachedWrite: null });
+  assert.deepEqual(tokenTotals(null), { input: null, output: null, cachedRead: null, cachedWrite: null });
+  // The breakdown: the most turns first, each row with its figures; by Agent or by model, as asked.
+  assert.deepEqual(breakdownRows(snapshot().stats, 'agent').map(row => [row.key, row.sessions, row.turns, row.averageMs, row.tokens.cachedRead]), [['claude', 3, 8, 60_000, 900], ['codex', 1, 4, 120_000, null]]);
+  assert.deepEqual(breakdownRows(snapshot().stats, 'model').map(row => row.key), ['glm-5-4', 'unknown']);
+  assert.deepEqual(breakdownRows({ byAgent: {} }, 'agent'), []);
+  assert.deepEqual(breakdownRows(null, 'agent'), []);
   assert.deepEqual(headerCounts(snapshot()), { running: 2, pending: 2, online: 1 });
   assert.equal(hostName({ name: 'devbox' }), 'devbox');
   assert.equal(hostName({ host: '10.0.0.1' }), '10.0.0.1');
@@ -228,21 +242,25 @@ if (installed && uiDeps) {
     assert.equal($('.rssh-furnace-counts'), null, 'no figure while nothing is read');
     assert.equal($('.rssh-furnace-table'), null, 'and no block that would need one');
     assert.match(text('.rssh-furnace-status'), /正在读取总览…/);
-    assert.deepEqual(app.calls.map(([method]) => method).sort(), ['listWorkspaces', 'overviewSnapshot'], 'the picture and the workspaces are asked for once each');
+    assert.deepEqual(app.calls.map(([method]) => method), ['overviewSnapshot'], 'the picture is asked for once; the page has no other read of its own');
     release(snapshot());
     await settle(); await settle(); await settle();
     assert.equal($('.rssh-fx-skeleton'), null);
     assert.equal(text('.rssh-furnace-title'), '炼丹炉');
-    assert.deepEqual($$('.rssh-furnace-count').map(node => node.textContent), ['运行中 2', '待处理 2', '机器在线 1']);
+    assert.deepEqual($$('.rssh-furnace-count').map(node => [node.textContent, $('b', node).textContent]), [['运行中2', '2'], ['待处理2', '2'], ['机器在线1', '1']], 'a label and its figure apart, the figure in its own weight');
     assert.deepEqual($$('.rssh-furnace-attention-row').map(node => [node.dataset.kind, $('.rssh-furnace-attention-title', node).textContent]), [['waiting', '未命名会话'], ['failed', 'Broken'], ['unreachable', 'devbox2']]);
     assert.match(text('.rssh-furnace-attention-row'), /等待你允许「Write」，已等待 4\ds/);
     assert.equal($$('.rssh-furnace-host').length, 2);
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-name'), 'devbox');
     assert.equal($('.rssh-furnace-host').dataset.state, 'online');
+    assert.equal($('.rssh-furnace-host .rssh-furnace-host-state').textContent, '在线');
+    assert.equal($$('.rssh-fx-spark > span', $('.rssh-furnace-host')).filter(node => node.style.display !== 'none').length, 4, 'the hours with a turn have a bar; the empty hours no dash');
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '有会话在运行，未读取');
+    assert.deepEqual($$('.rssh-fx-chip', $('.rssh-furnace-host')).map(node => node.textContent), ['运行 1', '空闲 2', '休眠 1'], 'its Sessions as chips, the running ones marked');
+    assert.equal($$('button', $('.rssh-furnace-host')).length, 1, 'the card has one button, to read the host again; no way into a new Session or its files');
     assert.deepEqual($$('.rssh-fx-value', $('.rssh-furnace-host')).map(node => node.textContent), ['—', '—', '—'], 'a host with a Session running shows no figure it did not read');
     assert.equal($$('.rssh-fx-spark > span', $('.rssh-furnace-host')).length, 12, 'twelve hours, one bar each');
-    assert.deepEqual($$('.rssh-furnace-table tbody tr').map(row => $('td', row).textContent), ['Fix the login', '未命名会话', 'Write docs']);
+    assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td', row).textContent), ['Fix the login', '未命名会话'], 'what is running, oldest first');
     assert.deepEqual($$('.rssh-furnace-tile').map(node => [$('.rssh-furnace-tile-label', node).textContent, $('.rssh-furnace-tile-value', node).textContent]),
       [['会话', '4'], ['对话轮次', '12'], ['每轮平均用时', '1m 20s'], ['等待授权', '3'], ['工具调用', '30'], ['Token', '1.5K']]);
     assert.equal($$('.rssh-fx-day').length, 7);
@@ -303,11 +321,11 @@ if (installed && uiDeps) {
     await click($('.rssh-furnace-status button'));
     await settle(); await settle(); await settle();
     assert.equal($('.rssh-furnace-status'), null);
-    assert.equal(reads, 1, 'the host that may be asked is asked for once the picture has come; the one that cannot be reached is not asked');
+    assert.equal(reads, 2, 'every host is asked once the picture has come: the answer is what tells whether a host can be reached');
     assert.equal($('.rssh-furnace-host .rssh-fx-value').textContent, '10%', 'the host without a Session running was read');
     assert.deepEqual($$('.rssh-furnace-host .rssh-fx-bar')[2].dataset.warn, 'true', 'a disk above four fifths is marked');
     assert.match(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), /0 分钟前读取/);
-    assert.equal($$('.rssh-furnace-host')[1].querySelector('.rssh-furnace-host-resources-note').textContent, '无法连接', 'said without being asked');
+    assert.equal($$('.rssh-furnace-host')[1].querySelector('.rssh-furnace-host-resources-note').textContent, '无法连接', 'the one that did not answer is said so');
     app.panelInfo.set({ activePanelId: null });
     await settle();
     const asked = app.calls.length;
@@ -315,74 +333,92 @@ if (installed && uiDeps) {
     assert.equal(app.calls.length, asked, 'and nothing more is asked once it leaves the screen');
   });
 
-  test('the ways into a host: a new Session in its first workspace, the files of its newest Session, and a reading asked for by hand', async t => {
+  test('a card has but one button, to read its host again by hand; the statistics break down by Agent or by model', async t => {
     // The first host has no Session running or waiting: the Host would answer a reading asked for by hand on no other terms.
     const quiet = { ...snapshot(), hosts: [{ ...snapshot().hosts[0], sessions: { running: 0, waiting: 0, idle: 3, sleeping: 1, error: 0 } }, snapshot().hosts[1]] };
-    const app = harness({ answers: { overviewSnapshot: quiet, listWorkspaces: { ok: true, workspaces: [{ id: 'w1', profileId: 'p1' }] },
-      overviewHostMetrics: { ok: true, reason: 'no_standing_connection', metrics: null } } });
+    const app = harness({ answers: { overviewSnapshot: quiet, overviewHostMetrics: { ok: true, reason: 'read', metrics: { cpu: { percent: 3 }, at: Date.now() } } } });
     app.panelInfo.set({ activePanelId: PANEL_ID });
     const page = await mount(React.createElement(app.Page));
     t.after(() => page.unmount());
     await settle(); await settle(); await settle();
     const [devbox, other] = $$('.rssh-furnace-host');
-    const buttons = host => $$('button', host);
-    assert.equal(buttons(devbox)[0].disabled, false);
-    assert.equal(buttons(other)[0].disabled, true, 'no workspace, no way into a new Session');
-    assert.equal(buttons(other)[0].title, '这台机器上还没有工作区');
-    assert.equal(buttons(other)[1].disabled, true, 'no Session, no files');
-    assert.equal(buttons(other)[1].title, '这台机器上还没有会话');
-    await click(buttons(devbox)[1]);
-    assert.deepEqual(app.opened, ['dsh-a']);
-    assert.equal(app.tabs.length, 1, 'the files are shown beside it');
-    await click(buttons(devbox)[0]);
-    await settle();
-    assert.deepEqual(app.created, [{ workspaceId: 'w1' }]);
-    assert.deepEqual(app.opened, ['dsh-a', 'dsh-new']);
+    assert.equal($$('button', devbox).length, 1, 'no way into a new Session or into files: the owner asked for none (2026-12-17)');
+    assert.equal($('button', devbox).title, '重新读取这台机器的资源');
+    assert.equal($('button', other).disabled, false, 'a host that may not be read is still not refused the asking: the Host answers it');
     const before = app.calls.length;
-    await click(buttons(devbox)[2]);
+    await click($('button', devbox));
     await settle();
     assert.equal(app.calls.length, before + 1);
     assert.deepEqual(app.calls.at(-1), ['overviewHostMetrics', { profileId: 'p1', refresh: true }]);
-    assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '没有可用的连接，未读取');
+    // The breakdown: by Agent first, and by model when asked.
+    assert.equal(text('.rssh-fx-subtitle'), '明细');
+    assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr').map(row => $('td', row).textContent), ['claude', 'codex'], 'the most turns first');
+    assert.equal(text('.rssh-fx-breakdown-table tbody tr .rssh-fx-tokens'), '1.3K 输入 1K · 输出 250 · 缓存读取 900', 'a row\x27s tokens with their parts, the cache where it was named');
+    await click($$('.rssh-fx-breakdown-head .rssh-furnace-range button')[1]);
+    await settle();
+    assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr').map(row => $('td', row).textContent), ['glm-5-4', '未标明'], 'a Session whose model is not known is a group of its own, and not a model');
+    assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr .rssh-fx-num').slice(0, 3).map(node => node.textContent), ['3', '8', '20'], 'sessions, turns and tool calls');
+    // The tokens tile names the parts it was given, and no other.
+    assert.equal($$('.rssh-furnace-tile').at(-1).querySelector('.rssh-furnace-tile-detail').textContent, '输入 1.2K · 输出 300 · 缓存读取 900 · 5 轮上报', 'the cache where it was named; a cache write of zero is not worth a word');
   });
 
-  test('the ways into a host say what went wrong when they do, and a failed reading asked for by hand keeps the page as it was', async t => {
-    const app = harness({ answers: { overviewSnapshot: snapshot(), listWorkspaces: { ok: false, code: 'x', error: 'no workspaces' }, overviewHostMetrics: { ok: false, error: { code: 'ssh_timeout', message: 'SSH timed out' } } } });
+  test('a reading that takes longer than the next picture is shown when it comes, and the host is not asked again meanwhile', async t => {
+    // A host an ocean away may need more than fifteen seconds to answer; the next picture must not throw the answer away.
+    let release = null; const pending = new Map();
+    const idle = { ...snapshot(), hosts: [{ ...snapshot().hosts[0], sessions: { running: 0, waiting: 0, idle: 3, sleeping: 1, error: 0 } }, snapshot().hosts[1]], running: [], attention: { waiting: [], failed: [], unreachable: [] }, attentionCount: 0 };
+    const app = harness({ answers: { overviewSnapshot: idle, overviewHostMetrics: args => new Promise(resolve => { pending.set(args.profileId, resolve); }) } });
     app.panelInfo.set({ activePanelId: PANEL_ID });
     const page = await mount(React.createElement(app.Page));
     t.after(() => page.unmount());
     await settle(); await settle(); await settle();
-    const devbox = $$('.rssh-furnace-host')[0], buttons = $$('button', devbox);
-    assert.equal(buttons[0].disabled, true, 'without a workspace list none is offered');
-    assert.equal(buttons[0].title, '这台机器上还没有工作区');
-    await click(buttons[2]);
+    const asked = () => app.calls.filter(([method, args]) => method === 'overviewHostMetrics' && args.profileId === 'p1').length;
+    assert.equal(asked(), 1, 'asked once');
+    await click($$('.rssh-furnace-range button')[0]);
+    await settle(); await settle();
+    assert.equal(asked(), 1, 'and not again while the first reading is on its way, though a new picture has come');
+    release = pending.get('p1'); release({ ok: true, reason: 'read', metrics: { cpu: { percent: 12 }, at: Date.now() } });
+    await settle(); await settle();
+    assert.equal(text('.rssh-furnace-host .rssh-fx-value'), '12%', 'the answer is shown when it comes');
+    assert.equal($('.rssh-furnace-host').dataset.state, 'online');
+  });
+
+  test('a reading asked for by hand that fails says what went wrong on the card, and keeps the page as it was', async t => {
+    const app = harness({ answers: { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: false, error: { code: 'ssh_timeout', message: 'SSH timed out' } } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const devbox = $$('.rssh-furnace-host')[0];
+    assert.equal($('.rssh-furnace-host-resources-note', devbox).textContent, '有会话在运行，未读取', 'a host with a Session running says so before anything is asked');
+    await click($('button', devbox));
     await settle();
     assert.equal(text('.rssh-furnace-host-action-error', devbox), 'SSH timed out');
-    await page.unmount();
-    const gone = harness({ answers: { overviewSnapshot: { ...snapshot(), hosts: [{ ...snapshot().hosts[1], latest: null }] }, listWorkspaces: { ok: true, workspaces: [] }, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
-    gone.panelInfo.set({ activePanelId: PANEL_ID });
-    const second = await mount(React.createElement(gone.Page));
-    t.after(() => second.unmount());
-    await settle(); await settle(); await settle();
-    assert.equal($$('button', $$('.rssh-furnace-host')[0])[1].disabled, true, 'with no Session on the host the files are not offered');
-    assert.equal($$('button', $$('.rssh-furnace-host')[0])[1].title, '这台机器上还没有会话');
+    assert.equal($$('.rssh-furnace-host').length, 2, 'the page is as it was');
   });
 
   test('a page with no host, no running Session and nothing ended says so in so many words', async t => {
     const empty = { ...snapshot(), hosts: [], running: [], recent: [], attention: { waiting: [], failed: [], unreachable: [] }, attentionCount: 0,
-      stats: { sessions: 0, turns: 0, toolCalls: 0, failedTurns: 0, asks: 0, durations: null, waits: null, tokens: { input: null, output: null, agents: [], turns: 0 }, byAgent: {}, byDay: [], unavailable: 1 }, pending: 2 };
-    const app = harness({ answers: { overviewSnapshot: empty, listWorkspaces: { ok: true, workspaces: [] }, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+      stats: { sessions: 0, turns: 0, toolCalls: 0, failedTurns: 0, asks: 0, durations: null, waits: null, tokens: { input: null, output: null, cachedRead: null, cachedWrite: null, agents: [], turns: 0 }, byAgent: {}, byModel: {}, byDay: [], unavailable: 1 }, pending: 2 };
+    const app = harness({ answers: { overviewSnapshot: empty, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
     app.panelInfo.set({ activePanelId: PANEL_ID });
     const page = await mount(React.createElement(app.Page));
     t.after(() => page.unmount());
     await settle(); await settle(); await settle();
     assert.equal(text('.rssh-furnace-empty'), '还没有远端机器。在插件的设置里添加一台。');
-    assert.equal($$('.rssh-furnace-empty').length, 3, 'hosts, running and the recent; the chart says it in a note');
+    assert.equal($$('.rssh-furnace-empty').length, 4, 'hosts, running, the breakdown and the recent; the chart says it in a note');
     assert.equal(text('.rssh-furnace-note'), '正在整理 2 个会话的记录，统计稍后显示。');
     assert.deepEqual($$('.rssh-furnace-note').map(node => node.textContent), ['正在整理 2 个会话的记录，统计稍后显示。', '1 个会话的记录无法读取，未计入统计。', '这段时间没有结束的轮次。']);
     assert.equal($('.rssh-furnace-tile-value[data-missing="true"]').textContent, '—');
     assert.equal(app.calls.filter(([method]) => method === 'overviewHostMetrics').length, 0, 'no host, nothing to read');
   });
 } else {
-  test('the overview page, rendered: skipped — run under the DSH Electron with DSH_UI_DEPS and DSH_INSTALL_DIR to draw it', { skip: true }, () => {});
+  // A child that is not the DSH's Electron says so at once instead of asking for a child of its own: run in circles is
+  // what a plain node in DSH_NODE_EXECUTABLE would otherwise make of this file.
+  if (process.env.DSH_FURNACE_RENDER_CHILD) throw new Error('DSH_NODE_EXECUTABLE does not name the DSH\x27s Electron, so the page cannot be drawn there');
+  test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', DSH_FURNACE_RENDER_CHILD: '1' }; delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.env.DSH_NODE_EXECUTABLE, [fileURLToPath(import.meta.url)], { env, encoding: 'utf8', timeout: 180000 });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /tests [1-9][0-9]*/); process.stdout.write(result.stdout);
+  });
 }

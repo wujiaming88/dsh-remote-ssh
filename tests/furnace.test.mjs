@@ -2,7 +2,7 @@
 // the Host (furnace.js) — which asks nothing of a remote host except, under its own rules, one reading of an idle one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateActivity, contextUsage, hostCondition, hourlyTurns, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
+import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
 import { createFurnace, HOST_CHART_HOURS, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
 
 // A fixed "now": 2026-12-17 10:30:00 by this machine's clock, so that the days below are what the calendar says.
@@ -58,7 +58,7 @@ test('what one Session did inside a window: turns by when they ended, how long, 
   assert.equal(summary.toolCalls, 6, 'each call by its own time: five made today by the ended turns, one by the running turn; the call made before midnight belongs to yesterday');
   assert.equal(summary.failedTurns, 1, 'the turn that stopped with an error, counted once with its two error events');
   assert.deepEqual(summary.lastError, { at: today + 3 * HOUR + 44_500, reason: 'model_error' });
-  assert.deepEqual(summary.tokens, { input: 200, output: 40 }, 'the turns that reported; the turn that reported none added nothing, and is not a zero');
+  assert.deepEqual(summary.tokens, { input: 200, output: 40, cachedRead: null, cachedWrite: null }, 'the turns that reported; the turn that reported none added nothing, and is not a zero; nothing is said of a cache no Agent named');
   assert.equal(summary.tokenTurns, 2);
   assert.equal(summary.asks, 3, 'the answer asked for before midnight belongs to yesterday');
   assert.deepEqual(summary.waits, [5000, 5000], 'two answers given; the running turn has none yet');
@@ -74,7 +74,7 @@ test('what one Session did inside a window: turns by when they ended, how long, 
   assert.equal(week.turns, 4, 'over the week the old turn is counted too');
   assert.equal(week.days['2026-12-15'].turns, 1);
   assert.deepEqual(summarizeActivity([], { since: 0, until: NOW }), { turns: 0, toolCalls: 0, durations: [], failedTurns: 0, asks: 0, waits: [], unansweredAsks: 0,
-    tokens: { input: null, output: null }, tokenTurns: 0, days: {}, lastStop: null, lastActivityAt: null, runningSince: null, lastTool: null, lastError: null, context: null });
+    tokens: { input: null, output: null, cachedRead: null, cachedWrite: null }, tokenTurns: 0, days: {}, lastStop: null, lastActivityAt: null, runningSince: null, lastTool: null, lastError: null, context: null });
 });
 
 test('a turn whose start was never seen is not a turn, and a stop without a reason is no failure', () => {
@@ -90,8 +90,8 @@ test('a turn whose start was never seen is not a turn, and a stop without a reas
 
 test('the totals: by day across the whole range, by Agent, with the spread of what was measured and nothing where nothing was', () => {
   const entries = [
-    { agent: 'claude', summary: summarizeActivity(turn(NOW - HOUR, 'a'), { since: rangeStart('today', NOW), until: NOW }) },
-    { agent: 'codex', summary: summarizeActivity([...turn(NOW - 2 * HOUR, 'b', { duration: 100_000, usage: { input: 50, output: 5 } }), ...turn(NOW - 3 * HOUR, 'c', { usage: null })], { since: rangeStart('today', NOW), until: NOW }) },
+    { agent: 'claude', model: 'glm-5-4', summary: summarizeActivity(turn(NOW - HOUR, 'a', { usage: { input: 100, output: 20, cachedRead: 700 } }), { since: rangeStart('today', NOW), until: NOW }) },
+    { agent: 'codex', model: 'gpt-5-codex', summary: summarizeActivity([...turn(NOW - 2 * HOUR, 'b', { duration: 100_000, usage: { input: 50, output: 5 } }), ...turn(NOW - 3 * HOUR, 'c', { usage: null })], { since: rangeStart('today', NOW), until: NOW }) },
     { agent: 'hermes', summary: summarizeActivity([event('thought', NOW - HOUR)], { since: rangeStart('today', NOW), until: NOW }) },
   ];
   const totals = aggregateActivity(entries, { range: 'today', now: NOW });
@@ -100,8 +100,14 @@ test('the totals: by day across the whole range, by Agent, with the spread of wh
   assert.equal(totals.toolCalls, 6);
   assert.deepEqual(totals.durations, { count: 3, averageMs: 73_333, medianMs: 60_000, maxMs: 100_000 });
   assert.deepEqual(totals.waits, { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 5000 });
-  assert.deepEqual(totals.tokens, { input: 150, output: 25, agents: ['claude', 'codex'], turns: 2 });
-  assert.deepEqual(totals.byAgent, { claude: { turns: 1, toolCalls: 2 }, codex: { turns: 2, toolCalls: 4 } });
+  assert.deepEqual(totals.tokens, { input: 150, output: 25, cachedRead: 700, cachedWrite: null, agents: ['claude', 'codex'], turns: 2 }, 'the cache read is summed over the one turn that named it, and nothing stands in for the other');
+  assert.deepEqual(totals.byAgent, {
+    claude: { sessions: 1, turns: 1, toolCalls: 2, asks: 1, durations: { count: 1, averageMs: 60_000, medianMs: 60_000, maxMs: 60_000 }, tokens: { input: 100, output: 20, cachedRead: 700, cachedWrite: null, turns: 1 } },
+    codex: { sessions: 1, turns: 2, toolCalls: 4, asks: 2, durations: { count: 2, averageMs: 80_000, medianMs: 60_000, maxMs: 100_000 }, tokens: { input: 50, output: 5, cachedRead: null, cachedWrite: null, turns: 1 } },
+  }, 'each Agent with its Sessions, turns, tools, answers, durations and such tokens as were reported');
+  assert.deepEqual(Object.keys(totals.byModel), ['glm-5-4', 'gpt-5-codex'], 'and each model the same way; a Session with no model is one group of its own');
+  assert.deepEqual(totals.byModel['gpt-5-codex'].tokens, { input: 50, output: 5, cachedRead: null, cachedWrite: null, turns: 1 });
+  assert.equal(aggregateActivity([{ agent: 'claude', summary: entries[0].summary }], { range: 'today', now: NOW }).byModel.unknown.turns, 1);
   assert.deepEqual(totals.byDay, [{ day: '2026-12-17', turns: 3, toolCalls: 6, byAgent: { claude: 1, codex: 2 } }]);
   const week = aggregateActivity(entries, { range: '7d', now: NOW });
   assert.equal(week.byDay.length, 7);
@@ -109,7 +115,7 @@ test('the totals: by day across the whole range, by Agent, with the spread of wh
   const empty = aggregateActivity([], { range: '7d', now: NOW });
   assert.equal(empty.durations, null);
   assert.equal(empty.waits, null);
-  assert.deepEqual(empty.tokens, { input: null, output: null, agents: [], turns: 0 });
+  assert.deepEqual(empty.tokens, { input: null, output: null, cachedRead: null, cachedWrite: null, agents: [], turns: 0 });
   assert.deepEqual(spread([5, 1, 3, null, NaN]), { count: 3, averageMs: 3, medianMs: 3, maxMs: 5 });
   assert.equal(spread([]), null);
 });
@@ -132,8 +138,14 @@ test('how a Session stands for the page', () => {
 test('how a host stands, from what the Host has seen and nothing it asks now', () => {
   assert.equal(hostCondition({ breaker: 'open', standing: true, lastActivityAt: NOW, now: NOW }).state, 'unreachable', 'an open circuit is said first');
   assert.equal(hostCondition({ breaker: 'half-open', standing: true, lastActivityAt: null, now: NOW }).state, 'online', 'a standing connection is online');
-  assert.equal(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: NOW - 60_000, now: NOW }).state, 'online', 'so is a command a minute old');
-  assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: NOW - 61_000, now: NOW }), { state: 'idle', lastActivityAt: NOW - 61_000 });
+  assert.equal(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: NOW - 60_000, now: NOW }).state, 'online', 'so is an event a minute old');
+  // As the owner has it: a host one can connect to is online. The page's own reading of it is what tells.
+  assert.equal(hostCondition({ breaker: 'closed', running: 1, lastActivityAt: null, now: NOW }).state, 'online', 'a Session running on it leaves no doubt');
+  assert.equal(hostCondition({ breaker: 'closed', probe: { ok: true, at: NOW - HOST_PROBE_MS }, lastActivityAt: null, now: NOW }).state, 'online', 'a reading that answered within ten minutes');
+  assert.deepEqual(hostCondition({ breaker: 'closed', probe: { ok: false, at: NOW - 60_000 }, lastActivityAt: NOW - HOUR, now: NOW }), { state: 'unreachable', lastActivityAt: NOW - HOUR }, 'one that did not');
+  assert.deepEqual(hostCondition({ breaker: 'closed', probe: { ok: false, at: NOW - HOST_PROBE_MS - 1 }, lastActivityAt: null, now: NOW }), { state: 'unknown', lastActivityAt: null }, 'and neither, once it is older than that');
+  assert.deepEqual(hostCondition({ breaker: 'closed', probe: { ok: false, at: 'yesterday' }, lastActivityAt: null, now: NOW }), { state: 'unknown', lastActivityAt: null }, 'a reading with no time is no reading');
+  assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: NOW - 61_000, now: NOW }), { state: 'unknown', lastActivityAt: NOW - 61_000 }, 'with nothing seen of it, its last activity is kept and it is not called online');
   assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: null, now: NOW }), { state: 'unknown', lastActivityAt: null });
   assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: 0, now: NOW }), { state: 'unknown', lastActivityAt: null });
 });
@@ -151,7 +163,7 @@ test('a context reading and the hours of a host\x27s little chart', () => {
 
 /* ---------- the gathering on the Host ---------- */
 
-function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = {} } = {}) {
+function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = {}, readFailure = null } = {}) {
   const calls = { ensure: [], prewarm: [], read: [] };
   const activity = {
     peek: id => held[id] || { events: [], complete: true },
@@ -160,7 +172,7 @@ function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = 
   };
   const hostMetrics = {
     cached: id => readings[id] || null,
-    readProfile: async (profile, path, options) => { calls.read.push({ profile: profile.id, path, ...options }); return { cpu: { percent: 7 }, at: NOW }; },
+    readProfile: async (profile, path, options) => { calls.read.push({ profile: profile.id, path, ...options }); if (readFailure) throw Object.assign(new Error('ssh said so'), { code: readFailure, error: 'ssh exited 255' }); return { cpu: { percent: 7 }, at: NOW }; },
   };
   const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox', host: '10.0.0.1', remoteRoot: '~' }, { id: 'p2', name: 'devbox2', host: '10.0.0.2', remoteRoot: '/data' }],
     sessions: () => sessions, activity, breakerOf: profile => breaker[profile.id] || 'closed', standingOf: profile => standing[profile.id] || false, hostMetrics, now: () => NOW });
@@ -222,7 +234,7 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   await assert.rejects(service.snapshot({ range: '30d' }), { code: 'invalid_furnace_range' });
 });
 
-test('a host\x27s resources are read only for an idle host, over a connection that already stands, at most once a minute', async () => {
+test('a host\x27s resources are read only for an idle host, at most once a minute, and whether it answered is kept', async () => {
   const running = [base('a', 'p1', { status: 'prompting' })];
   let fake = furnace({ sessions: running, readings: { p1: { cpu: { percent: 3 }, at: NOW - 1000 } } });
   assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'busy', metrics: { cpu: { percent: 3 }, at: NOW - 1000 } }, 'a host with a Session running is not asked; a recent reading of a header is shown');
@@ -233,21 +245,21 @@ test('a host\x27s resources are read only for an idle host, over a connection th
   assert.equal((await fake.service.resources({ profileId: 'p1' })).reason, 'busy', 'waiting for a person is busy too');
   fake = furnace({ sessions: [], breaker: { p1: 'open' }, standing: { p1: true } });
   assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null });
+  assert.equal(fake.calls.read.length, 0, 'a host whose circuit is open is not asked either');
+  // An idle host is read, whether or not a connection of the plugin's stands for it — the owner has a host one can
+  // connect to as online, and the reading is what tells (2026-12-17).
   fake = furnace({ sessions: [base('idle', 'p1')], readings: { p1: { cpu: { percent: 9 }, at: NOW - 60_000 } } });
-  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'no_standing_connection', metrics: { cpu: { percent: 9 }, at: NOW - 60_000 } }, 'no connection is made for the page; what was read before is shown with its time');
-  assert.equal(fake.calls.read.length, 0);
-  // Seen in the owner's window on 2026-12-17: figures beside a note saying they were not read — a reading older than ten minutes.
-  fake = furnace({ sessions: [base('idle', 'p1')], readings: { p1: { cpu: { percent: 9 }, at: NOW - RESOURCES_STALE_MS - 1 } } });
-  assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'no_standing_connection', metrics: null }, 'a reading older than ten minutes is not shown beside a note that says it was not read now');
-  assert.equal(fake.calls.read.length, 0);
-  fake = furnace({ sessions: [base('idle', 'p1', { remotePath: '/home/me/a', updatedAt: 1 }), base('newer', 'p1', { remotePath: '/home/me/b', updatedAt: 2 })], standing: { p1: true } });
   assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'read', metrics: { cpu: { percent: 7 }, at: NOW } });
-  assert.deepEqual(fake.calls.read, [{ profile: 'p1', path: '/home/me/b', maxAgeMs: RESOURCES_INTERVAL_MS, priority: 'background', standingOnly: true }], 'the disk is the one the newest Session sits on');
-  fake = furnace({ sessions: [], standing: { p2: true } });
+  assert.deepEqual(fake.calls.read, [{ profile: 'p1', path: '/home/me/proj', maxAgeMs: RESOURCES_INTERVAL_MS, priority: 'background' }], 'on the plugin\x27s usual terms, behind everything else, a minute to a reading');
+  assert.equal((await fake.service.snapshot({ range: '7d' })).hosts[0].state, 'online', 'and the host is online from then on');
+  fake = furnace({ sessions: [base('idle', 'p1', { remotePath: '/home/me/a', updatedAt: 1 }), base('newer', 'p1', { remotePath: '/home/me/b', updatedAt: 2 })], standing: { p1: true } });
+  await fake.service.resources({ profileId: 'p1' });
+  assert.equal(fake.calls.read[0].path, '/home/me/b', 'the disk is the one the newest Session sits on');
+  fake = furnace({ sessions: [] });
   await fake.service.resources({ profileId: 'p2' });
   assert.equal(fake.calls.read[0].path, '/data', 'with no Session, the connection\x27s own root');
   await assert.rejects(fake.service.resources({ profileId: 'nope' }), { code: 'profile_not_found' });
-  // Asked for by hand, an idle host is read even where no connection stands — the connection is the person's own.
+  // Asked for by hand, an idle host is read anew.
   fake = furnace({ sessions: [] });
   assert.deepEqual(await fake.service.resources({ profileId: 'p2', refresh: true }), { reason: 'read', metrics: { cpu: { percent: 7 }, at: NOW } });
   assert.deepEqual(fake.calls.read, [{ profile: 'p2', path: '/data', maxAgeMs: 0 }], 'read anew, on the usual terms of any command');
@@ -256,14 +268,19 @@ test('a host\x27s resources are read only for an idle host, over a connection th
   assert.equal(fake.calls.read.length, 0);
 });
 
-test('a standing connection that gave way while the reading started is no failure of the page, and other failures are the Host\x27s', async () => {
+test('a host that did not answer is said so with ssh\x27s words and known as one that cannot be reached; other failures are the Host\x27s', async () => {
   const fail = code => async () => { throw Object.assign(new Error(code), { code }); };
-  let read = fail('ssh_no_standing_connection');
-  const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox' }], sessions: () => [], activity: {}, standingOf: () => true,
-    hostMetrics: { cached: () => null, readProfile: (...args) => read(...args) }, now: () => NOW });
-  assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'no_standing_connection', metrics: null });
-  read = fail('remote_host_circuit_open');
-  assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null });
+  let read = fail('remote_host_circuit_open');
+  const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox' }], sessions: () => [{ ...base('idle', 'p1'), updatedAt: NOW - HOUR }], activity: { peek: () => ({ events: [], complete: true }), prewarm: () => ({ done: Promise.resolve() }) },
+    standingOf: () => false, hostMetrics: { cached: () => null, readProfile: (...args) => read(...args) }, now: () => NOW });
+  assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null }, 'the scheduler\x27s circuit says so first, and nothing is sent');
+  assert.equal((await service.snapshot({ range: '7d' })).hosts[0].state, 'unknown', 'a host the page has not read yet is not called anything');
   read = fail('ssh_timeout');
-  await assert.rejects(service.resources({ profileId: 'p1' }), { code: 'ssh_timeout' });
+  assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null, error: 'ssh_timeout' }, 'ssh\x27s own code is the word');
+  assert.equal((await service.snapshot({ range: '7d' })).hosts[0].state, 'unreachable', 'and the host is known as one that cannot be reached');
+  read = async () => ({ cpu: { percent: 1 }, at: NOW });
+  assert.equal((await service.resources({ profileId: 'p1' })).reason, 'read');
+  assert.equal((await service.snapshot({ range: '7d' })).hosts[0].state, 'online', 'until it answers again');
+  read = fail('host_metrics_parse_failed');
+  await assert.rejects(service.resources({ profileId: 'p1' }), { code: 'host_metrics_parse_failed' }, 'what is not ssh\x27s is the Host\x27s to answer for');
 });
