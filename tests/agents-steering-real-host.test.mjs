@@ -135,8 +135,8 @@ if (target) {
       let result = null;
       const turn = session.prompt(runWait(agent, seconds), { requestId: rid('wait', tag) }).then(value => { result = { stopReason: value.stopReason }; }, error => { result = { error: describe(error) }; });
       turn.catch(() => {});
-      await step('the tool call being announced', () => settled(() => ofTypes(journal.slice(from), ['tool_call']).length >= 1 || result !== null, 'the Agent announcing its tool call', 150000));
-      return { from, read: () => result, done: () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS) };
+      await step('the tool call being announced', () => settled(() => ofTypes(journal.slice(from), ['tool_call']).length >= 1 || result !== null, 'the Agent announcing its tool call', 150000, { session }));
+      return { from, read: () => result, done: () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS, { session }) };
     };
     t.after(async () => {
       // The plugin lets go first, so the Host never sees its Session end the way a kill ends it.
@@ -215,7 +215,9 @@ if (target) {
     //    queue for a turn of its own once the running turn has ended.
     await turnTest('a message queued while a tool runs is injected into the running turn at the tool boundary, or kept for a turn of its own — as the Agent declares', { timeout: 400000 }, async () => {
       const autoInject = session._autoQueueSteeringSupported();
-      const running = await startWait(20);
+      // Twelve seconds of tool: the message is queued as soon as the tool call is announced and read when the tool
+      // ends; the eight seconds this saves an Agent each came from nothing being watched.
+      const running = await startWait(12);
       const from = running.from;
       const tool = ofTypes(journal.slice(from), ['tool_call'])[0];
       const queuedId = rid('queued');
@@ -232,7 +234,7 @@ if (target) {
       }
       // An automatic injection is recorded as the message itself, delivered `steered` into the running turn.
       const injection = () => journal.slice(from).find(event => event.type === 'user_message' && event.requestId === queuedId && event.delivery === 'steered');
-      await step('the queued message being injected, or the turn ending', () => settled(() => running.read() !== null || injection(), 'the queued message being injected, or the turn ending', 200000));
+      await step('the queued message being injected, or the turn ending', () => settled(() => running.read() !== null || injection(), 'the queued message being injected, or the turn ending', 200000, { session }));
       found.injectedBeforeTurnEnded = !!injection() && running.read() === null;
       const askedBefore = watcher.asked.length;
       await step('the first turn ending', () => running.done());
@@ -258,7 +260,7 @@ if (target) {
         assert.equal(found.injection, null, 'the Host did not inject the message: ' + (session.capabilities.steering.supported ? 'the Agent is not marked for automatic injection' : 'the Agent does not advertise steering'));
         assert.equal(wire.length, 0, 'nothing was sent over _session/steering in the first turn');
         // Kept for a turn of its own: the message is sent as it was queued once the running turn has ended.
-        await step('the queued message being sent as a turn of its own', () => settled(() => session.status === 'ready' && session.queuedMessages().length === 0 && turnsStarted(journal.slice(from)) >= 2, 'the queued message being sent as a turn of its own', PROMPT_LIMIT_MS));
+        await step('the queued message being sent as a turn of its own', () => settled(() => session.status === 'ready' && session.queuedMessages().length === 0 && turnsStarted(journal.slice(from)) >= 2, 'the queued message being sent as a turn of its own', PROMPT_LIMIT_MS, { session }));
         const laterEvents = journal.slice(from);
         const messages = laterEvents.filter(event => event.type === 'user_message');
         assert.equal(messages.length, 2); assert.equal(messages[1].delivery, 'queued'); assert.equal(messages[1].steering, false);
@@ -322,7 +324,7 @@ if (target) {
       const from = journal.length;
       let result = null;
       session.prompt('Count from 1 to 300, one number on each line, and write nothing else.', { requestId: rid('count') }).then(value => { result = { stopReason: value.stopReason }; }, error => { result = { error: describe(error) }; });
-      await step('the turn having begun to answer', () => settled(() => ofTypes(journal.slice(from), ['text', 'thought', 'tool_call']).length >= 1 || result !== null, 'the turn having begun to answer', 150000));
+      await step('the turn having begun to answer', () => settled(() => ofTypes(journal.slice(from), ['text', 'thought', 'tool_call']).length >= 1 || result !== null, 'the turn having begun to answer', 150000, { session }));
       record.steps.cancel = { beganAnswering: ofTypes(journal.slice(from), ['text', 'thought', 'tool_call']).length >= 1, endedBeforeCancel: result }; save();
       assert.equal(result, null, 'the turn is still answering when it is cancelled' + (result ? ': it ended as ' + JSON.stringify(result) : ''));
       const cancelled = await session.cancel();
@@ -357,7 +359,7 @@ if (target) {
       session.prompt('Use your tool for asking the user a question — AskUserQuestion, request_user_input, ask_user, or whichever tool you have for asking the user — to ask me which colour I prefer, teal or amber. Do not answer for me and do not guess: wait for my reply, then reply with exactly ANSWER=<my answer> and nothing else.', { requestId: rid('ask') })
         .then(value => { result = { stopReason: value.stopReason }; }, error => { result = { error: describe(error) }; });
       const askedBefore = watcher.asked.length;
-      await step('a form being asked for, or the turn ending', () => settled(() => journal.slice(from).some(event => event.type === 'elicitation') || result !== null, 'a form being asked for, or the turn ending', PROMPT_LIMIT_MS));
+      await step('a form being asked for, or the turn ending', () => settled(() => journal.slice(from).some(event => event.type === 'elicitation') || result !== null, 'a form being asked for, or the turn ending', PROMPT_LIMIT_MS, { session }));
       const form = journal.slice(from).find(event => event.type === 'elicitation');
       const found = { triggered: !!form, permissionsAnswered: watcher.asked.slice(askedBefore).map(permissionOutcome) };
       if (form) {
@@ -365,11 +367,11 @@ if (target) {
         assert.equal(form.supported, true, 'a form the Host supports');
         found.answer = answerFor(form.requestedSchema);
         found.answered = await session.elicitation({ requestId: form.requestId, action: 'accept', content: found.answer });
-        await step('the turn ending after the form was answered', () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS));
+        await step('the turn ending after the form was answered', () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS, { session }));
         found.resolved = journal.slice(from).filter(event => event.type === 'elicitation_resolved').map(event => ({ action: event.action, content: event.content ?? null }));
         assert.equal(found.resolved[0]?.action, 'accept');
         assert.deepEqual(found.resolved[0]?.content, found.answer, 'the answer was kept as it was given');
-      } else await step('the turn ending', () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS));
+      } else await step('the turn ending', () => settled(() => result !== null, 'the turn ending', PROMPT_LIMIT_MS, { session }));
       found.turn = result; found.text = said(journal.slice(from)).slice(0, 600);
       record.steps.elicitation = found; save();
       if (form) assert.equal(result?.stopReason, 'end_turn', 'the turn ended after the form was answered');
@@ -389,12 +391,13 @@ if (target) {
         let result = null;
         try { session.prompt('Reply with exactly the word OK and nothing else.', { requestId: rid('plain', tag) }).then(value => { result = { stopReason: value.stopReason }; }, error => { result = { error: describe(error) }; }); }
         catch (error) { result = { error: describe(error) }; }
-        await step('a plain message being answered', () => settled(() => result !== null, 'the plain message being answered', PROMPT_LIMIT_MS));
+        await step('a plain message being answered', () => settled(() => result !== null, 'the plain message being answered', PROMPT_LIMIT_MS, { session }));
         return { ...result, text: said(journal.slice(from)).slice(0, 100) };
       };
       for (const [label, attachments] of CONTENT) {
         const verdict = verdictOf(session.capabilities, agent, attachments);
-        const running = await startWait(8, label);
+        // Five seconds of tool: the probe is sent as soon as the tool call is announced, and read when the tool ends.
+        const running = await startWait(5, label);
         const from = running.from;
         let sent;
         // Admitted: through the Host, as a person's steer would go. Refused: past the rule, as it is — unless that
