@@ -231,7 +231,7 @@ DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos"
 `tests/forwards-panel.test.mjs` 默认跳过。它把端口转发面板和「添加工作区」对话框渲染进真实的 DOM：像使用者一样从「添加」打开表单、填写并「保存」，再「启动」「停止」，以及从「⋯」菜单里删除；在对话框里进入文件夹、沿路径跳转、输入路径后按回车列出目录，再创建工作区；也渲染一条带引用的用户消息，核对引用画成气泡上方的卡片；还把侧边聊天面板当作使用者来用：输入问题并发送、看到回答、把选中文字带进输入框再提问、面板离开屏幕后确认远端进程被释放、对话记录保留，重新打开时恢复之前的对话；关闭标签页后记录被清除，再打开是一个新的侧边聊天；每个请求都经由客户端真实的 `api()` 发到插件自己注册的 HTTP 路由，由 Host 作答。它需要 React 和 jsdom，本仓库不依赖它们，装在仓库之外的任意目录即可；Host 需要已安装的 DSH 运行时，所以要用 DSH 自带的 Electron（`DSH_NODE_EXECUTABLE`）运行：
 
 ```bash
-npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@19 react-dom@19 jsdom
+npm install --prefix /tmp/ui-deps --no-audit --no-fund --ignore-scripts react@19 react-dom@19 jsdom@26.1.0
 DSH_UI_DEPS=/tmp/ui-deps node --test tests/forwards-panel.test.mjs
 ```
 
@@ -244,6 +244,8 @@ DSH_UI_DEPS=/tmp/ui-deps node --test tests/forwards-panel.test.mjs
 ```
 
 应用主题的颜色不在导出的页面里（测试填了近似值），下拉框当前选中的值也不会写进去。
+
+`jsdom` 要装 26.1.0：页面测试会读 jsdom 内部的事件实现来模拟可信事件，并用 CSSOM 的 `cssText` 比对样式；jsdom 27 起两处样式序列化变了（`margin-bottom: 0` 变成 `0px`，`background: none` 之后的 `background-image` 被丢掉），29 起连内部事件对象也读不到。装最新版会有三个页面测试失败，和插件代码无关。
 
 浏览器产物为 `lib/client.js`，只有一个模块 factory；不要直接编辑生成文件。候选版可通过 DSH **插件 → 添加插件 → 本地目录**安装。Git 提交和版本标签不等于 npm 发布；安装前请确认包的实际来源与版本。
 
@@ -258,7 +260,7 @@ HTTP 接口统一位于 `/remote-ssh/v3/`，仅使用单层 JSON 信封。它使
 - 不支持密码认证、ACP 原生音频内容块、任意 URI 附件、旧版数据迁移或自动为每个会话分配 worktree。远端终端不在 Windows 本机上提供；搜索需要主机上装有 ripgrep；端口转发不会随重启自动恢复；Git 改动视图只读。音视频文件可以作为普通文件上传，但不保证远端具备解析能力。
 - ACP 只上报 `used/size/cost`，没有原生的 system/tools/messages 上下文细分，也没有每轮 input/output/cache token、token/s 或 LLM/tool 耗时。界面展示当前上下文 token、单段占用比例、回合数与运行状态；会话时长位于统计详情，不冒充执行耗时。费用数据不在界面展示，不伪造缺失指标。
 - DSH 没有公开的通用 Markdown Factory，插件指引也不建议第三方插件加载 `@deepseek-ai/dsh-client-ui-primitives`。回复正文与代码块按所有者的折中直接使用它的 `MarkdownText`（带回退：取不到、缺组件或出错时用插件自己的渲染）；思考正文、工具输出和文件预览使用插件自有的安全 Markdown 子集（不执行 HTML、不内联可执行文档，没有公式与高亮）。应用组件在自己的位置里画出的东西由应用决定：代码块复制失败时没有提示，回复里的图片由应用自己的预览打开（没有缩放按钮、下载原图与失败重试），工作区外或打开失败的路径说明显示在回复之下而不是路径旁边。
-- DSH 当前没有可安全叠加的早期原生 prompt 拒绝接口。正常插件 UI 不切回 DSH 执行，但不能宣称 Host 能阻止 owner 绕过 UI 直接调用原生 `session/prompt`；未使用私有补丁或晚期假 guard。
+- 原生 Agent 不会在远端会话里执行轮次：插件在 Agent 唤醒时（`agent/status` 进入 running，循环打开轮次之前）按 hook 取消并移除待处理的原生输入，`turn/start` 兜底同样取消；插件加载前已开始的轮次由安装扫描取消。绕过插件 UI 直接调用原生 `session/prompt`、定时任务或其它插件发来的输入因此不会进入对话记录（会被丢弃，Host 日志记一条警告），也不会再写出 `system/message` 使日志损坏；但插件加载前已开始的轮次可能已写入第一步，那部分不回滚。已绑定但尚无远端消息的空会话同样视为远端会话；定时提醒转交给远端 Agent 不在支持范围。
 - 会话行左侧的 Agent 图标与状态标记只在应用挂载 `sidebar.session.row.leading` 的行上显示：空白会话（尚未发送第一条消息）、已归档会话和搜索结果里的行不显示；行带有应用自己的状态点（待处理、新消息、实时活动）期间，这一格由应用占用，图标与状态都不显示。
 - 真实 GUI 的明暗主题、焦点、键盘与像素级观感尚未经浏览器人工验收。
 

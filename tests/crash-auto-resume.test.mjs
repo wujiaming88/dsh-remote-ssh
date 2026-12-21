@@ -32,15 +32,16 @@ if (!installed) {
   registerHooks({ resolve(specifier, context, next) {
     return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
   } });
-  const [cordis, sessionModule, dataModule, projectionModule, cacheModule, storage, storageJson, storageDomain, persistence, workspaceModule, agentModule, agentLoopModule, queryModule, titleModule, attachmentModule, fsModule, controllerModule, hostModule, acpModule, autoResumeModule, promptModule, toolsModule, registryModule, defaultModelModule] = await Promise.all([
+  const [cordis, sessionModule, dataModule, projectionModule, cacheModule, storage, storageJson, storageDomain, persistence, workspaceModule, agentModule, agentLoopModule, queryModule, titleModule, attachmentModule, fsModule, controllerModule, hostModule, acpModule, autoResumeModule, promptModule, toolsModule, registryModule, defaultModelModule, llmModule] = await Promise.all([
     import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session-store'), import('@deepseek-ai/dsh-session-data-persisted'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-session-projection-cache'),
     import('@deepseek-ai/dsh-storage'), import('@deepseek-ai/dsh-storage-json'), import('@deepseek-ai/dsh-storage-domain'), import('@deepseek-ai/dsh-session-persistence-jsonl'),
     import('@deepseek-ai/dsh-workspace'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'), import('@deepseek-ai/dsh-session-query'), import('@deepseek-ai/dsh-session-title'),
     import('@deepseek-ai/dsh-attachment-local'), import('@deepseek-ai/dsh-fs-local'), import('@deepseek-ai/dsh-api-session-controller'),
     import('../lib/index.js'), import('../lib/acp.js'), import('@deepseek-ai/dsh-session-auto-resume'), import('@deepseek-ai/dsh-system-prompt'), import('@deepseek-ai/dsh-tools'),
-    import('@deepseek-ai/dsh-tool-registry-native'), import('@deepseek-ai/dsh-agent-default-model'),
+    import('@deepseek-ai/dsh-tool-registry-native'), import('@deepseek-ai/dsh-agent-default-model'), import('@deepseek-ai/dsh-llm'),
   ]);
   const { WorkspaceRegistry } = workspaceModule, { AgentRegistry } = agentModule, { AgentLoop } = agentLoopModule;
+  const { createUserMessage } = llmModule;
   const { SessionQueryEngine } = queryModule, { SessionTitleService } = titleModule;
   const { LocalAttachmentStore } = attachmentModule, { LocalFileSystem } = fsModule;
   const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
@@ -90,7 +91,7 @@ if (!installed) {
     root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
     await root.plugin(defaultModelModule.default, { provider: 'fixture', model: 'native' });
     root.provide('typertGateway', {}); root.provide('typert', { resources: { register() {} }, lookups: { configure() {} }, contexts: { configureHost() {} } });
-    root.provide('fileUploads', { registerAgentResolver() { return () => {}; } });
+    root.provide('fileUploads', { registerAgentResolver() { return () => {}; }, bindPrompt() { return { commit() {}, [Symbol.dispose]() {} }; } });
     await root.plugin(controllerModule.default);
     if (autoResume) await root.plugin(autoResumeModule.default, { policy: 'resume', unsettledPolicy: 'ask', settleMs: 60000, ...autoResumeConfig });
     const post = async (method, body) => {
@@ -206,6 +207,71 @@ if (!installed) {
     assert.equal(answer.session.id, conversationId); assert.equal(answer.session.status, 'ready');
     assert.equal(second.root.sessionProjections.getProjections(live, ['remoteSshRecordedTurns']).values.remoteSshRecordedTurns.remote, true);
     assert.equal(second.model.calls.length, 1, 'no further native model call happens after the plugin took ownership back');
+    await second.root.fiber.dispose();
+  });
+
+  test('a native message sent through the application controller to a bound conversation is refused before its first step, and the log still opens', async t => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'native-turn-guard-bound-')));
+    const roots = []; t.after(async () => { for (const root of roots) { try { await root.fiber.dispose(); } catch {} } });
+    const first = await world(dir, { autoResume: false }); roots.push(first.root); await first.addHost();
+    const id = (await first.root.sessionController.commands.create({ cwd: join(dir, 'mirror') })).sessionId;
+    const selected = await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } });
+    assert.equal(selected.ok, true, JSON.stringify(selected.error ?? null));
+    const live = first.root.sessions.get(id);
+    assert.equal(live.snapshotEvents().some(event => event.type === 'user/message'), false, 'a bound conversation that has recorded no remote message yet');
+    const accepted = await first.root.sessionController.prompt({ sessionId: id, requestId: 'native-1', content: [{ type: 'text', text: 'a native message' }], mode: 'queue' }, new AbortController().signal);
+    assert.equal(accepted.accepted, true);
+    const agent = first.root.agents.get(id);
+    await until(() => agent?.status === 'idle' && live.snapshotEvents().some(event => event.type === 'turn/end' && event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'hook'), 'the native turn to be refused by hook');
+    const events = live.snapshotEvents();
+    assert.equal(first.model.calls.length, 0, 'the native model is never called');
+    assert.equal(events.some(event => ['step/start', 'system/message', 'assistant/message', 'request/header'].includes(event.type)), false, 'no native step, system message or model request is recorded');
+    assert.equal(events.some(event => event.type === 'user/message'), false, 'the refused native message is not recorded');
+    assert.equal(agent.inbox.hasPending, false, 'the refused message is not left in the inbox');
+    assert.equal(events.filter(event => event.type === 'turn/end' && event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'hook').length, 1, 'the native turn ends aborted by hook');
+    await first.root.fiber.dispose();
+    // A fresh Host loads the stored log: a mid-log system/message would make this read refuse the conversation.
+    const second = await world(dir, { autoResume: false }); roots.push(second.root); await second.addHost();
+    const resolved = await second.root.sessionController.resolveAgent(id);
+    assert.equal(resolved.error, undefined, String(resolved.error ?? ''));
+    assert.equal(resolved.agent.status, 'idle');
+    assert.equal(second.model.calls.length, 0, 'the next Host starts no native turn');
+    await second.root.fiber.dispose();
+  });
+
+  test('a scheduled reminder delivered to a remote-recorded conversation is refused, and the remote Agent keeps working', async t => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'native-turn-guard-schedule-')));
+    const roots = []; t.after(async () => { for (const root of roots) { try { await root.fiber.dispose(); } catch {} } });
+    const first = await world(dir, { autoResume: false }); roots.push(first.root); await first.addHost();
+    const id = (await first.root.sessionController.commands.create({ cwd: join(dir, 'mirror') })).sessionId;
+    await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } });
+    const started = await first.post('acpStart', { dshSessionId: id });
+    assert.equal(started.ok, true, JSON.stringify(started.error ?? null));
+    const queued = await first.post('acpQueue', { id: started.session.id, dshSessionId: id, text: 'remote work before the reminder', requestId: 'r1', references: [] });
+    assert.equal(queued.ok, true, JSON.stringify(queued.error ?? null));
+    first.agent.latest().gates.at(-1).resolve({ stopReason: 'end_turn' }); await waitForReady(first, id);
+    const live = first.root.sessions.get(id);
+    assert.ok(live.snapshotEvents().some(event => event.type === 'user/message' && event.data.id.startsWith('remote-acp-turn:')), 'the remote turn is recorded');
+    const agent = first.root.agents.get(id);
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'a scheduled reminder' }], source: { kind: 'schedule' } }));
+    await until(() => agent.status === 'idle' && live.snapshotEvents().some(event => event.type === 'turn/end' && event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'hook'), 'the scheduled native turn to be refused by hook');
+    const events = live.snapshotEvents();
+    assert.equal(first.model.calls.length, 0, 'the native model is never called');
+    assert.equal(events.some(event => event.type === 'step/start' || event.type === 'system/message' || event.type === 'request/header'), false, 'no native step or system message is recorded');
+    assert.equal(events.some(event => event.type === 'user/message' && event.data.source?.kind === 'schedule'), false, 'the refused reminder is not recorded as a message');
+    assert.equal(agent.inbox.hasPending, false, 'the refused reminder is not left in the inbox');
+    const answer = await first.post('acpStart', { dshSessionId: id });
+    assert.equal(answer.status, 200, JSON.stringify(answer.error ?? null)); assert.equal(answer.ok, true);
+    assert.equal(answer.session.id, started.session.id, 'the same remote conversation is still opened');
+    const next = await first.post('acpQueue', { id: started.session.id, dshSessionId: id, text: 'remote work after the reminder', requestId: 'r2', references: [] });
+    assert.equal(next.ok, true, JSON.stringify(next.error ?? null));
+    first.agent.latest().gates.at(-1).resolve({ stopReason: 'end_turn' }); await waitForReady(first, id);
+    assert.equal(first.model.calls.length, 0, 'the conversation keeps running on the remote Agent');
+    assert.ok(live.deriveMessages().some(message => message.content.some(block => block.text === 'remote work after the reminder')), 'the next remote turn is recorded: ' + JSON.stringify(live.snapshotEvents().map(event => [event.type, event.data?.turn, event.data?.source?.kind]).slice(-12)));
+    await first.root.fiber.dispose();
+    const second = await world(dir, { autoResume: false }); roots.push(second.root); await second.addHost();
+    const resolved = await second.root.sessionController.resolveAgent(id);
+    assert.equal(resolved.error, undefined, String(resolved.error ?? ''));
     await second.root.fiber.dispose();
   });
 }
