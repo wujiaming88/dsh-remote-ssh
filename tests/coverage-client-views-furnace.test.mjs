@@ -414,6 +414,50 @@ if (installed && uiDeps) {
     assert.equal($('.rssh-furnace-tile-value[data-missing="true"]').textContent, '—');
     assert.equal(app.calls.filter(([method]) => method === 'overviewHostMetrics').length, 0, 'no host, nothing to read');
   });
+
+  test('a long Session title stays one line with an ellipsis, and its whole text is one hover away', async t => {
+    // Seen in the owner's window on 2026-12-22: a 255-character Session title began with ResponseMetadata JSON and
+    // the title column showed only its first line. It still stays to one line; the app's tooltip shows it whole.
+    const longTitle = '{ "ResponseMetadata": { "RequestId": "' + '0123456789ABCDEF'.repeat(8) + '", "Result": { "Name": "豆包" } }';
+    const data = snapshot();
+    data.running[0].title = longTitle; data.recent[0].title = longTitle; data.attention.failed[0].title = longTitle;
+    // jsdom has no pointer event; the same small stand-in the tooltip test uses carries the pointerType React reads.
+    dom.window.PointerEvent ??= class PointerEvent extends dom.window.MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; } };
+    const priorObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; } observe() {} disconnect() {} };
+    t.after(() => { globalThis.ResizeObserver = priorObserver; });
+    const app = harness({ answers: { overviewSnapshot: data, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const sectionWith = heading => $$('.rssh-furnace-section').find(node => text('h2', node) === heading);
+    const runningTable = $('.rssh-furnace-table', sectionWith('运行中'));
+    const recentTable = $('.rssh-furnace-table', sectionWith('最近结束'));
+    assert.ok(runningTable && recentTable, 'the running and recently ended tables');
+    const titles = [
+      $('td.rssh-furnace-cell-main span.rssh-furnace-session-title', runningTable),
+      $('td.rssh-furnace-cell-main span.rssh-furnace-session-title', recentTable),
+      $('.rssh-furnace-attention-row[data-kind="failed"] .rssh-furnace-session-title'),
+    ];
+    assert.deepEqual(titles.map(node => node?.textContent), [longTitle, longTitle, longTitle], 'the whole title is still in the page, not cut in its text');
+    assert.match(furnaceCss, /\.rssh-furnace-cell-main \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
+    assert.match(furnaceCss, /\.rssh-furnace-attention-title \{[^}]*text-overflow: ellipsis;/);
+    const hover = async node => {
+      await act(async () => { node.dispatchEvent(new dom.window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+    };
+    const leave = node => act(async () => { node.dispatchEvent(new dom.window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })); });
+    for (const title of titles) {
+      assert.equal($('[role="tooltip"]'), null, 'nothing is raised before a hover');
+      await hover(title);
+      const tip = $('[role="tooltip"]');
+      assert.ok(tip, 'the title raises the app\'s tooltip');
+      assert.equal(tip.textContent, longTitle, 'with the whole title');
+      await leave(title);
+      assert.equal($('[role="tooltip"]'), null, 'and it is put away when the pointer leaves');
+    }
+  });
 } else {
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);
