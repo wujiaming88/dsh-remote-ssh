@@ -702,4 +702,23 @@ if (!installed) {
       assert.deepEqual([state.ok, state.session.status, state.session.lifecycle, state.session.detached], [true, 'ready', 'active', false]);
     } finally { await f.close(); }
   });
+
+  test('the image routes apply registers reach their stores through the timer made in apply, not a timer that exists only inside createHost', async t => {
+    const f = await fixture(t);
+    try {
+      const { native } = await f.start('image-route-timer');
+      const before = (await f.post('hostMetrics', { sessionId: native.id })).latency?.['image.read']?.count ?? 0;
+      for (const [path, code] of [
+        ['/message-image?index=0', 'invalid_message_identity'],
+        ['/output-image?fromSeq=1&throughSeq=1', 'invalid_image_request'],
+        ['/tool-image?seq=1', 'invalid_image_request'],
+      ]) {
+        const answer = await f.call(path, { method: 'GET' });
+        assert.equal(answer.status, 404, path);
+        assert.equal(answer.payload.error.code, code, path + ': the handler reached the store, not an undefined timer');
+      }
+      const after = await f.post('hostMetrics', { sessionId: native.id });
+      assert.equal((after.latency?.['image.read']?.count ?? 0) - before, 3, 'each read is timed by the wrapper the three routes share');
+    } finally { await f.close(); }
+  });
 }
