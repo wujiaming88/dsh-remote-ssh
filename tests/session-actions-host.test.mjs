@@ -170,6 +170,19 @@ if (!installed) {
       assert.equal(f.calls.resume, 0); assert.equal(f.calls.fork, 0); assert.equal(f.calls.title.length, 0); assert.equal(f.modelCalls(), 0);
     } finally { await f.close(); }
   });
+  test('a cold menu still resolves when the stored title cannot be read', async () => {
+    const f = await fixture();
+    try {
+      await f.unloadNative();
+      const original = f.root.sessionQuery.readTitle;
+      f.root.sessionQuery.readTitle = async () => { throw new Error('stored log is corrupt'); };
+      try {
+        const result = await f.actions.api.sessionActions({ sessionId: f.native.id });
+        assert.equal(result.ok, true); assert.equal(result.title, null); assert.equal(result.remote, true);
+        assert.equal(result.canCopy, true);
+      } finally { f.root.sessionQuery.readTitle = original; }
+    } finally { await f.close(); }
+  });
   test('scoped Cordis rename accepts the canonical title and pin remains native', async () => {
     const f = await fixture({ scopedContext: true });
     try {
