@@ -107,6 +107,10 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
   assert.doesNotMatch(source, /ui\.SelectField/);
   assert.match(source, /type: 'submit'/); assert.match(source, /role: 'alert'/);
   assert.match(source, /invalidPermission\s*=\s*!!form\.type/); assert.match(source, /invalidPermission\s*\|\| form\.permission === 'bypass'/);
+  // The screen names both choices with short labels and keeps its own prose to a line that is read at a glance.
+  assert.match(source, /'session\.setup\.agentField': 'Agent'/); assert.match(source, /'session\.setup\.permissionField': '权限模式'/);
+  assert.match(source, /'session\.setup\.description': '选择 Agent 和权限'/); assert.match(source, /'session\.setup\.fixed': '开始后不可更换 Agent。'/);
+  assert.doesNotMatch(source, /不会改变工作区或其他会话/);
   assert.match(source, /session\.setup\.riskAcknowledge.*permissionMessageKey\(form\.type, 'bypass'\)/s);
   assert.match(source, /backend.archived === true/); assert.match(source, /return \(\) => selection.dispose\(\)/);
   assert.doesNotMatch(source, /acpStart|acpResume|new SessionClient|@deepseek-ai\/dsh-client|#[0-9a-fA-F]{3,8}/);

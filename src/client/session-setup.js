@@ -12,11 +12,13 @@ export const messages = {
     'session.setup.loadingHint': '正在确认工作区与会话配置。',
     'session.setup.loadFailed': '无法读取远端会话配置',
     'session.setup.title': '新建远端会话',
-    'session.setup.description': '为此会话选择 Agent 和权限，不会改变工作区或其他会话。',
+    'session.setup.description': '选择 Agent 和权限',
+    'session.setup.agentField': 'Agent',
+    'session.setup.permissionField': '权限模式',
     'session.setup.choose': '请选择 Agent',
     'session.setup.invalid': '请选择 Agent 和有效的权限模式。',
     'session.setup.start': '开始会话',
-    'session.setup.fixed': '选择后，Agent 将绑定到此会话；使用其他 Agent 可点击顶部「新建会话」。',
+    'session.setup.fixed': '开始后不可更换 Agent。',
     'session.setup.new': '新建会话',
     'session.setup.newHint': '在同一工作区新建独立会话，重新选择 Agent；当前会话保留。',
     'session.setup.archived': '此会话已归档，请先取消归档再选择 Agent。',
@@ -44,11 +46,13 @@ export const messages = {
     'session.setup.loadingHint': 'Checking workspace and session configuration.',
     'session.setup.loadFailed': 'Could not load remote session configuration',
     'session.setup.title': 'New remote session',
-    'session.setup.description': 'Choose the Agent and permissions for this session without changing the workspace or other sessions.',
+    'session.setup.description': 'Choose an Agent and permissions',
+    'session.setup.agentField': 'Agent',
+    'session.setup.permissionField': 'Permission mode',
     'session.setup.choose': 'Choose an Agent',
     'session.setup.invalid': 'Choose an Agent and a valid permission mode.',
     'session.setup.start': 'Start session',
-    'session.setup.fixed': 'The Agent is fixed after selection. Use New session in the header to choose another Agent.',
+    'session.setup.fixed': 'The Agent cannot be changed after starting.',
     'session.setup.new': 'New session',
     'session.setup.newHint': 'Create a separate session in this workspace and choose its Agent. The current session is preserved.',
     'session.setup.archived': 'This session is archived. Unarchive it before choosing an Agent.',
@@ -72,19 +76,25 @@ export const messages = {
 };
 const css = `
 .rssh-session-setup{flex:1;min-height:0;overflow:auto;padding:32px 24px;display:flex;align-items:safe center;justify-content:center}
-.rssh-session-setup-form{width:100%;max-width:640px;box-sizing:border-box}
-.rssh-session-setup-hero{text-align:center;margin-bottom:24px}
-.rssh-session-setup-hero h2{font-size:24px;line-height:32px;font-weight:600;margin:0 0 8px}
-/* The panel sits on the conversation's own surface (--dsw-alias-bg-base, styles.css .rssh-conversation). 0.3.0 names no bg-primary. */
-.rssh-session-setup-panel{padding:16px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-xl);background:var(--dsw-alias-bg-base)}
-.rssh-session-setup-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-.rssh-session-setup-workspace{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:260px;height:28px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px}
-.rssh-session-setup-workspace span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rssh-session-setup-permission{margin-left:auto}
-.rssh-session-setup-note{margin-top:12px;color:var(--dsw-alias-label-secondary);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.rssh-session-setup-fixed{margin-top:16px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-.rssh-session-setup-actions{display:flex;justify-content:flex-end;padding-top:16px}
-@media(max-width:560px){.rssh-session-setup{padding:20px 12px}.rssh-session-setup-permission{margin-left:0}.rssh-session-setup-workspace{max-width:100%}}
+.rssh-session-setup-form{width:100%;max-width:var(--dsh-composer-card-max-width,640px);box-sizing:border-box;margin:auto}
+.rssh-session-setup-hero{text-align:center;margin-bottom:20px}
+.rssh-session-setup-hero h2{font-size:26px;line-height:32px;font-weight:500;margin:0}
+.rssh-session-setup-hero .rssh-flow-muted{margin:4px 0 0;font-size:14px;line-height:22px}
+.rssh-session-setup-workspace{display:flex;align-items:flex-start;gap:8px;min-width:0;max-width:100%;margin:0 0 12px;padding:0 8px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
+.rssh-session-setup-workspace > svg{flex:none;margin-top:1px;color:var(--dsw-alias-label-tertiary)}
+.rssh-session-setup-workspace-path{flex:1;min-width:0;color:var(--dsw-alias-label-secondary);font-family:var(--ds-font-family-code, ui-monospace, monospace);font-size:12px;line-height:18px;white-space:normal;overflow-wrap:anywhere}
+/* The app's own composer surface: radius, fill and elevation as DSH 0.3.0 InputBar draws them. */
+.rssh-session-setup-panel{display:flex;flex-direction:column;gap:12px;padding:14px 16px 12px;border:0;border-radius:var(--dsw-radius-panel);background:var(--dsw-specific-input-major);--dsw-elevation-stroke-color:var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-soft)}
+.rssh-session-setup-chips{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;min-width:0}
+.rssh-session-setup-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.rssh-session-setup-field-label{padding-left:10px;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.rssh-session-setup-field .rssh-selector{box-sizing:border-box;width:100%;max-width:none;justify-content:flex-start;text-align:left}
+.rssh-session-setup-field .rssh-selector > .rssh-selector-label{flex:1;text-align:left}
+.rssh-session-setup-field .rssh-selector > svg:last-child{flex:none;margin-left:auto}
+.rssh-session-setup-note{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
+.rssh-session-setup-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.rssh-session-setup-fixed{flex:1;min-width:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+@media(max-width:560px){.rssh-session-setup{padding:20px 12px}.rssh-session-setup-chips{grid-template-columns:1fr}.rssh-session-setup-actions{flex-wrap:wrap}.rssh-session-setup-actions .rssh-native-button{margin-left:auto}}
 `;
 
 export function SessionSetup({ backend, onSelected }) {
@@ -144,21 +154,27 @@ export function SessionSetup({ backend, onSelected }) {
       h('div', { className: 'rssh-session-setup-hero' },
         h('h2', null, t('session.setup.title')),
         h('p', { className: 'rssh-flow-muted' }, t('session.setup.description'))),
+      h('div', { className: 'rssh-session-setup-workspace', title: backend.workspace.remotePath, 'aria-label': `${t('session.setup.workspace')}: ${backend.workspace.remotePath}` },
+        h(NativeIcon, { name: 'folder', size: 16 }),
+        h('span', { className: 'rssh-session-setup-workspace-path', dir: 'ltr' }, backend.workspace.remotePath)),
       h('div', { className: 'rssh-session-setup-panel' },
         h('div', { className: 'rssh-session-setup-chips' },
-          h('span', { className: 'rssh-session-setup-workspace', title: backend.workspace.remotePath, 'aria-label': `${t('session.setup.workspace')}: ${backend.workspace.remotePath}` },
-            h(NativeIcon, { name: 'folder', size: 16 }), h('span', null, backend.workspace.remotePath)),
-          h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start',
-            // The trigger carries the chosen Agent's own mark; before one is chosen, the app's own mark of an Agent, as before.
-            icon: form.type ? h(AgentMark, { agent: form.type }) : h(NativeIcon, { name: 'agent-preset-outline', size: 16 }), onChange: value => change('type', value) }),
-          permissionControl),
+          h('div', { className: 'rssh-session-setup-field' },
+            h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.agentField')),
+            h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start',
+              // The trigger carries the chosen Agent's own mark; before one is chosen, the app's own mark of an Agent, as before.
+              icon: form.type ? h(AgentMark, { agent: form.type }) : h(NativeIcon, { name: 'agent-preset-outline', size: 16 }), onChange: value => change('type', value) })),
+          h('div', { className: 'rssh-session-setup-field' },
+            h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.permissionField')),
+            permissionControl)),
         form.type === 'pi' ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.piPermission')) : null,
         permissionScopeKey(form.type) ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t(permissionScopeKey(form.type))) : null,
-        h('div', { className: 'rssh-session-setup-note rssh-session-setup-fixed' }, t('session.setup.fixed')),
         backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
         error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null,
-        h('div', { className: 'rssh-session-setup-actions' }, h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
-          disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))),
+        h('div', { className: 'rssh-session-setup-actions' },
+          h('span', { className: 'rssh-session-setup-fixed' }, t('session.setup.fixed')),
+          h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
+            disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))),
       h(ui.Modal, { open: confirmation, onClose: cancelConfirmation,
         title: t('session.setup.riskTitle', { mode: t(permissionMessageKey(form.type, 'bypass')) }),
         description: t('rssh.flow.bypassWarning'), closeLabel: t('rssh.flow.close'),
