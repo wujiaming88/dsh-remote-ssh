@@ -126,10 +126,26 @@ th.rssh-fx-num { text-align: right; }
 .rssh-furnace-stats { display: flex; flex-direction: column; gap: 20px; }
 .rssh-furnace-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 12px; }
 .rssh-furnace-tile { padding: 14px 16px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--fx-shadow); min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.rssh-furnace-tile-label { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); }
+.rssh-furnace-tile-label { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: -2px 0 -2px -4px; border-radius: 6px; color: var(--dsw-alias-label-tertiary); cursor: default; }
+.rssh-furnace-tile-label:hover, .rssh-furnace-tile-label:focus-visible { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
+.rssh-furnace-tile-label:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .rssh-furnace-tile-value { font-size: 24px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .rssh-furnace-tile-value[data-missing="true"] { color: var(--dsw-alias-label-tertiary); font-weight: 500; }
 .rssh-furnace-tile-detail { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-secondary); line-height: 1.45; }
+
+/* The six metrics end in a small ring: a share by Agent, the token split, or the mean against the longest turn. */
+.rssh-fx-stat-visual { margin-top: auto; padding-top: 5px; min-height: 49px; display: flex; align-items: center; }
+.rssh-fx-donut-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.rssh-fx-donut { display: block; flex: none; width: 44px; height: 44px; }
+.rssh-fx-donut-track { fill: none; stroke: var(--dsw-alias-border-l1); stroke-width: 5; }
+.rssh-fx-donut-part { fill: none; stroke-width: 5; }
+.rssh-fx-duration-arc { fill: none; stroke: var(--dsw-alias-state-business-primary); stroke-width: 5; stroke-linecap: round; }
+.rssh-fx-duration-median { stroke: var(--dsw-alias-label-secondary); stroke-width: 2; stroke-linecap: round; }
+.rssh-fx-donut-legend { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
+.rssh-fx-donut-key { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
+.rssh-fx-donut-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.rssh-fx-donut-name { overflow: hidden; text-overflow: ellipsis; max-width: 88px; }
+.rssh-fx-donut-count { margin-left: auto; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 .rssh-fx-breakdown { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--fx-shadow); }
 .rssh-fx-breakdown-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .rssh-fx-breakdown .rssh-furnace-empty { margin-bottom: 8px; }

@@ -24,7 +24,8 @@ import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, res
 const REFRESH_MS = 15 * 1000, TICK_MS = 1000;
 // The colours that tell the Agents apart, each one the fallback of the theme variable of its index (furnace.css).
 const AGENT_FALLBACKS = ['hsl(215 85% 56%)', 'hsl(160 62% 38%)', 'hsl(30 88% 52%)', 'hsl(272 58% 58%)', 'hsl(345 70% 56%)', 'hsl(50 80% 48%)', 'hsl(190 70% 48%)', 'hsl(320 60% 55%)', 'hsl(100 45% 45%)'];
-const agentStyle = index => ({ '--fx-agent-color': `var(--fx-agent-${index % 5}, ${AGENT_FALLBACKS[index % AGENT_FALLBACKS.length]})` });
+const agentColor = index => `var(--fx-agent-${index % 5}, ${AGENT_FALLBACKS[index % AGENT_FALLBACKS.length]})`;
+const agentStyle = index => ({ '--fx-agent-color': agentColor(index) });
 const timeText = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const elapsedText = ms => { const total = Math.round(ms / 1000); return total < 60 ? `${total}s` : total < 3600 ? `${Math.floor(total / 60)}m ${total % 60}s` : `${Math.floor(total / 3600)}h ${Math.floor(total % 3600 / 60)}m`; };
 const stopReasonText = (reason, t) => ['end_turn', 'error', 'cancelled', 'aborted'].includes(reason) ? t(`furnace.stopReason.${reason}`) : typeof reason === 'string' && reason ? reason : t('furnace.stopReason.other');
@@ -147,9 +148,89 @@ function RunningTable({ rows, names, t, now, open }) {
     })));
 }
 
-function Tile({ label, value, detail, missing }) {
-  return h('div', { className: 'rssh-furnace-tile' }, h('div', { className: 'rssh-furnace-tile-label' }, label),
-    h('div', { className: 'rssh-furnace-tile-value', 'data-missing': missing ? 'true' : 'false' }, value), detail ? h('div', { className: 'rssh-furnace-tile-detail', title: detail }, detail) : null);
+const STAT_ICONS = { sessions: 'message', turns: 'refresh', average: 'clock', asks: 'permission', toolCalls: 'tool', tokens: 'usage' };
+
+/** The label is an icon: its name and a one-line explanation are the tooltip rather than another line of text. */
+function StatIcon({ kind, label, t }) {
+  const tip = `${label} · ${t(`furnace.stats.${kind}Hint`)}`;
+  return h(ui.Tooltip, { label: tip, side: 'top', align: 'start', delayMs: 400 },
+    h('span', { className: 'rssh-furnace-tile-label', role: 'img', tabIndex: 0, 'aria-label': tip, 'data-icon': STAT_ICONS[kind] },
+      h(NativeIcon, { name: STAT_ICONS[kind], size: 16 })));
+}
+
+/** A part-to-whole ring: one arc per slice, with a gap only when there is more than one slice. */
+function Donut({ parts, label }) {
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  let offset = 0;
+  return h('svg', { className: 'rssh-fx-donut', viewBox: '0 0 44 44', role: 'img', 'aria-label': label },
+    h('circle', { className: 'rssh-fx-donut-track', cx: 22, cy: 22, r: 16 }),
+    h('g', { transform: 'rotate(-90 22 22)' }, parts.map(part => {
+      const share = part.value / total * 100;
+      const gap = parts.length > 1 ? Math.min(1.5, share * .25) : 0;
+      const length = Math.max(.5, share - gap);
+      const arc = h('circle', { key: part.key, className: 'rssh-fx-donut-part', 'data-part': part.key, cx: 22, cy: 22, r: 16,
+        pathLength: 100, strokeDasharray: `${length} ${100 - length}`, strokeDashoffset: -offset, style: { stroke: part.color } });
+      offset += share;
+      return arc;
+    })));
+}
+
+function DonutLegend({ parts }) {
+  return h('div', { className: 'rssh-fx-donut-legend' }, parts.map(part =>
+    h('span', { key: part.key, className: 'rssh-fx-donut-key' },
+      h('span', { className: 'rssh-fx-donut-dot', 'aria-hidden': 'true', style: { background: part.color } }),
+      h('span', { className: 'rssh-fx-donut-name' }, part.name),
+      h('span', { className: 'rssh-fx-donut-count' }, part.display))));
+}
+
+function shareSummary(label, parts) {
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  return `${label} · ${parts.map(part => `${part.name} ${Math.round(part.value / total * 100)}%`).join(' · ')}`;
+}
+
+/** The slices a field has by Agent, from the same rows the breakdown table uses. Nothing to show means no ring. */
+function AgentShare({ rows, field, label, t }) {
+  const parts = rows.filter(row => row[field] > 0).map(row => ({ key: row.key, value: row[field], display: String(row[field]),
+    name: row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key, color: agentColor(agentOrder(row.key)) }))
+    .sort((left, right) => right.value - left.value || (left.key < right.key ? -1 : 1));
+  if (!parts.length) return null;
+  return h('div', { className: 'rssh-fx-donut-wrap' },
+    h(Donut, { parts, label: shareSummary(label, parts) }), h(DonutLegend, { parts }));
+}
+
+/** Input and output only, the same basis as the total above it; a cache share is never invented here. */
+function TokenShare({ tokens, t }) {
+  const parts = [
+    { key: 'input', value: tokens.input || 0, display: formatCompactTokens(tokens.input || 0), name: t('furnace.stats.input', { n: '' }).trim(),
+      color: 'var(--dsw-alias-state-business-primary)' },
+    { key: 'output', value: tokens.output || 0, display: formatCompactTokens(tokens.output || 0), name: t('furnace.stats.output', { n: '' }).trim(),
+      color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-state-business-primary))' }
+  ].filter(part => part.value > 0);
+  if (!parts.length) return null;
+  return h('div', { className: 'rssh-fx-donut-wrap' },
+    h(Donut, { parts, label: shareSummary(t('furnace.stats.tokens'), parts) }), h(DonutLegend, { parts }));
+}
+
+/** The mean against the longest measured turn, with the median on the rim as well. */
+function DurationRing({ durations, t }) {
+  if (!durations || !Number.isFinite(durations.maxMs) || durations.maxMs <= 0 || !Number.isFinite(durations.averageMs)) return null;
+  const share = Math.max(0, Math.min(100, durations.averageMs / durations.maxMs * 100));
+  const median = Number.isFinite(durations.medianMs) ? Math.max(-90, Math.min(270, durations.medianMs / durations.maxMs * 360 - 90)) : null;
+  const summary = t('furnace.stats.averageRange', { average: elapsedText(durations.averageMs),
+    median: Number.isFinite(durations.medianMs) ? elapsedText(durations.medianMs) : '—', max: elapsedText(durations.maxMs) });
+  return h('svg', { className: 'rssh-fx-donut', viewBox: '0 0 44 44', role: 'img', 'aria-label': summary },
+    h('circle', { className: 'rssh-fx-donut-track', cx: 22, cy: 22, r: 16 }),
+    h('circle', { className: 'rssh-fx-duration-arc', cx: 22, cy: 22, r: 16, pathLength: 100,
+      strokeDasharray: `${share} 100`, transform: 'rotate(-90 22 22)' }),
+    median === null ? null : h('line', { className: 'rssh-fx-duration-median', x1: 22, y1: .5, x2: 22, y2: 5,
+      transform: `rotate(${median} 22 22)` }));
+}
+
+function Tile({ kind, label, t, value, detail, missing, visual }) {
+  return h('div', { className: 'rssh-furnace-tile', 'data-kind': kind }, h(StatIcon, { kind, label, t }),
+    h('div', { className: 'rssh-furnace-tile-value', 'data-missing': missing ? 'true' : 'false' }, value),
+    detail ? h('div', { className: 'rssh-furnace-tile-detail', title: detail }, detail) : null,
+    visual ? h('div', { className: 'rssh-fx-stat-visual' }, visual) : null);
 }
 
 /** Six figures, the breakdown by Agent or by model, and the chart of turns by day and Agent; nothing where nothing was measured. */
@@ -158,21 +239,23 @@ function Statistics({ stats, t, range }) {
   const average = averageTurn(stats), tokens = tokenTotals(stats), chart = chartModel(stats), last = chart.days.length - 1;
   const noTokens = tokens.input === null && tokens.output === null;
   const rows = breakdownRows(stats, by);
+  const agentRows = breakdownRows(stats, 'agent');
+  const shared = field => h(AgentShare, { rows: agentRows, field, label: t(`furnace.stats.${field}`), t });
   const words = { agent: t('furnace.breakdown.byAgent'), model: t('furnace.breakdown.byModel') };
   const dash = h(Dash);
   return h('div', { className: 'rssh-furnace-stats' },
     h('div', { className: 'rssh-furnace-tiles' },
-      h(Tile, { label: t('furnace.stats.sessions'), value: stats.sessions }),
-      h(Tile, { label: t('furnace.stats.turns'), value: stats.turns, detail: stats.failedTurns ? t('furnace.stats.failed', { n: stats.failedTurns }) : null }),
-      h(Tile, { label: t('furnace.stats.average'), value: average || dash, missing: !average,
-        detail: stats.durations ? `p50 ${elapsedText(stats.durations.medianMs)} · n = ${stats.durations.count}` : null }),
-      h(Tile, { label: t('furnace.stats.asks'), value: stats.asks, detail: stats.asks ? t('furnace.stats.asksDetail', { count: stats.asks, wait: stats.waits ? elapsedText(stats.waits.averageMs) : '—' }) : null }),
-      h(Tile, { label: t('furnace.stats.toolCalls'), value: stats.toolCalls }),
-      h(Tile, { label: t('furnace.stats.tokens'), value: noTokens ? dash : formatCompactTokens((tokens.input || 0) + (tokens.output || 0)), missing: noTokens,
+      h(Tile, { kind: 'sessions', label: t('furnace.stats.sessions'), t, value: stats.sessions, visual: shared('sessions') }),
+      h(Tile, { kind: 'turns', label: t('furnace.stats.turns'), t, value: stats.turns, detail: stats.failedTurns ? t('furnace.stats.failed', { n: stats.failedTurns }) : null, visual: shared('turns') }),
+      h(Tile, { kind: 'average', label: t('furnace.stats.average'), t, value: average || dash, missing: !average,
+        detail: stats.durations ? t('furnace.stats.averageDetail', { median: elapsedText(stats.durations.medianMs), n: stats.durations.count }) : null, visual: h(DurationRing, { durations: stats.durations, t }) }),
+      h(Tile, { kind: 'asks', label: t('furnace.stats.asks'), t, value: stats.asks, detail: stats.asks ? t('furnace.stats.asksDetail', { count: stats.asks, wait: stats.waits ? elapsedText(stats.waits.averageMs) : '—' }) : null, visual: shared('asks') }),
+      h(Tile, { kind: 'toolCalls', label: t('furnace.stats.toolCalls'), t, value: stats.toolCalls, visual: shared('toolCalls') }),
+      h(Tile, { kind: 'tokens', label: t('furnace.stats.tokens'), t, value: noTokens ? dash : formatCompactTokens((tokens.input || 0) + (tokens.output || 0)), missing: noTokens,
         detail: noTokens ? null : [t('furnace.stats.tokensDetail', { input: formatCompactTokens(tokens.input ?? 0), output: formatCompactTokens(tokens.output ?? 0) }),
           tokens.cachedRead !== null ? t('furnace.stats.cacheRead', { n: formatCompactTokens(tokens.cachedRead) }) : null,
           tokens.cachedWrite !== null && tokens.cachedWrite > 0 ? t('furnace.stats.cacheWrite', { n: formatCompactTokens(tokens.cachedWrite) }) : null,
-          t('furnace.stats.tokenTurns', { n: stats.tokens.turns })].filter(Boolean).join(' · ') })),
+          t('furnace.stats.tokenTurns', { n: stats.tokens.turns })].filter(Boolean).join(' · '), visual: h(TokenShare, { tokens, t }) })),
     h('div', { className: 'rssh-fx-breakdown' },
       h('div', { className: 'rssh-fx-breakdown-head' },
         h('h3', { className: 'rssh-fx-subtitle' }, t('furnace.breakdown.title')),
