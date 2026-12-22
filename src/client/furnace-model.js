@@ -90,11 +90,29 @@ export function chartModel(stats) {
   return { agents: agents.map(agent => ({ agent, index: agentOrder(agent) })), max: Math.max(max, 1), days, total: stats.turns || 0 };
 }
 
-/** The last twelve hours of a host as bars, each a share of the busiest hour. */
-export function sparkline(hourly) {
+/** The most dots the twelve-hour rhythm draws in one hour; a busier hour keeps the rest in `extra`. */
+export const RHYTHM_MAX_DOTS = 4;
+
+/** The last twelve hours of a host as a unit chart: one dot for each turn, in the hour it ended. A few turns read
+ * as a few dots, not as full-height bars; a busy hour stops at RHYTHM_MAX_DOTS dots and names the rest in `extra`.
+ * `count` is always the exact number for that hour, so a label is never built from the capped number of dots. */
+export function turnRhythm(hourly) {
   if (!Array.isArray(hourly) || !hourly.length) return [];
-  const max = Math.max(1, ...hourly.map(value => nonnegative(value) ?? 0));
-  return hourly.map((value, index) => ({ index, value: nonnegative(value) ?? 0, percent: Math.round((nonnegative(value) ?? 0) / max * 100) }));
+  return hourly.map((value, index) => {
+    const count = nonnegative(value) ?? 0;
+    return { index, count, dots: Math.min(count, RHYTHM_MAX_DOTS), extra: Math.max(0, count - RHYTHM_MAX_DOTS) };
+  });
+}
+
+/** How many turns a turnRhythm covers — the last twelve hours, not the calendar day. */
+export function rhythmTotal(rhythm) {
+  return rhythm.reduce((sum, hour) => sum + hour.count, 0);
+}
+
+/** One numeric field of a stats` byDay series, for the small trend beside a metric: [] when it was not given. */
+export function dailyValues(stats, field) {
+  if (!Array.isArray(stats?.byDay)) return [];
+  return stats.byDay.map(day => nonnegative(day?.[field]) ?? 0);
 }
 
 /** How long a turn took on average, in the words the composer uses; "—" where no turn was measured. */

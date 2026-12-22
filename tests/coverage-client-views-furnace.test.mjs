@@ -21,7 +21,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, sparkline, takeResources, takeSnapshot, tokenTotals } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnRhythm, rhythmTotal, RHYTHM_MAX_DOTS, dailyValues, takeResources, takeSnapshot, tokenTotals } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -42,7 +42,7 @@ const NOW = Date.now(), HOUR = 60 * 60 * 1000;
 // ---- furnace-model.js -----------------------------------------------------------------------------------------
 
 const snapshot = () => ({ ok: true, generatedAt: NOW, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
-  hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, hourly: [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], turnsToday: 7, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
+  hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, hourly: [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
     { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, hourly: new Array(12).fill(0), turnsToday: 0, latest: null }],
   running: [{ sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'Fix the login', profileId: 'p1', agent: 'claude', agentLabel: 'Claude Code', bucket: 'running', since: NOW - 125_000, waitingSince: null, waitingFor: null, tool: 'npm test', context: { used: 50_000, size: 200_000, percent: 25 } },
     { sessionId: 'acp_b', dshSessionId: 'dsh-b', title: null, profileId: 'p1', agent: 'codex', agentLabel: 'Codex', bucket: 'waiting', since: NOW - 200_000, waitingSince: NOW - 40_000, waitingFor: 'Write', tool: null, context: { used: null, size: null, percent: null } }],
@@ -133,10 +133,19 @@ test('the chart: one bar per day of the range, cut into the Agents\' shares, col
 });
 
 test('the small chart of a host, the figures of the statistics, the header and the rows', () => {
-  assert.deepEqual(sparkline([0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3]).map(hour => hour.percent), [0, 33, 67, 33, 0, 0, 0, 0, 0, 0, 0, 100]);
-  assert.deepEqual(sparkline([null, 'x', -1]).map(hour => hour.value), [0, 0, 0]);
-  assert.deepEqual(sparkline([]), []);
-  assert.deepEqual(sparkline(null), []);
+  const rhythm = turnRhythm([0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
+  assert.deepEqual(rhythm.map(hour => hour.count), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'the exact count of each hour');
+  assert.deepEqual(rhythm.map(hour => hour.dots), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'one dot per turn when the hour is not busy');
+  assert.equal(rhythmTotal(rhythm), 7, 'the twelve-hour total, not the calendar-day count');
+  assert.deepEqual(turnRhythm([null, 'x', -1]).map(hour => hour.count), [0, 0, 0]);
+  assert.deepEqual(turnRhythm([]), []);
+  assert.deepEqual(turnRhythm(null), []);
+  const busy = turnRhythm([9])[0];
+  assert.deepEqual([busy.count, busy.dots, busy.extra], [9, RHYTHM_MAX_DOTS, 9 - RHYTHM_MAX_DOTS], 'a busy hour keeps its extra turns, never lost');
+  assert.deepEqual(dailyValues(snapshot().stats, 'turns'), [0, 0, 0, 0, 0, 5, 7]);
+  assert.deepEqual(dailyValues(snapshot().stats, 'toolCalls'), [0, 0, 0, 0, 0, 12, 18]);
+  assert.deepEqual(dailyValues(null, 'turns'), []);
+  assert.deepEqual(dailyValues({ byDay: [{ turns: 4, toolCalls: -1 }] }, 'toolCalls'), [0]);
   assert.equal(averageTurn(snapshot().stats), '1m 20s');
   assert.equal(averageTurn({ durations: null }), null);
   assert.equal(averageTurn(null), null);
@@ -250,22 +259,34 @@ if (installed && uiDeps) {
     await settle(); await settle(); await settle();
     assert.equal($('.rssh-fx-skeleton'), null);
     assert.equal(text('.rssh-furnace-title'), '炼丹炉');
-    assert.deepEqual($$('.rssh-furnace-count').map(node => [node.textContent, $('b', node).textContent]), [['运行中2', '2'], ['待处理2', '2'], ['机器在线1', '1']], 'a label and its figure apart, the figure in its own weight');
+    assert.deepEqual($$('.rssh-furnace-count').map(node => [node.textContent, $('b', node).textContent]), [['2 运行中', '2'], ['2 待处理', '2'], ['1 机器在线', '1']], 'the figure leads its label, without a box around it');
     assert.deepEqual($$('.rssh-furnace-attention-row').map(node => [node.dataset.kind, $('.rssh-furnace-attention-title', node).textContent]), [['waiting', '未命名会话'], ['failed', 'Broken'], ['unreachable', 'devbox2']]);
     assert.match(text('.rssh-furnace-attention-row'), /等待你允许「Write」，已等待 4\ds/);
     assert.equal($$('.rssh-furnace-host').length, 2);
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-name'), 'devbox');
     assert.equal($('.rssh-furnace-host').dataset.state, 'online');
     assert.equal($('.rssh-furnace-host .rssh-furnace-host-state').textContent, '在线');
-    assert.equal($$('.rssh-fx-spark > span', $('.rssh-furnace-host')).filter(node => node.style.display !== 'none').length, 4, 'the hours with a turn have a bar; the empty hours no dash');
+    assert.equal($$('.rssh-fx-rhythm-col', $('.rssh-furnace-host')).length, 12, 'twelve hour slots in the rhythm');
+    assert.equal($$('.rssh-fx-rhythm-dot', $('.rssh-furnace-host')).length, 7, 'one dot per turn: 1 + 2 + 1 + 3');
+    assert.equal(text('.rssh-fx-spark-label', $('.rssh-furnace-host')), '过去 12 小时 7 轮', 'the label sums the twelve hours, not the 99 turnsToday');
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '有会话在运行，未读取');
     assert.deepEqual($$('.rssh-fx-chip', $('.rssh-furnace-host')).map(node => node.textContent), ['运行 1', '空闲 2', '休眠 1'], 'its Sessions as chips, the running ones marked');
+    assert.deepEqual($$('.rssh-fx-session-seg', $('.rssh-furnace-host')).map(node => [node.dataset.state, node.style.flexGrow]), [['running', '1'], ['idle', '2'], ['sleeping', '1']], 'the same counts as a proportion track');
+    assert.equal($('.rssh-fx-session-track', $('.rssh-furnace-host')).getAttribute('aria-label'), '运行 1 · 空闲 2 · 休眠 1');
     assert.equal($$('button', $('.rssh-furnace-host')).length, 1, 'the card has one button, to read the host again; no way into a new Session or its files');
     assert.deepEqual($$('.rssh-fx-value', $('.rssh-furnace-host')).map(node => node.textContent), ['—', '—', '—'], 'a host with a Session running shows no figure it did not read');
-    assert.equal($$('.rssh-fx-spark > span', $('.rssh-furnace-host')).length, 12, 'twelve hours, one bar each');
     assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td', row).textContent), ['Fix the login', '未命名会话'], 'what is running, oldest first');
     assert.deepEqual($$('.rssh-furnace-tile').map(node => [$('.rssh-furnace-tile-label', node).textContent, $('.rssh-furnace-tile-value', node).textContent]),
       [['会话', '4'], ['对话轮次', '12'], ['每轮平均用时', '1m 20s'], ['等待授权', '3'], ['工具调用', '30'], ['Token', '1.5K']]);
+    assert.deepEqual($$('.rssh-furnace-tile').map(node => node.dataset.kind), ['sessions', 'turns', 'average', 'asks', 'toolCalls', 'tokens']);
+    assert.equal($$('.rssh-fx-stat-visual').length, 6, 'each metric has its own mark, not a boxed tile');
+    assert.equal($$('.rssh-furnace-tile[data-kind="sessions"] .rssh-fx-share > span').length, 2, 'sessions split by the two Agents');
+    assert.equal($$('.rssh-furnace-tile[data-kind="turns"] .rssh-fx-trend > span').length, 7, 'seven days of turns');
+    assert.equal($$('.rssh-furnace-tile[data-kind="toolCalls"] .rssh-fx-trend > span').length, 7, 'seven days of tool calls');
+    assert.deepEqual($$('.rssh-furnace-tile[data-kind="average"] .rssh-fx-durationscale-mark').map(node => [node.dataset.kind, node.style.left]), [['median', '30%'], ['average', '40%']]);
+    assert.equal($$('.rssh-furnace-tile[data-kind="asks"] .rssh-fx-askdot').length, 3, 'one dot for each waited answer');
+    assert.equal($$('.rssh-furnace-tile[data-kind="tokens"] .rssh-fx-token-split > span').length, 2, 'input and output split without inventing a cache share');
+    assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid/, 'the metric strip is not a row of boxed cards');
     assert.equal($$('.rssh-fx-day').length, 7);
     assert.deepEqual($$('.rssh-fx-day-total').map(node => node.textContent), ['', '', '', '', '', '5', '7']);
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.textContent), ['claude', 'codex']);
@@ -274,6 +295,7 @@ if (installed && uiDeps) {
     // so each share and each legend mark must carry that colour, and the stylesheet must paint the share with it.
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.style.getPropertyValue('--fx-agent-color').match(/--fx-agent-(\d)/)?.[1]), ['0', '1']);
     assert.deepEqual($$('.rssh-fx-day-bar > span').map(node => node.style.getPropertyValue('--fx-agent-color').match(/--fx-agent-(\d)/)?.[1]), ['0', '0', '1'], 'the sixth day is Claude alone; the seventh is Claude under Codex');
+    assert.deepEqual($$('.rssh-fx-turn-fill').map(node => node.style.width), ['100%', '50%'], 'the breakdown row bars share one scale');
     assert.match(furnaceCss, /\.rssh-fx-day-bar > span \{[^}]*background: var\(--fx-agent-color/);
     const codex = $$('.rssh-furnace-table tbody tr')[1];
     assert.equal($('[data-tone="waiting"]', codex) !== null, true);
@@ -291,6 +313,66 @@ if (installed && uiDeps) {
     await settle();
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').at(-1)[1].range, 'today');
     assert.equal($$('.rssh-furnace-range button')[0].getAttribute('aria-pressed'), 'true');
+  });
+
+  test('a range change says it is switching, then shows that range\'s last answer while a fresh one is on its way', async t => {
+    const week = snapshot(), today = { ...snapshot(), range: 'today', stats: { ...snapshot().stats, sessions: 77 } };
+    let resolveToday = null, weekCalls = 0;
+    const app = harness({ answers: { overviewSnapshot: args => {
+      if (args.range === 'today') return new Promise(resolve => { resolveToday = resolve; });
+      weekCalls++;
+      return weekCalls === 1 ? week : new Promise(() => {});
+    }, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4');
+    const [todayButton, weekButton] = $$('.rssh-furnace-head .rssh-furnace-range button');
+    await click(todayButton);
+    assert.equal($('.rssh-furnace').getAttribute('aria-busy'), 'true');
+    assert.equal(text('.rssh-furnace-updated'), '正在切换…');
+    resolveToday(today);
+    await settle(); await settle(); await settle();
+    assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '77');
+    assert.equal($('.rssh-furnace').getAttribute('aria-busy'), null);
+    // Going back shows the saved seven-day answer at once; the fresh read can take its time.
+    await click(weekButton);
+    await settle();
+    assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4', 'the cached range is shown without waiting for the new read');
+    assert.deepEqual(app.calls.filter(([method]) => method === 'overviewSnapshot').map(([, args]) => args.range), ['7d', 'today', '7d']);
+  });
+
+  test('a Session waiting for an answer is named in the mix, not hidden', async t => {
+    const waiting = snapshot();
+    waiting.hosts[0].sessions = { ...waiting.hosts[0].sessions, waiting: 1 };
+    const app = harness({ answers: { overviewSnapshot: waiting, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const host = $('.rssh-furnace-host');
+    assert.deepEqual($$('.rssh-fx-chip', host).map(node => node.textContent), ['运行 1', '等待 1', '空闲 2', '休眠 1']);
+    assert.deepEqual($$('.rssh-fx-session-seg', host).map(node => node.dataset.state), ['running', 'waiting', 'idle', 'sleeping']);
+    assert.equal($('.rssh-fx-session-track', host).getAttribute('aria-label'), '运行 1 · 等待 1 · 空闲 2 · 休眠 1');
+  });
+
+  test('a running Session\'s elapsed time moves with the page clock without another read of the Host', async t => {
+    // JSDOM's document is "prerender" unless told otherwise; the page only ticks when it is visible, as in the app.
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    t.after(() => { delete document.visibilityState; });
+    const live = snapshot();
+    live.running[0].since = Date.now() - 125_000;
+    const app = harness({ answers: { overviewSnapshot: live, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const elapsed = () => $$('.rssh-furnace-table tbody tr')[0].querySelectorAll('td')[4].textContent;
+    const before = elapsed();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1150)); });
+    assert.notEqual(elapsed(), before, 'the elapsed cell keeps moving');
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1, 'no new picture was read for a tick');
   });
 
   test('off screen the page asks for nothing; a failed read says so and offers to try again; a host is read when it may be', async t => {
