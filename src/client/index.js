@@ -208,14 +208,19 @@ export function apply(ctx) {
   ctx.effect(() => ctx.contextMenus.register({ id: 'remote-files.path', target: PATH_MENU_TARGET, order: 100,
     // The words are the interface's, and are asked for again when its language changes.
     observe: () => [ctx.locale],
-    resolve: target => pathMenuActions(target, {
-      t: locale.t,
-      page: pathMenuPage(target),
-      // The side chat of a conversation is offered where the conversation is showing its chat, as it is for text selected in it
-      // (src/client/draft-bridge.js); the question is asked beside the files it was asked from.
-      ask: composerState(target.value.sessionId) === 'absent' ? undefined : text => askBeside(target.value.sessionId, text, filesElement()),
-      notify: (text, success) => ctx.contextMenus.notify(text, success),
-    }) }), 'remote files: the menu of a path');
+    // The app hands a contribution the target's value, not the { kind, value } wrapper (menus are resolved by kind; MenuRegistry
+    // calls contribution.resolve(target.value, signal)). The path-menu module speaks of the whole target, so put it back here.
+    resolve: value => {
+      const target = { kind: PATH_MENU_TARGET, value };
+      return pathMenuActions(target, {
+        t: locale.t,
+        page: pathMenuPage(target),
+        // The side chat of a conversation is offered where the conversation is showing its chat, as it is for text selected in it
+        // (src/client/draft-bridge.js); the question is asked beside the files it was asked from.
+        ask: composerState(value.sessionId) === 'absent' ? undefined : text => askBeside(value.sessionId, text, filesElement()),
+        notify: (text, success) => ctx.contextMenus.notify(text, success),
+      });
+    } }), 'remote files: the menu of a path');
   slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab',
     key: '@wujiaming88/dsh-remote-ssh/side-chat', locale: NAMESPACE,
     // The page's record of a conversation's status is a store: as for the files above and the conversation's page, it is named under
