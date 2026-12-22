@@ -88,7 +88,8 @@ function Attention({ items, t, open }) {
     return h('div', { key: `${item.kind}:${item.sessionId || item.profileId}`, className: 'rssh-furnace-attention-row', 'data-kind': item.kind },
       h('div', { className: 'rssh-furnace-attention-text' },
         h('span', { className: 'rssh-furnace-attention-kind' }, t(`furnace.attention.${item.kind}`)),
-        h('span', { className: 'rssh-furnace-attention-title' }, item.kind === 'unreachable' ? hostName(item) : item.title || t('furnace.untitled')),
+        item.kind === 'unreachable' ? h('span', { className: 'rssh-furnace-attention-title' }, hostName(item))
+          : h(SessionTitle, { title: item.title, t, className: 'rssh-furnace-attention-title' }),
         h('span', { className: 'rssh-furnace-attention-detail' }, detail)),
       target ? h(ui.Button, { size: 'sm', variant: 'ghost', onClick: () => open(target) }, t('furnace.attention.open')) : null);
   }));
@@ -182,6 +183,14 @@ function HostCell({ row, names, withAgent }) {
     `${names.get(String(row.profileId)) || row.profileId || '—'}${agent ? ` · ${agent}` : ''}`);
 }
 
+/** A Session's title: its whole text is in the page, kept to one line by the stylesheet; the app's tooltip shows the whole on hover. */
+function SessionTitle({ title, t, className }) {
+  const label = title || t('furnace.untitled');
+  const classes = className ? `rssh-furnace-session-title ${className}` : 'rssh-furnace-session-title';
+  if (!title) return h('span', { className: classes }, label);
+  return h(ui.Tooltip, { label: title, side: 'top', align: 'start', delayMs: 500 }, h('span', { className: classes }, label));
+}
+
 function RunningTable({ rows, names, t, open }) {
   const now = useNow();
   if (!rows.length) return h('div', { className: 'rssh-furnace-empty' }, t('furnace.running.empty'));
@@ -190,7 +199,7 @@ function RunningTable({ rows, names, t, open }) {
     h('tbody', null, rows.map(row => {
       const target = rowSessionId(row), waiting = row.bucket === 'waiting';
       return h('tr', { key: row.sessionId, 'data-openable': target ? 'true' : 'false', onClick: target ? () => open(target) : undefined },
-        h('td', { className: 'rssh-furnace-cell-main' }, row.title || t('furnace.untitled')),
+        h('td', { className: 'rssh-furnace-cell-main' }, h(SessionTitle, { title: row.title, t })),
         h('td', null, h(HostCell, { row, names, withAgent: true })),
         h('td', null, h('span', { className: 'rssh-furnace-state', 'data-tone': waiting ? 'waiting' : 'running' }, h(ui.StateDot, { state: waiting ? 'warning' : 'ongoing' }), t(`furnace.running.status.${row.bucket}`))),
         h('td', { className: 'rssh-furnace-cell-main' }, waiting ? t('furnace.running.waitingFor', { tool: row.waitingFor || '—' }) : row.tool || h(Dash)),
@@ -310,7 +319,7 @@ function RecentTable({ rows, names, t, open }) {
     h('tbody', null, rows.map(row => {
       const target = rowSessionId(row);
       return h('tr', { key: row.sessionId, 'data-openable': target ? 'true' : 'false', onClick: target ? () => open(target) : undefined },
-        h('td', { className: 'rssh-furnace-cell-main' }, row.title || t('furnace.untitled')),
+        h('td', { className: 'rssh-furnace-cell-main' }, h(SessionTitle, { title: row.title, t })),
         h('td', null, h(HostCell, { row, names, withAgent: false })),
         h('td', null, h('span', { className: 'rssh-furnace-state', 'data-tone': row.stopReason === 'error' ? 'error' : 'running' }, stopReasonText(row.stopReason, t))),
         h('td', null, `${t('furnace.recent.ended', { time: timeText(row.endedAt) })}${Number.isSafeInteger(row.durationMs) ? ` · ${t('furnace.recent.duration', { duration: elapsedText(row.durationMs) })}` : ''}`),
