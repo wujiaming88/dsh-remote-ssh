@@ -447,22 +447,27 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); SessionClient.onConnect = null; }
   });
 
-  test('a file a tool of the side chat read opens in the main conversation\'s workspace when it is inside it, and is said to be outside or unavailable when it is not', async () => {
+  test('a file a tool of the side chat read opens in the main conversation\'s workspace when it is inside it, and in a dialog over the side chat when it is outside', async () => {
     SessionClient.onConnect = client => client.report(snapshot({ items: [readTool('t1', 1, 'src/a.js'), readTool('t2', 2, '/etc/hosts')] }));
     answer('sessionBackend', { ok: true, canonicalRemotePath: '/work/app/' });
     const page = await openSide({}, { sideChatLookup: { ok: true, sideChat: { id: 'side-1' } } });
     try {
       await sleep5();
       await clickOn(page.region().querySelector('.rssh-process-disclosure .rssh-flow-toggle')); await sleep5();
-      console.error('OPENED3', JSON.stringify(page.buttons()), page.region().querySelector('.rssh-process-disclosure .rssh-flow-toggle').getAttribute('aria-expanded'));
       await clickOn(page.button('src/a.js'));
       assert.deepEqual(page.opened, ['src/a.js'], 'a path inside the workspace is opened relative to it'); assert.deepEqual(asked('sessionBackend'), [{ sessionId: 'dsh1' }]);
+      answer('sessionFileText', { ok: true, binary: false, content: 'hosts file\n' });
       await clickOn(page.button('/etc/hosts')); await sleep5();
-      assert.deepEqual(page.opened, ['src/a.js'], 'a path outside the workspace is not opened');
-      assert.match(page.region().textContent, /\/etc\/hosts/, 'and the row says so');
-      assert.ok([...page.region().querySelectorAll('.rssh-flow-unopened, [role="status"]')].length >= 1, 'with a status beside the row');
+      assert.deepEqual(page.opened, ['src/a.js'], 'a path outside the workspace is not opened in the sidebar');
+      assert.deepEqual(asked('sessionFileText').at(-1), { sessionId: 'dsh1', path: '/etc/hosts' }, 'the side chat reads that absolute path read-only');
+      const outside = page.container.querySelector('dialog.rssh-external-file-preview');
+      assert.ok(outside, 'the outside file opens in a dialog over the side chat');
+      assert.match(outside.textContent, /hosts file/, 'showing the text the Host read for it');
+      assert.deepEqual([...page.region().querySelectorAll('.rssh-path-mention-note, .rssh-tool-unopened')].length, 0, 'and the old outside notice is gone');
+      await clickOn(outside.querySelector('[aria-label="关闭"]')); await sleep5();
+      assert.equal(page.container.querySelector('dialog.rssh-external-file-preview'), null, 'closing the dialog leaves the side chat as it was');
     } finally { await page.unmount(); SessionClient.onConnect = null; }
-    // An absolute path inside the workspace is made relative; without the workspace's root nothing can be opened.
+    // An absolute path inside the workspace is made relative; without the workspace's root it is not proved to be inside and opens in the dialog.
     SessionClient.onConnect = client => client.report(snapshot({ items: [readTool('t1', 1, '/work/app/lib/b.js')] }));
     const inside = await openSide({}, { sideChatLookup: { ok: true, sideChat: { id: 'side-1' } } });
     try {
@@ -475,7 +480,8 @@ if (!installed || !uiDeps) {
       answer('sessionBackend', { ok: true, canonicalRemotePath: '' }); await sleep5();
       await clickOn(noRoot.region().querySelector('.rssh-process-disclosure .rssh-flow-toggle')); await sleep5();
       await clickOn(noRoot.button('/work/app/lib/b.js')); await sleep5();
-      assert.deepEqual(noRoot.opened, [], 'without a root an absolute path cannot be shown to be inside');
+      assert.deepEqual(noRoot.opened, [], 'without a root an absolute path is not sent to the sidebar');
+      assert.ok(noRoot.container.querySelector('dialog.rssh-external-file-preview'), 'but it can still open in the side chat dialog');
     } finally { await noRoot.unmount(); }
     SessionClient.onConnect = null;
     const noHost = await openSide({ openRemoteFile: undefined }, { sideChatLookup: { ok: true, sideChat: { id: 'side-1' } } });

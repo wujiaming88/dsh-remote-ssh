@@ -487,6 +487,14 @@ if (!installed) {
       const raced = await f.post('acpQueue', { ...base, text: 'sent to a replaced owner', requestId: 'r2', attachments: [{ path: 'note.txt' }] });
       assert.deepEqual([raced.ok, raced.error.code, raced.error.message], [false, 'binding_mismatch', 'ACP binding changed during queue preparation']);
       assert.equal(f.agent.connections.flatMap(connection => connection.calls.prompts).length, 1, 'nothing was sent to either owner');
+      // A path outside the workspace opens read-only for the conversation; the workspace files API still refuses it.
+      const outsideDir = await mkdtemp(join(tmpdir(), 'host-d-outside-'));
+      t.after(() => rm(outsideDir, { recursive: true, force: true }));
+      const outsideText = join(outsideDir, 'report.md'); await writeFile(outsideText, '# Beyond the workspace\n');
+      const outsideRead = await f.post('sessionFileText', { sessionId: native.id, path: outsideText });
+      assert.deepEqual([outsideRead.status, outsideRead.ok, outsideRead.content, outsideRead.binary], [200, true, '# Beyond the workspace\n', false]);
+      const outsideWorkspaceRead = await f.post('sessionFiles', { sessionId: native.id, action: 'read', path: outsideText });
+      assert.deepEqual([outsideWorkspaceRead.ok, outsideWorkspaceRead.error.code], [false, 'path_outside_workspace'], 'sessionFiles remains bounded to the workspace');
       // Files of the workspace itself: up, down, and never over what is there unless asked to.
       const transfer = (route, query, options) => f.call('/session-' + route + '?sessionId=' + native.id + '&' + query, options);
       // The page states the size of what it sends; the remote program waits for exactly that.

@@ -986,11 +986,12 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('the file a tool read opens from its row: an image the Agent looked at opens in a preview, a file of the workspace opens in the editor, and one outside it does not', async t => {
+  test('the file a tool read opens from its row: an image opens in its preview, a workspace file in the editor, and one outside in a read-only dialog', async t => {
     const read = (seq, path) => event(seq, { type: 'tool_call', toolCallId: 'c' + seq, name: 'Read', kind: 'read', title: path, status: 'completed', locations: [{ path }] });
     const events = [event(1, { type: 'turn_start' }), read(2, 'shot.png'), read(3, 'notes.md'), read(4, '/work/app/lib/b.js'), read(5, '/etc/hosts'), event(6, { type: 'stop', stopReason: 'end_turn', busy: false })];
     let backend = () => ({ ok: true, canonicalRemotePath: '/work/app/' });
-    const page = await up(t, { answered: { sessionBackend: () => backend(), acpEvents: { ok: true, events, cursor: { generation: 'g1', seq: 6 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 6 } }) } } });
+    const outsideText = '# Hosts\n\n127.0.0.1 localhost\n';
+    const page = await up(t, { answered: { sessionBackend: () => backend(), sessionFileText: () => ({ ok: true, binary: false, content: outsideText }), acpEvents: { ok: true, events, cursor: { generation: 'g1', seq: 6 }, oldestSeq: 1, hasEarlier: false, session: agent({ cursor: { generation: 'g1', seq: 6 } }) } } });
     try {
       await clickOn(one(page.view(), '.rssh-process-disclosure .rssh-flow-toggle')); await settle(20);
       // An image the Agent read: opened here, in a preview, on the strength of this very call.
@@ -1009,8 +1010,15 @@ if (!installed || !uiDeps) {
       assert.deepEqual(page.opened, ['notes.md', 'lib/b.js'], 'an absolute path inside the workspace is made relative to it');
       assert.deepEqual(page.the.sent('sessionBackend'), [{ sessionId: 'dsh-1' }, { sessionId: 'dsh-1' }], 'asking the Host where the workspace is');
       await clickOn(buttonNamed(page.view(), '/etc/hosts'));
-      assert.deepEqual(page.opened, ['notes.md', 'lib/b.js'], 'a path outside the workspace is not opened here');
-      assert.match(text(one(page.view(), '.rssh-tool-unopened[role="status"]')), /无法在这里打开：/, 'and its row says so');
+      await settle();
+      const outside = one(page.container, 'dialog.rssh-external-file-preview');
+      assert.ok(outside, 'a path outside the workspace opens in a dialog over this conversation');
+      assert.equal(text(one(outside, '.rssh-external-file-preview-path')), '/etc/hosts', 'with the path as named');
+      assert.equal(text(one(outside, '.rssh-sent-text-preview')), outsideText, 'and the text read for that path');
+      assert.deepEqual(page.the.sent('sessionFileText'), [{ sessionId: 'dsh-1', path: '/etc/hosts' }], 'the Host reads exactly that absolute path for this conversation');
+      assert.deepEqual(page.opened, ['notes.md', 'lib/b.js'], 'the sidebar file page is not asked to leave the workspace');
+      await clickOn(buttonLabelled(outside, '关闭'));
+      assert.equal(one(page.container, 'dialog.rssh-external-file-preview'), null, 'closing the dialog leaves the page as it was');
       // The Host cannot say where the workspace is: said too, and nothing is opened.
       backend = () => refusal('no_backend', 'the workspace is gone');
       await clickOn(buttonNamed(page.view(), 'notes.md')); await settle();
@@ -1506,10 +1514,16 @@ if (!installed || !uiDeps) {
       // The file of the workspace opens, by its path in the workspace.
       await clickOn(ways[0]);
       assert.deepEqual([opened, all(replyText, '.rssh-path-mention-note').length], [[['lib/b.js', undefined]], 0], 'nothing is said against it');
-      // A path outside the workspace is said to be that, under the reply.
-      await clickOn(all(replyText, 'code button')[1]);
-      assert.deepEqual([opened.length, all(replyText, '.rssh-path-mention-note').map(note => [note.getAttribute('role'), note.textContent])], [1, [['status', '无法在这里打开：　它在远端工作区之外，侧边栏只能浏览工作区内的文件。']]], 'nothing is asked of the files for it');
-      assert.ok(one(replyText, '.rssh-native-assistant-body').contains(one(replyText, '.rssh-path-mention-note')), 'said within the reply');
+      // A path outside the workspace opens in the conversation's read-only file dialog now; it is not asked of the sidebar.
+      page.the.answer('sessionFileText', () => ({ ok: true, binary: false, content: '/etc/hosts text\n' }));
+      await clickOn(all(replyText, 'code button')[1]); await settle();
+      const outside = one(page.container, 'dialog.rssh-external-file-preview');
+      assert.ok(outside, 'the outside path opens in a dialog over this conversation');
+      assert.equal(text(one(outside, '.rssh-external-file-preview-path')), '/etc/hosts');
+      assert.equal(text(one(outside, '.rssh-sent-text-preview')), '/etc/hosts text\n', 'showing the text the Host read for it');
+      assert.deepEqual(opened, [['lib/b.js', undefined]], 'the sidebar file page is not opened for an outside path');
+      assert.equal(all(replyText, '.rssh-path-mention-note').length, 0, 'and there is no “cannot open” note under the reply any more');
+      await clickOn(buttonLabelled(outside, '关闭'));
       // Only the text of a reply: the same path in the body of a tool is not a way anywhere.
       assert.equal(all(page.view(), 'code button').length, 2);
     } finally { await page.unmount(); }

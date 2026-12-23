@@ -133,7 +133,7 @@ test('a string in the proof position is not a proof', () => {
   assert.equal(toolImageSource([], '/tmp/v2_card2.png'), null);
 });
 
-test('the pane opens an image first, and otherwise does exactly what it did before', () => {
+test('the pane opens an image first, and sends a text path outside the workspace to the in-conversation preview', () => {
   const src = read('chat.js');
   const ast = parse(src, { ecmaVersion: 'latest', sourceType: 'module' });
   const pane = ast.body.find(n => n.type === 'FunctionDeclaration' && n.id.name === 'ConnectedChatPane').body;
@@ -146,13 +146,17 @@ test('the pane opens an image first, and otherwise does exactly what it did befo
   const imageAt = body.indexOf('toolImageSource(proof'), backendAt = body.indexOf("api('sessionBackend'");
   assert.ok(imageAt > -1 && imageAt < backendAt, 'the image is decided before the workspace lookup');
   assert.match(body, /if\(source\)\{setToolImage\(/);
-  // 2. the four outcomes
-  assert.match(body, /return 'image'/); assert.match(body, /return 'opened'/); assert.match(body, /return 'outside'/); assert.match(body, /return 'unavailable'/);
+  // 2. the outcomes; an outside text path is now opened here, not refused at the row
+  assert.match(body, /return 'image'/); assert.match(body, /return 'opened'/); assert.match(body, /return 'unavailable'/);
+  assert.doesNotMatch(body, /return 'outside'/, 'an outside path is no longer an error outcome');
+  assert.match(body, /setOutsideFile\(\{path: relative, line\}\);\s*return 'opened'/, 'it opens in the conversation itself, at the line named with it');
+  assert.match(src, /const \[outsideFile,setOutsideFile\]=React\.useState\(null\)/);
+  assert.match(src, /outsideFile \? h\(OutsideFilePreview, \{sessionId: sid, path: outsideFile\.path, line: outsideFile\.line, t, onClose: \(\) => setOutsideFile\(null\)\}\)/);
   // 3. the old path is intact: an absolute path is made relative to the canonical root
   assert.match(body, /result\.canonicalRemotePath\?\.replace\(\/\\\/\$\/, ''\)/);
   assert.match(body, /relative\.slice\(root\.length \+ 1\)/);
   assert.match(body, /openRemoteFile\(relative,\s*line\)/, 'the file is opened at the line named with it');
-  // 4. "outside" is no longer raised in the top banner: that is the point of the change
+  // 4. the outside branch is not a banner failure, as before; the new dialog is the way it opens.
   const outsideBranch = body.slice(body.indexOf("relative.startsWith('/')"), body.indexOf('openRemoteFile(relative, line)'));
   assert.doesNotMatch(outsideBranch, /setError/);
 });

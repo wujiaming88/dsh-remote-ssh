@@ -366,6 +366,30 @@ test('Files bound reads and writes, and reject binary attachments and archived w
   await assert.rejects(f.files.upload({ sessionId: 'session', path: 'new', size: 1 }, Readable.from([Buffer.from('x')])), code('session_archived'));
 });
 
+test('A conversation path preview reads a bounded absolute text file outside the workspace while sessionFiles stays contained', async t => {
+  const f = await filesFixture(t);
+  const outside = join(f.root, 'outside preview'); await mkdir(outside);
+  const path = join(outside, 'report.md');
+  await writeFile(path, '# 报告\n\n数字 42\n');
+  const read = await f.files.sessionFileText({ sessionId: 'session', path });
+  assert.equal(read.ok, true); assert.equal(read.content, '# 报告\n\n数字 42\n'); assert.equal(read.binary, false);
+  assert.equal(read.path, path); assert.equal(read.remotePath, path); assert.equal(read.source, 'remote');
+  await assert.rejects(f.request('read', path), code('path_outside_workspace'), 'the sidebar sessionFiles still cannot read this absolute path');
+  for (const bad of ['../outside-preview/report.md', 'report.md', '', null, 5, '/tmp/x\0']) {
+    await assert.rejects(f.files.sessionFileText({ sessionId: 'session', path: bad }), code('invalid_path'), JSON.stringify(bad));
+  }
+  const link = join(f.root, 'report-link'); await symlink(path, link);
+  assert.equal((await f.files.sessionFileText({ sessionId: 'session', path: link })).code, 'not_regular_file');
+  assert.equal((await f.files.sessionFileText({ sessionId: 'session', path: outside })).code, 'not_regular_file');
+  const large = join(outside, 'large.txt'); await writeFile(large, Buffer.alloc(TEXT_LIMIT + 1, 65));
+  assert.equal((await f.files.sessionFileText({ sessionId: 'session', path: large })).code, 'file_too_large');
+  const binary = join(outside, 'binary.dat'); await writeFile(binary, Buffer.from([65, 0, 66]));
+  const bytes = await f.files.sessionFileText({ sessionId: 'session', path: binary });
+  assert.equal(bytes.ok, true); assert.equal(bytes.binary, true); assert.equal(bytes.content, '');
+  f.binding.remote = false;
+  await assert.rejects(f.files.sessionFileText({ sessionId: 'session', path }), code('not_remote_workspace'));
+});
+
 // A download as a route reads it: what the Host says of the file, then its bytes, then the digest both sides agreed on.
 async function collect(files, args) {
   const parts = []; for await (const part of files.download(args)) parts.push(part);

@@ -12,6 +12,7 @@ import { makeQuote } from './quote-bridge.js';
 import { composerEnterGesture } from './composer-delivery-model.js';
 import { acpBlockLabels } from './presentation.js';
 import { Transcript, RunningTail } from './transcript.js';
+import { OutsideFilePreview } from './outside-file-preview.js';
 import { visibleTranscriptItem } from './transcript-model.js';
 import { AcpPermissionCard, AcpElicitationCard } from './cards.js';
 import { NativeComposerView } from './native-composer-view.js';
@@ -174,6 +175,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const [action, setAction] = React.useState('');
   const [failure, setFailure] = React.useState(null);
   const [pendingAnswers, setPendingAnswers] = React.useState(new Set());
+  const [outsideFile, setOutsideFile] = React.useState(null);
   // Read on every render, whether or not a client exists yet: a hook is never called conditionally.
   const state = React.useSyncExternalStore(client ? client.subscribe : NO_CLIENT.subscribe, client ? client.getSnapshot : NO_CLIENT.getSnapshot, client ? client.getSnapshot : NO_CLIENT.getSnapshot);
   const draft = React.useSyncExternalStore(composer.subscribe, composer.getSnapshot, composer.getSnapshot);
@@ -262,13 +264,13 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   }
   // A file a tool row names opens in the files page of the main conversation's workspace, and only inside it — at the line
   // the tool named with it, when it named one.
-  async function openFile(path, line) {
+  async function openFile(path, proof, line) {
     const result = await api('sessionBackend', { sessionId: dshSessionId });
     if (!result?.ok || !openRemoteFile) return 'unavailable';
     let relative = String(path);
     const root = result.canonicalRemotePath?.replace(/\/$/, '');
     if (relative.startsWith('/')) {
-      if (!root || !relative.startsWith(root + '/')) return 'outside';
+      if (!root || !relative.startsWith(root + '/')) { setOutsideFile({ path: relative, line }); return 'opened'; }
       relative = relative.slice(root.length + 1);
     }
     openRemoteFile(relative, line);
@@ -291,6 +293,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null, ACP_AGENTS[state?.binding?.agent || agent]?.modeScope === 'edits');
   const { controls, modes } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
+    outsideFile ? h(OutsideFilePreview, {sessionId: dshSessionId, path: outsideFile.path, line: outsideFile.line, t, onClose: () => setOutsideFile(null)}) : null,
     // The panel has no heading of its own: its tab names it.
     h('div', { className: 'rssh-side-chat-transcript', ref: viewportRef, tabIndex: 0, role: 'region', 'aria-label': t('side.history'),
         onScroll: event => { atEnd.current = followsTail(event.currentTarget); } },
