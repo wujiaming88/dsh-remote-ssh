@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionClient } from '../src/client/session.js';
+import { acpBuildChildMap, acpItemId } from '../src/client/presentation.js';
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const backend={sessionId:'dsh',remote:true,workspace:{id:'w'},backend:{type:'claude'},binding:null};
@@ -233,4 +234,26 @@ test('a detached view cannot prepend into a client reused by another mounted vie
   await pending;assert.equal(captures,0);assert.equal(client.events.has(1),false);assert.equal(client.state.items[0].text,'current');
   await client.history(10,{canApply:()=>true,beforeApply:()=>captures++});
   assert.equal(captures,1);assert.equal(client.state.items[0].text,'earlier');
+});
+
+test('history contextEvents restore an earlier parent without moving the page boundary or replacing page events', async t => {
+  const {client}=fixture(t,{api:method=>method==='acpEvents'?{ok:true,session:snapshot,events:[
+    ev(20,{type:'tool_call',toolCallId:'child',parentToolCallId:'task',title:'Read'}),
+    ev(21,{type:'tool_call_update',toolCallId:'child',status:'completed'}),
+  ],contextEvents:[
+    ev(1,{type:'tool_call',toolCallId:'task',title:'Task'}),
+    ev(2,{type:'tool_call_update',toolCallId:'task',title:'Scan raw sources h–z'}),
+    ev(1,{type:'text',text:'a duplicate context event must not win over the page'} ),
+    null,{text:'no sequence means no context'},
+  ],cursor:{generation:'g',seq:21},oldestSeq:20,hasEarlier:true}:undefined});
+  await client.connect();
+  assert.equal(client.state.oldestSeq,20);
+  assert.equal(client.state.hasEarlier,true);
+  assert.equal(client.state.cursor.seq,21);
+  assert.deepEqual([...client.events.keys()].sort((a,b)=>a-b),[1,2,20,21]);
+  const built=acpBuildChildMap(client.state.items);
+  assert.deepEqual(Object.keys(built.fallbacks),[]);
+  const child=JSON.stringify(['native-acp','child']),task=JSON.stringify(['native-acp','task']);
+  assert.equal(built.parents[child],task);
+  assert.equal(client.state.items.find(item=>acpItemId(item)===task).tool.title,'Scan raw sources h–z');
 });
