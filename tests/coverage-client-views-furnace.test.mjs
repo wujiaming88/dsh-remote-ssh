@@ -21,7 +21,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnRhythm, rhythmTotal, RHYTHM_MAX_DOTS, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -41,9 +41,9 @@ const NOW = Date.now(), HOUR = 60 * 60 * 1000;
 
 // ---- furnace-model.js -----------------------------------------------------------------------------------------
 
-const snapshot = () => ({ ok: true, generatedAt: NOW, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
-  hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, hourly: [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
-    { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, hourly: new Array(12).fill(0), turnsToday: 0, latest: null }],
+const snapshot = () => ({ ok: true, generatedAt: NOW, hourly: [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
+  hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
+    { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, turnsToday: 0, latest: null }],
   running: [{ sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'Fix the login', profileId: 'p1', agent: 'claude', agentLabel: 'Claude Code', bucket: 'running', since: NOW - 125_000, waitingSince: null, waitingFor: null, tool: 'npm test', context: { used: 50_000, size: 200_000, percent: 25 } },
     { sessionId: 'acp_b', dshSessionId: 'dsh-b', title: null, profileId: 'p1', agent: 'codex', agentLabel: 'Codex', bucket: 'waiting', since: NOW - 200_000, waitingSince: NOW - 40_000, waitingFor: 'Write', tool: null, context: { used: null, size: null, percent: null } }],
   recent: [{ sessionId: 'acp_c', dshSessionId: 'dsh-c', title: 'Write docs', profileId: 'p2', agent: 'hermes', agentLabel: 'Hermes', endedAt: NOW - HOUR, stopReason: 'end_turn', durationMs: 90_000, turnsToday: 3 }],
@@ -137,16 +137,17 @@ test('the chart: one bar per day of the range, cut into the Agents\' shares, col
   assert.ok(agentOrder(null) >= 5);
 });
 
-test('the small chart of a host, the figures of the statistics, the header and the rows', () => {
-  const rhythm = turnRhythm([0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
-  assert.deepEqual(rhythm.map(hour => hour.count), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'the exact count of each hour');
-  assert.deepEqual(rhythm.map(hour => hour.dots), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'one dot per turn when the hour is not busy');
-  assert.equal(rhythmTotal(rhythm), 7, 'the twelve-hour total, not the calendar-day count');
-  assert.deepEqual(turnRhythm([null, 'x', -1]).map(hour => hour.count), [0, 0, 0]);
-  assert.deepEqual(turnRhythm([]), []);
-  assert.deepEqual(turnRhythm(null), []);
-  const busy = turnRhythm([9])[0];
-  assert.deepEqual([busy.count, busy.dots, busy.extra], [9, RHYTHM_MAX_DOTS, 9 - RHYTHM_MAX_DOTS], 'a busy hour keeps its extra turns, never lost');
+test('the global hourly histogram, the figures of the statistics, the header and the rows', () => {
+  const histogram = turnHistogram([0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
+  assert.deepEqual(histogram.map(hour => hour.count), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'the exact count of each hour');
+  assert.equal(histogramTotal(histogram), 7, 'the twelve-hour total, not the calendar-day count');
+  assert.equal(histogramPeak(histogram), 3, 'the tallest hour sets the column scale');
+  assert.deepEqual(turnHistogram([null, 'x', -1]).map(hour => hour.count), [0, 0, 0]);
+  assert.deepEqual(turnHistogram([]), []);
+  assert.deepEqual(turnHistogram(null), []);
+  assert.equal(turnHistogram([9])[0].count, 9, 'a busy hour keeps every turn; nothing is capped');
+  assert.equal(histogramPeak(turnHistogram([1, 9, 2])), 9);
+  assert.equal(histogramPeak([]), 0);
   assert.deepEqual(dailyValues(snapshot().stats, 'turns'), [0, 0, 0, 0, 0, 5, 7]);
   assert.deepEqual(dailyValues(snapshot().stats, 'toolCalls'), [0, 0, 0, 0, 0, 12, 18]);
   assert.deepEqual(dailyValues(null, 'turns'), []);
@@ -271,9 +272,18 @@ if (installed && uiDeps) {
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-name'), 'devbox');
     assert.equal($('.rssh-furnace-host').dataset.state, 'online');
     assert.equal($('.rssh-furnace-host .rssh-furnace-host-state').textContent, '在线');
-    assert.equal($$('.rssh-fx-rhythm-col', $('.rssh-furnace-host')).length, 12, 'twelve hour slots in the rhythm');
-    assert.equal($$('.rssh-fx-rhythm-dot', $('.rssh-furnace-host')).length, 7, 'one dot per turn: 1 + 2 + 1 + 3');
-    assert.equal(text('.rssh-fx-spark-label', $('.rssh-furnace-host')), '过去 12 小时 7 轮', 'the label sums the twelve hours, not the 99 turnsToday');
+    assert.equal($('.rssh-fx-hourly', $('.rssh-furnace-host')), null, 'the activity strip is no longer repeated in a host card');
+    assert.equal($$('.rssh-fx-hourly').length, 1, 'one global activity strip, not one per host');
+    assert.equal($$('.rssh-furnace-section > h2').some(node => node.textContent === '使用活动'), true, 'it has its own Usage activity section');
+    assert.equal($$('.rssh-fx-hourly-cell').length, 12, 'twelve hourly cells');
+    assert.deepEqual($$('.rssh-fx-hourly-cell').map(node => node.dataset.level), ['0', '2', '3', '2', '0', '0', '0', '0', '0', '0', '0', '4'], 'the cells deepen by each hour’s share of the peak');
+    assert.deepEqual($$('.rssh-fx-hourly-count').map(node => node.textContent), ['1', '2', '1', '3'], 'the exact count stays written in each non-empty cell');
+    assert.equal(text('.rssh-fx-hourly-label'), '全部机器 · 过去 12 小时 7 轮', 'one global total, not the 99 turnsToday or a host’s own count');
+    assert.deepEqual($$('.rssh-fx-hourly-axis span').map(node => node.textContent), ['12 小时前', '6 小时前', '现在'], 'the time direction is named');
+    assert.match($$('.rssh-fx-hourly-cell').at(-1).getAttribute('title'), / · 3 轮$/, 'the last cell names its hour and count');
+    assert.match($('.rssh-fx-hourly-plot').getAttribute('aria-label'), /^全部机器 · 过去 12 小时 7 轮 · .* · 3 轮$/, 'the chart reads its hours aloud');
+    assert.deepEqual($$('.rssh-fx-hourly-swatch').map(node => node.dataset.level), ['0', '1', '2', '3', '4'], 'the less-to-more legend has all five steps');
+    assert.equal($('.rssh-fx-hourly-legend').textContent, '少多', 'the legend equates the scale from less to more');
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '有会话在运行，未读取');
     assert.deepEqual($$('.rssh-fx-chip', $('.rssh-furnace-host')).map(node => node.textContent), ['运行 1', '空闲 2', '休眠 1'], 'its Sessions as chips, the running ones marked');
     assert.deepEqual($$('.rssh-fx-session-seg', $('.rssh-furnace-host')).map(node => [node.dataset.state, node.style.flexGrow]), [['running', '1'], ['idle', '2'], ['sleeping', '1']], 'the same counts as a proportion track');
@@ -529,6 +539,7 @@ if (installed && uiDeps) {
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1);
     assert.equal(text('.rssh-furnace-note'), '正在整理 3 个会话的记录，统计稍后显示。');
     assert.equal($('.rssh-furnace-tile'), null, 'no figure over some of the records');
+    assert.equal($('.rssh-fx-hourly'), null, 'no activity strip over records that are not all read yet');
     for (const until = Date.now() + 5000; $('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value')?.textContent !== '4' && Date.now() < until;) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'the page asked again as soon as the Host could have finished');
     assert.ok(Date.now() - started < 5000, 'without waiting out the quarter-minute poll');
@@ -536,6 +547,19 @@ if (installed && uiDeps) {
     assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4');
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'a complete answer ends the quick retry');
+  });
+
+  test('the global activity strip says zero turns and draws twelve empty hours when nothing ran', async t => {
+    const app = harness({ answers: { overviewSnapshot: { ...snapshot(), hourly: new Array(12).fill(0) }, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    assert.equal($$('.rssh-fx-hourly').length, 1);
+    assert.equal(text('.rssh-fx-hourly-label'), '全部机器 · 过去 12 小时 0 轮');
+    assert.deepEqual($$('.rssh-fx-hourly-cell').map(node => node.dataset.level), new Array(12).fill('0'));
+    assert.equal($$('.rssh-fx-hourly-count').length, 0, 'no count is written in empty hours');
+    assert.equal($('.rssh-fx-hourly-plot').getAttribute('aria-label'), '全部机器 · 过去 12 小时 0 轮');
   });
 
   test('a pending quick retry is dropped when the page goes away', async t => {

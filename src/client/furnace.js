@@ -17,7 +17,7 @@ import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
-import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnRhythm, rhythmTotal, averageTurn, tokenTotals, breakdownRows,
+import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, averageTurn, tokenTotals, breakdownRows,
   headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
 
 // How often the whole picture is read again while the page is on screen, and how often its elapsed times are redrawn.
@@ -124,20 +124,33 @@ function SessionMix({ sessions, t }) {
       'data-tone': SESSION_TONE[item.key], 'data-state': item.key, 'data-zero': item.count === 0 ? 'true' : undefined }, item.text))));
 }
 
-/** The last twelve hours as a unit chart: one dot is one turn, in its hour. A few turns are a few dots instead of tall
- * bars; a busier hour stops at the model's cap and shows how many more it had. The label always carries the exact total. */
-function TurnRhythm({ hourly, t }) {
-  const rhythm = turnRhythm(hourly), total = rhythmTotal(rhythm), label = t('furnace.host.turns12h', { n: total });
-  return h(React.Fragment, null,
-    h('div', { className: 'rssh-fx-rhythm', role: 'img', 'aria-label': label },
-      rhythm.map(hour => h('span', { key: hour.index, className: 'rssh-fx-rhythm-col', 'data-now': hour.index === rhythm.length - 1 ? 'true' : undefined,
-        title: t('furnace.chart.turns', { n: hour.count }) },
-      Array.from({ length: hour.dots }, (_, dot) => h('span', { key: dot, className: 'rssh-fx-rhythm-dot' })),
-      hour.extra ? h('span', { className: 'rssh-fx-rhythm-more' }, `+${hour.extra}`) : null))),
-    h('div', { className: 'rssh-fx-spark-label' }, label));
+/** The whole page’s last twelve hours as an activity strip: one rounded square per hour, filled darker for more
+ * turns and carrying the exact count, with a less-to-more legend and a left-to-right "12 h ago … now" time axis. */
+function ActivityHeatmap({ hourly, t, at }) {
+  const histogram = turnHistogram(hourly);
+  if (!histogram.length) return null;
+  const total = histogramTotal(histogram), peak = histogramPeak(histogram);
+  const label = t('furnace.activity.summary', { n: total });
+  const hourAt = index => Math.floor(at / 3600000) * 3600000 - (histogram.length - 1 - index) * 3600000;
+  const spoken = histogram.filter(hour => hour.count > 0)
+    .map(hour => t('furnace.activity.at', { time: timeText(hourAt(hour.index)), n: hour.count })).join(' · ');
+  const level = hour => hour.count === 0 ? 0 : Math.ceil(hour.count / peak * 4);
+  return h('div', { className: 'rssh-fx-hourly' },
+    h('div', { className: 'rssh-fx-hourly-head' },
+      h('div', { className: 'rssh-fx-hourly-label' }, label),
+      h('div', { className: 'rssh-fx-hourly-legend', 'aria-hidden': 'true' },
+        h('span', null, t('furnace.activity.less')),
+        [0, 1, 2, 3, 4].map(value => h('span', { key: value, className: 'rssh-fx-hourly-swatch', 'data-level': value })),
+        h('span', null, t('furnace.activity.more')))),
+    h('div', { className: 'rssh-fx-hourly-plot', role: 'img', 'aria-label': spoken ? `${label} · ${spoken}` : label },
+      histogram.map((hour, index) => h('span', { key: hour.index, className: 'rssh-fx-hourly-cell', 'data-level': level(hour),
+        title: t('furnace.activity.at', { time: timeText(hourAt(index)), n: hour.count }) },
+        hour.count > 0 ? h('span', { className: 'rssh-fx-hourly-count' }, hour.count) : null))),
+    h('div', { className: 'rssh-fx-hourly-axis', 'aria-hidden': 'true' },
+      h('span', null, t('furnace.activity.ago')), h('span', null, t('furnace.activity.mid')), h('span', null, t('furnace.activity.now'))));
 }
 
-/** One host: how it stands, its Sessions, its resources when they may be read, and the turns of its last twelve hours. */
+/** One host: how it stands, its Sessions, and its resources when they may be read. */
 function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
   const now = useNow();
   const standing = hostStanding(host, held);
@@ -162,8 +175,6 @@ function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
     h('div', { className: 'rssh-fx-rows' },
       h(ResourceRow, { name: 'cpu', part: bars.cpu, t }), h(ResourceRow, { name: 'memory', part: bars.memory, t }), h(ResourceRow, { name: 'disk', part: bars.disk, t })),
     h('div', { className: 'rssh-furnace-host-foot' },
-      h('div', { className: 'rssh-fx-spark-wrap' },
-        h(TurnRhythm, { hourly: host.hourly, t })),
       h('div', { className: 'rssh-furnace-host-actions' },
         h('span', { className: 'rssh-furnace-host-resources-note' }, note),
         h(ui.Button, { size: 'sm', variant: 'ghost', 'aria-label': t('furnace.host.resources.refresh'), title: t('furnace.host.resources.refresh'), loading: refreshing,
@@ -473,6 +484,8 @@ export function createFurnacePage(ctx) {
               snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, onRefresh: refresh,
                 refreshing: actions[host.id]?.refreshing === true, actionError: actions[host.id]?.error || null })))
                 : h('div', { className: 'rssh-furnace-empty' }, t('furnace.noHosts'))),
+            !snapshot.pending && snapshot.hourly?.length ? h(Section, { title: t('furnace.activity.title') },
+              h(ActivityHeatmap, { hourly: snapshot.hourly, t, at: snapshot.generatedAt })) : null,
             h(Section, { title: t('furnace.running.title') }, h(RunningTable, { rows: snapshot.running, names, t, open })),
             h(Section, { title: t('furnace.stats.title') }, snapshot.stats ? h(Statistics, { stats: snapshot.stats, t, range }) : null),
             h(Section, { title: t('furnace.recent.title') }, h(RecentTable, { rows: snapshot.recent, names, t, open }))))));
