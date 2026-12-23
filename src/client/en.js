@@ -139,7 +139,7 @@ export default {
   "acp.sourceAgent": "Source Agent",
   "acp.sourceSessionId": "Source Session ID",
   "acp.sourceWorkingDirectory": "Source working directory",
-  "acp.filePreviewLoading": "Reading file preview…",
+  "acp.filePreviewLoading": "Reading…",
   "acp.filePreviewFailed": "Could not read the file preview",
   "acp.retryFilePreview": "Retry preview",
   "acp.filePreviewBinary": "This file is not text, so it cannot be previewed here.",
