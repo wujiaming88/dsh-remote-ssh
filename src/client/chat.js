@@ -503,6 +503,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         onRemove:async targetRequestId=>{const result=await client.action('acpRemoveQueued',{targetRequestId});showNativeRecordingWarning(result);return result;},
         onEdit:async(targetRequestId,text)=>{const result=await client.action('acpUpdateQueued',{targetRequestId,text});showNativeRecordingWarning(result);return result;},
         notify,
+        imageContext: attachmentContext,
         onSendNow: async targetRequestId=>{const result=await client.action('acpPromoteQueued',{targetRequestId});
           if(result?.outcome!=='injected')throw Object.assign(new Error('Queued message was not injected; it remains queued'),{code:result?.outcome==='promptRequired'?'queue_awaiting_turn':'queue_not_injected'});
           showNativeRecordingWarning(result);

@@ -23,7 +23,9 @@ export function safeImagePreviewURL(source,origin=globalThis.location?.href) {
     if(!isPageAddress(url,origin)||url.username||url.password||url.hash||
       url.pathname!=='/remote-ssh/v3/message-image')return null;
     const fields=['id','dshSessionId','turnId','index'];
-    if([...url.searchParams.keys()].length!==fields.length||fields.some(key=>url.searchParams.getAll(key).length!==1||!url.searchParams.get(key)))return null;
+    const steered=url.searchParams.get('steerRequestId');
+    if([...url.searchParams.keys()].length!==fields.length+(steered===null?0:1)||fields.some(key=>url.searchParams.getAll(key).length!==1||!url.searchParams.get(key)))return null;
+    if(steered!==null&&(url.searchParams.getAll('steerRequestId').length!==1||!steered||steered.length>200))return null;
     if(!/^(?:0|[1-9]\d*)$/.test(url.searchParams.get('index')))return null;
     return url.href;
   } catch {return null;}

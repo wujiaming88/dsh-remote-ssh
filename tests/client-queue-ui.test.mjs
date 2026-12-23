@@ -53,12 +53,17 @@ test('queue preserves exact occurrence order and never mutates server snapshots'
   assert.deepEqual(queueRows(list),[a,b]);assert.equal(queueRows(list)[0],a);
   assert.deepEqual(queueRows(null),[]);
 });
-test('attachment metadata cannot become an external or remote file image URL',()=>{
+test('queued attachment metadata cannot become an image URL; thumbnails only come from the authorized scoped route',()=>{
   const info=queueAttachment({type:'image',name:'image.png',size:1024,url:'https://evil.test/x',remotePath:'/secret',data:'abc'});
   assert.deepEqual(info,{name:'image.png',image:true,size:'1.0 KiB'});
   assert.equal(queueAttachment({name:'x',size:NaN}).size,'');
   assert.equal(queueAttachment({remotePath:'/a/b.txt',bytes:2}).name,'b.txt');
-  assert.doesNotMatch(read('native-queue-view.js'),/h\('img'|dangerouslySetInnerHTML|createObjectURL/);
+  const view=read('native-queue-view.js'),css=read('native-queue-view.css');
+  assert.match(view,/import \{sentImageURL\} from '\.\/sent-attachments-model\.js'/);
+  assert.match(view,/sentImageURL\(context,turnId,index\)/);
+  assert.ok(view.includes('load?.peek?.(src)'));
+  assert.doesNotMatch(view,/dangerouslySetInnerHTML|createObjectURL|file\.(?:url|previewUrl|remotePath|data)/);
+  assert.match(css,/\.rssh-native-queue-thumb \{[^}]*width: 24px; height: 24px;[^}]*object-fit: cover;/s);
 });
 test('queue Edit and Send now are exact-target, pessimistic and never cancel the active turn',()=>{
   const view=read('native-queue-view.js'),chat=read('chat.js');

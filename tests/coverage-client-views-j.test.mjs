@@ -598,11 +598,15 @@ if (!installed || !uiDeps) {
   test('the messages waiting behind a running turn are listed as they were queued — their text, and the files on them by name and size and never as pictures — and each can be rewritten, removed or sent into the turn now', async () => {
     const acted = [];
     const long = 'x'.repeat(600);
+    const imageLoads = [];
+    const imageContext = { id: 'acp-image', dshSessionId: 'session-image', loadImage: async url => { imageLoads.push(url); return 'blob:queue-thumb'; } };
+    imageContext.loadImage.peek = () => null;
     const page = queue(await mount(NativeQueueView, { t, disabled: false, canSendNow: true, sendNowReason: '', onRemove: async id => { acted.push(['remove', id]); },
       onEdit: async (id, words) => { acted.push(['edit', id, words]); }, onSendNow: async id => { acted.push(['send now', id]); },
+      imageContext,
       items: [
         { requestId: 'q1', text: 'first, waiting', attachments: [{ name: 'notes.txt', type: 'file', size: 2048 }] },
-        { requestId: 'q2', text: 'second, with a picture', attachments: [{ type: 'image', remotePath: '/work/app/shots/Screen Shot.png' }, { type: 'file', bytes: 72 }] },
+        { requestId: 'q2', turnId: 'turn-2', text: 'second, with a picture', attachments: [{ type: 'image', remotePath: '/work/app/shots/Screen Shot.png' }, { type: 'file', bytes: 72 }] },
         { requestId: 'q3', text: long, textTruncated: true }] }));
     try {
       const control = (row, label) => buttonLabelled(row, label), files = row => all(row, '.rssh-native-queue-file');
@@ -613,6 +617,7 @@ if (!installed || !uiDeps) {
       assert.equal(page.list().hidden, true, 'and keeps them out of sight until it is opened');
       assert.equal(page.rows().length, 0, 'so nothing more is drawn than the count');
       await clickOn(page.heading());
+      await settle();
       assert.equal(page.heading().getAttribute('aria-expanded'), 'true', 'the heading opens the list');
       assert.equal(page.list().hidden, false);
       assert.equal(page.list().getAttribute('aria-label'), '待发送消息', 'and the list is named for what it holds');
@@ -622,12 +627,24 @@ if (!installed || !uiDeps) {
       assert.equal(text(one(files(page.rows()[0])[0], '.rssh-native-queue-fileSize')), '2.0 KiB', 'a size shown as the record gives it');
       assert.equal(files(page.rows()[0])[0].title, 'notes.txt');
       assert.equal(one(files(page.rows()[0])[0], '.rssh-native-queue-fileIcon').getAttribute('aria-hidden'), 'true', 'with a mark for the eye only');
-      assert.deepEqual(files(page.rows()[1]).map(file => text(one(file, '.rssh-native-queue-fileName'))), ['Screen Shot.png', t('acp.fileAttachment')], 'a picture by the name at the end of its path, and a file the record does not name by what it is');
-      assert.equal(files(page.rows()[1])[0].title, `Screen Shot.png · ${t('acp.queueImageMetadata')}`, 'a picture says that only its details are shown');
-      assert.equal(one(files(page.rows()[1])[0], '.rssh-native-queue-fileSize'), null, 'and no size the record does not carry');
-      assert.equal(text(one(files(page.rows()[1])[1], '.rssh-native-queue-fileSize')), '72 B', 'while a size the record carries under another name is shown');
-      assert.equal(files(page.rows()[1])[1].title, t('acp.fileAttachment'));
-      assert.equal(all(page.dock(), 'img').length, 0, 'and none of them is drawn from its path: a queue record is not a picture');
+      assert.deepEqual(files(page.rows()[1]).map(file => text(one(file, '.rssh-native-queue-fileName'))), [t('acp.fileAttachment')], 'the unnamed file keeps its compact card beside the picture');
+      assert.equal(text(one(files(page.rows()[1])[0], '.rssh-native-queue-fileSize')), '72 B', 'a size the record carries under another name is shown');
+      assert.equal(files(page.rows()[1])[0].title, t('acp.fileAttachment'));
+      const thumb = one(page.rows()[1], '.rssh-native-queue-thumb');
+      assert.ok(thumb, 'the queued picture is a thumbnail, as QueueDock draws it');
+      assert.equal(thumb.tagName, 'IMG');
+      assert.equal(thumb.getAttribute('alt'), 'Screen Shot.png');
+      assert.equal(thumb.getAttribute('src'), 'blob:queue-thumb');
+      assert.equal(imageLoads.length, 1, 'one authorized image load, not a metadata URL');
+      const requested = new URL(imageLoads[0], 'http://127.0.0.1');
+      assert.equal(requested.pathname, '/remote-ssh/v3/message-image');
+      assert.equal(requested.searchParams.get('id'), 'acp-image');
+      assert.equal(requested.searchParams.get('dshSessionId'), 'session-image');
+      assert.equal(requested.searchParams.get('turnId'), 'turn-2');
+      assert.equal(requested.searchParams.get('index'), '0');
+      assert.equal(requested.searchParams.has('steerRequestId'), false);
+      assert.doesNotMatch(imageLoads[0], /Screen Shot|remotePath/);
+      assert.equal(all(page.dock(), 'img').length, 1, 'only that queued picture is drawn, through the scoped route');
       assert.equal(files(page.rows()[2]).length, 0, 'and a message without files shows none');
       // Rewriting one, in place.
       await clickOn(control(page.rows()[0], '编辑排队消息'));
@@ -678,6 +695,33 @@ if (!installed || !uiDeps) {
       assert.equal(one(page.rows()[0], '.rssh-native-queue-status'), null, 'which a message carried whole is not');
       assert.equal(one(page.rows()[0], '.rssh-native-queue-preview').title, '');
     } finally { await page.unmount(); }
+  });
+
+  test('a queued thumbnail keeps the native empty placeholder until the scoped loader gives a URL, and falls back on error', async () => {
+    const base = { t, onRemove: async () => {}, onEdit: async () => {}, onSendNow: async () => {} };
+    const calls = []; const failing = async url => { calls.push(url); throw new Error('gone'); }; failing.peek = () => null;
+    const page = queue(await mount(NativeQueueView, { ...base, items: [{ requestId: 'q1', turnId: 'turn-1', text: 'one', attachments: [{ type: 'image', name: 'shot.png' }] }], imageContext: { id: 'acp-image', dshSessionId: 'session-image', loadImage: failing } }));
+    try {
+      await settle();
+      assert.equal(calls.length, 1); assert.match(calls[0], /turnId=turn-1/);
+      assert.equal(all(page.dock(), 'img').length, 0, 'a failed load leaves no broken image');
+      assert.equal(all(page.dock(), '.rssh-native-queue-thumb').length, 1);
+      assert.equal(one(page.dock(), '.rssh-native-queue-thumb').getAttribute('aria-hidden'), 'true');
+    } finally { await page.unmount(); }
+    const without = queue(await mount(NativeQueueView, { ...base, items: [{ requestId: 'q1', turnId: 'turn-1', attachments: [{ type: 'image', name: 'shot.png' }] }] }));
+    try {
+      await settle();
+      assert.equal(all(without.dock(), 'img').length, 0, 'without the session context metadata is never an image source');
+      assert.equal(one(without.dock(), '.rssh-native-queue-thumb').getAttribute('aria-hidden'), 'true');
+    } finally { await without.unmount(); }
+    let loads = 0; const cached = async url => { loads++; return 'blob:fresh'; }; cached.peek = () => 'blob:cached';
+    const page2 = queue(await mount(NativeQueueView, { ...base, items: [{ requestId: 'q3', turnId: 'turn-3', text: 'cached', attachments: [{ type: 'image', name: 'cached.png' }] }], imageContext: { id: 'acp-image', dshSessionId: 'session-image', loadImage: cached } }));
+    try {
+      await settle();
+      const img = one(page2.dock(), 'img'); assert.equal(img.getAttribute('src'), 'blob:cached'); assert.equal(loads, 0, 'a cached blob is shown without reloading');
+      await use(img, new window.Event('error'));
+      assert.equal(all(page2.dock(), 'img').length, 0, 'a decoded image error returns to the empty placeholder');
+    } finally { await page2.unmount(); }
   });
 
   test('each action of a queued message is named by a bubble after a hover, as the app\u2019s are, and one that cannot be used says why in its title alone', async () => {
@@ -842,12 +886,17 @@ if (!installed || !uiDeps) {
   });
 
   test('a queued message that is only a file can still be rewritten, and a picture its record does not name is called a picture and nothing more; a request still on its way when the list is closed is let go', async () => {
-    const page = queue(await mount(NativeQueueView, { t, items: [{ requestId: 'q1', text: '', attachments: [{ type: 'image' }] }], onEdit: async () => {}, onRemove: async () => {} }));
+    const imageContext = { id: 'acp-image', dshSessionId: 'session-image', loadImage: async () => 'blob:anonymous-picture' };
+    imageContext.loadImage.peek = () => null;
+    const page = queue(await mount(NativeQueueView, { t, imageContext, items: [{ requestId: 'q1', turnId: 'turn-1', text: '', attachments: [{ type: 'image' }] }], onEdit: async () => {}, onRemove: async () => {} }));
     try {
-      const picture = one(page.rows()[0], '.rssh-native-queue-file');
-      assert.equal(text(one(picture, '.rssh-native-queue-fileName')), t('acp.imageAttachment'), 'a picture the record does not name is called a picture');
-      assert.equal(picture.title, `${t('acp.imageAttachment')} · ${t('acp.queueImageMetadata')}`, 'and said to be shown by its details only');
-      assert.equal(one(picture, '.rssh-native-queue-fileSize'), null, 'with no size invented for it');
+      await settle();
+      const picture = one(page.rows()[0], '.rssh-native-queue-thumb');
+      assert.equal(picture.tagName, 'IMG');
+      assert.equal(picture.getAttribute('alt'), t('acp.imageAttachment'), 'a picture the record does not name is called a picture');
+      assert.equal(picture.getAttribute('src'), 'blob:anonymous-picture');
+      assert.equal(one(page.rows()[0], '.rssh-native-queue-file'), null, 'an image is a thumbnail, not a file card');
+      assert.equal(one(page.rows()[0], '.rssh-native-queue-fileSize'), null, 'with no size invented for it');
       assert.equal(text(one(page.rows()[0], '.rssh-native-queue-preview')), '', 'a message that is only a file has no text to show, and shows none');
       assert.equal(buttonLabelled(page.rows()[0], '编辑排队消息').disabled, false, 'and can be rewritten: such text as it has is all here');
       await clickOn(buttonLabelled(page.rows()[0], '编辑排队消息'));

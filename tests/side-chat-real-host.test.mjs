@@ -44,7 +44,7 @@ test('on a real host: a side conversation is opened beside a busy conversation â
     assert.match(said(runtime.store, main.id), /stored/i);
 
     // The main conversation is kept busy, as it is when a side question is most useful.
-    const busy = main.prompt('Count from 1 to 300, one number on each line, and write nothing else.').catch(() => {});
+    const busy = main.prompt('Count from 1 to 20000, one number on each line, and write nothing else.').catch(() => {});
     await settled(() => main.busy, 'the main conversation being in a turn');
 
     // Hermes refuses to fork a conversation that is answering (session_busy), and the page says so in its own words
