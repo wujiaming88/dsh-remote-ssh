@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.0.0-rc.175 — A damaged old Session’s right-click menu no longer fails on a title read
+
+**Symptom (the owner's window, 2026-12-22 15:37).** Right-clicking the left-sidebar row `agentkit cli 1.0.0` (`session-9eea4480-00c9-4a62-b417-f17f27d8eb4f`) showed the built-in Session menu together with the app’s 「操作失败，请重试」 toast, and the plugin’s 「复制到新会话」 entry was missing. The freshly opened Session above it was unaffected.
+
+**Cause.** After resolving the Session binding, `sessionActions` awaited `nativeTitle`. For a closed Session it calls `sessionQuery.readTitle`, which loads and folds the stored log. DSH’s validator rejects this old log with `SessionFormatError: system/message requires a protected first surface head` (`SESSION_QUERY_CORRUPT_SESSION`). That rejection escaped `sessionActions`, so the `remote-session.copy-to-new` resolver rejected and the context-menu registry showed its generic failure toast for that contribution; the built-in providers still rendered. The damage predates this change (the known limit in README about a native turn that ran before the plugin guard).
+
+**What changed.** `lib/session-actions.js`: `sessionActions` catches a title-read failure, logs a warning, and returns `title: null` with the rest of the metadata (`remote`, `canCopy`, pin/archive/busy state, …). The title was the only awaited call in that metadata path; a metadata lookup still does not open or resume a Session, and no stored log is changed.
+
+**Trade-offs.** A Session whose cold title cannot be read now keeps its menu actions but loses its displayed source title: the sidebar copy dialog falls back to the list’s `displayTitle`, while a `sessionHeader` dialog that reads `metadata.title` shows no source title. Repairing the damaged log is a separate data-recovery task and was not attempted.
+
+**Checked on the installed runtime.** Through the Host Inspector on PID 49020, the live `sessionActions({sessionId: 'session-9eea…eb4f'})` rejected with `SessionQueryError: stored session … is corrupt: … SessionFormatError: system/message requires a protected first surface head`. With this fix, `tests/session-actions-host.test.mjs` covers a cold Session whose `readTitle` throws and gets `ok:true`, `remote:true`, `title:null`, `canCopy:true`. No GUI check of rc.175 was made yet: macOS was locked after the diagnosis.
+
+**Tests.** `node --test tests/session-actions-host.test.mjs` (installed DSH runtime): 30/30 pass, including the new regression. Full gate on this tree (4 files in parallel, real devbox, `DSH_REAL_AGENT=claude`, `DSH_REAL_AGENTS` unset): **2559 tests, 2558 pass, 1 fail, 0 skipped** (399 s). The one failure was the timing-sensitive side-chat real-host test (`ERR_STREAM_WRITE_AFTER_END` after 108 s); rerunning `tests/side-chat-real-host.test.mjs` alone passed 1/1 (22 s). A first run omitted `DSH_REAL_AGENT`; its only failure was `latency-budgets-real-host.test.mjs`, which then fell back to its `traecli` default and failed with `steering_unknown`. With `DSH_REAL_AGENT=claude` that test passed in the gated run. No code changed after the gate.
 ## 3.0.0-rc.174 — A file’s right-click menu opens again instead of the app’s “操作失败，请重试” toast
 
 **Symptom (the owner's window, 2026-12-22 14:59).** In the `agentkit-cli` conversation’s 远端文件 panel, with `docs/diagrams` open in the tree, a right-click on a file raised the app’s toast “操作失败，请重试”; the path menu’s items — download, the two paths, reference, side chat — were never resolved. Every row of that menu is affected (a tree file or folder, a search result, a Git change).
