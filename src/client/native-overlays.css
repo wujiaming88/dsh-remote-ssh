@@ -6,6 +6,11 @@
   align-items: safe center;
   gap: 8px;
   position: fixed;
+  /* A popover's UA style sets inset: 0 and margin: auto (and a border). With the placement's left/top plus
+   * translate(-50%,-100%) already written, those auto margins would recentre the bubble far from its anchor. */
+  inset: auto;
+  margin: 0;
+  border: 0;
   z-index: 100;
   /* Fixed-position shrink-to-fit measures only the space from `left` to the viewport edge, so anchors near the right edge would wrap early;
    * max-content sizes by the label alone, capped at half the viewport. */

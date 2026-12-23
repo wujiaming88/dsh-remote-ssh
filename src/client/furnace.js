@@ -153,7 +153,7 @@ const STAT_ICONS = { sessions: 'message', turns: 'refresh', average: 'clock', as
 /** The label is an icon: its name and a one-line explanation are the tooltip rather than another line of text. */
 function StatIcon({ kind, label, t }) {
   const tip = `${label} · ${t(`furnace.stats.${kind}Hint`)}`;
-  return h(ui.Tooltip, { label: tip, side: 'top', align: 'start', delayMs: 400 },
+  return h(ui.Tooltip, { label: tip, side: 'top', align: 'center', delayMs: 400 },
     h('span', { className: 'rssh-furnace-tile-label', role: 'img', tabIndex: 0, 'aria-label': tip, 'data-icon': STAT_ICONS[kind] },
       h(NativeIcon, { name: STAT_ICONS[kind], size: 16 })));
 }

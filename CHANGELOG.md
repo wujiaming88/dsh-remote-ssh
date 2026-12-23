@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.180 — The statistics tooltip: clear the popover UA insets before placing it
+
+**Symptom (the owner’s screenshot, 2026-12-23).** With rc.179 loaded, hovering the 对话轮次 icon showed the right label, “对话轮次 · 此范围内的对话轮次”, but the bubble sat far below and to the right, over the 工具调用/Token columns instead of just above the icon. The six figures were still 5 会话, 13 轮, 4m 17s, 0, 328 and 1.2M.
+
+**Cause and change.** The bubble is an HTML `popover`. Chromium gives a popover `inset: 0`, `margin: auto` and a border by default. The placement writes `left`/`top` and translates the bubble by `-50%/-100%`; with `margin: auto` still on the element, the browser re-centres it from those already-translated coordinates (a 1920×975 minimal Chrome reproduction matched the screenshot). `.rssh-native-tooltip` now clears them with `inset: auto; margin: 0; border: 0`, the reset `.rssh-native-menu` already had. `StatIcon` now passes the supported `align: 'center'` instead of the unused `'start'` (it was already treated as centre). This is a shared tooltip rule, so other plugin bubbles get the same correction; metric data and chart semantics are unchanged.
+
+**Checked.** A headless-Chrome probe with a `popover=manual` and the same fixed placement: the no-reset rect is pushed down and clipped by the UA auto margin; after adding the reset the rect is exactly the measured top-centre position. The new CSS regression in `client-native-overlays` asserts `inset: auto`, `margin: 0` and `border: 0`. Targeted: `client-native-overlays`, `client-tooltip` and `coverage-client-views-furnace` — **41 tests, 41 pass, 0 skipped** (9.5 s), including the new reset assertion. The figures above are the owner’s rc.179 screenshot after the full restart; they were not re-read through an API.
+
+**Full gate and rerun.** After the integrated tree was built, the one full gate (`npm run test:full`; devbox, Claude and Codex) gave **2560 tests, 2556 pass, 4 fail, 0 skipped** (464.3 s). The failures were the real-host Codex permission assertion, the forwards-panel header host-reading assertion (a 500 ms maxAge reading had expired before the assertion), and the real-host side-chat interruption case; the new tooltip test passed. Rerunning those three files gave **20 tests, 20 pass, 0 fail, 0 skipped** (99.9 s): `agents-capabilities-real-host`, `forwards-panel` and `side-chat-real-host` all passed. The full gate was not repeated after this confirmation (AGENTS: one full gate; the fix did not widen the shared impact after it). `build-client` passed 4/4.
+
+**Not confirmed.** The corrected tooltip has not yet been seen in the owner’s window after installing rc.180; that needs another full restart and a hover.
+
 ## 3.0.0-rc.179 — The Furnace statistics: rings that fit each measure, and icon labels with a one-line hover
 
 **Symptom (the owner’s screenshot, 2026-12-22).** The 统计 strip put its six names in text over small marks: a share bar for 会话, day bars for 对话轮次 and 工具调用, mean/median dots for 每轮平均用时, dots for 等待授权 and a two-part bar for Token. The owner asked for chart types that suit the data better (“比如可以使用扇形图等”), and for the metric names to become icons whose hover shows a short explanation. The screenshot read 会话 8, 对话轮次 18, 每轮平均用时 6m 4s（p50 1m 19s · n = 18）, 等待授权 0, 工具调用 460, Token 2.7M（输入 2.4M · 输出 275.9K · 缓存读取 54.7M · 8 轮上报）.
