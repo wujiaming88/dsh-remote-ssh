@@ -10,7 +10,7 @@
 
 **Full gate and rerun.** After the integrated tree was built, the one full gate (`npm run test:full`; devbox, Claude and Codex) gave **2560 tests, 2556 pass, 4 fail, 0 skipped** (464.3 s). The failures were the real-host Codex permission assertion, the forwards-panel header host-reading assertion (a 500 ms maxAge reading had expired before the assertion), and the real-host side-chat interruption case; the new tooltip test passed. Rerunning those three files gave **20 tests, 20 pass, 0 fail, 0 skipped** (99.9 s): `agents-capabilities-real-host`, `forwards-panel` and `side-chat-real-host` all passed. The full gate was not repeated after this confirmation (AGENTS: one full gate; the fix did not widen the shared impact after it). `build-client` passed 4/4.
 
-**Not confirmed.** The corrected tooltip has not yet been seen in the owner’s window after installing rc.180; that needs another full restart and a hover.
+**After another full restart.** The owner reported “现在可以了”: the corrected tooltip is now at its icon. This agent did not take a screenshot of the corrected bubble itself.
 
 ## 3.0.0-rc.179 — The Furnace statistics: rings that fit each measure, and icon labels with a one-line hover
 
