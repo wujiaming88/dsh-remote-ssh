@@ -21,7 +21,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnRhythm, rhythmTotal, RHYTHM_MAX_DOTS, dailyValues, takeResources, takeSnapshot, tokenTotals } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnRhythm, rhythmTotal, RHYTHM_MAX_DOTS, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -57,6 +57,11 @@ const snapshot = () => ({ ok: true, generatedAt: NOW, range: '7d', since: NOW - 
     byModel: { 'glm-5-4': { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } }, unknown: { sessions: 1, turns: 4, toolCalls: 10, asks: 1, durations: { count: 4, averageMs: 120_000, medianMs: 120_000, maxMs: 150_000 }, tokens: { input: 200, output: 50, cachedRead: null, cachedWrite: null, turns: 1 } } },
     byDay: [{ day: '2026-12-11', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-12', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-13', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-14', turns: 0, toolCalls: 0, byAgent: {} },
       { day: '2026-12-15', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-16', turns: 5, toolCalls: 12, byAgent: { claude: 5 } }, { day: '2026-12-17', turns: 7, toolCalls: 18, byAgent: { claude: 3, codex: 4 } }] } });
+
+test('while records are still being read the page retries soon at first, then eases back to its quarter-minute poll', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 99].map(pendingRetryDelay), [250, 500, 1000, 2000, 4000, 8000, 15000, 15000, 15000]);
+  assert.equal(pendingRetryDelay(), 250); assert.equal(pendingRetryDelay(-1), 250); assert.equal(pendingRetryDelay('x'), 250);
+});
 
 test('an answer is taken only when it is the whole picture; anything else is no answer', () => {
   assert.equal(takeSnapshot(snapshot())?.hosts.length, 2);
@@ -508,6 +513,42 @@ if (installed && uiDeps) {
     assert.deepEqual($$('.rssh-furnace-note').map(node => node.textContent), ['正在整理 2 个会话的记录，统计稍后显示。', '1 个会话的记录无法读取，未计入统计。', '这段时间没有结束的轮次。']);
     assert.equal($('.rssh-furnace-tile-value[data-missing="true"]').textContent, '—');
     assert.equal(app.calls.filter(([method]) => method === 'overviewHostMetrics').length, 0, 'no host, nothing to read');
+  });
+
+  test('while the Host is still reading, the page asks again in a quarter second rather than waiting for its quarter-minute poll', async t => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    t.after(() => { delete document.visibilityState; });
+    const pending = { ...snapshot(), pending: 3, stats: null };
+    let reads = 0;
+    const app = harness({ answers: { overviewSnapshot: () => ++reads === 1 ? pending : snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const started = Date.now(), page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1);
+    assert.equal(text('.rssh-furnace-note'), '正在整理 3 个会话的记录，统计稍后显示。');
+    assert.equal($('.rssh-furnace-tile'), null, 'no figure over some of the records');
+    for (const until = Date.now() + 5000; $('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value')?.textContent !== '4' && Date.now() < until;) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'the page asked again as soon as the Host could have finished');
+    assert.ok(Date.now() - started < 5000, 'without waiting out the quarter-minute poll');
+    assert.equal($('.rssh-furnace-note'), null);
+    assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'a complete answer ends the quick retry');
+  });
+
+  test('a pending quick retry is dropped when the page goes away', async t => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    t.after(() => { delete document.visibilityState; });
+    let reads = 0;
+    const app = harness({ answers: { overviewSnapshot: () => { reads++; return { ...snapshot(), pending: 3, stats: null }; }, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    await settle(); await settle();
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1);
+    await page.unmount();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1, 'no request after the page went away');
   });
 
   test('a long Session title stays one line with an ellipsis, and its whole text is one hover away', async t => {

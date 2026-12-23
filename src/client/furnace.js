@@ -18,7 +18,7 @@ import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
 import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnRhythm, rhythmTotal, averageTurn, tokenTotals, breakdownRows,
-  headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder } from './furnace-model.js';
+  headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
 
 // How often the whole picture is read again while the page is on screen, and how often its elapsed times are redrawn.
 const REFRESH_MS = 15 * 1000, TICK_MS = 1000;
@@ -394,7 +394,8 @@ export function createFurnacePage(ctx) {
       if (!visible) return;
       const cached = snapshots.current.get(range);
       if (cached) setSnapshot(cached);
-      let alive = true, controller = null, reading = false;
+      let alive = true, controller = null, reading = false, retryTimer = null, retryAttempt = 0;
+      const cancelRetry = () => { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } };
       const load = async () => {
         if (reading) return;
         reading = true; controller = new AbortController();
@@ -402,13 +403,20 @@ export function createFurnacePage(ctx) {
         reading = false;
         if (!alive) return;
         const taken = takeSnapshot(result);
-        if (taken) { snapshots.current.set(taken.range, taken); setSnapshot(taken); setFailure(null); } else setFailure(formatError(result));
+        if (taken) {
+          snapshots.current.set(taken.range, taken); setSnapshot(taken); setFailure(null);
+          if (taken.pending > 0) {
+            // The Host has started catching up the records it is still missing. Ask again soon instead of waiting out the
+            // quarter-minute poll, easing off while a large journal is brought up to date.
+            if (retryTimer === null) retryTimer = setTimeout(() => { retryTimer = null; if (document.visibilityState === 'visible') void load(); }, pendingRetryDelay(retryAttempt++));
+          } else { retryAttempt = 0; cancelRetry(); }
+        } else setFailure(formatError(result));
       };
       void load();
       const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, REFRESH_MS);
       const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
       document.addEventListener('visibilitychange', onVisible);
-      return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); controller?.abort(); };
+      return () => { alive = false; clearInterval(timer); cancelRetry(); document.removeEventListener('visibilitychange', onVisible); controller?.abort(); };
     }, [visible, range, attempt]);
     // An answer is shown while the page is on screen, and not after it has left or gone away.
     React.useEffect(() => { shown.current = visible; return () => { shown.current = false; }; }, [visible]);
