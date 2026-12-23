@@ -60,7 +60,7 @@ if (!target) {
     const controlPath = mux.metrics().hosts[key].path;
 
     // A Session is running on the host: the page sends nothing, not even over the connection that stands.
-    sessions = [{ id: 'acp_0123456789abcdef0123456789abcdef', profileId: target.id, status: 'prompting' }];
+    sessions = [{ id: 'acp_0123456789abcdef0123456789abcdef', profileId: target.id, status: 'prompting', busy: true }];
     before = started.length;
     assert.deepEqual(await read(), { reason: 'busy', metrics: first.metrics }, 'nothing is asked; the reading of the last minutes is shown');
     assert.equal(started.length, before, 'a host with a Session running is sent nothing at all');

@@ -54,8 +54,8 @@ if (!installed) {
       remoteRuntimeDir: '/remote/.dsh', agentPath: 'claude', sessionId: 'remote-' + id, dshSessionId: 'dsh-' + id, permission: '', requestedPermission: '', generation: 'g', eventSeq: 0, createdAt: 1, updatedAt: 2,
       config: { model: 'default' }, commands: [], requests: [], status, lifecycle: 'active', ...extra });
     if (!idleOnly) {
-      saved.set('acp_running', record('acp_running', 'prompting', { title: 'A running turn', pendingPermissions: [] }));
-      saved.set('acp_waiting', record('acp_waiting', 'prompting', { title: 'Waiting', agent: 'codex', agentLabel: 'Codex', pendingPermissions: [{ requestId: 'r1', createdAt: Date.now() - 5000, tool: { title: 'Write' } }] }));
+      saved.set('acp_running', record('acp_running', 'prompting', { title: 'A running turn', pendingPermissions: [], busy: true, pendingTurns: 1 }));
+      saved.set('acp_waiting', record('acp_waiting', 'prompting', { title: 'Waiting', agent: 'codex', agentLabel: 'Codex', pendingPermissions: [{ requestId: 'r1', createdAt: Date.now() - 5000, tool: { title: 'Write' } }], busy: true, pendingTurns: 1 }));
     }
     saved.set('acp_idle', record('acp_idle', 'ready', { title: 'Idle', remoteExecution: { sleeping: true }, status: 'detached', lifecycle: 'detached' }));
     return {

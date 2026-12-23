@@ -124,8 +124,11 @@ test('the totals: by day across the whole range, by Agent, with the spread of wh
 
 test('how a Session stands for the page', () => {
   const waiting = [{ requestId: 'r', createdAt: NOW, tool: { title: 'Write' } }];
-  assert.equal(sessionBucket({ status: 'prompting' }), 'running');
-  assert.equal(sessionBucket({ status: 'starting' }), 'running');
+  assert.equal(sessionBucket({ status: 'prompting', busy: true }), 'running');
+  assert.equal(sessionBucket({ status: 'starting', busy: true }), 'running', 'a Session busy from its first moment is running');
+  assert.equal(sessionBucket({ status: 'prompting', busy: false }), 'idle', 'a facade only being verified or starting is not running');
+  assert.equal(sessionBucket({ status: 'starting', busy: false, pendingTurns: 0 }), 'idle');
+  assert.equal(sessionBucket({ status: 'ready', pendingTurns: 1 }), 'running', 'a queued turn is real work');
   assert.equal(sessionBucket({ status: 'prompting', pendingPermissions: waiting }), 'waiting');
   assert.equal(sessionBucket({ status: 'idle', remoteExecution: { sleeping: true } }), 'sleeping');
   assert.equal(sessionBucket({ status: 'error' }), 'error');
@@ -133,6 +136,13 @@ test('how a Session stands for the page', () => {
   assert.equal(sessionBucket({ status: 'closed' }), 'closed');
   assert.equal(sessionBucket({ lifecycle: 'closed', status: 'prompting', pendingPermissions: waiting }), 'closed', 'closed before anything else');
   assert.equal(sessionBucket(null), 'idle');
+});
+
+test('a historic Session being verified is not counted as running while its facade starts', async () => {
+  const { service } = furnace({ sessions: [base('old', 'p1', { status: 'starting', busy: false, pendingTurns: 0 })] });
+  const snapshot = await service.snapshot({ range: '7d' });
+  assert.equal(snapshot.running.length, 0, 'no running row for a facade that is not doing a turn');
+  assert.deepEqual(snapshot.hosts[0].sessions, { running: 0, waiting: 0, idle: 1, sleeping: 0, error: 0 });
 });
 
 test('how a host stands, from what the Host has seen and nothing it asks now', () => {
@@ -178,12 +188,12 @@ function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = 
     sessions: () => sessions, activity, breakerOf: profile => breaker[profile.id] || 'closed', standingOf: profile => standing[profile.id] || false, hostMetrics, now: () => NOW });
   return { service, calls };
 }
-const base = (id, profileId, extra = {}) => ({ id, dshSessionId: 'dsh-' + id, title: 'Session ' + id, profileId, agent: 'claude', agentLabel: 'Claude Code', status: 'ready', lifecycle: 'active', config: { model: 'glm-5-4' }, updatedAt: NOW, remotePath: '/home/me/proj', ...extra });
+const base = (id, profileId, extra = {}) => ({ id, dshSessionId: 'dsh-' + id, title: 'Session ' + id, profileId, agent: 'claude', agentLabel: 'Claude Code', status: 'ready', busy: false, pendingTurns: 0, lifecycle: 'active', config: { model: 'glm-5-4' }, updatedAt: NOW, remotePath: '/home/me/proj', ...extra });
 
 test('the snapshot: hosts with their counts and standing, the Sessions running, what needs a person, what ended, and the totals', async () => {
   const today = new Date(2026, 11, 17).getTime();
   const sessions = [
-    base('run', 'p1', { status: 'prompting' }),
+    base('run', 'p1', { status: 'prompting', busy: true }),
     base('wait', 'p1', { status: 'prompting', pendingPermissions: [{ requestId: 'r', createdAt: NOW - 120_000, tool: { title: 'Write' } }] }),
     base('failed', 'p1', { agent: 'hermes', agentLabel: null, title: null }),
     base('sleep', 'p1', { remoteExecution: { sleeping: true }, status: 'detached', lifecycle: 'detached' }),
@@ -235,7 +245,7 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
 });
 
 test('a host\x27s resources are read only for an idle host, at most once a minute, and whether it answered is kept', async () => {
-  const running = [base('a', 'p1', { status: 'prompting' })];
+  const running = [base('a', 'p1', { status: 'prompting', busy: true })];
   let fake = furnace({ sessions: running, readings: { p1: { cpu: { percent: 3 }, at: NOW - 1000 } } });
   assert.deepEqual(await fake.service.resources({ profileId: 'p1' }), { reason: 'busy', metrics: { cpu: { percent: 3 }, at: NOW - 1000 } }, 'a host with a Session running is not asked; a recent reading of a header is shown');
   assert.equal(fake.calls.read.length, 0);
@@ -263,7 +273,7 @@ test('a host\x27s resources are read only for an idle host, at most once a minut
   fake = furnace({ sessions: [] });
   assert.deepEqual(await fake.service.resources({ profileId: 'p2', refresh: true }), { reason: 'read', metrics: { cpu: { percent: 7 }, at: NOW } });
   assert.deepEqual(fake.calls.read, [{ profile: 'p2', path: '/data', maxAgeMs: 0 }], 'read anew, on the usual terms of any command');
-  fake = furnace({ sessions: [base('run', 'p1', { status: 'prompting' })] });
+  fake = furnace({ sessions: [base('run', 'p1', { status: 'prompting', busy: true })] });
   assert.equal((await fake.service.resources({ profileId: 'p1', refresh: true })).reason, 'busy', 'but a host with a Session running is never asked, by hand or otherwise');
   assert.equal(fake.calls.read.length, 0);
 });
