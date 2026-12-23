@@ -143,6 +143,14 @@ test('CSS uses scoped native classes, native theme tokens and the source\'s valu
   assert.match(clean, /\.rssh-native-modal::backdrop/);
 });
 
+test('the tooltip popover clears the UA inset, margin and border before placement', () => {
+  // HTML popover's UA style sets inset: 0, margin: auto and a border. placeTooltip writes left/top and
+  // translate(-50%,-100%); with auto margins still there the bubble is recentred far below its anchor.
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const tooltip = clean.match(/\.rssh-native-tooltip\s*\{([^}]*)\}/)[1];
+  for (const declaration of ['inset: auto', 'margin: 0', 'border: 0']) assert.ok(tooltip.includes(declaration), declaration);
+});
+
 test('keyboard navigation wraps, handles endpoints and restores focus on Escape/Tab', () => {
   const k = keyboard();
   for (const [name, index] of [['ArrowUp', 2], ['ArrowDown', 0], ['End', 2], ['Home', 0]]) {
