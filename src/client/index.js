@@ -278,4 +278,4 @@ export function apply(ctx) {
     return () => { live=false;for (const dispose of disposers) dispose();disposeProjection();refreshRoute=()=>{};router.dispose();router=null; };
   });
 }
-export const inject = ['slots', 'locale', 'uiSession', 'sessions', 'workspaces', 'layout', 'sidebarRight', 'sidebarRightTabs', 'contextMenus', 'uiWorkspace', 'configForms'];
+export const inject = ['slots', 'locale', 'theme', 'uiSession', 'sessions', 'workspaces', 'layout', 'sidebarRight', 'sidebarRightTabs', 'contextMenus', 'uiWorkspace', 'configForms'];
