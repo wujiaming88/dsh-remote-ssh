@@ -686,6 +686,35 @@ test('a prompt completes a turn, and a queued prompt follows it in order', async
   }
 });
 
+test('TTFT is the wait for the first streamed thought or text chunk, and an all-at-once message has none', async t => {
+  const f = sessionFixture(t);
+  await f.session.start();
+  const first = f.session.prompt('first');
+  await tick();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  f.session._emitUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } }, { sessionId: 'remote-1' });
+  const firstStart = f.events.find(event => event.type === 'turn_start');
+  const thought = f.events.at(-1);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  f.session._emitUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'an answer' } }, { sessionId: 'remote-1' });
+  const text = f.events.at(-1);
+  f.gates[0].resolve(done('end_turn'));
+  await first;
+  await tick();
+  const stop = f.events.findLast(event => event.type === 'stop');
+  assert.ok(stop.ttftMs >= 15, 'measured from turn_start to the first thought chunk');
+  assert.ok(stop.ttftMs <= thought.ts - firstStart.ts, 'the first thought chunk is the first token, not the later answer');
+  assert.ok(stop.ttftMs < text.ts - firstStart.ts, 'the later text chunk did not move the reading');
+  assert.equal(f.events.find(event => event.type === 'thought').ttftMs, undefined, 'the reading lives on the stop, not as a new journal event');
+  const second = f.session.prompt('second');
+  await tick();
+  f.session._emitUpdate({ sessionUpdate: 'agent_message', content: [{ type: 'text', text: 'whole answer at once' }] }, { sessionId: 'remote-1' });
+  f.gates[1].resolve(done('end_turn'));
+  await second;
+  const stops = f.events.filter(event => event.type === 'stop');
+  assert.equal(stops.at(-1).ttftMs, undefined, 'a full message arriving at the end is not a first-token arrival');
+});
+
 test('a failed turn ends the session unless the adapter gave a definitive answer', async t => {
   const rpc = sessionFixture(t);
   await rpc.session.start();

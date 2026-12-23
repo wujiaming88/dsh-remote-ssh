@@ -16,6 +16,7 @@
 // directory of its own, works only there, and removes it at the end; it ends no other process.
 import nodeTest from 'node:test';
 import { realHostTest, realHostKeys } from './helpers/real-host-lock.mjs';
+import { allowEveryPermission } from './helpers/real-host-agents.mjs';
 
 // Every test here works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs).
 const test = realHostTest(nodeTest);
@@ -223,6 +224,7 @@ if (!target) {
     runtime = createAcpRuntime({ store: new AcpStore({ storePath: join(evidence, 'sessions.json') }), getProfile: async () => profile, startTimeoutMs: START_LIMIT_MS });
     let session = null, first = null;
     const events = [];
+    let firstPermission = null;
     try {
       session = await step('starting the Session (initialize and session/new)', () => runtime.create({ id: 'resume-' + agent, profile, agent, remotePath: remoteDirectory, permission }));
       session.subscribe(event => events.push(event), { replay: true });
@@ -230,9 +232,16 @@ if (!target) {
       record.steps.start = { sessionId: session.sessionId, permission: session.permissionMode, agentInfo: session.initialize?.agentInfo ?? null, protocolVersion: session.initialize?.protocolVersion ?? null,
         declared: { resume: declared('resume'), load: declared('load'), fork: declared('fork'), list: declared('list') }, sessionCapabilities: session.capabilities?.agentCapabilities?.sessionCapabilities ?? null };
       sessionId = session.sessionId;
-      first = await step('the first prompt', () => withTimeout(session.prompt(`Remember the word ${nonce}. Reply with only OK.`), PROMPT_LIMIT_MS, 'the first prompt'));
+      // TRAE CLI now writes what it is asked to remember to its memory notes before answering, and asks the person
+      // for permission to edit that file. A real person would answer; answer every permission it puts for this prompt.
+      firstPermission = allowEveryPermission(session);
+      try {
+        first = await step('the first prompt', () => withTimeout(session.prompt(`Remember the word ${nonce}. Reply with only OK.`), PROMPT_LIMIT_MS, 'the first prompt'));
+      } finally { firstPermission.stop(); }
+      record.steps.firstPromptPermissions = firstPermission.asked.map(permission => ({ requestId: permission.requestId, tool: permission.tool?.title ?? null, options: permission.options.map(option => [option.optionId, option.kind]) }));
       record.steps.firstPrompt = { stopReason: first?.stopReason ?? null, text: said(events).slice(0, 1000) };
     } catch (error) {
+      if (firstPermission) record.steps.firstPromptPermissions = firstPermission.asked.map(permission => ({ requestId: permission.requestId, tool: permission.tool?.title ?? null, options: permission.options.map(option => [option.optionId, option.kind]) }));
       record.outcome = 'unavailable';
       record.detail = (session ? 'the first prompt did not complete: ' : 'the Session could not be started: ') + (error.code ? error.code + ' ' : '') + String(error.message).slice(0, 600);
       record.steps.failure = describe(error);
