@@ -19,7 +19,7 @@ import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
-import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, averageTurn, tokenTotals, breakdownRows,
+import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, slideHourly, averageTurn, tokenTotals, breakdownRows,
   headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
 
 // The charts use only these controllers and the tooltip; legends, labels and the live data stay ordinary DOM text.
@@ -41,6 +41,8 @@ const NowContext = React.createContext(0);
 const useNow = () => React.useContext(NowContext);
 // Charts paint their theme colours on a canvas; a theme switch rebuilds them, while the DOM text simply follows CSS.
 const ThemeContext = React.createContext(0);
+// Only the clock hour, so a chart that slides its window re-renders once an hour, not with every tick.
+const ClockHour = React.createContext(Math.floor(Date.now() / 3600000));
 function NowTicker({ visible, children }) {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -51,7 +53,7 @@ function NowTicker({ visible, children }) {
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, [visible]);
-  return h(NowContext.Provider, { value: now }, children);
+  return h(NowContext.Provider, { value: now }, h(ClockHour.Provider, { value: Math.floor(now / 3600000) }, children));
 }
 
 /** The page's mark in the plugin list: one of the app's own glyphs, drawn with the colour it is given. */
@@ -134,15 +136,18 @@ function SessionMix({ sessions, t }) {
 /** The whole page’s last twelve hours as a Chart.js matrix card: left the scope and exact total, right twelve rounded
  * hourly cells with the counts written on them, a less-to-more legend, and a left-to-right "12 h ago … now" axis. */
 function ActivityHeatmap({ hourly, t, at }) {
-  const histogram = turnHistogram(hourly);
+  const liveHour = React.useContext(ClockHour);
+  const snapshotHour = Math.floor(at / 3600000);
+  const windowHour = Math.max(snapshotHour, liveHour);
+  const histogram = turnHistogram(slideHourly(hourly, snapshotHour, windowHour));
   if (!histogram.length) return null;
   const total = histogramTotal(histogram), peak = histogramPeak(histogram);
   const summary = t('furnace.activity.summary', { n: total });
-  const hourAt = index => Math.floor(at / 3600000) * 3600000 - (histogram.length - 1 - index) * 3600000;
+  const hourAt = index => windowHour * 3600000 - (histogram.length - 1 - index) * 3600000;
   const spoken = histogram.filter(hour => hour.count > 0)
     .map(hour => t('furnace.activity.at', { time: timeText(hourAt(hour.index)), n: hour.count })).join(' · ');
   const levels = histogram.map(hour => hour.count === 0 ? 0 : Math.ceil(hour.count / peak * 4));
-  const chartKey = JSON.stringify([histogram, levels, spoken, t('furnace.activity.title')]);
+  const chartKey = JSON.stringify([windowHour, histogram, levels, spoken, t('furnace.activity.title')]);
   return h('div', { className: 'rssh-fx-activity' },
     h('div', { className: 'rssh-fx-activity-summary' },
       h('span', { className: 'rssh-fx-activity-scope' }, t('furnace.activity.scope')),
@@ -202,7 +207,7 @@ function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
   // A host that cannot be reached is said so — with ssh's words when it gave any — and one with a Session running is not asked, whoever asks.
   const note = view.reason === 'unreachable' ? (view.error ? t('furnace.host.resources.unreachableDetail', { error: view.error }) : t('furnace.host.resources.unreachable'))
     : view.reason === 'none' ? t('furnace.host.resources.none') : view.reason === 'busy' ? t('furnace.host.resources.busy')
-    : readAt !== null ? t('furnace.host.resources.readAt', { minutes: readAt }) : '';
+    : readAt !== null ? (readAt < 1 ? t('furnace.host.resources.readNow') : t('furnace.host.resources.readAt', { minutes: readAt })) : '';
   const minutes = minutesAgo(host.lastActivityAt, now);
   const lastActivity = minutes === null ? ''
     : minutes < 1 ? t('furnace.host.lastActivityNow')
@@ -222,8 +227,8 @@ function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
     h('div', { className: 'rssh-fx-rows' },
       h(ResourceRow, { name: 'cpu', part: bars.cpu, t }), h(ResourceRow, { name: 'memory', part: bars.memory, t }), h(ResourceRow, { name: 'disk', part: bars.disk, t })),
     h('div', { className: 'rssh-furnace-host-foot' },
+      h('span', { className: 'rssh-furnace-host-resources-note' }, note),
       h('div', { className: 'rssh-furnace-host-actions' },
-        h('span', { className: 'rssh-furnace-host-resources-note' }, note),
         h(ui.Button, { size: 'sm', variant: 'ghost', 'aria-label': t('furnace.host.resources.refresh'), title: t('furnace.host.resources.refresh'), loading: refreshing,
           icon: h(NativeIcon, { name: 'refresh-outline', size: 14 }), onClick: () => onRefresh(host) }))),
     actionError ? h('div', { className: 'rssh-furnace-host-action-error', role: 'alert' }, actionError) : null);

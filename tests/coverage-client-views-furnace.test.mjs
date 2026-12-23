@@ -21,7 +21,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, slideHourly, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -190,6 +190,16 @@ test('the global hourly histogram, the figures of the statistics, the header and
 });
 
 // ---- furnace.js, the page --------------------------------------------------------------------------------------
+test('the hourly window slides by clock hour without inventing counts', () => {
+  const hourly = [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3];
+  assert.deepEqual(slideHourly(hourly, 10, 10), hourly, 'within one hour the window is untouched');
+  assert.deepEqual(slideHourly(hourly, 10, 11), [1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0], 'one boundary drops the oldest hour and adds an empty current hour');
+  assert.deepEqual(slideHourly(hourly, 10, 12), [2, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0]);
+  assert.deepEqual(slideHourly(hourly, 10, 9), hourly, 'a clock that moved backwards never pushes counts into the future');
+  assert.deepEqual(slideHourly(hourly, 10, 30), new Array(12).fill(0), 'after twelve empty hours the window holds no turns');
+  assert.deepEqual(slideHourly([], 10, 11), []);
+  assert.deepEqual(slideHourly(null, 10, 11), []);
+});
 
 if (installed && uiDeps) {
   const requireDeps = createRequire(join(uiDeps, 'package.json'));
@@ -338,6 +348,8 @@ if (installed && uiDeps) {
     assert.deepEqual($$('.rssh-fx-activity-swatch').map(node => node.dataset.level), ['0', '1', '2', '3', '4'], 'the less-to-more legend has all five steps');
     assert.equal($('.rssh-fx-activity-legend').textContent, '少多', 'the legend equates the scale from less to more');
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '有会话在运行，未读取');
+    assert.equal($('.rssh-furnace-host-foot').firstElementChild.className, 'rssh-furnace-host-resources-note', 'the read note leads the footer at the left');
+    assert.equal($('.rssh-furnace-host-actions .rssh-furnace-host-resources-note'), null, 'the note is no longer grouped with the refresh control at the right');
     assert.deepEqual($$('.rssh-fx-chip', $('.rssh-furnace-host')).map(node => node.textContent), ['运行 1', '空闲 2', '休眠 1'], 'its Sessions as chips, the running ones marked');
     assert.deepEqual($$('.rssh-fx-session-seg', $('.rssh-furnace-host')).map(node => [node.dataset.state, node.style.flexGrow]), [['running', '1'], ['idle', '2'], ['sleeping', '1']], 'the same counts as a proportion track');
     assert.equal($('.rssh-fx-session-track', $('.rssh-furnace-host')).getAttribute('aria-label'), '运行 1 · 空闲 2 · 休眠 1');
@@ -382,6 +394,8 @@ if (installed && uiDeps) {
     assert.match(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the six metrics are light cards in the design system');
     assert.match(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*font-size: 12px/, 'the metric label is plain text, not an icon chip');
     assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*width: 30px/, 'the icon chip styling is gone');
+    assert.match(furnaceCss, /\.rssh-furnace-host-foot \{[^}]*justify-content: space-between/, 'the host footer puts its note left and its refresh control right');
+    assert.match(furnaceCss, /\.rssh-furnace-host-resources-note \{[^}]*text-align: left/, 'the read time starts at the left edge, not at the right');
     assert.match(furnaceCss, /\.rssh-fx-activity \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the hourly activity is a card');
     const daily = chartOf('.rssh-fx-chart');
     assert.equal(daily?.config.type, 'bar', 'the daily turns are a Chart.js bar chart');
@@ -515,7 +529,7 @@ if (installed && uiDeps) {
     assert.equal(reads, 2, 'every host is asked once the picture has come: the answer is what tells whether a host can be reached');
     assert.equal($('.rssh-furnace-host .rssh-fx-value').textContent, '10%', 'the host without a Session running was read');
     assert.deepEqual($$('.rssh-furnace-host .rssh-fx-bar')[2].dataset.warn, 'true', 'a disk above four fifths is marked');
-    assert.match(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), /0 分钟前读取/);
+    assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '刚刚读取', 'a fresh resource reading is said in words, not as 0 minutes ago');
     assert.equal($$('.rssh-furnace-host')[1].querySelector('.rssh-furnace-host-resources-note').textContent, '无法连接', 'the one that did not answer is said so');
     app.panelInfo.set({ activePanelId: null });
     await settle();
@@ -641,6 +655,26 @@ if (installed && uiDeps) {
     assert.deepEqual(activity.data.datasets[0].data.map(hour => hour.v), new Array(12).fill(0), 'twelve empty hours still render in the matrix');
     assert.equal(new Set(activity.data.datasets[0].backgroundColor).size, 1, 'empty hours use the lightest step');
     assert.equal($('.rssh-fx-activity-plot').getAttribute('aria-label'), '全部机器 · 过去 12 小时 0 轮');
+  });
+
+  test('the activity window slides with the clock hour without another read of the Host', async t => {
+    const currentHour = Math.floor(Date.now() / HOUR);
+    const old = snapshot();
+    old.generatedAt = (currentHour - 2) * HOUR;
+    old.hourly = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const app = harness({ answers: { overviewSnapshot: old, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const activity = chartOf('.rssh-fx-activity-plot');
+    assert.deepEqual(activity.data.datasets[0].data.map(hour => hour.v), [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 0], 'a two-hour-old snapshot is moved to the current clock window');
+    assert.equal(text('.rssh-fx-activity-total'), '75 轮', 'the two dropped hours leave the current total');
+    const at = hour => new Date(hour * HOUR).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const label = $('.rssh-fx-activity-plot').getAttribute('aria-label');
+    for (let i = 0; i < 10; i++) assert.ok(label.includes(at(currentHour - 11 + i) + ' · ' + (i + 3) + ' 轮'), 'the aria summary names current hour ' + (i + 2));
+    assert.equal(activity.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }]), at(currentHour - 11), 'the tooltip names the current first non-empty hour');
+    assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1, 'the slide is local and did not ask the Host again');
   });
 
   test('a pending quick retry is dropped when the page goes away', async t => {

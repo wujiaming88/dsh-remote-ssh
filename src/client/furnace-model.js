@@ -106,6 +106,16 @@ export function turnHistogram(hourly) {
 }
 
 /** The total of a turnHistogram — the last twelve hours, not the calendar day. */
+/** The page can outlive the snapshot's hour. Shift its twelve-hour window to the current clock hour: the oldest
+ * bucket leaves, the hours after the snapshot slide left, and each new hour starts empty until the next snapshot. */
+export function slideHourly(hourly, fromHour, toHour) {
+  if (!Array.isArray(hourly) || !hourly.length) return [];
+  const shift = Math.max(0, toHour - fromHour);
+  if (!Number.isFinite(shift) || shift === 0) return hourly;
+  if (shift >= hourly.length) return new Array(hourly.length).fill(0);
+  return [...hourly.slice(shift), ...new Array(shift).fill(0)];
+}
+
 export function histogramTotal(histogram) {
   return histogram.reduce((sum, hour) => sum + hour.count, 0);
 }

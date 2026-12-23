@@ -109,7 +109,7 @@ body[data-ds-dark-theme] .rssh-furnace {
 .rssh-fx-bar[data-warn="true"] > span { background: var(--dsw-alias-state-warn-primary); }
 .rssh-fx-value { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-primary); font-weight: 500; }
 .rssh-fx-value[data-missing="true"] { color: var(--dsw-alias-label-tertiary); font-weight: 400; }
-.rssh-furnace-host-foot { display: flex; align-items: flex-end; justify-content: flex-end; gap: 12px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.rssh-furnace-host-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); }
 .rssh-fx-activity { display: grid; grid-template-columns: minmax(140px, 190px) minmax(0, 1fr); gap: 24px; align-items: center; padding: 18px 20px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--fx-shadow); }
 .rssh-fx-activity-summary { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding-right: 20px; border-right: 1px solid var(--dsw-alias-border-l1); }
 .rssh-fx-activity-scope { font-size: var(--dsw-font-xxs-12, 12px); line-height: 16px; color: var(--dsw-alias-label-secondary); font-weight: 500; }
@@ -128,7 +128,7 @@ body[data-ds-dark-theme] .rssh-furnace {
 .rssh-fx-activity-plot { position: relative; height: 48px; min-width: 0; }
 .rssh-fx-activity-axis { display: flex; justify-content: space-between; font-size: 10px; line-height: 12px; color: var(--dsw-alias-label-tertiary); }
 .rssh-furnace-host-actions { display: flex; align-items: center; gap: 8px; }
-.rssh-furnace-host-resources-note { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); text-align: right; max-width: 220px; }
+.rssh-furnace-host-resources-note { flex: 1 1 auto; min-width: 0; font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); text-align: left; }
 .rssh-furnace-host-actions .rssh-native-button { font-size: var(--dsw-font-xxs-12, 12px); }
 .rssh-furnace-host-action-error { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-state-error-primary); }
 
