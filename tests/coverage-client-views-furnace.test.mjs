@@ -699,8 +699,8 @@ if (installed && uiDeps) {
     await settle(); await settle(); await settle();
     assert.equal(text('.rssh-furnace-empty'), '还没有远端机器。在插件的设置里添加一台。');
     assert.equal($$('.rssh-furnace-empty').length, 4, 'hosts, running, the breakdown and the recent; the chart says it in a note');
-    assert.equal(text('.rssh-furnace-note'), '正在整理 2 个会话的记录，统计稍后显示。');
-    assert.deepEqual($$('.rssh-furnace-note').map(node => node.textContent), ['正在整理 2 个会话的记录，统计稍后显示。', '1 个会话的记录无法读取，未计入统计。', '这段时间没有结束的轮次。']);
+    assert.equal(text('.rssh-furnace-note'), '2 个会话的记录正在整理，未计入当前统计。');
+    assert.deepEqual($$('.rssh-furnace-note').map(node => node.textContent), ['2 个会话的记录正在整理，未计入当前统计。', '1 个会话的记录无法读取，未计入统计。', '这段时间没有结束的轮次。']);
     assert.equal($('.rssh-furnace-tile-value[data-missing="true"]').textContent, '—');
     assert.equal(app.calls.filter(([method]) => method === 'overviewHostMetrics').length, 0, 'no host, nothing to read');
   });
@@ -708,7 +708,8 @@ if (installed && uiDeps) {
   test('while the Host is still reading, the page asks again in a quarter second rather than waiting for its quarter-minute poll', async t => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     t.after(() => { delete document.visibilityState; });
-    const pending = { ...snapshot(), pending: 3, stats: null };
+    const pending = { ...snapshot(), pending: 3 };
+    pending.stats = { ...pending.stats, sessions: 2 };
     let reads = 0;
     const app = harness({ answers: { overviewSnapshot: () => ++reads === 1 ? pending : snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
     app.panelInfo.set({ activePanelId: PANEL_ID });
@@ -716,9 +717,9 @@ if (installed && uiDeps) {
     t.after(() => page.unmount());
     await settle(); await settle(); await settle();
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1);
-    assert.equal(text('.rssh-furnace-note'), '正在整理 3 个会话的记录，统计稍后显示。');
-    assert.equal($('.rssh-furnace-tile'), null, 'no figure over some of the records');
-    assert.equal($('.rssh-fx-activity'), null, 'no activity card over records that are not all read yet');
+    assert.equal(text('.rssh-furnace-note'), '3 个会话的记录正在整理，未计入当前统计。');
+    assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '2', 'complete records show at once, before the retry');
+    assert.ok($('.rssh-fx-activity'), 'the activity card is drawn over the complete records at once');
     for (const until = Date.now() + 5000; $('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value')?.textContent !== '4' && Date.now() < until;) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'the page asked again as soon as the Host could have finished');
     assert.ok(Date.now() - started < 5000, 'without waiting out the quarter-minute poll');

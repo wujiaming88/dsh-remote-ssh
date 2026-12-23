@@ -723,7 +723,7 @@ export function createFurnacePage(ctx) {
               snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, onRefresh: refresh,
                 refreshing: actions[host.id]?.refreshing === true, actionError: actions[host.id]?.error || null })))
                 : h('div', { className: 'rssh-furnace-empty' }, t('furnace.noHosts'))),
-            !snapshot.pending && snapshot.activity?.counts?.length ? h(Section, { title: t('furnace.activity.title') },
+            snapshot.activity?.counts?.length ? h(Section, { title: t('furnace.activity.title') },
               h(ActivityHeatmap, { activity: snapshot.activity, days: snapshot.stats?.byDay?.map(day => day.day) ?? [], since: snapshot.since, t })) : null,
             h(Section, { title: t('furnace.running.title') }, h(RunningTable, { rows: snapshot.running, names, t, open })),
             h(Section, { title: t('furnace.stats.title') }, snapshot.stats ? h(Statistics, { stats: snapshot.stats, t, range, activity: snapshot.activity, since: snapshot.since }) : null),

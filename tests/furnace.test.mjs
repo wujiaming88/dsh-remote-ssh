@@ -239,7 +239,8 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.equal(snapshot.range, '7d');
   assert.equal(snapshot.generatedAt, NOW);
   assert.equal(snapshot.pending, 1, 'one record is still being read');
-  assert.equal(snapshot.stats, null, 'and no total is given over the others meanwhile');
+  assert.ok(snapshot.stats, 'the complete Sessions are counted while one record is still being read');
+  assert.equal(snapshot.stats.turns, 2, 'the waiting Session is left out of the totals');
   assert.deepEqual(calls.ensure, ['wait']);
   assert.equal(calls.prewarm.length, 1, 'the journals are asked for once');
   assert.deepEqual(snapshot.hosts.map(host => [host.id, host.name, host.state, host.sessions]), [
@@ -251,7 +252,7 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.deepEqual(snapshot.hosts[0].latest, { sessionId: 'run', dshSessionId: 'dsh-run', title: 'Session run' }, 'the newest Session on the host: the first of those read at the same moment');
   assert.equal(snapshot.hosts[1].latest, null, 'a host with no Session has none');
   assert.equal('activity' in snapshot.hosts[0], false, 'the activity series is global, not kept for a host');
-  assert.equal(snapshot.activity, null, 'no activity series over records that are still being read');
+  assert.deepEqual(snapshot.activity.counts, [0, 0, 0, 0, 0, 0, 2], 'complete Sessions fill the activity series at once');
   assert.equal(snapshot.hosts[0].turnsToday, 2, 'the failed turn and the turn of the closed Session');
   assert.deepEqual(snapshot.running.map(row => [row.sessionId, row.bucket, row.since, row.tool, row.waitingSince]), [
     ['run', 'running', NOW - 60_000, 'npm test', null],
@@ -274,6 +275,30 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.deepEqual(complete.activity, { unit: 'hour', counts: [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0], tokens: Array.from({ length: 11 }, (_, index) => index === 1 || index === 2 ? tokenBucket(100, 20) : noTokenBucket()) }, 'today counts turns and their reported tokens in each elapsed local hour from midnight');
   assert.equal(complete.activity.counts.reduce((sum, n) => sum + n, 0), complete.stats.turns, 'the hourly total is the range total');
   await assert.rejects(service.snapshot({ range: '30d' }), { code: 'invalid_furnace_range' });
+});
+
+test('a record still being read is left out without holding back the other records', async () => {
+  const doneEvents = turn(NOW - 2 * HOUR, 'done'), readingEvents = turn(NOW - HOUR, 'reading');
+  const sessions = [base('done', 'p1'), base('reading', 'p1')];
+  const held = { done: { events: doneEvents, complete: true }, reading: { events: readingEvents, complete: false } };
+  const { service, calls } = furnace({ sessions, held });
+  const first = await service.snapshot({ range: '7d' });
+  assert.equal(first.pending, 1);
+  assert.ok(first.stats, 'the page has figures at once while one record is still being read');
+  assert.equal(first.stats.turns, 1, 'only the complete Session is counted');
+  assert.deepEqual(first.activity.counts, [0, 0, 0, 0, 0, 0, 1], 'the activity series follows the same complete Sessions');
+  assert.deepEqual(calls.ensure, ['reading']);
+  held.reading.complete = true;
+  const after = await service.snapshot({ range: '7d' });
+  assert.equal(after.pending, 0);
+  assert.equal(after.stats.turns, 2, 'the record is counted as soon as the Host has it complete');
+  assert.deepEqual(after.activity.counts, [0, 0, 0, 0, 0, 0, 2]);
+
+  const cold = await furnace({ sessions, held: { done: { events: doneEvents, complete: false }, reading: { events: readingEvents, complete: false } } }).service.snapshot({ range: '7d' });
+  assert.equal(cold.pending, 2);
+  assert.ok(cold.stats, 'an unfinished cold read still gives the page a report to draw');
+  assert.equal(cold.stats.turns, 0, 'nothing incomplete is estimated');
+  assert.deepEqual(cold.activity.counts, [0, 0, 0, 0, 0, 0, 0]);
 });
 
 test('the activity series follows the range: today’s elapsed hours, or one bucket per day for seven days', async () => {
