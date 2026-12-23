@@ -253,6 +253,13 @@ export class SessionClient {
     const reset=result.reset||result.cursor?.generation&&current.cursor.generation&&result.cursor.generation!==current.cursor.generation;
     if(reset){this.events.clear();this.replayRevision++;}
     for (const event of result.events) this.events.set(event.seq, event);
+    // A page can name a parent tool call that lives before its oldest event. The Host
+    // sends that call's original events as replay context so the projection can link
+    // them; they do not advance the page cursor or prove that any earlier page was read.
+    for (const event of Array.isArray(result.contextEvents) ? result.contextEvents : []) {
+      if (!event || !Number.isSafeInteger(event.seq) || this.events.has(event.seq)) continue;
+      this.events.set(event.seq, event);
+    }
     // `control: false` is the page asked for alongside a resume. It speaks for
     // the conversation only: what the owner is doing is the resume's to say,
     // and a page read before the owner answered must not write its older word
