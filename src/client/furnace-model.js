@@ -98,24 +98,14 @@ export function chartModel(stats) {
   return { agents: agents.map(agent => ({ agent, index: agentOrder(agent) })), max: Math.max(max, 1), days, total: stats.turns || 0 };
 }
 
-/** The last twelve hours of a host, hour by hour, as a column chart's exact counts. Each hour's count is the number
- * of turns that ended in that hour; `hourly` is oldest first. */
-export function turnHistogram(hourly) {
-  if (!Array.isArray(hourly) || !hourly.length) return [];
-  return hourly.map((value, index) => ({ index, count: nonnegative(value) ?? 0 }));
+/** The activity of the chosen range as a chart's exact bucket counts: each hour of today so far, or each of the
+ * seven days, oldest first. A bucket's count is the number of turns that ended in it. */
+export function turnHistogram(counts) {
+  if (!Array.isArray(counts) || !counts.length) return [];
+  return counts.map((value, index) => ({ index, count: nonnegative(value) ?? 0 }));
 }
 
-/** The total of a turnHistogram — the last twelve hours, not the calendar day. */
-/** The page can outlive the snapshot's hour. Shift its twelve-hour window to the current clock hour: the oldest
- * bucket leaves, the hours after the snapshot slide left, and each new hour starts empty until the next snapshot. */
-export function slideHourly(hourly, fromHour, toHour) {
-  if (!Array.isArray(hourly) || !hourly.length) return [];
-  const shift = Math.max(0, toHour - fromHour);
-  if (!Number.isFinite(shift) || shift === 0) return hourly;
-  if (shift >= hourly.length) return new Array(hourly.length).fill(0);
-  return [...hourly.slice(shift), ...new Array(shift).fill(0)];
-}
-
+/** The total of a turnHistogram: today's turns so far, or the seven-day total. */
 export function histogramTotal(histogram) {
   return histogram.reduce((sum, hour) => sum + hour.count, 0);
 }

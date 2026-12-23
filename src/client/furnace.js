@@ -19,7 +19,7 @@ import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
-import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, slideHourly, averageTurn, tokenTotals, breakdownRows,
+import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, averageTurn, tokenTotals, breakdownRows,
   headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
 
 // The charts use only these controllers and the tooltip; legends, labels and the live data stay ordinary DOM text.
@@ -41,8 +41,6 @@ const NowContext = React.createContext(0);
 const useNow = () => React.useContext(NowContext);
 // Charts paint their theme colours on a canvas; a theme switch rebuilds them, while the DOM text simply follows CSS.
 const ThemeContext = React.createContext(0);
-// Only the clock hour, so a chart that slides its window re-renders once an hour, not with every tick.
-const ClockHour = React.createContext(Math.floor(Date.now() / 3600000));
 function NowTicker({ visible, children }) {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -53,7 +51,7 @@ function NowTicker({ visible, children }) {
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, [visible]);
-  return h(NowContext.Provider, { value: now }, h(ClockHour.Provider, { value: Math.floor(now / 3600000) }, children));
+  return h(NowContext.Provider, { value: now }, children);
 }
 
 /** The page's mark in the plugin list: one of the app's own glyphs, drawn with the colour it is given. */
@@ -133,24 +131,23 @@ function SessionMix({ sessions, t }) {
       'data-tone': SESSION_TONE[item.key], 'data-state': item.key, 'data-zero': item.count === 0 ? 'true' : undefined }, item.text))));
 }
 
-/** The whole page’s last twelve hours as a Chart.js matrix card: left the scope and exact total, right twelve rounded
- * hourly cells with the counts written on them, a less-to-more legend, and a left-to-right "12 h ago … now" axis. */
-function ActivityHeatmap({ hourly, t, at }) {
-  const liveHour = React.useContext(ClockHour);
-  const snapshotHour = Math.floor(at / 3600000);
-  const windowHour = Math.max(snapshotHour, liveHour);
-  const histogram = turnHistogram(slideHourly(hourly, snapshotHour, windowHour));
+/** The whole page’s activity in the chosen range as a Chart.js matrix card: left the scope and exact total, right
+/** one rounded cell per hour of today so far or per day of the last seven days, with the counts written on them, */
+/** a less-to-more legend, and first-to-now axis labels. */
+function ActivityHeatmap({ activity, days = [], since, t }) {
+  const histogram = turnHistogram(activity?.counts);
   if (!histogram.length) return null;
-  const total = histogramTotal(histogram), peak = histogramPeak(histogram);
-  const summary = t('furnace.activity.summary', { n: total });
-  const hourAt = index => windowHour * 3600000 - (histogram.length - 1 - index) * 3600000;
-  const spoken = histogram.filter(hour => hour.count > 0)
-    .map(hour => t('furnace.activity.at', { time: timeText(hourAt(hour.index)), n: hour.count })).join(' · ');
-  const levels = histogram.map(hour => hour.count === 0 ? 0 : Math.ceil(hour.count / peak * 4));
-  const chartKey = JSON.stringify([windowHour, histogram, levels, spoken, t('furnace.activity.title')]);
+  const last = histogram.length - 1, isDay = activity.unit === 'day';
+  const labels = histogram.map(bucket => isDay ? dayLabel(days[bucket.index] ?? '', bucket.index, last, t) : timeText(since + bucket.index * 3600000));
+  const total = histogramTotal(histogram), peak = histogramPeak(histogram), range = isDay ? '7d' : 'today';
+  const summary = t(`furnace.activity.summary.${range}`, { n: total });
+  const spoken = histogram.filter(bucket => bucket.count > 0)
+    .map(bucket => t('furnace.activity.at', { time: labels[bucket.index], n: bucket.count })).join(' · ');
+  const levels = histogram.map(bucket => bucket.count === 0 ? 0 : Math.ceil(bucket.count / peak * 4));
+  const chartKey = JSON.stringify([range, labels, histogram, levels, spoken, t('furnace.activity.title')]);
   return h('div', { className: 'rssh-fx-activity' },
     h('div', { className: 'rssh-fx-activity-summary' },
-      h('span', { className: 'rssh-fx-activity-scope' }, t('furnace.activity.scope')),
+      h('span', { className: 'rssh-fx-activity-scope' }, t(`furnace.activity.scope.${range}`)),
       h('div', { className: 'rssh-fx-activity-total' }, h('strong', null, total), ' ', h('span', null, t('furnace.activity.unit'))),
       h('span', { className: 'rssh-fx-activity-note' }, t('furnace.activity.note'))),
     h('div', { className: 'rssh-fx-activity-body' },
@@ -162,7 +159,7 @@ function ActivityHeatmap({ hourly, t, at }) {
         const palette = chartPalette(canvas);
         const cellColors = [palette.zero, withAlpha(palette.primary, .16), withAlpha(palette.primary, .34), withAlpha(palette.primary, .58), palette.primary];
         const heatCounts = {
-          id: 'hourlyHeatCounts',
+          id: 'activityHeatCounts',
           afterDatasetsDraw(chart) {
             const meta = chart.getDatasetMeta(0);
             if (!meta?.data) return;
@@ -182,20 +179,20 @@ function ActivityHeatmap({ hourly, t, at }) {
         };
         return {
           type: 'matrix',
-          data: { datasets: [{ label: t('furnace.activity.title'), data: histogram.map((hour, index) => ({ x: index, y: 0, v: hour.count })),
+          data: { datasets: [{ label: t('furnace.activity.title'), data: histogram.map(bucket => ({ x: bucket.index, y: 0, v: bucket.count })),
             backgroundColor: levels.map(level => cellColors[level]), width: ({ chart }) => Math.max(2, chart.chartArea.width / histogram.length - 4),
             height: ({ chart }) => Math.max(2, chart.chartArea.height - 6), borderRadius: 8 }] },
           options: { responsive: true, maintainAspectRatio: false, animation: false, layout: { padding: 0 }, font: { family: palette.font },
             scales: { x: { type: 'linear', min: -0.5, max: histogram.length - 0.5, offset: false, display: false }, y: { type: 'linear', min: -0.5, max: 0.5, display: false } },
             plugins: { legend: { display: false }, tooltip: { callbacks: {
-              title: items => timeText(hourAt(items[0].dataIndex)),
+              title: items => labels[items[0].dataIndex],
               label: context => t('furnace.chart.turns', { n: context.raw.v })
             } } } },
           plugins: [heatCounts]
         };
       } }),
       h('div', { className: 'rssh-fx-activity-axis', 'aria-hidden': 'true' },
-        h('span', null, t('furnace.activity.ago')), h('span', null, t('furnace.activity.mid')), h('span', null, t('furnace.activity.now')))));
+        h('span', null, labels[0]), h('span', null, labels[Math.floor(last / 2)]), h('span', null, isDay ? labels[last] : t('furnace.activity.now')))));
 }
 
 /** One host: how it stands, its Sessions, and its resources when they may be read. */
@@ -639,8 +636,8 @@ export function createFurnacePage(ctx) {
               snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, onRefresh: refresh,
                 refreshing: actions[host.id]?.refreshing === true, actionError: actions[host.id]?.error || null })))
                 : h('div', { className: 'rssh-furnace-empty' }, t('furnace.noHosts'))),
-            !snapshot.pending && snapshot.hourly?.length ? h(Section, { title: t('furnace.activity.title') },
-              h(ActivityHeatmap, { hourly: snapshot.hourly, t, at: snapshot.generatedAt })) : null,
+            !snapshot.pending && snapshot.activity?.counts?.length ? h(Section, { title: t('furnace.activity.title') },
+              h(ActivityHeatmap, { activity: snapshot.activity, days: snapshot.stats?.byDay?.map(day => day.day) ?? [], since: snapshot.since, t })) : null,
             h(Section, { title: t('furnace.running.title') }, h(RunningTable, { rows: snapshot.running, names, t, open })),
             h(Section, { title: t('furnace.stats.title') }, snapshot.stats ? h(Statistics, { stats: snapshot.stats, t, range }) : null),
             h(Section, { title: t('furnace.recent.title') }, h(RecentTable, { rows: snapshot.recent, names, t, open })))))));
