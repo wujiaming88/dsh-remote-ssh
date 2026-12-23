@@ -11,6 +11,14 @@ export const RANGES = Object.freeze(['today', '7d']);
 export const RESOURCE_INTERVAL_MS = 60 * 1000;
 /** How long a reading stays current: the Host's own limit (lib/furnace.js, RESOURCES_STALE_MS). */
 export const RESOURCE_STALE_MS = 10 * 60 * 1000;
+/** How soon the page asks again after the Host says some activity ledgers are still being read: quick at first so a
+ * small catch-up is not hidden behind the quarter-minute poll, backing off to that poll for a large journal. */
+export const PENDING_RETRY_MS = 250;
+export const PENDING_RETRY_MAX_MS = 15 * 1000;
+export function pendingRetryDelay(attempt) {
+  const tries = Number.isSafeInteger(attempt) && attempt > 0 ? attempt : 0;
+  return Math.min(PENDING_RETRY_MS * 2 ** Math.min(tries, 16), PENDING_RETRY_MAX_MS);
+}
 
 const nonnegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 

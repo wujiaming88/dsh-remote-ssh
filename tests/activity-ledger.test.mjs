@@ -176,6 +176,17 @@ test('two asks to bring one Session up to date share one read, and prewarm reads
   await halted.done;
 });
 
+test('prewarm shares an in-flight ensure read: one Session\'s journal is scanned and appended once', async t => {
+  const { store, scans, file } = openStore(t);
+  await append(store, ID, turn(1, 't1'));
+  const ledger = createActivityLedger({ store });
+  const ensured = ledger.ensure(ID), stop = ledger.prewarm([ID]);
+  await Promise.all([ensured, stop.done]);
+  assert.equal(scans.length, 1, 'the same Session is not read twice at once');
+  assert.equal(lines(file).length, 6, 'its activity file is written once, without duplicate records');
+  assert.equal(ledger.peek(ID).complete, true);
+});
+
 test('a store that keeps no file still answers, by reading the journal each time it is behind', async t => {
   const { store } = openStore(t);
   await append(store, ID, turn(1, 't1'));
