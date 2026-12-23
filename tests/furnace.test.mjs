@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
-import { createFurnace, HOST_CHART_HOURS, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
+import { createFurnace, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
 
 // A fixed "now": 2026-12-17 10:30:00 by this machine's clock, so that the days below are what the calendar says.
 const NOW = new Date(2026, 11, 17, 10, 30, 0, 0).getTime();
@@ -160,15 +160,16 @@ test('how a host stands, from what the Host has seen and nothing it asks now', (
   assert.deepEqual(hostCondition({ breaker: 'closed', standing: false, lastActivityAt: 0, now: NOW }), { state: 'unknown', lastActivityAt: null });
 });
 
-test('a context reading and the hours of a host\x27s little chart', () => {
+test('a context reading and the hours of today’s activity', () => {
   assert.deepEqual(contextUsage({ used: 50_000, size: 200_000 }), { used: 50_000, size: 200_000, percent: 25 });
   assert.deepEqual(contextUsage({ used: 50_000 }), { used: 50_000, size: null, percent: null });
   assert.deepEqual(contextUsage({ used: 300, size: 200 }), { used: 300, size: 200, percent: 100 }, 'never above the whole');
   assert.deepEqual(contextUsage(null), { used: null, size: null, percent: null });
   const hourStart = Math.floor(NOW / HOUR) * HOUR;
   const events = [[...turn(hourStart - 3 * HOUR + 60_000, 'x'), ...turn(NOW - 1000, 'y', { duration: 500 })], [event('stop', hourStart + 60_000, { turnId: 'z' })], [event('stop', NOW - 14 * HOUR, { turnId: 'too-old' })]];
-  assert.deepEqual(hourlyTurns(events, { now: NOW, hours: 12 }), [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2]);
-  assert.deepEqual(hourlyTurns([], { now: NOW, hours: 12 }), new Array(12).fill(0));
+  const today = rangeStart('today', NOW);
+  assert.deepEqual(hourlyTurns(events, { now: NOW, since: today }), [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2], 'from today’s midnight through its elapsed hour');
+  assert.deepEqual(hourlyTurns([], { now: NOW, since: today }), new Array(11).fill(0));
 });
 
 /* ---------- the gathering on the Host ---------- */
@@ -221,7 +222,8 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.equal(snapshot.hosts[1].lastActivityAt, null);
   assert.deepEqual(snapshot.hosts[0].latest, { sessionId: 'run', dshSessionId: 'dsh-run', title: 'Session run' }, 'the newest Session on the host: the first of those read at the same moment');
   assert.equal(snapshot.hosts[1].latest, null, 'a host with no Session has none');
-  assert.equal(snapshot.hosts[0].hourly.length, HOST_CHART_HOURS);
+  assert.equal('activity' in snapshot.hosts[0], false, 'the activity series is global, not kept for a host');
+  assert.equal(snapshot.activity, null, 'no activity series over records that are still being read');
   assert.equal(snapshot.hosts[0].turnsToday, 2, 'the failed turn and the turn of the closed Session');
   assert.deepEqual(snapshot.running.map(row => [row.sessionId, row.bucket, row.since, row.tool, row.waitingSince]), [
     ['run', 'running', NOW - 60_000, 'npm test', null],
@@ -241,7 +243,27 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.equal(complete.stats.unavailable, 1, 'a record that could not be read is named');
   assert.equal(complete.stats.turns, 2);
   assert.equal(complete.attention.unreachable.length, 0);
+  assert.deepEqual(complete.activity, { unit: 'hour', counts: [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0] }, 'today counts turns in each elapsed local hour from midnight');
+  assert.equal(complete.activity.counts.reduce((sum, n) => sum + n, 0), complete.stats.turns, 'the hourly total is the range total');
   await assert.rejects(service.snapshot({ range: '30d' }), { code: 'invalid_furnace_range' });
+});
+
+test('the activity series follows the range: today’s elapsed hours, or one bucket per day for seven days', async () => {
+  const sessions = [base('a', 'p1'), base('b', 'p2')];
+  const held = {
+    a: { events: [...turn(NOW - 2 * HOUR, 'a')], complete: true },
+    b: { events: [...turn(NOW - HOUR, 'b')], complete: true },
+  };
+  const fake = furnace({ sessions, held });
+  const week = await fake.service.snapshot({ range: '7d' });
+  assert.deepEqual(week.activity, { unit: 'day', counts: [0, 0, 0, 0, 0, 0, 2] }, 'seven calendar days, oldest first, with both hosts’ turns in the one global series');
+  assert.equal(week.activity.counts.reduce((sum, n) => sum + n, 0), week.stats.turns, 'the daily buckets add up to the range’s turns');
+  assert.equal('activity' in week.hosts[0], false, 'the activity series is global, not kept for a host');
+  assert.equal('activity' in week.hosts[1], false);
+  const today = await fake.service.snapshot({ range: 'today' });
+  assert.deepEqual(today.activity, { unit: 'hour', counts: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0] }, 'today’s elapsed local hours from midnight carry the same turns');
+  assert.equal(today.activity.counts.reduce((sum, n) => sum + n, 0), today.stats.turns, 'the hourly buckets add up to the range’s turns');
+  assert.equal('hourly' in today, false, 'the fixed twelve-hour strip is gone');
 });
 
 test('a host\x27s resources are read only for an idle host, at most once a minute, and whether it answered is kept', async () => {

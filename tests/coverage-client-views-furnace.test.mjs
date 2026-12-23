@@ -21,7 +21,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnRhythm, rhythmTotal, RHYTHM_MAX_DOTS, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -41,9 +41,9 @@ const NOW = Date.now(), HOUR = 60 * 60 * 1000;
 
 // ---- furnace-model.js -----------------------------------------------------------------------------------------
 
-const snapshot = () => ({ ok: true, generatedAt: NOW, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
-  hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, hourly: [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
-    { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, hourly: new Array(12).fill(0), turnsToday: 0, latest: null }],
+const snapshot = () => ({ ok: true, generatedAt: NOW, activity: { unit: 'day', counts: [0, 0, 0, 0, 0, 5, 7] }, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
+  hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
+    { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, turnsToday: 0, latest: null }],
   running: [{ sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'Fix the login', profileId: 'p1', agent: 'claude', agentLabel: 'Claude Code', bucket: 'running', since: NOW - 125_000, waitingSince: null, waitingFor: null, tool: 'npm test', context: { used: 50_000, size: 200_000, percent: 25 } },
     { sessionId: 'acp_b', dshSessionId: 'dsh-b', title: null, profileId: 'p1', agent: 'codex', agentLabel: 'Codex', bucket: 'waiting', since: NOW - 200_000, waitingSince: NOW - 40_000, waitingFor: 'Write', tool: null, context: { used: null, size: null, percent: null } }],
   recent: [{ sessionId: 'acp_c', dshSessionId: 'dsh-c', title: 'Write docs', profileId: 'p2', agent: 'hermes', agentLabel: 'Hermes', endedAt: NOW - HOUR, stopReason: 'end_turn', durationMs: 90_000, turnsToday: 3 }],
@@ -57,6 +57,21 @@ const snapshot = () => ({ ok: true, generatedAt: NOW, range: '7d', since: NOW - 
     byModel: { 'glm-5-4': { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } }, unknown: { sessions: 1, turns: 4, toolCalls: 10, asks: 1, durations: { count: 4, averageMs: 120_000, medianMs: 120_000, maxMs: 150_000 }, tokens: { input: 200, output: 50, cachedRead: null, cachedWrite: null, turns: 1 } } },
     byDay: [{ day: '2026-12-11', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-12', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-13', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-14', turns: 0, toolCalls: 0, byAgent: {} },
       { day: '2026-12-15', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-16', turns: 5, toolCalls: 12, byAgent: { claude: 5 } }, { day: '2026-12-17', turns: 7, toolCalls: 18, byAgent: { claude: 3, codex: 4 } }] } });
+
+// Today's activity is the elapsed local hours (00:00 through the current hour), as the Host builds it. The counts
+// below are fixed for every run length so morning clocks (a shorter array) never index past the end.
+const TODAY_START = (() => { const start = new Date(NOW); start.setHours(0, 0, 0, 0); return start.getTime(); })();
+const TODAY_HOURS = Math.floor((NOW - TODAY_START) / HOUR) + 1;
+function todaySnapshot() {
+  const counts = new Array(TODAY_HOURS).fill(0);
+  counts[TODAY_HOURS - 1] = 4;
+  if (TODAY_HOURS > 1) counts[0] = 2;
+  if (TODAY_HOURS > 3) counts[2] = 1;
+  if (TODAY_HOURS > 5) counts[4] = 1;
+  const snap = snapshot();
+  snap.range = 'today'; snap.since = TODAY_START; snap.activity = { unit: 'hour', counts };
+  return snap;
+}
 
 test('while records are still being read the page retries soon at first, then eases back to its quarter-minute poll', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7, 99].map(pendingRetryDelay), [250, 500, 1000, 2000, 4000, 8000, 15000, 15000, 15000]);
@@ -137,16 +152,17 @@ test('the chart: one bar per day of the range, cut into the Agents\' shares, col
   assert.ok(agentOrder(null) >= 5);
 });
 
-test('the small chart of a host, the figures of the statistics, the header and the rows', () => {
-  const rhythm = turnRhythm([0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
-  assert.deepEqual(rhythm.map(hour => hour.count), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'the exact count of each hour');
-  assert.deepEqual(rhythm.map(hour => hour.dots), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'one dot per turn when the hour is not busy');
-  assert.equal(rhythmTotal(rhythm), 7, 'the twelve-hour total, not the calendar-day count');
-  assert.deepEqual(turnRhythm([null, 'x', -1]).map(hour => hour.count), [0, 0, 0]);
-  assert.deepEqual(turnRhythm([]), []);
-  assert.deepEqual(turnRhythm(null), []);
-  const busy = turnRhythm([9])[0];
-  assert.deepEqual([busy.count, busy.dots, busy.extra], [9, RHYTHM_MAX_DOTS, 9 - RHYTHM_MAX_DOTS], 'a busy hour keeps its extra turns, never lost');
+test('the activity histogram, the figures of the statistics, the header and the rows', () => {
+  const histogram = turnHistogram([0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3]);
+  assert.deepEqual(histogram.map(hour => hour.count), [0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 3], 'the exact count of each hour');
+  assert.equal(histogramTotal(histogram), 7, 'the total across the buckets of the chosen range');
+  assert.equal(histogramPeak(histogram), 3, 'the tallest bucket sets the colour scale');
+  assert.deepEqual(turnHistogram([null, 'x', -1]).map(hour => hour.count), [0, 0, 0]);
+  assert.deepEqual(turnHistogram([]), []);
+  assert.deepEqual(turnHistogram(null), []);
+  assert.equal(turnHistogram([9])[0].count, 9, 'a busy hour keeps every turn; nothing is capped');
+  assert.equal(histogramPeak(turnHistogram([1, 9, 2])), 9);
+  assert.equal(histogramPeak([]), 0);
   assert.deepEqual(dailyValues(snapshot().stats, 'turns'), [0, 0, 0, 0, 0, 5, 7]);
   assert.deepEqual(dailyValues(snapshot().stats, 'toolCalls'), [0, 0, 0, 0, 0, 12, 18]);
   assert.deepEqual(dailyValues(null, 'turns'), []);
@@ -189,24 +205,51 @@ test('the small chart of a host, the figures of the statistics, the header and t
 });
 
 // ---- furnace.js, the page --------------------------------------------------------------------------------------
-
 if (installed && uiDeps) {
   const requireDeps = createRequire(join(uiDeps, 'package.json'));
   const { JSDOM } = requireDeps('jsdom');
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://127.0.0.1/' });
-  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle'])
+  for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLCanvasElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'Node', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'getComputedStyle'])
     Object.defineProperty(globalThis, key, { value: key === 'window' ? dom.window : dom.window[key], configurable: true, writable: true });
-  globalThis.requestAnimationFrame ??= () => 1;
-  globalThis.cancelAnimationFrame ??= () => {};
+  // Chart.js paints into a 2D canvas. JSDOM has no canvas implementation, so give each canvas its own no-op context:
+  // the chart data, options and plugin lifecycle still run in these page tests, as they do in the app.
+  const contexts = new WeakMap();
+  dom.window.HTMLCanvasElement.prototype.getContext = function (kind) {
+    if (kind !== '2d') return null;
+    let context = contexts.get(this);
+    if (!context) {
+      context = new Proxy({ canvas: this }, {
+        get(target, property) {
+          if (property === 'measureText') return text => ({ width: String(text).length * 6, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 });
+          if (property === 'createLinearGradient' || property === 'createRadialGradient') return () => ({ addColorStop() {} });
+          if (property === 'getLineDash') return () => [];
+          if (property === 'canvas') return target.canvas;
+          if (property in target) return target[property];
+          return () => {};
+        },
+        set(target, property, value) { target[property] = value; return true; }
+      });
+      contexts.set(this, context);
+    }
+    return context;
+  };
+  class TestResizeObserver { constructor(callback) { this.callback = callback; } observe() {} unobserve() {} disconnect() {} }
+  globalThis.ResizeObserver = TestResizeObserver;
+  dom.window.ResizeObserver = TestResizeObserver;
+  globalThis.requestAnimationFrame = callback => setTimeout(() => callback(Date.now()), 0);
+  globalThis.cancelAnimationFrame = id => clearTimeout(id);
+  dom.window.requestAnimationFrame = globalThis.requestAnimationFrame;
+  dom.window.cancelAnimationFrame = globalThis.cancelAnimationFrame;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.CustomEvent = dom.window.CustomEvent;
 
+  const { Chart } = await import('chart.js');
   const React = (await import('react')).default;
   const { createRoot } = await import('react-dom/client');
   const { act } = await import('react');
   const { locale } = await import('../src/client/shared.js');
   const { messages: furnaceMessages } = await import('../src/client/furnace-messages.js');
-  const { installFurnace, FurnaceIcon } = await import('../src/client/furnace.js');
+  const { installFurnace, FurnaceIcon, withAlpha } = await import('../src/client/furnace.js');
   const { default: baseMessages } = await import('../src/client/zh.js');
   const table = { ...baseMessages, ...furnaceMessages.zh };
   locale.t = (key, params) => { const template = table[key] ?? key; return params ? template.replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match) : template; };
@@ -216,6 +259,19 @@ if (installed && uiDeps) {
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const text = (selector, root = document) => $(selector, root)?.textContent ?? null;
+  const chartOf = (selector, root = document) => {
+    const node = $(selector, root);
+    const canvas = node?.matches?.('canvas') ? node : $('canvas', node);
+    return canvas ? Chart.getChart(canvas) : null;
+  };
+
+  test('the graded heat colours read hex, rgb, hsl and leave other colour syntax to CSS', () => {
+    assert.equal(withAlpha('#2f66f5', .5), 'rgba(47, 102, 245, 0.5)');
+    assert.equal(withAlpha('#abc', .5), 'rgba(170, 187, 204, 0.5)');
+    assert.equal(withAlpha('rgb(10, 20, 30)', .25), 'rgba(10, 20, 30, 0.25)');
+    assert.equal(withAlpha('hsl(0 100% 50%)', .5), 'rgba(255, 0, 0, 0.5)');
+    assert.equal(withAlpha('oklch(70% 0.1 200)', .2), 'color-mix(in srgb, oklch(70% 0.1 200) 20%, transparent)');
+  });
   const storeOf = value => { let current = value; const listeners = new Set(); return { getSnapshot: () => current, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); }, set: next => { current = next; for (const fn of listeners) fn(); } }; };
   // The app as the page uses it: which panel is on screen, which Session is being viewed, the ways into a Session, and
   // every call the page makes to the Host, answered as a test tells.
@@ -223,7 +279,10 @@ if (installed && uiDeps) {
     const calls = [], opened = [], tabs = [], created = [];
     const panelInfo = storeOf({ activePanelId: null }), current = storeOf({ key: '' });
     const registrations = new Map();
+    let themeRevision = 0; const themeListeners = new Set();
     const ctx = { layout: { panelInfo, beginNavigation: () => ({ aborted: false }) }, uiSession: { adapter: { current } },
+      theme: { getTheme: () => ({ revision: themeRevision }) },
+      on: (name, listener) => { if (name !== 'theme/change') return () => {}; themeListeners.add(listener); return () => themeListeners.delete(listener); },
       sessions: { create: async options => { created.push(options); return 'dsh-new'; } }, uiWorkspace: { openSession: id => opened.push(id) }, sidebarRight: { openTab: (...args) => tabs.push(args) },
       // The app's slots: what is registered, and the component registered — the entry carries the key or the label.
       slots: { inject: (name, make) => { injecting = name; return make(); }, register: (entry, component) => { registrations.set(injecting, { entry, component }); return () => {}; } } };
@@ -235,7 +294,8 @@ if (installed && uiDeps) {
       const answer = typeof answers[method] === 'function' ? answers[method](args, calls) : answers[method];
       return { ok: true, status: 200, json: async () => answer ?? { ok: false, code: 'unknown', error: `no answer for ${method}` } };
     };
-    return { ctx, calls, opened, tabs, created, panelInfo, current, Page: registrations.get('main').component, Icon: registrations.get('sidebar.panellist').entry, IconComponent: registrations.get('sidebar.panellist').component };
+    return { ctx, calls, opened, tabs, created, panelInfo, current, Page: registrations.get('main').component, Icon: registrations.get('sidebar.panellist').entry, IconComponent: registrations.get('sidebar.panellist').component,
+      bumpTheme: () => { themeRevision += 1; for (const listener of [...themeListeners]) listener(ctx.theme.getTheme()); } };
   }
   async function mount(element) {
     const container = document.createElement('div'); document.body.appendChild(container);
@@ -271,10 +331,29 @@ if (installed && uiDeps) {
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-name'), 'devbox');
     assert.equal($('.rssh-furnace-host').dataset.state, 'online');
     assert.equal($('.rssh-furnace-host .rssh-furnace-host-state').textContent, '在线');
-    assert.equal($$('.rssh-fx-rhythm-col', $('.rssh-furnace-host')).length, 12, 'twelve hour slots in the rhythm');
-    assert.equal($$('.rssh-fx-rhythm-dot', $('.rssh-furnace-host')).length, 7, 'one dot per turn: 1 + 2 + 1 + 3');
-    assert.equal(text('.rssh-fx-spark-label', $('.rssh-furnace-host')), '过去 12 小时 7 轮', 'the label sums the twelve hours, not the 99 turnsToday');
+    assert.deepEqual($$('.rssh-furnace-host-activity').map(node => node.textContent), ['刚刚有活动', '最近活动 2 小时前'], 'last activity reads in words from minutes to hours, not as 120 min');
+    assert.equal($('.rssh-fx-activity', $('.rssh-furnace-host')), null, 'the activity card is no longer repeated in a host card');
+    assert.equal($$('.rssh-fx-activity').length, 1, 'one global activity card, not one per host');
+    assert.equal($$('.rssh-furnace-section > h2').some(node => node.textContent === '使用活动'), true, 'it has its own Usage activity section');
+    assert.equal(text('.rssh-fx-activity-scope'), '过去 7 天');
+    assert.equal(text('.rssh-fx-activity-total'), '12 轮', 'the range total, not the 99 turnsToday or a host’s own count');
+    assert.equal(text('.rssh-fx-activity-note'), '全部机器合计');
+    assert.deepEqual($$('.rssh-fx-activity-axis span').map(node => node.textContent), ['12/11', '12/14', '今天'], 'the day direction is named by its dates');
+    const activity = chartOf('.rssh-fx-activity-plot');
+    assert.equal(activity?.config.type, 'matrix', 'the range activity is a Chart.js matrix chart');
+    assert.deepEqual(activity.data.datasets[0].data.map(hour => hour.v), [0, 0, 0, 0, 0, 5, 7], 'seven daily buckets carry the exact counts');
+    const activityColors = activity.data.datasets[0].backgroundColor;
+    assert.equal(new Set(activityColors).size, 3, 'empty, a middle and the peak step are painted by the matrix');
+    assert.equal(activityColors[0], activityColors[4], 'empty days share the lightest step');
+    assert.equal(activity.data.datasets[0].borderRadius, 8, 'days keep rounded cells');
+    assert.equal(activity.options.scales.x.offset, false, 'the matrix fills the card without extra scale padding');
+    assert.equal($('.rssh-fx-activity-plot').getAttribute('aria-label'), '全部机器 · 过去 7 天 12 轮 · 12/16 · 5 轮 · 今天 · 7 轮', 'the chart reads its days aloud');
+    assert.deepEqual([5, 6].map(index => activity.options.plugins.tooltip.callbacks.title([{ dataIndex: index }])), ['12/16', '今天'], 'the tooltip names the day');
+    assert.deepEqual($$('.rssh-fx-activity-swatch').map(node => node.dataset.level), ['0', '1', '2', '3', '4'], 'the less-to-more legend has all five steps');
+    assert.equal($('.rssh-fx-activity-legend').textContent, '少多', 'the legend equates the scale from less to more');
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '有会话在运行，未读取');
+    assert.equal($('.rssh-furnace-host-foot').firstElementChild.className, 'rssh-furnace-host-resources-note', 'the read note leads the footer at the left');
+    assert.equal($('.rssh-furnace-host-actions .rssh-furnace-host-resources-note'), null, 'the note is no longer grouped with the refresh control at the right');
     assert.deepEqual($$('.rssh-fx-chip', $('.rssh-furnace-host')).map(node => node.textContent), ['运行 1', '空闲 2', '休眠 1'], 'its Sessions as chips, the running ones marked');
     assert.deepEqual($$('.rssh-fx-session-seg', $('.rssh-furnace-host')).map(node => [node.dataset.state, node.style.flexGrow]), [['running', '1'], ['idle', '2'], ['sleeping', '1']], 'the same counts as a proportion track');
     assert.equal($('.rssh-fx-session-track', $('.rssh-furnace-host')).getAttribute('aria-label'), '运行 1 · 空闲 2 · 休眠 1');
@@ -283,39 +362,65 @@ if (installed && uiDeps) {
     assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td', row).textContent), ['Fix the login', '未命名会话'], 'what is running, oldest first');
     assert.deepEqual($$('.rssh-furnace-tile').map(node => node.dataset.kind), ['sessions', 'turns', 'average', 'asks', 'toolCalls', 'tokens']);
     assert.deepEqual($$('.rssh-furnace-tile').map(node => $('.rssh-furnace-tile-value', node).textContent), ['4', '12', '1m 20s', '3', '30', '1.5K']);
-    assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.dataset.icon), ['message', 'refresh', 'clock', 'permission', 'tool', 'usage']);
+    assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.textContent), ['会话', '对话轮次', '每轮平均用时', '等待授权', '工具调用', 'Token'], 'the metric name is plain text, not an icon');
     assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.getAttribute('aria-label')), [
       '会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', '每轮平均用时 · 每轮平均用了多久',
       '等待授权 · Agent 等待你授权的次数', '工具调用 · 工具被调用的次数', 'Token · 已上报的输入和输出 Token']);
-    assert.equal(text('.rssh-furnace-tile-label'), '', 'the metric name is an icon now');
-    assert.equal($$('.rssh-furnace-tile-label svg').length, 6, 'six native glyphs, no emoji');
+    assert.equal($$('.rssh-furnace-tile-label svg').length, 0, 'no icon is drawn in a metric label');
     const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
     const legend = node => $$('.rssh-fx-donut-key', node).map(key => [$('.rssh-fx-donut-name', key).textContent, $('.rssh-fx-donut-count', key).textContent]);
     assert.equal($$('.rssh-fx-stat-visual').length, 6, 'each metric has a small chart');
+    assert.equal($$('.rssh-fx-stat-visual canvas').every(canvas => Chart.getChart(canvas)), true, 'each metric visual is a live Chart.js chart');
     assert.deepEqual(legend(tile('sessions')), [['claude', '3'], ['codex', '1']], 'sessions are a part-to-whole ring by Agent');
-    assert.deepEqual($$('.rssh-fx-donut-part', tile('sessions')).map(node => node.dataset.part), ['claude', 'codex']);
+    const sessions = chartOf('.rssh-fx-donut', tile('sessions'));
+    assert.equal(sessions.config.type, 'doughnut');
+    assert.deepEqual(sessions.data.labels, ['claude', 'codex']);
+    assert.deepEqual(sessions.data.datasets[0].data, [3, 1], 'sessions split by Agent');
+    assert.equal(sessions.options.responsive, true);
+    assert.equal(sessions.options.animation, false);
     assert.equal($('.rssh-fx-donut', tile('sessions')).getAttribute('aria-label'), '会话 · claude 75% · codex 25%');
     assert.deepEqual(legend(tile('turns')), [['claude', '8'], ['codex', '4']]);
     assert.deepEqual(legend(tile('asks')), [['claude', '2'], ['codex', '1']]);
     assert.deepEqual(legend(tile('toolCalls')), [['claude', '20'], ['codex', '10']]);
+    assert.deepEqual(['turns', 'asks', 'toolCalls'].map(kind => chartOf('.rssh-fx-donut', tile(kind)).data.datasets[0].data), [[8, 4], [2, 1], [20, 10]], 'the remaining Agent rings carry the same shares as their legends');
     assert.deepEqual(legend(tile('tokens')), [['输入', '1.2K'], ['输出', '300']], 'input and output only, no invented cache share');
-    assert.deepEqual($$('.rssh-fx-donut-part', tile('tokens')).map(node => node.dataset.part), ['input', 'output']);
+    const tokenChart = chartOf('.rssh-fx-donut', tile('tokens'));
+    assert.deepEqual(tokenChart.data.labels, ['输入', '输出']);
+    assert.deepEqual(tokenChart.data.datasets[0].data, [1200, 300], 'input and output only');
     assert.equal($('.rssh-furnace-tile-detail', tile('average')).textContent, '中位 1m 0s · 12 轮');
-    assert.equal($('.rssh-fx-duration-arc', tile('average')).getAttribute('stroke-dasharray'), '40 100', 'the mean is 40% of the longest turn');
-    assert.equal($('.rssh-fx-duration-median', tile('average')), null, 'the median has no unexplained tick on the rim');
+    const duration = chartOf('.rssh-fx-donut', tile('average'));
+    assert.equal(duration.config.type, 'doughnut');
+    assert.deepEqual(duration.data.datasets[0].data, [80000, 120000], 'the mean against the rest of the longest turn');
+    assert.equal(duration.data.datasets[0].data[0] / 200000, 0.4, 'the mean is 40% of the longest turn');
+    assert.equal(duration.options.rotation, -90);
     assert.match(text('.rssh-furnace-tile[data-kind="average"] .rssh-furnace-tile-detail'), /中位 1m 0s · 12 轮/);
     assert.equal($('.rssh-fx-donut', tile('average')).getAttribute('aria-label'), '平均 1m 20s · 中位 1m 0s · 最长 3m 20s');
-    assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid/, 'the metric strip is not a row of boxed cards');
-    assert.equal($$('.rssh-fx-day').length, 7);
-    assert.deepEqual($$('.rssh-fx-day-total').map(node => node.textContent), ['', '', '', '', '', '5', '7']);
+    assert.match(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the six metrics are light cards in the design system');
+    assert.match(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*font-size: 12px/, 'the metric label is plain text, not an icon chip');
+    assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*width: 30px/, 'the icon chip styling is gone');
+    assert.match(furnaceCss, /\.rssh-furnace-host-foot \{[^}]*justify-content: space-between/, 'the host footer puts its note left and its refresh control right');
+    assert.match(furnaceCss, /\.rssh-furnace-host-resources-note \{[^}]*text-align: left/, 'the read time starts at the left edge, not at the right');
+    assert.match(furnaceCss, /\.rssh-fx-activity \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the range activity is a card');
+    const daily = chartOf('.rssh-fx-chart');
+    assert.equal(daily?.config.type, 'bar', 'the daily turns are a Chart.js bar chart');
+    assert.deepEqual(daily.data.labels, ['12/11', '12/12', '12/13', '12/14', '12/15', '12/16', '今天']);
+    assert.deepEqual(daily.data.datasets.map(dataset => dataset.label), ['claude', 'codex']);
+    assert.deepEqual(daily.data.datasets.map(dataset => dataset.data), [[0, 0, 0, 0, 0, 5, 3], [0, 0, 0, 0, 0, 0, 4]], 'one stacked share per Agent and day');
+    assert.equal(daily.options.scales.x.stacked, true, 'the Agents stack within each day');
+    assert.equal(daily.options.scales.y.stacked, true, 'the Agents stack within each day');
+    assert.equal(daily.options.responsive, true);
+    assert.equal(daily.options.animation, false);
+    assert.equal(text('.rssh-fx-daily-head h3'), '每天各 Agent 完成的轮次');
+    assert.equal($('.rssh-fx-chart').getAttribute('aria-label'), '每天各 Agent 完成的轮次 · 7 天');
+    assert.deepEqual(daily.data.datasets.map(dataset => dataset.backgroundColor), ['hsl(215 85% 56%)', 'hsl(160 62% 38%)'], 'each Agent keeps its own colour in the chart');
+    activity.resize(1100, 48); daily.resize(1100, 232); // Chart.js needs a size to run its draw pass and canvas-label plugins
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.textContent), ['claude', 'codex']);
     assert.equal(text('.rssh-fx-legend-item'), 'claude');
     // Seen in the owner's window on 2026-12-17: the bars stood grey. A share is painted only by the colour its Agent lends it,
     // so each share and each legend mark must carry that colour, and the stylesheet must paint the share with it.
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.style.getPropertyValue('--fx-agent-color').match(/--fx-agent-(\d)/)?.[1]), ['0', '1']);
-    assert.deepEqual($$('.rssh-fx-day-bar > span').map(node => node.style.getPropertyValue('--fx-agent-color').match(/--fx-agent-(\d)/)?.[1]), ['0', '0', '1'], 'the sixth day is Claude alone; the seventh is Claude under Codex');
     assert.deepEqual($$('.rssh-fx-turn-fill').map(node => node.style.width), ['100%', '50%'], 'the breakdown row bars share one scale');
-    assert.match(furnaceCss, /\.rssh-fx-day-bar > span \{[^}]*background: var\(--fx-agent-color/);
+    assert.match(furnaceCss, /\.rssh-fx-daily \{/);
     const codex = $$('.rssh-furnace-table tbody tr')[1];
     assert.equal($('[data-tone="waiting"]', codex) !== null, true);
     assert.equal($('td:last-child', codex).textContent, '—', 'a context the Agent did not report');
@@ -335,7 +440,8 @@ if (installed && uiDeps) {
   });
 
   test('a range change says it is switching, then shows that range\'s last answer while a fresh one is on its way', async t => {
-    const week = snapshot(), today = { ...snapshot(), range: 'today', stats: { ...snapshot().stats, sessions: 77 } };
+    const week = snapshot(), today = todaySnapshot();
+    today.stats = { ...today.stats, sessions: 77 };
     let resolveToday = null, weekCalls = 0;
     const app = harness({ answers: { overviewSnapshot: args => {
       if (args.range === 'today') return new Promise(resolve => { resolveToday = resolve; });
@@ -355,10 +461,14 @@ if (installed && uiDeps) {
     await settle(); await settle(); await settle();
     assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '77');
     assert.equal($('.rssh-furnace').getAttribute('aria-busy'), null);
+    assert.equal(text('.rssh-fx-activity-scope'), '今天', 'the activity card follows the range too');
+    assert.deepEqual(chartOf('.rssh-fx-activity-plot').data.datasets[0].data.map(bucket => bucket.v), today.activity.counts, 'it shows the today answer’s hourly buckets');
     // Going back shows the saved seven-day answer at once; the fresh read can take its time.
     await click(weekButton);
     await settle();
     assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4', 'the cached range is shown without waiting for the new read');
+    assert.equal(text('.rssh-fx-activity-scope'), '过去 7 天', 'the saved seven-day activity returns with its range');
+    assert.deepEqual(chartOf('.rssh-fx-activity-plot').data.datasets[0].data.map(bucket => bucket.v), [0, 0, 0, 0, 0, 5, 7]);
     assert.deepEqual(app.calls.filter(([method]) => method === 'overviewSnapshot').map(([, args]) => args.range), ['7d', 'today', '7d']);
   });
 
@@ -428,7 +538,7 @@ if (installed && uiDeps) {
     assert.equal(reads, 2, 'every host is asked once the picture has come: the answer is what tells whether a host can be reached');
     assert.equal($('.rssh-furnace-host .rssh-fx-value').textContent, '10%', 'the host without a Session running was read');
     assert.deepEqual($$('.rssh-furnace-host .rssh-fx-bar')[2].dataset.warn, 'true', 'a disk above four fifths is marked');
-    assert.match(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), /0 分钟前读取/);
+    assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '刚刚读取', 'a fresh resource reading is said in words, not as 0 minutes ago');
     assert.equal($$('.rssh-furnace-host')[1].querySelector('.rssh-furnace-host-resources-note').textContent, '无法连接', 'the one that did not answer is said so');
     app.panelInfo.set({ activePanelId: null });
     await settle();
@@ -529,6 +639,7 @@ if (installed && uiDeps) {
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 1);
     assert.equal(text('.rssh-furnace-note'), '正在整理 3 个会话的记录，统计稍后显示。');
     assert.equal($('.rssh-furnace-tile'), null, 'no figure over some of the records');
+    assert.equal($('.rssh-fx-activity'), null, 'no activity card over records that are not all read yet');
     for (const until = Date.now() + 5000; $('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value')?.textContent !== '4' && Date.now() < until;) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'the page asked again as soon as the Host could have finished');
     assert.ok(Date.now() - started < 5000, 'without waiting out the quarter-minute poll');
@@ -536,6 +647,49 @@ if (installed && uiDeps) {
     assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4');
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
     assert.equal(app.calls.filter(([method]) => method === 'overviewSnapshot').length, 2, 'a complete answer ends the quick retry');
+  });
+
+  test('the global activity strip says zero turns and draws one empty cell per day when nothing ran', async t => {
+    const app = harness({ answers: { overviewSnapshot: { ...snapshot(), activity: { unit: 'day', counts: new Array(7).fill(0) } }, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    assert.equal($$('.rssh-fx-activity').length, 1);
+    assert.equal(text('.rssh-fx-activity-scope'), '过去 7 天');
+    assert.equal(text('.rssh-fx-activity-total'), '0 轮');
+    assert.equal(text('.rssh-fx-activity-note'), '全部机器合计');
+    const activity = chartOf('.rssh-fx-activity-plot');
+    assert.equal(activity?.config.type, 'matrix');
+    assert.deepEqual(activity.data.datasets[0].data.map(hour => hour.v), new Array(7).fill(0), 'seven empty days still render in the matrix');
+    assert.equal(new Set(activity.data.datasets[0].backgroundColor).size, 1, 'empty days use the lightest step');
+    assert.equal($('.rssh-fx-activity-plot').getAttribute('aria-label'), '全部机器 · 过去 7 天 0 轮');
+  });
+
+  test('today’s activity card reads the elapsed hours since midnight once the range changes', async t => {
+    const today = todaySnapshot(), counts = today.activity.counts, total = counts.reduce((sum, n) => sum + n, 0);
+    const app = harness({ answers: { overviewSnapshot: args => args.range === 'today' ? today : snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    await click($$('.rssh-furnace-head .rssh-furnace-range button')[0]);
+    await settle(); await settle(); await settle();
+    const at = hour => new Date(TODAY_START + hour * HOUR).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    assert.equal(text('.rssh-fx-activity-scope'), '今天');
+    assert.equal(text('.rssh-fx-activity-total'), total + ' 轮');
+    assert.deepEqual($$('.rssh-fx-activity-axis span').map(node => node.textContent), [at(0), at(Math.floor((TODAY_HOURS - 1) / 2)), '现在'], 'the axis runs from midnight to now, not from 12 hours ago');
+    const activity = chartOf('.rssh-fx-activity-plot');
+    assert.equal(activity?.config.type, 'matrix');
+    assert.deepEqual(activity.data.datasets[0].data.map(bucket => bucket.v), counts, 'one cell per hour of today so far, with the exact counts');
+    const spoken = counts.map((n, index) => n ? at(index) + ' · ' + n + ' 轮' : null).filter(Boolean).join(' · ');
+    assert.equal($('.rssh-fx-activity-plot').getAttribute('aria-label'), '全部机器 · 今天 ' + total + ' 轮 · ' + spoken);
+    assert.equal(activity.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }]), at(0), 'the tooltip names the hour of the day');
+    assert.equal(activity.options.plugins.tooltip.callbacks.title([{ dataIndex: TODAY_HOURS - 1 }]), at(TODAY_HOURS - 1));
+    if (TODAY_HOURS > 5) assert.equal(activity.data.datasets[0].backgroundColor[2], activity.data.datasets[0].backgroundColor[4], 'hours with the same count share a step');
+    const calls = app.calls.filter(([method]) => method === 'overviewSnapshot');
+    assert.equal(calls.length, 2, 'one read for the initial range, one for the switch; the card asked for nothing by itself');
+    assert.equal(calls.at(-1)[1].range, 'today');
   });
 
   test('a pending quick retry is dropped when the page goes away', async t => {
@@ -595,7 +749,7 @@ if (installed && uiDeps) {
       assert.equal($('[role="tooltip"]'), null, 'and it is put away when the pointer leaves');
     }
   });
-  test('each metric label is a native icon; hover shows its name and a short plain-word explanation', async t => {
+  test('each metric label is plain text; hover still shows its short plain-word explanation', async t => {
     // jsdom has no pointer event; this small stand-in carries the pointerType React reads.
     dom.window.PointerEvent ??= class PointerEvent extends dom.window.MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; } };
     const priorObserver = globalThis.ResizeObserver;
@@ -614,7 +768,7 @@ if (installed && uiDeps) {
       await act(async () => { label.dispatchEvent(new dom.window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); });
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
       const tip = $('[role="tooltip"]');
-      assert.ok(tip, 'the icon raises the app\'s tooltip');
+      assert.ok(tip, 'the label raises the app\'s tooltip');
       assert.equal(tip.textContent, label.getAttribute('aria-label'));
       tips.push(tip.textContent);
       await act(async () => { label.dispatchEvent(new dom.window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })); });
@@ -623,6 +777,33 @@ if (installed && uiDeps) {
     assert.deepEqual(tips, ['会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', '每轮平均用时 · 每轮平均用了多久',
       '等待授权 · Agent 等待你授权的次数', '工具调用 · 工具被调用的次数', 'Token · 已上报的输入和输出 Token']);
   });
+  test('a theme change event rebuilds the Chart.js charts in the new theme', async t => {
+    const app = harness({ answers: { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const before = chartOf('.rssh-fx-activity-plot');
+    assert.ok(before, 'the activity chart exists before the theme change');
+    await act(async () => { app.bumpTheme(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    await settle(); await settle();
+    const after = chartOf('.rssh-fx-activity-plot');
+    assert.notEqual(after, before, 'the theme event rebuilds the chart so new theme colours are read');
+    assert.equal(after?.config.type, 'matrix');
+    assert.deepEqual(after.data.datasets[0].data.map(hour => hour.v), [0, 0, 0, 0, 0, 5, 7]);
+  });
+
+  test('last activity reads in minutes below an hour and in days once 24 hours pass', async t => {
+    const old = snapshot();
+    old.hosts = [{ ...old.hosts[0], lastActivityAt: NOW - 5 * 60_000 }, { ...old.hosts[1], lastActivityAt: NOW - 5 * 24 * HOUR }];
+    const app = harness({ answers: { overviewSnapshot: old, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    assert.deepEqual($$('.rssh-furnace-host-activity').map(node => node.textContent), ['最近活动 5 分钟前', '最近活动 5 天前']);
+  });
+
 } else {
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);

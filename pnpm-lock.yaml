@@ -21,6 +21,12 @@ importers:
       acorn:
         specifier: ^8.19.0
         version: 8.19.0
+      chart.js:
+        specifier: 4.6.3
+        version: 4.6.3
+      chartjs-chart-matrix:
+        specifier: 3.1.0
+        version: 3.1.0(chart.js@4.6.3)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -198,6 +204,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@kurkle/color@0.6.6':
+    resolution: {integrity: sha512-Bd1NjGyoe27ExXRIBu13YymFP6k/wFxpUkX97Z3RlofLFV43nECB2G8vETZzcZzz2Ct2oRzwYElX65lxyi5UNg==}
+
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
@@ -205,6 +214,15 @@ packages:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  chart.js@4.6.3:
+    resolution: {integrity: sha512-KbF9XJ3USE/eqhh5yNJh5fNIu/yDtVabYaNk2SueG86wpmN4XPAp+EAiOsTMQWdvnhUEDfvqd3RJuM37cWEKXg==}
+    engines: {pnpm: '>=12'}
+
+  chartjs-chart-matrix@3.1.0:
+    resolution: {integrity: sha512-pdo8DnhFXOisjbLDgfkzZH1w0xmjGqiaAMgkQSHCEMzxQENsXTgkXImIyweDiO7SqlE5PuzjhklyBCiorQhRmw==}
+    peerDependencies:
+      chart.js: '>=3.0.0'
 
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
@@ -305,9 +323,19 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
+  '@kurkle/color@0.6.6': {}
+
   '@standard-schema/spec@1.1.0': {}
 
   acorn@8.19.0: {}
+
+  chart.js@4.6.3:
+    dependencies:
+      '@kurkle/color': 0.6.6
+
+  chartjs-chart-matrix@3.1.0(chart.js@4.6.3):
+    dependencies:
+      chart.js: 4.6.3
 
   esbuild@0.28.2:
     optionalDependencies:

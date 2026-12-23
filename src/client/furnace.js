@@ -7,18 +7,23 @@
 // for a host with a Session running.
 //
 // Nothing is drawn until it is read: while the first answer is on its way the page shows bare outlines and no figure,
-// and a figure the Host did not report is shown as "—", never as a zero. The chart is drawn with the page's own
-// styles (furnace.css), as the context plugin does: its colours are the app's theme, so it follows the theme like the
-// rest of the interface, and its values stay readable to whatever reads the page.
+// and a figure the Host did not report is shown as "—", never as a zero. The charts are drawn with Chart.js using the
+// page's theme colours; their legends, labels and live figures stay ordinary DOM text, so the values remain readable to
+// whatever reads the page.
 import React from 'react';
+import { Chart, DoughnutController, ArcElement, BarController, BarElement, CategoryScale, LinearScale, Tooltip } from 'chart.js';
+import { MatrixController, MatrixElement } from 'chartjs-chart-matrix';
 import { api, h, ui, useT, locale, NativeIcon, formatError } from './shared.js';
 import { guarded } from './guard.js';
 import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
-import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnRhythm, rhythmTotal, averageTurn, tokenTotals, breakdownRows,
+import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, averageTurn, tokenTotals, breakdownRows,
   headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
+
+// The charts use only these controllers and the tooltip; legends, labels and the live data stay ordinary DOM text.
+Chart.register(DoughnutController, ArcElement, BarController, BarElement, CategoryScale, LinearScale, Tooltip, MatrixController, MatrixElement);
 
 // How often the whole picture is read again while the page is on screen, and how often its elapsed times are redrawn.
 const REFRESH_MS = 15 * 1000, TICK_MS = 1000;
@@ -34,6 +39,8 @@ const stopReasonText = (reason, t) => ['end_turn', 'error', 'cancelled', 'aborte
 // redraw the statistics, the tables and the chart once a second while the reading itself has not changed.
 const NowContext = React.createContext(0);
 const useNow = () => React.useContext(NowContext);
+// Charts paint their theme colours on a canvas; a theme switch rebuilds them, while the DOM text simply follows CSS.
+const ThemeContext = React.createContext(0);
 function NowTicker({ visible, children }) {
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
@@ -124,20 +131,71 @@ function SessionMix({ sessions, t }) {
       'data-tone': SESSION_TONE[item.key], 'data-state': item.key, 'data-zero': item.count === 0 ? 'true' : undefined }, item.text))));
 }
 
-/** The last twelve hours as a unit chart: one dot is one turn, in its hour. A few turns are a few dots instead of tall
- * bars; a busier hour stops at the model's cap and shows how many more it had. The label always carries the exact total. */
-function TurnRhythm({ hourly, t }) {
-  const rhythm = turnRhythm(hourly), total = rhythmTotal(rhythm), label = t('furnace.host.turns12h', { n: total });
-  return h(React.Fragment, null,
-    h('div', { className: 'rssh-fx-rhythm', role: 'img', 'aria-label': label },
-      rhythm.map(hour => h('span', { key: hour.index, className: 'rssh-fx-rhythm-col', 'data-now': hour.index === rhythm.length - 1 ? 'true' : undefined,
-        title: t('furnace.chart.turns', { n: hour.count }) },
-      Array.from({ length: hour.dots }, (_, dot) => h('span', { key: dot, className: 'rssh-fx-rhythm-dot' })),
-      hour.extra ? h('span', { className: 'rssh-fx-rhythm-more' }, `+${hour.extra}`) : null))),
-    h('div', { className: 'rssh-fx-spark-label' }, label));
+/** The whole page’s activity in the chosen range as a Chart.js matrix card: left the scope and exact total, right
+/** one rounded cell per hour of today so far or per day of the last seven days, with the counts written on them, */
+/** a less-to-more legend, and first-to-now axis labels. */
+function ActivityHeatmap({ activity, days = [], since, t }) {
+  const histogram = turnHistogram(activity?.counts);
+  if (!histogram.length) return null;
+  const last = histogram.length - 1, isDay = activity.unit === 'day';
+  const labels = histogram.map(bucket => isDay ? dayLabel(days[bucket.index] ?? '', bucket.index, last, t) : timeText(since + bucket.index * 3600000));
+  const total = histogramTotal(histogram), peak = histogramPeak(histogram), range = isDay ? '7d' : 'today';
+  const summary = t(`furnace.activity.summary.${range}`, { n: total });
+  const spoken = histogram.filter(bucket => bucket.count > 0)
+    .map(bucket => t('furnace.activity.at', { time: labels[bucket.index], n: bucket.count })).join(' · ');
+  const levels = histogram.map(bucket => bucket.count === 0 ? 0 : Math.ceil(bucket.count / peak * 4));
+  const chartKey = JSON.stringify([range, labels, histogram, levels, spoken, t('furnace.activity.title')]);
+  return h('div', { className: 'rssh-fx-activity' },
+    h('div', { className: 'rssh-fx-activity-summary' },
+      h('span', { className: 'rssh-fx-activity-scope' }, t(`furnace.activity.scope.${range}`)),
+      h('div', { className: 'rssh-fx-activity-total' }, h('strong', null, total), ' ', h('span', null, t('furnace.activity.unit'))),
+      h('span', { className: 'rssh-fx-activity-note' }, t('furnace.activity.note'))),
+    h('div', { className: 'rssh-fx-activity-body' },
+      h('div', { className: 'rssh-fx-activity-legend', 'aria-hidden': 'true' },
+        h('span', null, t('furnace.activity.less')),
+        [0, 1, 2, 3, 4].map(level => h('span', { key: level, className: 'rssh-fx-activity-swatch', 'data-level': level })),
+        h('span', null, t('furnace.activity.more'))),
+      h(ChartCanvas, { className: 'rssh-fx-activity-plot', label: spoken ? summary + ' · ' + spoken : summary, chartKey, make: canvas => {
+        const palette = chartPalette(canvas);
+        const cellColors = [palette.zero, withAlpha(palette.primary, .16), withAlpha(palette.primary, .34), withAlpha(palette.primary, .58), palette.primary];
+        const heatCounts = {
+          id: 'activityHeatCounts',
+          afterDatasetsDraw(chart) {
+            const meta = chart.getDatasetMeta(0);
+            if (!meta?.data) return;
+            const ctx = chart.ctx;
+            ctx.save();
+            ctx.font = '600 13px ' + palette.font;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            meta.data.forEach((cell, index) => {
+              const count = histogram[index].count;
+              if (!count) return;
+              const center = cell.getCenterPoint();
+              ctx.fillStyle = levels[index] === 4 ? palette.onColor : levels[index] === 3 ? palette.strong : palette.text;
+              ctx.fillText(String(count), center.x, center.y);
+            });
+            ctx.restore();
+          }
+        };
+        return {
+          type: 'matrix',
+          data: { datasets: [{ label: t('furnace.activity.title'), data: histogram.map(bucket => ({ x: bucket.index, y: 0, v: bucket.count })),
+            backgroundColor: levels.map(level => cellColors[level]), width: ({ chart }) => Math.max(2, chart.chartArea.width / histogram.length - 4),
+            height: ({ chart }) => Math.max(2, chart.chartArea.height - 6), borderRadius: 8 }] },
+          options: { responsive: true, maintainAspectRatio: false, animation: false, layout: { padding: 0 }, font: { family: palette.font },
+            scales: { x: { type: 'linear', min: -0.5, max: histogram.length - 0.5, offset: false, display: false }, y: { type: 'linear', min: -0.5, max: 0.5, display: false } },
+            plugins: { legend: { display: false }, tooltip: { callbacks: {
+              title: items => labels[items[0].dataIndex],
+              label: context => t('furnace.chart.turns', { n: context.raw.v })
+            } } } },
+          plugins: [heatCounts]
+        };
+      } }),
+      h('div', { className: 'rssh-fx-activity-axis', 'aria-hidden': 'true' },
+        h('span', null, labels[0]), h('span', null, labels[Math.floor(last / 2)]), h('span', null, isDay ? labels[last] : t('furnace.activity.now')))));
 }
 
-/** One host: how it stands, its Sessions, its resources when they may be read, and the turns of its last twelve hours. */
+/** One host: how it stands, its Sessions, and its resources when they may be read. */
 function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
   const now = useNow();
   const standing = hostStanding(host, held);
@@ -146,9 +204,13 @@ function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
   // A host that cannot be reached is said so — with ssh's words when it gave any — and one with a Session running is not asked, whoever asks.
   const note = view.reason === 'unreachable' ? (view.error ? t('furnace.host.resources.unreachableDetail', { error: view.error }) : t('furnace.host.resources.unreachable'))
     : view.reason === 'none' ? t('furnace.host.resources.none') : view.reason === 'busy' ? t('furnace.host.resources.busy')
-    : readAt !== null ? t('furnace.host.resources.readAt', { minutes: readAt }) : '';
+    : readAt !== null ? (readAt < 1 ? t('furnace.host.resources.readNow') : t('furnace.host.resources.readAt', { minutes: readAt })) : '';
   const minutes = minutesAgo(host.lastActivityAt, now);
-  const lastActivity = minutes !== null ? t('furnace.host.lastActivity', { minutes }) : '';
+  const lastActivity = minutes === null ? ''
+    : minutes < 1 ? t('furnace.host.lastActivityNow')
+    : minutes < 60 ? t('furnace.host.lastActivity', { minutes })
+    : minutes < 1440 ? t('furnace.host.lastActivityHours', { hours: Math.floor(minutes / 60) })
+    : t('furnace.host.lastActivityDays', { days: Math.floor(minutes / 1440) });
   const state = standing === 'online' ? 'done' : standing === 'unreachable' ? 'warning' : 'idle';
   return h('article', { className: 'rssh-furnace-host', 'data-state': standing },
     h('div', { className: 'rssh-furnace-host-head' },
@@ -162,10 +224,8 @@ function HostCard({ host, held, t, onRefresh, refreshing, actionError }) {
     h('div', { className: 'rssh-fx-rows' },
       h(ResourceRow, { name: 'cpu', part: bars.cpu, t }), h(ResourceRow, { name: 'memory', part: bars.memory, t }), h(ResourceRow, { name: 'disk', part: bars.disk, t })),
     h('div', { className: 'rssh-furnace-host-foot' },
-      h('div', { className: 'rssh-fx-spark-wrap' },
-        h(TurnRhythm, { hourly: host.hourly, t })),
+      h('span', { className: 'rssh-furnace-host-resources-note' }, note),
       h('div', { className: 'rssh-furnace-host-actions' },
-        h('span', { className: 'rssh-furnace-host-resources-note' }, note),
         h(ui.Button, { size: 'sm', variant: 'ghost', 'aria-label': t('furnace.host.resources.refresh'), title: t('furnace.host.resources.refresh'), loading: refreshing,
           icon: h(NativeIcon, { name: 'refresh-outline', size: 14 }), onClick: () => onRefresh(host) }))),
     actionError ? h('div', { className: 'rssh-furnace-host-action-error', role: 'alert' }, actionError) : null);
@@ -209,31 +269,81 @@ function RunningTable({ rows, names, t, open }) {
     })));
 }
 
-const STAT_ICONS = { sessions: 'message', turns: 'refresh', average: 'clock', asks: 'permission', toolCalls: 'tool', tokens: 'usage' };
-
-/** The label is an icon: its name and a one-line explanation are the tooltip rather than another line of text. */
-function StatIcon({ kind, label, t }) {
-  const tip = `${label} · ${t(`furnace.stats.${kind}Hint`)}`;
+/** The metric name is plain text; its short explanation stays a hover or keyboard-focus tooltip. */
+function StatLabel({ kind, label, t }) {
+  const tip = label + ' · ' + t('furnace.stats.' + kind + 'Hint');
   return h(ui.Tooltip, { label: tip, side: 'top', align: 'center', delayMs: 400 },
-    h('span', { className: 'rssh-furnace-tile-label', role: 'img', tabIndex: 0, 'aria-label': tip, 'data-icon': STAT_ICONS[kind] },
-      h(NativeIcon, { name: STAT_ICONS[kind], size: 16 })));
+    h('span', { className: 'rssh-furnace-tile-label', tabIndex: 0, 'aria-label': tip }, label));
 }
 
-/** A part-to-whole ring: one arc per slice, with a gap only when there is more than one slice. */
+/** Resolve a CSS colour to rgba(...) so Chart.js can paint graded heat cells on its canvas. */
+export function withAlpha(color, alpha) {
+  const value = String(color || '').trim();
+  let match = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i), red, green, blue;
+  if (match) {
+    const hex = match[1].length === 3 ? match[1].replace(/./g, digit => digit + digit) : match[1];
+    red = parseInt(hex.slice(0, 2), 16); green = parseInt(hex.slice(2, 4), 16); blue = parseInt(hex.slice(4, 6), 16);
+  } else if ((match = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i))) {
+    red = Number(match[1]); green = Number(match[2]); blue = Number(match[3]);
+  } else if ((match = value.match(/^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%/i))) {
+    const hue = ((Number(match[1]) % 360) + 360) % 360, saturation = Number(match[2]) / 100, lightness = Number(match[3]) / 100;
+    const chroma = saturation * Math.min(lightness, 1 - lightness);
+    const channel = offset => { const k = (offset + hue / 30) % 12; return lightness - chroma * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    red = 255 * channel(0); green = 255 * channel(8); blue = 255 * channel(4);
+  } else return 'color-mix(in srgb, ' + value + ' ' + Math.round(alpha * 100) + '%, transparent)';
+  return 'rgba(' + Math.round(red) + ', ' + Math.round(green) + ', ' + Math.round(blue) + ', ' + alpha + ')';
+}
+
+/** Chart.js paints on a canvas, where CSS variables do not resolve; read the current theme's values for each chart. */
+function chartPalette(node) {
+  const styles = getComputedStyle(node);
+  const read = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
+  const primary = read('--dsw-alias-state-business-primary', '#2f66f5');
+  return {
+    agent: index => read('--fx-agent-' + (index % 5), AGENT_FALLBACKS[index % AGENT_FALLBACKS.length]),
+    primary,
+    success: read('--dsw-alias-state-success-primary', primary),
+    border: read('--dsw-alias-border-l1', '#e6e9ee'),
+    text: read('--dsw-alias-label-secondary', '#5c6370'),
+    strong: read('--dsw-alias-label-primary', '#1d2129'),
+    muted: read('--dsw-alias-label-tertiary', '#8a919c'),
+    onColor: read('--dsw-alias-label-on-color', '#ffffff'),
+    zero: read('--dsw-alias-interactive-bg-hover', '#f2f4f7'),
+    font: styles.fontFamily || 'system-ui, sans-serif',
+  };
+}
+
+/** One Chart.js canvas for the page's current theme; it is rebuilt when its data or label changes. */
+function ChartCanvas({ label, chartKey, make, className }) {
+  const canvasRef = React.useRef(null);
+  const theme = React.useContext(ThemeContext);
+  React.useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const chart = new Chart(canvas, make(canvas));
+    return () => chart.destroy();
+  }, [chartKey, theme, label]);
+  return h('div', { className, role: 'img', 'aria-label': label }, h('canvas', { ref: canvasRef, 'aria-hidden': 'true' }));
+}
+
+/** A part-to-whole doughnut: Chart.js draws the slices, while its legend stays readable DOM text beside it. */
 function Donut({ parts, label }) {
-  const total = parts.reduce((sum, part) => sum + part.value, 0);
-  let offset = 0;
-  return h('svg', { className: 'rssh-fx-donut', viewBox: '0 0 44 44', role: 'img', 'aria-label': label },
-    h('circle', { className: 'rssh-fx-donut-track', cx: 22, cy: 22, r: 16 }),
-    h('g', { transform: 'rotate(-90 22 22)' }, parts.map(part => {
-      const share = part.value / total * 100;
-      const gap = parts.length > 1 ? Math.min(1.5, share * .25) : 0;
-      const length = Math.max(.5, share - gap);
-      const arc = h('circle', { key: part.key, className: 'rssh-fx-donut-part', 'data-part': part.key, cx: 22, cy: 22, r: 16,
-        pathLength: 100, strokeDasharray: `${length} ${100 - length}`, strokeDashoffset: -offset, style: { stroke: part.color } });
-      offset += share;
-      return arc;
-    })));
+  const chartKey = JSON.stringify(parts.map(part => [part.key, part.value, part.display, part.name, part.index ?? null, part.tone ?? null]));
+  return h(ChartCanvas, { className: 'rssh-fx-donut', label, chartKey, make: canvas => {
+    const palette = chartPalette(canvas);
+    const total = parts.reduce((sum, part) => sum + part.value, 0);
+    const colors = parts.map(part => part.tone === 'primary' ? palette.primary : part.tone === 'success' ? palette.success : palette.agent(part.index));
+    return {
+      type: 'doughnut',
+      data: { labels: parts.map(part => part.name), datasets: [{ data: parts.map(part => part.value), backgroundColor: colors, borderWidth: 0, borderRadius: 2,
+        spacing: parts.length > 1 ? 2 : 0, hoverOffset: 2 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '70%', font: { family: palette.font },
+        plugins: { legend: { display: false }, tooltip: { callbacks: {
+          title: items => parts[items[0].dataIndex].name,
+          label: context => { const part = parts[context.dataIndex]; return part.display + ' · ' + Math.round(part.value / total * 100) + '%'; }
+        } } } }
+    };
+  } });
 }
 
 function DonutLegend({ parts }) {
@@ -246,13 +356,13 @@ function DonutLegend({ parts }) {
 
 function shareSummary(label, parts) {
   const total = parts.reduce((sum, part) => sum + part.value, 0);
-  return `${label} · ${parts.map(part => `${part.name} ${Math.round(part.value / total * 100)}%`).join(' · ')}`;
+  return label + ' · ' + parts.map(part => part.name + ' ' + Math.round(part.value / total * 100) + '%').join(' · ');
 }
 
 /** The slices a field has by Agent, from the same rows the breakdown table uses. Nothing to show means no ring. */
 function AgentShare({ rows, field, label, t }) {
-  const parts = rows.filter(row => row[field] > 0).map(row => ({ key: row.key, value: row[field], display: String(row[field]),
-    name: row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key, color: agentColor(agentOrder(row.key)) }))
+  const parts = rows.filter(row => row[field] > 0).map(row => { const index = agentOrder(row.key); return { key: row.key, value: row[field], display: String(row[field]),
+    name: row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key, color: agentColor(index), index }; })
     .sort((left, right) => right.value - left.value || (left.key < right.key ? -1 : 1));
   if (!parts.length) return null;
   return h('div', { className: 'rssh-fx-donut-wrap' },
@@ -263,9 +373,9 @@ function AgentShare({ rows, field, label, t }) {
 function TokenShare({ tokens, t }) {
   const parts = [
     { key: 'input', value: tokens.input || 0, display: formatCompactTokens(tokens.input || 0), name: t('furnace.stats.input', { n: '' }).trim(),
-      color: 'var(--dsw-alias-state-business-primary)' },
+      color: 'var(--dsw-alias-state-business-primary)', tone: 'primary' },
     { key: 'output', value: tokens.output || 0, display: formatCompactTokens(tokens.output || 0), name: t('furnace.stats.output', { n: '' }).trim(),
-      color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-state-business-primary))' }
+      color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-state-business-primary))', tone: 'success' }
   ].filter(part => part.value > 0);
   if (!parts.length) return null;
   return h('div', { className: 'rssh-fx-donut-wrap' },
@@ -275,20 +385,74 @@ function TokenShare({ tokens, t }) {
 /** The mean against the longest measured turn. The median is named in the text below, not drawn as a rim tick. */
 function DurationRing({ durations, t }) {
   if (!durations || !Number.isFinite(durations.maxMs) || durations.maxMs <= 0 || !Number.isFinite(durations.averageMs)) return null;
-  const share = Math.max(0, Math.min(100, durations.averageMs / durations.maxMs * 100));
   const summary = t('furnace.stats.averageRange', { average: elapsedText(durations.averageMs),
     median: Number.isFinite(durations.medianMs) ? elapsedText(durations.medianMs) : '—', max: elapsedText(durations.maxMs) });
-  return h('svg', { className: 'rssh-fx-donut', viewBox: '0 0 44 44', role: 'img', 'aria-label': summary },
-    h('circle', { className: 'rssh-fx-donut-track', cx: 22, cy: 22, r: 16 }),
-    h('circle', { className: 'rssh-fx-duration-arc', cx: 22, cy: 22, r: 16, pathLength: 100,
-      strokeDasharray: `${share} 100`, transform: 'rotate(-90 22 22)' }));
+  const chartKey = JSON.stringify([durations.averageMs, durations.maxMs, summary]);
+  return h(ChartCanvas, { className: 'rssh-fx-donut', label: summary, chartKey, make: canvas => {
+    const palette = chartPalette(canvas);
+    const average = Math.max(0, Math.min(durations.averageMs, durations.maxMs));
+    return {
+      type: 'doughnut',
+      data: { labels: [t('furnace.stats.average'), ''], datasets: [{ data: [average, Math.max(0, durations.maxMs - average)],
+        backgroundColor: [palette.primary, palette.border], borderWidth: 0, borderRadius: 2, hoverOffset: 0 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '70%', rotation: -90,
+        font: { family: palette.font }, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+    };
+  } });
 }
 
 function Tile({ kind, label, t, value, detail, missing, visual }) {
-  return h('div', { className: 'rssh-furnace-tile', 'data-kind': kind }, h(StatIcon, { kind, label, t }),
+  return h('div', { className: 'rssh-furnace-tile', 'data-kind': kind }, h(StatLabel, { kind, label, t }),
     h('div', { className: 'rssh-furnace-tile-value', 'data-missing': missing ? 'true' : 'false' }, value),
     detail ? h('div', { className: 'rssh-furnace-tile-detail', title: detail }, detail) : null,
     visual ? h('div', { className: 'rssh-fx-stat-visual' }, visual) : null);
+}
+
+/** The range's turns by day and Agent: Chart.js draws the stacked bars, axes and tooltips, while the title and
+ * Agent legend stay DOM text. A small Chart.js plugin writes each day's total just above its bar. */
+function DailyChart({ chart, t, range }) {
+  if (!chart.total || !chart.agents.length) return h('p', { className: 'rssh-furnace-note' }, t('furnace.chart.empty'));
+  const labels = chart.days.map((day, index) => dayLabel(day.day, index, chart.days.length - 1, t));
+  const chartLabel = t('furnace.chart.title') + ' · ' + t('furnace.range.' + range);
+  const chartKey = JSON.stringify([labels, chart.days.map(day => [day.turns, day.toolCalls, day.segments]), chart.agents]);
+  return h('div', { className: 'rssh-fx-daily' },
+    h('div', { className: 'rssh-fx-daily-head' },
+      h('h3', { className: 'rssh-fx-subtitle' }, t('furnace.chart.title')),
+      h('div', { className: 'rssh-fx-legend', role: 'list' }, chart.agents.map(entry => h('span', { key: entry.agent, className: 'rssh-fx-legend-item', role: 'listitem', style: agentStyle(entry.index) },
+        h('span', { className: 'rssh-fx-agent-dot' }), entry.agent)))),
+    h(ChartCanvas, { className: 'rssh-fx-chart', label: chartLabel, chartKey, make: canvas => {
+      const palette = chartPalette(canvas);
+      const totals = chart.days.map(day => day.turns);
+      const totalLabels = {
+        id: 'dailyTurnTotals',
+        afterDatasetsDraw(context) {
+          const ctx = context.ctx, scale = context.scales.y, first = context.getDatasetMeta(0).data;
+          ctx.save();
+          ctx.font = '600 11px ' + palette.font;
+          ctx.fillStyle = palette.text; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+          totals.forEach((total, index) => { if (total > 0 && first[index]) ctx.fillText(String(total), first[index].x, scale.getPixelForValue(total) - 4); });
+          ctx.restore();
+        }
+      };
+      return {
+        type: 'bar',
+        data: { labels, datasets: chart.agents.map(entry => ({ label: entry.agent,
+          data: chart.days.map(day => (day.segments.find(segment => segment.agent === entry.agent)?.turns) || 0),
+          backgroundColor: palette.agent(entry.index), borderWidth: 0, borderRadius: 3, borderSkipped: false,
+          barPercentage: 0.62, categoryPercentage: 0.72 })) },
+        options: { responsive: true, maintainAspectRatio: false, animation: false, font: { family: palette.font },
+          interaction: { mode: 'index', intersect: false },
+          scales: { x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { color: palette.muted, font: { size: 11 } } },
+            y: { stacked: true, beginAtZero: true, grace: '12%', border: { display: false }, grid: { color: palette.border }, ticks: { color: palette.muted, precision: 0, font: { size: 11 } } } },
+          plugins: { legend: { display: false }, tooltip: { callbacks: {
+            title: items => { const index = items[0].dataIndex; return labels[index] + ' · ' + t('furnace.chart.turns', { n: chart.days[index].turns }) + ' · ' + t('furnace.chart.toolCalls', { n: chart.days[index].toolCalls }); },
+            label: context => context.dataset.label + ' · ' + t('furnace.chart.turns', { n: context.raw })
+          } } }
+        },
+        plugins: [totalLabels]
+      };
+    } })
+  );
 }
 
 /** Six figures, the breakdown by Agent or by model, and the chart of turns by day and Agent; nothing where nothing was measured. */
@@ -336,15 +500,7 @@ function Statistics({ stats, t, range }) {
               h('span', { className: 'rssh-furnace-cell-dim' }, ` ${t('furnace.breakdown.tokensDetail', { input: formatCompactTokens(row.tokens.input ?? 0), output: formatCompactTokens(row.tokens.output ?? 0) })}`),
               row.tokens.cachedRead !== null ? h('span', { className: 'rssh-furnace-cell-dim' }, ` · ${t('furnace.breakdown.cacheRead', { n: formatCompactTokens(row.tokens.cachedRead) })}`) : null))))))
         : h('div', { className: 'rssh-furnace-empty' }, t('furnace.breakdown.empty'))),
-    h('div', { className: 'rssh-fx-chart', role: 'img', 'aria-label': `${t('furnace.chart.title')} · ${t(`furnace.range.${range}`)}` },
-      chart.days.map((day, index) => h('div', { key: day.day, className: 'rssh-fx-day',
-        title: `${dayLabel(day.day, index, last, t)} · ${t('furnace.chart.turns', { n: day.turns })} · ${t('furnace.chart.toolCalls', { n: day.toolCalls })}` },
-        h('span', { className: 'rssh-fx-day-total' }, day.turns || ''),
-        h('div', { className: 'rssh-fx-day-bar', style: { height: `${Math.max(2, day.turns / chart.max * 118)}px` } },
-          day.shares.map(share => h('span', { key: share.agent, style: { height: `${share.percent}%`, ...agentStyle(share.index) }, title: `${share.agent} ${share.turns}` }))),
-        h('span', { className: 'rssh-fx-day-label', 'data-today': index === last ? 'true' : 'false' }, dayLabel(day.day, index, last, t))))),
-    chart.total ? h('div', { className: 'rssh-fx-legend', role: 'list' }, chart.agents.map(entry => h('span', { key: entry.agent, className: 'rssh-fx-legend-item', role: 'listitem', style: agentStyle(entry.index) },
-      h('span', { className: 'rssh-fx-agent-dot' }), entry.agent))) : h('p', { className: 'rssh-furnace-note' }, t('furnace.chart.empty')));
+    h(DailyChart, { chart, t, range }));
 }
 
 function RecentTable({ rows, names, t, open }) {
@@ -369,10 +525,17 @@ function RecentTable({ rows, names, t, open }) {
  *   `uiWorkspace` and `sidebarRight`
  */
 export function createFurnacePage(ctx) {
+  // The app's theme service owns the palette. Follow its public change event and read its revision — never the DOM.
+  const subscribeTheme = listener => {
+    const off = ctx.on?.('theme/change', listener);
+    return () => { if (typeof off === 'function') off(); };
+  };
+  const themeRevision = () => ctx.theme?.getTheme?.().revision ?? 0;
   const open = dshSessionId => { try { ctx.uiWorkspace.openSession(dshSessionId); } catch { /* the app says why elsewhere */ } };
   const navigation = () => { const signal = ctx.layout.beginNavigation?.(); return { get aborted() { return signal?.aborted === true; } }; };
   function FurnacePage() {
     const t = useT();
+    const theme = React.useSyncExternalStore(subscribeTheme, themeRevision);
     const visible = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId === PANEL_ID);
     const viewed = React.useSyncExternalStore(ctx.uiSession.adapter.current.subscribe, () => ctx.uiSession.adapter.current.getSnapshot().key || '');
     const [range, setRange] = React.useState(RANGES.at(-1));
@@ -450,7 +613,7 @@ export function createFurnacePage(ctx) {
     };
 
     return h('main', { className: 'rssh-furnace', 'aria-label': t('furnace.title'), 'aria-busy': switching ? 'true' : undefined },
-      h(NowTicker, { visible }, h('div', { className: 'rssh-furnace-inner' },
+      h(ThemeContext.Provider, { value: theme }, h(NowTicker, { visible }, h('div', { className: 'rssh-furnace-inner' },
         h('header', { className: 'rssh-furnace-head' },
           h('h1', { className: 'rssh-furnace-title' }, t('furnace.title')),
           counts ? h('div', { className: 'rssh-furnace-counts' },
@@ -473,9 +636,11 @@ export function createFurnacePage(ctx) {
               snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, onRefresh: refresh,
                 refreshing: actions[host.id]?.refreshing === true, actionError: actions[host.id]?.error || null })))
                 : h('div', { className: 'rssh-furnace-empty' }, t('furnace.noHosts'))),
+            !snapshot.pending && snapshot.activity?.counts?.length ? h(Section, { title: t('furnace.activity.title') },
+              h(ActivityHeatmap, { activity: snapshot.activity, days: snapshot.stats?.byDay?.map(day => day.day) ?? [], since: snapshot.since, t })) : null,
             h(Section, { title: t('furnace.running.title') }, h(RunningTable, { rows: snapshot.running, names, t, open })),
             h(Section, { title: t('furnace.stats.title') }, snapshot.stats ? h(Statistics, { stats: snapshot.stats, t, range }) : null),
-            h(Section, { title: t('furnace.recent.title') }, h(RecentTable, { rows: snapshot.recent, names, t, open }))))));
+            h(Section, { title: t('furnace.recent.title') }, h(RecentTable, { rows: snapshot.recent, names, t, open })))))));
   }
   return FurnacePage;
 }
