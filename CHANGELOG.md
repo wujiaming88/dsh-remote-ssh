@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.0-rc.181 — A calmer new-session setup: one compact card, bounded fields, and no fixed-Agent note
+
+**Symptom (the owner’s screenshot, 2026-12-23).** On rc.180 the screen put a centred heading above a workspace line floating outside a 640 px card. The two choices were borderless ghost text, and the footer paired the note 「开始后不可更换 Agent。」 with the primary button. The owner said the layout was not attractive or coordinated, and asked for that sentence to be removed.
+
+**What changed.** The form is now one 560 px card. The workspace path is its top row, separated from the fields by a line; the two choice fields are 40 px tall, outlined and softly filled controls with their labels flush to the same edge. A second line separates a footer whose only child is the right-aligned 「开始会话」 button. 「开始后不可更换 Agent。」 is removed from both the zh and en message tables and from the DOM. The hero, field labels, complete wrapping path, two-column-to-one-column breakpoint, Agent marks, per-Agent policy notes, bypass confirmation, busy/error/archived handling and every Host call are unchanged.
+
+**Trade-offs.** The card is 80 px narrower than rc.177’s composer-width surface, so a very long permission-mode name reaches the select’s existing ellipsis a little earlier; its full text remains in the trigger’s title and accessible name. The outlined fields add a second border layer inside the card, but they make the two choices read as controls rather than headings, and their labels now line up with the workspace path.
+
+**Checked in the rendered page.** In the real SessionSetup component under the DSH Electron-run jsdom harness the workspace is a child of the single panel, the footer has exactly one child, the removed sentence appears nowhere in the page, the labels still read Agent / 权限模式, the full 151-character path remains uncut and wrapped, and source assertions pin the 560 px width, 40 px fields, bounded selects, footer divider and absent fixed note. A headless-Chrome layout study at 1041×476 CSS px was used to choose the proportion; it approximated DSH colours and is not a screenshot of the installed app.
+
+**Tests.** One full gate (`npm run test:full`; devbox via `DSH_REAL_HOST`/`DSH_REAL_HOSTS=devbox`, `DSH_REAL_AGENT=claude`, `DSH_REAL_AGENTS` unset, UI deps present): **2560 tests, 2557 pass, 3 fail, 0 skipped** (320.3 s). Both failing files were outside this change: the same real-host Codex capability assertion noted in rc.177 (“whether the question about inside is for the edit itself, as measured before”; expected false, got true) and a real-host-lock timing test (“a test of the host waits for a test of any Agent”; got ran instead of waiting). Re-run alone on the same tree, the lock file passed 5/5 and the real-host capabilities file passed 9/9 with Claude and Codex; there was no code change between the gate and those reruns. Targeted before the gate: client-session-setup 16/16, coverage-client-views-j 13/13, build-client 4/4, session-setup.js 100% lines / 94.23% branches and model 100% lines; build:client produced the single 1,395,584-byte factory.
+
+**After full restart.** The owner restarted DSH into rc.181 and moved on to the next screen, the empty-conversation hero; the setup page was not reported again. During rc.182 verification the restarted process showed this new-session page again, and it had the single 560 px card, path row and bounded fields described above. The rc.181 process itself was not photographed by this agent before that.
+
 ## 3.0.0-rc.180 — The statistics tooltip: clear the popover UA insets before placing it
 
 **Symptom (the owner’s screenshot, 2026-12-23).** With rc.179 loaded, hovering the 对话轮次 icon showed the right label, “对话轮次 · 此范围内的对话轮次”, but the bubble sat far below and to the right, over the 工具调用/Token columns instead of just above the icon. The six figures were still 5 会话, 13 轮, 4m 17s, 0, 328 and 1.2M.

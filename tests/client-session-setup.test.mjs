@@ -109,7 +109,14 @@ test('Setup UI stays localized and accessible and cannot mount the runtime befor
   assert.match(source, /invalidPermission\s*=\s*!!form\.type/); assert.match(source, /invalidPermission\s*\|\| form\.permission === 'bypass'/);
   // The screen names both choices with short labels and keeps its own prose to a line that is read at a glance.
   assert.match(source, /'session\.setup\.agentField': 'Agent'/); assert.match(source, /'session\.setup\.permissionField': '权限模式'/);
-  assert.match(source, /'session\.setup\.description': '选择 Agent 和权限'/); assert.match(source, /'session\.setup\.fixed': '开始后不可更换 Agent。'/);
+  assert.match(source, /'session\.setup\.description': '选择 Agent 和权限'/);
+  // The fixed-Agent sentence is gone, and the page is one card: a workspace row heading two bounded fields and the primary action alone in its footer.
+  assert.doesNotMatch(source, /'session\.setup\.fixed'|开始后不可更换 Agent|The Agent cannot be changed after starting/);
+  assert.match(source, /\.rssh-session-setup-form\{[^}]*max-width:560px/);
+  assert.match(source, /\.rssh-session-setup-workspace\{[^}]*border-bottom:1px solid var\(--dsw-alias-border-l1\)/);
+  assert.match(source, /\.rssh-session-setup-field \.rssh-selector\{[^}]*height:40px;[^}]*border:1px solid var\(--dsw-alias-border-l2\)/);
+  assert.match(source, /\.rssh-session-setup-actions\{[^}]*justify-content:flex-end[^}]*border-top:1px solid var\(--dsw-alias-border-l1\)/);
+  assert.doesNotMatch(source, /\.rssh-session-setup-fixed/);
   assert.doesNotMatch(source, /不会改变工作区或其他会话/);
   assert.match(source, /session\.setup\.riskAcknowledge.*permissionMessageKey\(form\.type, 'bypass'\)/s);
   assert.match(source, /backend.archived === true/); assert.match(source, /return \(\) => selection.dispose\(\)/);
