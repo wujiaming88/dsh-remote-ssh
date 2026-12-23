@@ -237,6 +237,12 @@
 .rssh-external-file-preview { width: min(1080px, calc(100vw - 48px)); max-width: calc(100vw - 48px); }
 .rssh-external-file-preview .rssh-native-modal-title { overflow-wrap: anywhere; }
 .rssh-external-file-preview-path { margin: 0 0 10px; color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.rssh-external-file-preview-body { max-height: min(70dvh, 720px); overflow: auto; border-radius: var(--dsw-radius-lg, 8px); background: var(--dsw-alias-bg-base); }
+.rssh-external-file-preview-body { max-height: min(70dvh, 720px); overflow: auto; overscroll-behavior: contain; border-radius: var(--dsw-radius-lg, 8px); background: var(--dsw-alias-bg-base); }
+/* SyntaxPreview and the Markdown view carry their own overflow containers for the sidebar. Here the wrapper is the
+   only scroll container: an unconstrained inner overflow:auto with overscroll-behavior:contain takes the wheel and
+   never chains it to the wrapper, so the content would not scroll. */
+.rssh-external-file-preview-body > .rssh-files-code-preview,
+.rssh-external-file-preview-body > .rssh-files-markdown { flex: none; min-height: auto; overflow: visible; overscroll-behavior: auto; }
+.rssh-external-file-preview-body > .rssh-sent-text-preview { max-height: none; overflow: visible; }
 .rssh-external-file-preview-status { margin: 0; padding: 8px 2px; color: var(--dsw-alias-label-secondary); }
 @media (max-width: 640px) { .rssh-external-file-preview { width: calc(100vw - 24px); max-width: calc(100vw - 24px); } }

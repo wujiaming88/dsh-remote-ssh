@@ -5,6 +5,9 @@ import {runInThisContext} from 'node:vm';
 import {filePreviewKind} from '../src/client/file-type-model.js';
 import {HIGHLIGHT_LIMIT, languageForFile} from '../src/client/syntax-highlight.js';
 
+const filesCss = readFileSync(new URL('../src/client/files.css', import.meta.url), 'utf8');
+const previewCss = filesCss.slice(filesCss.indexOf('/* A file named by a path outside the workspace'), filesCss.indexOf('@media (max-width: 640px) { .rssh-external-file-preview'));
+
 const createElement=(type,props,...children)=>({type,props:{...props,...(children.length?{children:children.length===1?children[0]:children}:{})}});
 const previews=[];
 let markdownText='';
@@ -86,4 +89,13 @@ test('binary, too-large, irregular and failed reads each say their own state; a 
   assert.equal(calls,2,'retry asks the Host again'); const ok=renderedBody(t.tree);
   assert.equal(ok.type,'pre'); assert.equal(textOf(ok),'retried');
   t.runtime.unmount();
+});
+
+test('the external preview has one scrollport: the dialog body owns the wheel, not a nested contained preview',()=>{
+  const body=previewCss.match(/\.rssh-external-file-preview-body \{([^}]*)\}/)?.[1]??'';
+  assert.match(body,/overflow: auto/); assert.match(body,/overscroll-behavior: contain/);
+  const rich=previewCss.match(/\.rssh-external-file-preview-body > \.rssh-files-code-preview,\s*\.rssh-external-file-preview-body > \.rssh-files-markdown \{([^}]*)\}/)?.[1]??'';
+  assert.match(rich,/flex: none/); assert.match(rich,/min-height: auto/); assert.match(rich,/overflow: visible/); assert.match(rich,/overscroll-behavior: auto/);
+  const plain=previewCss.match(/\.rssh-external-file-preview-body > \.rssh-sent-text-preview \{([^}]*)\}/)?.[1]??'';
+  assert.match(plain,/max-height: none/); assert.match(plain,/overflow: visible/);
 });

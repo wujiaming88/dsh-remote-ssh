@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.184 — Mouse-wheel scrolling inside the outside-file preview
+
+**Symptom (the owner’s screenshot, 2026-12-23, rc.183).** The dialog for `/tmp/agentkit-migrate-doc-lines.xml` opened over the conversation with the path, line numbers and syntax colours, but a mouse wheel over the text did nothing. The outer scrollbar was visible. The owner said: 「现在可以，但是好像不支持鼠标滚动」.
+
+**Cause and change.** `SyntaxPreview` and the Markdown view already own scroll containers for the sidebar: `.rssh-files-code-preview` and `.rssh-files-markdown` have `flex:1 1 0; min-height:0; overflow:auto; overscroll-behavior:contain`. They sat inside the new block-level `.rssh-external-file-preview-body`. With auto height they cannot scroll themselves, but a wheel over them still targets the nearest scrollable ancestor — the inner view — and its `overscroll-behavior:contain` stops the unspent wheel from reaching the body that could scroll. Scoped to `.rssh-external-file-preview-body`, the direct code and Markdown children now reset to `flex:none; min-height:auto; overflow:visible; overscroll-behavior:auto`, and the plain `.rssh-sent-text-preview` child to `max-height:none; overflow:visible`. The body is the only scroll container, with `overscroll-behavior:contain` so the wheel does not move the conversation behind the dialog. The sidebar preview, sent-text modal and other previews are unchanged.
+
+**Checked with a real wheel.** In headless Chrome, a two-container copy of the same styles was driven through CDP `Input.dispatchMouseEvent` (`mouseWheel`, `deltaY: 300`): the old inner-container shape stayed at `scrollTop` 0, the new one reached 300. The regression assertion in `client-outside-file-preview` now pins the body’s `overflow:auto` and `overscroll-behavior:contain` and the three child resets; that test file is 5/5 with `outside-file-preview.js` still 100% lines.
+
+**Tests.** One full gate (`npm run test:full`; devbox via `DSH_REAL_HOST`/`DSH_REAL_HOSTS=devbox`, `DSH_REAL_AGENT=claude`, `DSH_REAL_AGENTS` unset, UI deps present): **2566 tests, 2565 pass, 1 fail, 0 skipped** (430.5 s). The one failure was `tests/side-chat-real-host.test.mjs`: when the side conversation was opened the main `Count from 1 to 300` turn had already ended, so its `main.busy` assertion was false — the same real-host side-chat timing flake recorded in rc.180. That file passed 1/1 when rerun alone (20.0 s), with no change to the tree; per AGENTS the full gate was not repeated. Targeted after this change (five files, exit 0): client-outside-file-preview 5/5; coverage-client-views-i 31/31 plus parent 1/1; coverage-client-views-g 13/13 plus parent 1/1; client-tool-image 13/13; client-files passed; build:client 140 modules, 1,403,485 bytes.
+
+**Not yet confirmed in the installed app.** The owner has not restarted into rc.184, and this agent has not seen the wheel move the dialog in the actual DSH window. The headless-Chrome reproduction and the style/DOM assertions above are the current evidence.
+
 ## 3.0.0-rc.183 — An outside-workspace text path opens in a read-only dialog over the conversation
 
 **Symptom (the owner’s screenshot, 2026-12-23, rc.182).** In a remote conversation the expanded tool row 「读取 · `/tmp/agk-analysis/report.md`」 said, when the path was clicked, 「无法在这里打开：」 before the path and 「它在远端工作区之外，侧边栏只能浏览工作区内的文件。」 after it. The path was on the same remote host and had just been read by that row. The owner asked for it to open here, in the conversation, while the sidebar keeps its workspace-only browsing.
