@@ -21,6 +21,7 @@ import {ConnectionStatusBar,useConnectionGrace} from './connection-status.js';
 import {ConversationStatus,PrepareRuntimeDialog,slowStartNote} from './status.js';
 import {EmptyHero} from './empty-hero.js';
 import {AttachmentList, ToolImagePreview} from './attachments.js';
+import {OutsideFilePreview} from './outside-file-preview.js';
 import {removeAttachmentById} from './attachments-model.js';
 import {toolImageSource} from './output-image-model.js';
 import {NativeComposerView} from './native-composer-view.js';
@@ -63,6 +64,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
   // An image opened from a tool row, shown in a modal.
   const [toolImage,setToolImage]=React.useState(null);
+  // A text file named by an absolute path outside the workspace, shown here read-only — never in the sidebar.
+  const [outsideFile,setOutsideFile]=React.useState(null);
   const state=React.useSyncExternalStore(client.subscribe,client.getSnapshot,client.getSnapshot);
   const remoteStatus=remoteConnectionPresentation(state);
   // Whole-Session turns for the dock and for the running line (session-ledger.js,
@@ -342,7 +345,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     let relative = String(path);
     if (relative.startsWith('/')) {
       const root = result.canonicalRemotePath?.replace(/\/$/, '');
-      if (!root || !relative.startsWith(root + '/')) return 'outside';
+      if (!root || !relative.startsWith(root + '/')) { setOutsideFile({path: relative, line}); return 'opened'; }
       relative = relative.slice(root.length + 1);
     }
     openRemoteFile(relative, line);
@@ -423,6 +426,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     preparePlan ? h(PrepareRuntimeDialog, { plan: preparePlan, onConfirm: () => prepare(true), onClose: () => { if (!busy) setPreparePlan(null); }, busy: !!busy }) : null,
     // An image opened from a tool row (see ToolImagePreview in attachments.js).
     toolImage ? h(ToolImagePreview, { src: toolImage.source, name: toolImage.name, t, onClose: () => setToolImage(null) }) : null,
+    outsideFile ? h(OutsideFilePreview, {sessionId: sid, path: outsideFile.path, line: outsideFile.line, t, onClose: () => setOutsideFile(null)}) : null,
     state.loading || !state.binding || state.failure ? h(ConversationStatus, {
       kind: state.loading ? 'loading' : 'error',
       code: state.failure?.code,

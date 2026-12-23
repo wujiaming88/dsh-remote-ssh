@@ -232,3 +232,11 @@
   .rssh-files-code-number { width: 34px; padding-right: 8px; }
   .rssh-files-markdown { padding: 14px 12px 24px; }
 }
+
+/* A file named by a path outside the workspace: read-only over the conversation, not in the sidebar tree. */
+.rssh-external-file-preview { width: min(1080px, calc(100vw - 48px)); max-width: calc(100vw - 48px); }
+.rssh-external-file-preview .rssh-native-modal-title { overflow-wrap: anywhere; }
+.rssh-external-file-preview-path { margin: 0 0 10px; color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.rssh-external-file-preview-body { max-height: min(70dvh, 720px); overflow: auto; border-radius: var(--dsw-radius-lg, 8px); background: var(--dsw-alias-bg-base); }
+.rssh-external-file-preview-status { margin: 0; padding: 8px 2px; color: var(--dsw-alias-label-secondary); }
+@media (max-width: 640px) { .rssh-external-file-preview { width: calc(100vw - 24px); max-width: calc(100vw - 24px); } }
