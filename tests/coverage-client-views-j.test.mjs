@@ -177,7 +177,10 @@ if (!installed || !uiDeps) {
       assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式'], 'the two choices are labelled, and the labels remain when a choice is made');
       assert.equal(one(page.section(), '.rssh-session-setup-workspace').getAttribute('aria-label'), '远端工作区: /work/app', 'naming the workspace it is about');
       assert.equal(one(page.section(), '.rssh-session-setup-workspace').title, '/work/app');
-      assert.equal(text(one(page.section(), '.rssh-session-setup-fixed')), '开始后不可更换 Agent。', 'and what choosing means');
+      assert.equal(one(page.section(), '.rssh-session-setup-fixed'), null, 'the old fixed-Agent note is gone');
+      assert.ok(one(page.section(), '.rssh-session-setup-panel .rssh-session-setup-workspace'), 'the workspace path heads the one card, above the fields');
+      assert.equal(one(page.section(), '.rssh-session-setup-actions').children.length, 1, 'the footer now holds the start action alone');
+      assert.ok(!text(page.section()).includes('开始后不可更换'), 'the removed sentence is not rendered anywhere on the page');
       assert.equal(shown(page.agent()), 'Agent 后端', 'no Agent is chosen to begin with: its seat shows only what it is');
       assert.equal(shown(page.permission()), '权限', 'nor any permission');
       assert.equal(page.permission().disabled, true, 'and there is none to choose before there is an Agent');
