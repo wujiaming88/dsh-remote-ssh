@@ -272,19 +272,16 @@ function TokenShare({ tokens, t }) {
     h(Donut, { parts, label: shareSummary(t('furnace.stats.tokens'), parts) }), h(DonutLegend, { parts }));
 }
 
-/** The mean against the longest measured turn, with the median on the rim as well. */
+/** The mean against the longest measured turn. The median is named in the text below, not drawn as a rim tick. */
 function DurationRing({ durations, t }) {
   if (!durations || !Number.isFinite(durations.maxMs) || durations.maxMs <= 0 || !Number.isFinite(durations.averageMs)) return null;
   const share = Math.max(0, Math.min(100, durations.averageMs / durations.maxMs * 100));
-  const median = Number.isFinite(durations.medianMs) ? Math.max(-90, Math.min(270, durations.medianMs / durations.maxMs * 360 - 90)) : null;
   const summary = t('furnace.stats.averageRange', { average: elapsedText(durations.averageMs),
     median: Number.isFinite(durations.medianMs) ? elapsedText(durations.medianMs) : '—', max: elapsedText(durations.maxMs) });
   return h('svg', { className: 'rssh-fx-donut', viewBox: '0 0 44 44', role: 'img', 'aria-label': summary },
     h('circle', { className: 'rssh-fx-donut-track', cx: 22, cy: 22, r: 16 }),
     h('circle', { className: 'rssh-fx-duration-arc', cx: 22, cy: 22, r: 16, pathLength: 100,
-      strokeDasharray: `${share} 100`, transform: 'rotate(-90 22 22)' }),
-    median === null ? null : h('line', { className: 'rssh-fx-duration-median', x1: 22, y1: .5, x2: 22, y2: 5,
-      transform: `rotate(${median} 22 22)` }));
+      strokeDasharray: `${share} 100`, transform: 'rotate(-90 22 22)' }));
 }
 
 function Tile({ kind, label, t, value, detail, missing, visual }) {

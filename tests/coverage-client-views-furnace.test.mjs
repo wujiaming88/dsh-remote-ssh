@@ -302,7 +302,8 @@ if (installed && uiDeps) {
     assert.deepEqual($$('.rssh-fx-donut-part', tile('tokens')).map(node => node.dataset.part), ['input', 'output']);
     assert.equal($('.rssh-furnace-tile-detail', tile('average')).textContent, '中位 1m 0s · 12 轮');
     assert.equal($('.rssh-fx-duration-arc', tile('average')).getAttribute('stroke-dasharray'), '40 100', 'the mean is 40% of the longest turn');
-    assert.equal($('.rssh-fx-duration-median', tile('average')).getAttribute('transform'), 'rotate(18 22 22)', 'the median tick is on the rim');
+    assert.equal($('.rssh-fx-duration-median', tile('average')), null, 'the median has no unexplained tick on the rim');
+    assert.match(text('.rssh-furnace-tile[data-kind="average"] .rssh-furnace-tile-detail'), /中位 1m 0s · 12 轮/);
     assert.equal($('.rssh-fx-donut', tile('average')).getAttribute('aria-label'), '平均 1m 20s · 中位 1m 0s · 最长 3m 20s');
     assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid/, 'the metric strip is not a row of boxed cards');
     assert.equal($$('.rssh-fx-day').length, 7);

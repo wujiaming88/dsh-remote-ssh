@@ -160,7 +160,6 @@ th.rssh-fx-num { text-align: right; }
 .rssh-fx-donut-track { fill: none; stroke: var(--dsw-alias-border-l1); stroke-width: 5; }
 .rssh-fx-donut-part { fill: none; stroke-width: 5; }
 .rssh-fx-duration-arc { fill: none; stroke: var(--dsw-alias-state-business-primary); stroke-width: 5; stroke-linecap: round; }
-.rssh-fx-duration-median { stroke: var(--dsw-alias-label-secondary); stroke-width: 2; stroke-linecap: round; }
 .rssh-fx-donut-legend { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 11px; line-height: 14px; color: var(--dsw-alias-label-secondary); }
 .rssh-fx-donut-key { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
 .rssh-fx-donut-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
