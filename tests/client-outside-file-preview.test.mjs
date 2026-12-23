@@ -4,6 +4,8 @@ import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
 import {filePreviewKind} from '../src/client/file-type-model.js';
 import {HIGHLIGHT_LIMIT, languageForFile} from '../src/client/syntax-highlight.js';
+import zh from '../src/client/zh.js';
+import en from '../src/client/en.js';
 
 const filesCss = readFileSync(new URL('../src/client/files.css', import.meta.url), 'utf8');
 const previewCss = filesCss.slice(filesCss.indexOf('/* A file named by a path outside the workspace'), filesCss.indexOf('@media (max-width: 640px) { .rssh-external-file-preview'));
@@ -98,4 +100,8 @@ test('the external preview has one scrollport: the dialog body owns the wheel, n
   assert.match(rich,/flex: none/); assert.match(rich,/min-height: auto/); assert.match(rich,/overflow: visible/); assert.match(rich,/overscroll-behavior: auto/);
   const plain=previewCss.match(/\.rssh-external-file-preview-body > \.rssh-sent-text-preview \{([^}]*)\}/)?.[1]??'';
   assert.match(plain,/max-height: none/); assert.match(plain,/overflow: visible/);
+});
+
+test('the shared loading copy says it is reading, not previewing a preview',()=>{
+  assert.equal(zh['acp.filePreviewLoading'],'正在读取…'); assert.equal(en['acp.filePreviewLoading'],'Reading…');
 });

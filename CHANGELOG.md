@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.185 — The loading state says “正在读取…”, not “正在读取文件预览…”
+
+**Symptom (the owner’s screenshot, 2026-12-23, rc.184).** While the read-only dialog for `/tmp/agk-ai-workbench/tools/agentkit-requests/README.md` was loading, it showed 「正在读取文件预览…」 under the path. The owner said the wording was wrong: it is just reading. The dialog is already a preview, so “reading the file preview” describes a preview of a preview.
+
+**Cause and change.** The shared `acp.filePreviewLoading` value was 「正在读取文件预览…」 / “Reading file preview…”. It is used by both waiting states: the new conversation dialog and the existing sent-text-file preview. The zh table now says 「正在读取…」 and the en table “Reading…”. The loading paragraph, its `role="status"`, and every wait/fetch/error path are unchanged; no new key was added because both states are the same read.
+
+**Trade-offs.** The shorter sentence no longer says “file” or “preview”, but the dialog title and path above it name the file, and a generic “正在读取…” is what the user asked for. Changing the shared key also changes the sent-text preview’s loading line, keeping the two loaders consistent.
+
+**Tests.** One full gate (`npm run test:full`; devbox via `DSH_REAL_HOST`/`DSH_REAL_HOSTS=devbox`, `DSH_REAL_AGENT=claude`, `DSH_REAL_AGENTS` unset, UI deps present): **2567 tests, 2567 pass, 0 fail, 0 skipped** (407.5 s). Targeted before it: `client-outside-file-preview` plus `client-sent-text-preview` **11/11**; a new assertion pins `acp.filePreviewLoading` to 「正在读取…」 and “Reading…”. `build:client` produced 140 modules, 1,403,448 bytes; the zh/en entries in the bundle read 「正在读取…」 and “Reading…”.
+
+**Not yet confirmed in the installed app.** This agent has not seen the new copy in the restarted DSH window after this change.
+
 ## 3.0.0-rc.184 — Mouse-wheel scrolling inside the outside-file preview
 
 **Symptom (the owner’s screenshot, 2026-12-23, rc.183).** The dialog for `/tmp/agentkit-migrate-doc-lines.xml` opened over the conversation with the path, line numbers and syntax colours, but a mouse wheel over the text did nothing. The outer scrollbar was visible. The owner said: 「现在可以，但是好像不支持鼠标滚动」.

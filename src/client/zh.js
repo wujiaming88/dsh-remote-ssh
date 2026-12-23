@@ -139,7 +139,7 @@ export default {
   "acp.sourceAgent": "源 Agent",
   "acp.sourceSessionId": "源 Session ID",
   "acp.sourceWorkingDirectory": "源工作目录",
-  "acp.filePreviewLoading": "正在读取文件预览…",
+  "acp.filePreviewLoading": "正在读取…",
   "acp.filePreviewFailed": "无法读取文件预览",
   "acp.retryFilePreview": "重试预览",
   "acp.filePreviewBinary": "这个文件不是文本，无法在这里预览。",
