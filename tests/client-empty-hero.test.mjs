@@ -100,25 +100,29 @@ test('the block draws only what is known, in the app\u2019s hero shape: the Agen
   assert.deepEqual(chips().map(node=>node.props['data-hero']),['workspace']);
 });
 
-test('the block\u2019s sheet is the app\u2019s hero sheet, by value, and says so',()=>{
-  // DSH 0.3.0-rc.1 HeroShell.module.css .headline: 26px/32px at weight 500, 10px between the mark and the title, 12px once they wrap; the mark 34px; .root: 24px at the sides.
-  // ConversationRoot.module.css .composerHero / .heroWorkspaceRow: 8px between the two rows, the row 4px lower, 2px between its chips, 16px and 20px at its sides.
-  // HeroShell.module.css .workspace and AgentPresetSeat.module.css .seat: 4px, 28px high, 0 8px, 13px/20px at weight 500, 360px and 240px at most; a label that gives way with an ellipsis.
+test('the empty hero is centred in the transcript: the source headline metrics, a quieter centred fact row, and a restored auto top margin',()=>{
+  // DSH 0.3.0-rc.1 HeroShell.module.css .headline: 26px/32px at weight 500, 10px between the mark and the title, 12px once they wrap; the mark 34px.
+  // HeroShell.module.css .workspace / AgentPresetSeat.module.css .seat: 4px, 28px high, 0 8px, 13px/20px, 360px and 240px at most; a label that gives way with an ellipsis.
+  // ADAPTATION (rc.182): the read-only row sits centred under the centred headline, wraps on a narrow window, is secondary at 400 with tertiary glyphs,
+  // and the hero's auto top margin is restored when it is the first child — styles.css clears every first child's top margin, which used to pin it to the top.
   const rule=(selector)=>css.match(new RegExp('\\n'+selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+' \\{([^}]*)\\}'))?.[1]||'';
   for(const item of ['font-size: 26px;','line-height: 32px;','font-weight: 500;','column-gap: 10px;','row-gap: 12px;','padding: 0 24px;','justify-content: center;','color: var(--dsw-alias-label-primary);'])
     assert.ok(rule('.rssh-hero-headline').includes(item),item);
   assert.match(rule('.rssh-hero-mark > .rssh-agent-mark'),/width: 34px;\s*height: 34px;/);
   assert.ok(rule('.rssh-hero').includes('gap: 8px;'));
-  for(const item of ['gap: 2px;','margin-top: 4px;','padding: 0 16px 0 20px;'])assert.ok(rule('.rssh-hero-row').includes(item),item);
-  for(const item of ['gap: 4px;','max-width: min(100%, 360px);','min-height: 28px;','padding: 0 8px;','font-size: 13px;','line-height: 20px;','font-weight: 500;','white-space: nowrap;','color: var(--dsw-alias-label-primary);'])
+  assert.match(rule('.rssh-hero'), /margin: auto calc\(/);
+  assert.match(rule('.rssh-transcript-column > .rssh-hero:first-child'), /margin-top: auto;/, 'the first-child auto margin is restored above the generic reset');
+  for(const item of ['flex-wrap: wrap;','justify-content: center;','gap: 4px 12px;','margin-top: 4px;','padding: 0 8px;'])assert.ok(rule('.rssh-hero-row').includes(item),item);
+  for(const item of ['gap: 4px;','max-width: min(100%, 360px);','min-height: 28px;','padding: 0 8px;','font-size: 13px;','line-height: 20px;','font-weight: 400;','white-space: nowrap;','color: var(--dsw-alias-label-secondary);'])
     assert.ok(rule('.rssh-hero-chip').includes(item),item);
   assert.match(rule(".rssh-hero-chip[data-hero='permission']"),/max-width: min\(100%, 240px\);/);
   assert.match(rule('.rssh-hero-chipLabel'),/min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;/);
-  assert.match(rule('.rssh-hero-chip > svg'),/flex: none;\s*color: var\(--dsw-alias-label-primary\);/);
+  assert.match(rule('.rssh-hero-chip > svg'),/flex: none;\s*color: var\(--dsw-alias-label-tertiary\);/);
   // The chips are not controls: no hover fill, no pointer, no chevron, in any rule.
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g,''),/hover|cursor|chevron|background/);
   for(const [file,sha] of [['HeroShell.module.css','ffdbd0005ff295ce8d1e0ac586e52cd796fdbf239284d8937242e269ee95e528'],['ConversationRoot.module.css','6cb7ba6f9a2abfd616561708c2a0fdffb07961d81a649e6bd33aef8494350674'],['AgentPresetSeat.module.css','f682bfaeb6fb7de202ae160b4581981dff7ad5c01def8adc341aa389723d6a64']])
     assert.ok(css.includes(file)&&css.includes(sha),file+' with its SHA-256');
+  assert.match(css,/ADAPTED FROM: DSH 0\.3\.0-rc\.1/);
   assert.match(hero,/COPY: DSH 0\.3\.0-rc\.1 dsh-client-ui-conversation\/src\/client\/skeleton\/EmptyHero\.tsx/);
   assert.match(hero,/ConversationContent\.tsx:135-160/);
 });

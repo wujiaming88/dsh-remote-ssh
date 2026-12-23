@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.0.0-rc.182 — An empty remote conversation reads from the middle: a centred hero and a quieter, centred fact row
+
+**Symptom (the owner’s screenshot, 2026-12-23, rc.181).** In a newly started Codex conversation with no messages (workspace `/home/wujiaming.ai/workspace/codebase/agentkit-cli`, permission Full access), the 26 px Codex mark and headline sat at the very top of the transcript. The workspace and Full access facts started at the left edge of the 748 px column beneath the centred headline, with the rest of the room empty above the composer. The owner said this block’s layout was not attractive.
+
+**Cause and change.** The hero already asked for `margin: auto`, but `.rssh-transcript-column > :first-child { margin-top: 0 }` in styles.css had higher specificity and pinned its top edge to the top. empty-hero.css now restores that top auto margin through `.rssh-transcript-column > .rssh-hero:first-child { margin-top: auto }`, so a hero that is the transcript’s first child gets equal room above and below. The fact row is centred under the headline, wraps on narrow windows, and uses `gap: 4px 12px` and `padding: 0 8px`. The read-only facts are secondary text at weight 400 with tertiary glyphs; the headline, mark, chip sizes and ellipsis keep the source metrics. Facts, visibility conditions, ARIA group names and titles, states and every Host call are unchanged.
+
+**Trade-offs.** This deliberately leaves DSH’s exact left-aligned hero-row copy: those chips are controls seated beside its composer, whereas these two facts are read-only and the composer stays at the bottom. Making the hero truly centred follows the comment that was already in empty-hero.css; the previous rule silently disabled it. On a very narrow window the fact row can now put the permission on a second line rather than squeezing both facts onto one line. With messages or a running/waiting turn the hero is still not drawn, exactly as before.
+
+**Checked in the layout.** A headless-Chrome copy of the same column/flex structure at 1920×1188 measured the old hero at top 60–134 (pinned below the 44 px bar) and the changed hero at 475–549 inside a messages area 44–979, centred at 512 against its 511.5 midpoint; the row’s content is centred. These are layout measurements of a colour-approximating copy, not a screenshot of the installed app. The actual DOM assertions in client-empty-hero and the empty-conversation state suite remain green.
+
+**Tests.** One full gate (`npm run test:full`; devbox via `DSH_REAL_HOST`/`DSH_REAL_HOSTS=devbox`, `DSH_REAL_AGENT=claude`, `DSH_REAL_AGENTS` unset, UI deps present): **2560 tests, 2560 pass, 0 fail, 0 skipped** (336.0 s). Targeted: client-empty-hero 3/3, coverage-client-views-i 31/31 plus its parent 1/1; empty-hero.js and empty-hero-model.js 100% lines; build:client produced the single 1,396,636-byte factory (139 modules).
+
+**After full restart.** The owner restarted DSH into rc.182. In the running window this agent chose the agentkit-cli workspace with Codex and Full access, entered the empty conversation, and saw the Codex headline, the workspace path and Full access centred in the message area with the quieter secondary text. The agent then switched back to the owner’s 炼丹炉 conversation without sending a message.
+
 ## 3.0.0-rc.181 — A calmer new-session setup: one compact card, bounded fields, and no fixed-Agent note
 
 **Symptom (the owner’s screenshot, 2026-12-23).** On rc.180 the screen put a centred heading above a workspace line floating outside a 640 px card. The two choices were borderless ghost text, and the footer paired the note 「开始后不可更换 Agent。」 with the primary button. The owner said the layout was not attractive or coordinated, and asked for that sentence to be removed.
