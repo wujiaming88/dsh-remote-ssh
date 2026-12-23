@@ -173,10 +173,11 @@ if (!installed || !uiDeps) {
     try {
       assert.equal(page.section().getAttribute('aria-label'), '新建远端会话', 'the screen is named');
       assert.equal(text(one(page.section(), 'h2')), '新建远端会话');
-      assert.equal(text(one(page.section(), '.rssh-flow-muted')), '为此会话选择 Agent 和权限，不会改变工作区或其他会话。', 'and says what it is for');
+      assert.equal(text(one(page.section(), '.rssh-flow-muted')), '选择 Agent 和权限', 'and says what it is for');
+      assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式'], 'the two choices are labelled, and the labels remain when a choice is made');
       assert.equal(one(page.section(), '.rssh-session-setup-workspace').getAttribute('aria-label'), '远端工作区: /work/app', 'naming the workspace it is about');
       assert.equal(one(page.section(), '.rssh-session-setup-workspace').title, '/work/app');
-      assert.equal(text(one(page.section(), '.rssh-session-setup-fixed')), '选择后，Agent 将绑定到此会话；使用其他 Agent 可点击顶部「新建会话」。', 'and what choosing means');
+      assert.equal(text(one(page.section(), '.rssh-session-setup-fixed')), '开始后不可更换 Agent。', 'and what choosing means');
       assert.equal(shown(page.agent()), 'Agent 后端', 'no Agent is chosen to begin with: its seat shows only what it is');
       assert.equal(shown(page.permission()), '权限', 'nor any permission');
       assert.equal(page.permission().disabled, true, 'and there is none to choose before there is an Agent');
@@ -203,6 +204,22 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'plan' } }], 'starting asks the Host to bind that Agent and that permission to this Session, and to nothing else');
       assert.deepEqual(given, [{ ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'plan' } }], 'and the page is given what the Host answered');
       assert.ok(page.said() === null, 'with nothing to complain of');
+    } finally { await page.unmount(); }
+  });
+
+  test('a full remote workspace path is shown whole, and can break instead of being clipped to one line', async () => {
+    const path = '/home/wujiaming.ai/workspace/very-long-project-name-' + 'segment/'.repeat(12) + 'app';
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-long', workspace: { remotePath: path } }, onSelected: () => {} }));
+    try {
+      const workspace = one(page.section(), '.rssh-session-setup-workspace');
+      assert.equal(workspace.title, path, 'the whole path stays on the workspace line');
+      assert.equal(workspace.getAttribute('aria-label'), `远端工作区: ${path}`);
+      const written = one(workspace, '.rssh-session-setup-workspace-path');
+      assert.equal(text(written), path, 'the whole path is written, not an ellipsized prefix');
+      assert.equal(written.getAttribute('dir'), 'ltr');
+      const rules = text(one(page.section(), 'style'));
+      assert.match(rules, /\.rssh-session-setup-workspace-path\{[^}]*overflow-wrap:anywhere/, 'the path can break inside a long segment instead of overflowing');
+      assert.doesNotMatch(rules, /\.rssh-session-setup-workspace[^{]*\{[^}]*text-overflow:ellipsis/, 'the workspace line is not clipped with an ellipsis');
     } finally { await page.unmount(); }
   });
 
