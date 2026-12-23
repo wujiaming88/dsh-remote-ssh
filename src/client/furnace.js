@@ -11,7 +11,7 @@
 // page's theme colours; their legends, labels and live figures stay ordinary DOM text, so the values remain readable to
 // whatever reads the page.
 import React from 'react';
-import { Chart, DoughnutController, ArcElement, BarController, BarElement, CategoryScale, LinearScale, Tooltip } from 'chart.js';
+import { Chart, DoughnutController, ArcElement, BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip } from 'chart.js';
 import { MatrixController, MatrixElement } from 'chartjs-chart-matrix';
 import { api, h, ui, useT, locale, NativeIcon, formatError } from './shared.js';
 import { guarded } from './guard.js';
@@ -19,11 +19,11 @@ import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
-import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, averageTurn, tokenTotals, breakdownRows,
+import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, breakdownRows,
   headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
 
 // The charts use only these controllers and the tooltip; legends, labels and the live data stay ordinary DOM text.
-Chart.register(DoughnutController, ArcElement, BarController, BarElement, CategoryScale, LinearScale, Tooltip, MatrixController, MatrixElement);
+Chart.register(DoughnutController, ArcElement, BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, MatrixController, MatrixElement);
 
 // How often the whole picture is read again while the page is on screen, and how often its elapsed times are redrawn.
 const REFRESH_MS = 15 * 1000, TICK_MS = 1000;
@@ -308,6 +308,7 @@ function chartPalette(node) {
     strong: read('--dsw-alias-label-primary', '#1d2129'),
     muted: read('--dsw-alias-label-tertiary', '#8a919c'),
     onColor: read('--dsw-alias-label-on-color', '#ffffff'),
+    warn: read('--dsw-alias-state-warn-primary', '#f0a020'),
     zero: read('--dsw-alias-interactive-bg-hover', '#f2f4f7'),
     font: styles.fontFamily || 'system-ui, sans-serif',
   };
@@ -369,34 +370,46 @@ function AgentShare({ rows, field, label, t }) {
     h(Donut, { parts, label: shareSummary(label, parts) }), h(DonutLegend, { parts }));
 }
 
-/** Input and output only, the same basis as the total above it; a cache share is never invented here. */
-function TokenShare({ tokens, t }) {
+/** One token part by Agent, on the other rings' Agent colours and a compact-token legend. */
+function TokenAgentShare({ rows, field, label, t }) {
+  const parts = rows.map(row => { const index = agentOrder(row.key); return { key: row.key, value: row.tokens[field], display: formatCompactTokens(row.tokens[field]),
+    name: row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key, color: agentColor(index), index }; })
+    .filter(part => part.value > 0)
+    .sort((left, right) => right.value - left.value || (left.key < right.key ? -1 : 1));
+  if (!parts.length) return null;
+  return h('div', { className: 'rssh-fx-donut-wrap' },
+    h(Donut, { parts, label: shareSummary(label, parts) }), h(DonutLegend, { parts }));
+}
+
+/** Cache reads are hits; uncached input and cache writes are misses. A ring appears only when a cache read was reported. */
+function CacheHitShare({ tokens, label, t }) {
+  if (tokens.cachedRead === null) return null;
+  const missed = (tokens.input ?? 0) + (tokens.cachedWrite ?? 0);
   const parts = [
-    { key: 'input', value: tokens.input || 0, display: formatCompactTokens(tokens.input || 0), name: t('furnace.stats.input', { n: '' }).trim(),
-      color: 'var(--dsw-alias-state-business-primary)', tone: 'primary' },
-    { key: 'output', value: tokens.output || 0, display: formatCompactTokens(tokens.output || 0), name: t('furnace.stats.output', { n: '' }).trim(),
-      color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-state-business-primary))', tone: 'success' }
+    { key: 'hit', value: tokens.cachedRead, display: formatCompactTokens(tokens.cachedRead), name: t('furnace.stats.cacheHitPart.hit'),
+      color: 'var(--dsw-alias-state-success-primary, var(--dsw-alias-state-business-primary))', tone: 'success' },
+    { key: 'miss', value: missed, display: formatCompactTokens(missed), name: t('furnace.stats.cacheHitPart.miss'),
+      color: 'var(--dsw-alias-state-business-primary)', tone: 'primary' }
   ].filter(part => part.value > 0);
   if (!parts.length) return null;
   return h('div', { className: 'rssh-fx-donut-wrap' },
-    h(Donut, { parts, label: shareSummary(t('furnace.stats.tokens'), parts) }), h(DonutLegend, { parts }));
+    h(Donut, { parts, label: shareSummary(label, parts) }), h(DonutLegend, { parts }));
 }
 
-/** The mean against the longest measured turn. The median is named in the text below, not drawn as a rim tick. */
-function DurationRing({ durations, t }) {
-  if (!durations || !Number.isFinite(durations.maxMs) || durations.maxMs <= 0 || !Number.isFinite(durations.averageMs)) return null;
-  const summary = t('furnace.stats.averageRange', { average: elapsedText(durations.averageMs),
-    median: Number.isFinite(durations.medianMs) ? elapsedText(durations.medianMs) : '—', max: elapsedText(durations.maxMs) });
-  const chartKey = JSON.stringify([durations.averageMs, durations.maxMs, summary]);
-  return h(ChartCanvas, { className: 'rssh-fx-donut', label: summary, chartKey, make: canvas => {
+/** The turn-duration distribution: P50 and P90 bars on one scale, not an average stretched by the longest turn. */
+function DurationQuantiles({ durations, label }) {
+  const median = durations?.medianMs, p90 = durations?.p90Ms;
+  if (!Number.isFinite(median) || !Number.isFinite(p90) || p90 <= 0) return null;
+  return h(ChartCanvas, { className: 'rssh-fx-duration', label, chartKey: JSON.stringify([median, p90, label]), make: canvas => {
     const palette = chartPalette(canvas);
-    const average = Math.max(0, Math.min(durations.averageMs, durations.maxMs));
     return {
-      type: 'doughnut',
-      data: { labels: [t('furnace.stats.average'), ''], datasets: [{ data: [average, Math.max(0, durations.maxMs - average)],
-        backgroundColor: [palette.primary, palette.border], borderWidth: 0, borderRadius: 2, hoverOffset: 0 }] },
-      options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '70%', rotation: -90,
-        font: { family: palette.font }, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+      type: 'bar',
+      data: { labels: ['P50', 'P90'], datasets: [{ data: [median, p90],
+        backgroundColor: [palette.primary, withAlpha(palette.primary, .42)], borderWidth: 0, borderRadius: 3, barPercentage: .58 }] },
+      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: false, font: { family: palette.font },
+        scales: { x: { beginAtZero: true, max: p90, display: false }, y: { grid: { display: false }, border: { display: false },
+          ticks: { color: palette.text, font: { size: 11 } } } },
+        plugins: { legend: { display: false }, tooltip: { enabled: false } } }
     };
   } });
 }
@@ -455,30 +468,103 @@ function DailyChart({ chart, t, range }) {
   );
 }
 
-/** Six figures, the breakdown by Agent or by model, and the chart of turns by day and Agent; nothing where nothing was measured. */
-function Statistics({ stats, t, range }) {
+/** The range's token use over its own time buckets: input and output stack on the left axis, while a large cache
+ * read is a line on its own right axis instead of flattening them. Unreported buckets stay gaps, never zero bars. */
+function TokenTimeline({ activity, days = [], since, t }) {
+  const buckets = tokenActivity(activity);
+  if (!buckets.length) return null;
+  const shows = { input: buckets.some(bucket => bucket.input !== null), output: buckets.some(bucket => bucket.output !== null),
+    cachedRead: buckets.some(bucket => bucket.cachedRead !== null) };
+  if (!shows.input && !shows.output && !shows.cachedRead) return h('p', { className: 'rssh-furnace-note' }, t('furnace.tokenChart.empty'));
+  const isDay = activity.unit === 'day', range = isDay ? '7d' : 'today', last = buckets.length - 1;
+  const labels = buckets.map((_, index) => isDay ? dayLabel(days[index] ?? '', index, last, t) : timeText(since + index * 3600000));
+  const title = t('furnace.tokenChart.title'), chartLabel = title + ' · ' + t('furnace.range.' + range);
+  const chartKey = JSON.stringify([range, labels, buckets, shows]);
+  const legend = [
+    shows.input ? { field: 'input', text: t('furnace.stats.inputTokens'), kind: 'bar', color: 'var(--dsw-alias-state-business-primary, #2f66f5)' } : null,
+    shows.output ? { field: 'output', text: t('furnace.stats.outputTokens'), kind: 'bar', color: 'var(--dsw-alias-state-success-primary, #2fa86a)' } : null,
+    shows.cachedRead ? { field: 'cachedRead', text: t('furnace.tokenChart.cacheReadAxis'), kind: 'line', color: 'var(--dsw-alias-state-warn-primary, #f0a020)' } : null
+  ].filter(Boolean);
+  return h('div', { className: 'rssh-fx-daily rssh-fx-token-usage' },
+    h('div', { className: 'rssh-fx-daily-head' },
+      h('div', { className: 'rssh-fx-token-head' }, h('h3', { className: 'rssh-fx-subtitle' }, title),
+        h('span', { className: 'rssh-fx-token-scope' }, t('furnace.range.' + range))),
+      h('div', { className: 'rssh-fx-legend rssh-fx-token-legend', role: 'list' }, legend.map(item => h('span', { key: item.field,
+        className: 'rssh-fx-token-legend-item', role: 'listitem' },
+        h('span', { className: 'rssh-fx-token-mark', 'data-kind': item.kind, style: item.kind === 'line' ? { color: item.color } : { background: item.color } }), item.text)))),
+    h(ChartCanvas, { className: 'rssh-fx-chart rssh-fx-token-chart', label: chartLabel, chartKey, make: canvas => {
+      const palette = chartPalette(canvas), colors = { input: palette.primary, output: palette.success, cachedRead: palette.warn };
+      const datasets = ['input', 'output'].filter(field => shows[field]).map(field => ({ type: 'bar', label: t('furnace.stats.' + field + 'Tokens'),
+        data: buckets.map(bucket => bucket[field]), backgroundColor: colors[field], borderWidth: 0, borderRadius: 3, borderSkipped: false,
+        stack: 'tokens', barPercentage: 0.62, categoryPercentage: 0.72 }));
+      if (shows.cachedRead) datasets.push({ type: 'line', label: t('furnace.tokenChart.cacheReadAxis'),
+        data: buckets.map(bucket => bucket.cachedRead), yAxisID: 'y1', borderColor: colors.cachedRead, backgroundColor: colors.cachedRead,
+        borderWidth: 2, pointRadius: 2, pointHoverRadius: 3, pointBackgroundColor: colors.cachedRead, tension: 0.3, spanGaps: true, fill: false });
+      return { type: 'bar', data: { labels, datasets },
+        options: { responsive: true, maintainAspectRatio: false, animation: false, font: { family: palette.font },
+          interaction: { mode: 'index', intersect: false },
+          scales: { x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { color: palette.muted, font: { size: 11 }, autoSkip: true, maxRotation: 0 } },
+            y: { stacked: true, beginAtZero: true, grace: '12%', border: { display: false }, grid: { color: palette.border },
+              ticks: { color: palette.muted, font: { size: 11 }, callback: value => formatCompactTokens(value) } },
+            ...(shows.cachedRead ? { y1: { position: 'right', beginAtZero: true, grace: '12%', border: { display: false }, grid: { display: false },
+              ticks: { color: palette.muted, font: { size: 11 }, maxTicksLimit: 4, callback: value => formatCompactTokens(value) } } } : {}) },
+          plugins: { legend: { display: false }, tooltip: { callbacks: {
+            title: items => labels[items[0].dataIndex],
+            label: context => context.dataset.label + ' · ' + formatCompactTokens(context.raw) } } } } };
+    } })
+  );
+}
+
+/** Twelve figures in two rows: activity and reliability, then token use and per-turn efficiency; nothing where nothing was measured. */
+function Statistics({ stats, t, range, activity, since }) {
   const [by, setBy] = React.useState('agent');
-  const average = averageTurn(stats), tokens = tokenTotals(stats), chart = chartModel(stats), last = chart.days.length - 1;
-  const noTokens = tokens.input === null && tokens.output === null;
+  const tokens = tokenTotals(stats), chart = chartModel(stats), last = chart.days.length - 1;
   const rows = breakdownRows(stats, by);
   const agentRows = breakdownRows(stats, 'agent');
   const mostTurns = Math.max(1, ...rows.map(row => row.turns));
   const shared = field => h(AgentShare, { rows: agentRows, field, label: t(`furnace.stats.${field}`), t });
+  const tokenShared = (field, label) => h(TokenAgentShare, { rows: agentRows, field, label, t });
   const words = { agent: t('furnace.breakdown.byAgent'), model: t('furnace.breakdown.byModel') };
   const dash = h(Dash);
+  const durations = stats.durations;
+  const medianMs = durations?.medianMs, p90Ms = durations?.p90Ms;
+  const durationText = Number.isFinite(medianMs) ? elapsedText(medianMs) : null;
+  const quantiles = Number.isFinite(medianMs) && Number.isFinite(p90Ms);
+  const durationLabel = quantiles ? t('furnace.stats.durationRange', { median: durationText, p90: elapsedText(p90Ms), n: durations.count }) : null;
+  const failed = Number.isFinite(stats.failedTurns) ? stats.failedTurns : null;
+  const failureRate = failed !== null && stats.turns > 0 ? (failed / stats.turns * 100).toFixed(1) : null;
+  const ttft = stats.ttft;
+  const callsPerTurn = toolCallsPerTurn(stats);
+  const hitRate = cacheHitRate(stats);
+  const tps = Number.isFinite(stats.tps) ? stats.tps : null;
+  const tokenTile = (kind, field) => {
+    const value = tokens[field], label = t(`furnace.stats.${kind}`);
+    return h(Tile, { kind, label, t, value: value === null ? dash : formatCompactTokens(value), missing: value === null, visual: tokenShared(field, label) });
+  };
   return h('div', { className: 'rssh-furnace-stats' },
     h('div', { className: 'rssh-furnace-tiles' },
       h(Tile, { kind: 'sessions', label: t('furnace.stats.sessions'), t, value: stats.sessions, visual: shared('sessions') }),
-      h(Tile, { kind: 'turns', label: t('furnace.stats.turns'), t, value: stats.turns, detail: stats.failedTurns ? t('furnace.stats.failed', { n: stats.failedTurns }) : null, visual: shared('turns') }),
-      h(Tile, { kind: 'average', label: t('furnace.stats.average'), t, value: average || dash, missing: !average,
-        detail: stats.durations ? t('furnace.stats.averageDetail', { median: elapsedText(stats.durations.medianMs), n: stats.durations.count }) : null, visual: h(DurationRing, { durations: stats.durations, t }) }),
-      h(Tile, { kind: 'asks', label: t('furnace.stats.asks'), t, value: stats.asks, detail: stats.asks ? t('furnace.stats.asksDetail', { count: stats.asks, wait: stats.waits ? elapsedText(stats.waits.averageMs) : '—' }) : null, visual: shared('asks') }),
+      h(Tile, { kind: 'turns', label: t('furnace.stats.turns'), t, value: stats.turns, visual: shared('turns') }),
+      h(Tile, { kind: 'duration', label: t('furnace.stats.duration'), t, value: durationText || dash, missing: !durationText,
+        detail: quantiles ? t('furnace.stats.durationDetail', { p90: elapsedText(p90Ms), n: durations.count }) : null,
+        visual: durationLabel ? h(DurationQuantiles, { durations, label: durationLabel }) : null }),
       h(Tile, { kind: 'toolCalls', label: t('furnace.stats.toolCalls'), t, value: stats.toolCalls, visual: shared('toolCalls') }),
-      h(Tile, { kind: 'tokens', label: t('furnace.stats.tokens'), t, value: noTokens ? dash : formatCompactTokens((tokens.input || 0) + (tokens.output || 0)), missing: noTokens,
-        detail: noTokens ? null : [t('furnace.stats.tokensDetail', { input: formatCompactTokens(tokens.input ?? 0), output: formatCompactTokens(tokens.output ?? 0) }),
-          tokens.cachedRead !== null ? t('furnace.stats.cacheRead', { n: formatCompactTokens(tokens.cachedRead) }) : null,
-          tokens.cachedWrite !== null && tokens.cachedWrite > 0 ? t('furnace.stats.cacheWrite', { n: formatCompactTokens(tokens.cachedWrite) }) : null,
-          t('furnace.stats.tokenTurns', { n: stats.tokens.turns })].filter(Boolean).join(' · '), visual: h(TokenShare, { tokens, t }) })),
+      h(Tile, { kind: 'failedTurns', label: t('furnace.stats.failedTurns'), t, value: failed === null ? dash : failed, missing: failed === null,
+        detail: failureRate !== null ? t('furnace.stats.failedDetail', { rate: failureRate }) : null }),
+      h(Tile, { kind: 'ttft', label: t('furnace.stats.ttft'), t, value: ttft ? elapsedText(ttft.averageMs) : dash, missing: !ttft,
+        detail: ttft ? t('furnace.stats.ttftDetail', { median: elapsedText(ttft.medianMs), n: ttft.count }) : null }),
+      tokenTile('inputTokens', 'input'),
+      tokenTile('outputTokens', 'output'),
+      h(Tile, { kind: 'cacheRead', label: t('furnace.stats.cacheRead'), t, value: tokens.cachedRead === null ? dash : formatCompactTokens(tokens.cachedRead), missing: tokens.cachedRead === null,
+        detail: tokens.cachedWrite !== null && tokens.cachedWrite > 0 ? t('furnace.stats.cacheWrite', { n: formatCompactTokens(tokens.cachedWrite) }) : null,
+        visual: tokenShared('cachedRead', t('furnace.stats.cacheRead')) }),
+      h(Tile, { kind: 'cacheHit', label: t('furnace.stats.cacheHit'), t, value: hitRate === null ? dash : hitRate.toFixed(1) + '%', missing: hitRate === null,
+        visual: h(CacheHitShare, { tokens, label: t('furnace.stats.cacheHit'), t }) }),
+      h(Tile, { kind: 'toolsPerTurn', label: t('furnace.stats.toolsPerTurn'), t, value: callsPerTurn === null ? dash : String(Math.round(callsPerTurn * 10) / 10), missing: callsPerTurn === null,
+        detail: stats.turns > 0 ? t('furnace.stats.toolsPerTurnDetail', { calls: stats.toolCalls, turns: stats.turns }) : null }),
+      h(Tile, { kind: 'tps', label: t('furnace.stats.tps'), t, value: tps === null ? dash : tps.toFixed(1), missing: tps === null,
+        detail: tps === null ? null : t('furnace.stats.tpsUnit') })),
+
     h('div', { className: 'rssh-fx-breakdown' },
       h('div', { className: 'rssh-fx-breakdown-head' },
         h('h3', { className: 'rssh-fx-subtitle' }, t('furnace.breakdown.title')),
@@ -500,7 +586,8 @@ function Statistics({ stats, t, range }) {
               h('span', { className: 'rssh-furnace-cell-dim' }, ` ${t('furnace.breakdown.tokensDetail', { input: formatCompactTokens(row.tokens.input ?? 0), output: formatCompactTokens(row.tokens.output ?? 0) })}`),
               row.tokens.cachedRead !== null ? h('span', { className: 'rssh-furnace-cell-dim' }, ` · ${t('furnace.breakdown.cacheRead', { n: formatCompactTokens(row.tokens.cachedRead) })}`) : null))))))
         : h('div', { className: 'rssh-furnace-empty' }, t('furnace.breakdown.empty'))),
-    h(DailyChart, { chart, t, range }));
+    h(DailyChart, { chart, t, range }),
+    h(TokenTimeline, { activity, days: chart.days.map(day => day.day), since, t }));
 }
 
 function RecentTable({ rows, names, t, open }) {
@@ -639,7 +726,7 @@ export function createFurnacePage(ctx) {
             !snapshot.pending && snapshot.activity?.counts?.length ? h(Section, { title: t('furnace.activity.title') },
               h(ActivityHeatmap, { activity: snapshot.activity, days: snapshot.stats?.byDay?.map(day => day.day) ?? [], since: snapshot.since, t })) : null,
             h(Section, { title: t('furnace.running.title') }, h(RunningTable, { rows: snapshot.running, names, t, open })),
-            h(Section, { title: t('furnace.stats.title') }, snapshot.stats ? h(Statistics, { stats: snapshot.stats, t, range }) : null),
+            h(Section, { title: t('furnace.stats.title') }, snapshot.stats ? h(Statistics, { stats: snapshot.stats, t, range, activity: snapshot.activity, since: snapshot.since }) : null),
             h(Section, { title: t('furnace.recent.title') }, h(RecentTable, { rows: snapshot.recent, names, t, open })))))));
   }
   return FurnacePage;

@@ -21,7 +21,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, pendingRetryDelay } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, pendingRetryDelay } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -38,10 +38,12 @@ if (installed && uiDeps) (await import('./helpers/ui-primitives.mjs')).installUi
 
 // The page keeps its own clock, so the figures of the fixture are moments relative to now.
 const NOW = Date.now(), HOUR = 60 * 60 * 1000;
+const noTokens = () => ({ input: null, output: null, cachedRead: null, cachedWrite: null });
+const tokenUse = (input, output, cachedRead = null, cachedWrite = null) => ({ input, output, cachedRead, cachedWrite });
 
 // ---- furnace-model.js -----------------------------------------------------------------------------------------
 
-const snapshot = () => ({ ok: true, generatedAt: NOW, activity: { unit: 'day', counts: [0, 0, 0, 0, 0, 5, 7] }, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
+const snapshot = () => ({ ok: true, generatedAt: NOW, activity: { unit: 'day', counts: [0, 0, 0, 0, 0, 5, 7], tokens: [noTokens(), noTokens(), noTokens(), noTokens(), noTokens(), tokenUse(400, 100), tokenUse(800, 200, 900)] }, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
   hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
     { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, turnsToday: 0, latest: null }],
   running: [{ sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'Fix the login', profileId: 'p1', agent: 'claude', agentLabel: 'Claude Code', bucket: 'running', since: NOW - 125_000, waitingSince: null, waitingFor: null, tool: 'npm test', context: { used: 50_000, size: 200_000, percent: 25 } },
@@ -50,13 +52,13 @@ const snapshot = () => ({ ok: true, generatedAt: NOW, activity: { unit: 'day', c
   attention: { waiting: [{ kind: 'waiting', sessionId: 'acp_b', dshSessionId: 'dsh-b', title: null, profileId: 'p1', since: NOW - 40_000, waitingFor: 'Write' }],
     failed: [{ kind: 'failed', sessionId: 'acp_d', dshSessionId: 'dsh-d', title: 'Broken', profileId: 'p1', at: NOW - HOUR, reason: 'model_error' }],
     unreachable: [{ kind: 'unreachable', profileId: 'p2', name: 'devbox2' }] },
-  stats: { sessions: 4, turns: 12, toolCalls: 30, failedTurns: 1, asks: 3, durations: { count: 12, averageMs: 80_000, medianMs: 60_000, maxMs: 200_000 }, waits: { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 9000 },
+  stats: { sessions: 4, turns: 12, toolCalls: 30, failedTurns: 1, ttft: { count: 12, averageMs: 3000, medianMs: 2000, p90Ms: 6000, maxMs: 8000 }, tps: 48.6, asks: 3, durations: { count: 12, averageMs: 80_000, medianMs: 60_000, p90Ms: 120_000, maxMs: 200_000 }, waits: { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 9000 },
     tokens: { input: 1200, output: 300, cachedRead: 900, cachedWrite: null, agents: ['claude', 'codex'], turns: 5 },
     byAgent: { claude: { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } },
       codex: { sessions: 1, turns: 4, toolCalls: 10, asks: 1, durations: { count: 4, averageMs: 120_000, medianMs: 120_000, maxMs: 150_000 }, tokens: { input: 200, output: 50, cachedRead: null, cachedWrite: null, turns: 1 } } },
     byModel: { 'glm-5-4': { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } }, unknown: { sessions: 1, turns: 4, toolCalls: 10, asks: 1, durations: { count: 4, averageMs: 120_000, medianMs: 120_000, maxMs: 150_000 }, tokens: { input: 200, output: 50, cachedRead: null, cachedWrite: null, turns: 1 } } },
-    byDay: [{ day: '2026-12-11', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-12', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-13', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-14', turns: 0, toolCalls: 0, byAgent: {} },
-      { day: '2026-12-15', turns: 0, toolCalls: 0, byAgent: {} }, { day: '2026-12-16', turns: 5, toolCalls: 12, byAgent: { claude: 5 } }, { day: '2026-12-17', turns: 7, toolCalls: 18, byAgent: { claude: 3, codex: 4 } }] } });
+    byDay: [{ day: '2026-12-11', turns: 0, toolCalls: 0, byAgent: {}, tokens: noTokens() }, { day: '2026-12-12', turns: 0, toolCalls: 0, byAgent: {}, tokens: noTokens() }, { day: '2026-12-13', turns: 0, toolCalls: 0, byAgent: {}, tokens: noTokens() }, { day: '2026-12-14', turns: 0, toolCalls: 0, byAgent: {}, tokens: noTokens() },
+      { day: '2026-12-15', turns: 0, toolCalls: 0, byAgent: {}, tokens: noTokens() }, { day: '2026-12-16', turns: 5, toolCalls: 12, byAgent: { claude: 5 }, tokens: tokenUse(400, 100) }, { day: '2026-12-17', turns: 7, toolCalls: 18, byAgent: { claude: 3, codex: 4 }, tokens: tokenUse(800, 200, 900) }] } });
 
 // Today's activity is the elapsed local hours (00:00 through the current hour), as the Host builds it. The counts
 // below are fixed for every run length so morning clocks (a shorter array) never index past the end.
@@ -68,8 +70,11 @@ function todaySnapshot() {
   if (TODAY_HOURS > 1) counts[0] = 2;
   if (TODAY_HOURS > 3) counts[2] = 1;
   if (TODAY_HOURS > 5) counts[4] = 1;
+  const tokenHours = Array.from({ length: TODAY_HOURS }, noTokens);
+  tokenHours[TODAY_HOURS - 1] = TODAY_HOURS > 1 ? tokenUse(1000, 260, 900) : tokenUse(1200, 300, 900);
+  if (TODAY_HOURS > 1) tokenHours[0] = tokenUse(200, 40);
   const snap = snapshot();
-  snap.range = 'today'; snap.since = TODAY_START; snap.activity = { unit: 'hour', counts };
+  snap.range = 'today'; snap.since = TODAY_START; snap.activity = { unit: 'hour', counts, tokens: tokenHours };
   return snap;
 }
 
@@ -173,6 +178,21 @@ test('the activity histogram, the figures of the statistics, the header and the 
   assert.deepEqual(tokenTotals(snapshot().stats), { input: 1200, output: 300, cachedRead: 900, cachedWrite: null }, 'the cache is summed where an Agent named it, and left unsaid otherwise');
   assert.deepEqual(tokenTotals({ tokens: { input: null, output: 5 } }), { input: null, output: 5, cachedRead: null, cachedWrite: null });
   assert.deepEqual(tokenTotals(null), { input: null, output: null, cachedRead: null, cachedWrite: null });
+  assert.deepEqual(tokenActivity(snapshot().activity).map(bucket => [bucket.input, bucket.output, bucket.cachedRead, bucket.cachedWrite]),
+    [[null, null, null, null], [null, null, null, null], [null, null, null, null], [null, null, null, null], [null, null, null, null], [400, 100, null, null], [800, 200, 900, null]],
+    'the token buckets align with the activity counts and keep unreported parts null');
+  assert.deepEqual(tokenActivity({ counts: [0, 1], tokens: [{ input: 3, output: -1, cachedRead: 4 }, {}] }),
+    [{ input: 3, output: null, cachedRead: 4, cachedWrite: null }, { input: null, output: null, cachedRead: null, cachedWrite: null }], 'invalid parts are gaps, not numbers');
+  assert.deepEqual(tokenActivity({ counts: [0], tokens: null }), []);
+  assert.deepEqual(tokenActivity({ counts: [0, 1], tokens: [{}] }), [], 'a series of another length than the time buckets is not used');
+  assert.equal(cacheHitRate(snapshot().stats).toFixed(1), '42.9', 'cache read over uncached input + cache read + cache write');
+  assert.equal(cacheHitRate({ tokens: { input: 300, cachedRead: 600, cachedWrite: 100 } }), 60);
+  assert.equal(cacheHitRate({ tokens: { input: 0, cachedRead: null } }), null, 'no reported cache read is not a zero hit');
+  assert.equal(cacheHitRate({ tokens: { cachedRead: 0, input: 0 } }), null);
+  assert.equal(cacheHitRate(null), null);
+  assert.equal(toolCallsPerTurn(snapshot().stats), 2.5);
+  assert.equal(toolCallsPerTurn({ turns: 0, toolCalls: 5 }), null);
+  assert.equal(toolCallsPerTurn(null), null);
   // The breakdown: the most turns first, each row with its figures; by Agent or by model, as asked.
   assert.deepEqual(breakdownRows(snapshot().stats, 'agent').map(row => [row.key, row.sessions, row.turns, row.averageMs, row.tokens.cachedRead]), [['claude', 3, 8, 60_000, 900], ['codex', 1, 4, 120_000, null]]);
   assert.deepEqual(breakdownRows(snapshot().stats, 'model').map(row => row.key), ['glm-5-4', 'unknown']);
@@ -360,16 +380,18 @@ if (installed && uiDeps) {
     assert.equal($$('button', $('.rssh-furnace-host')).length, 1, 'the card has one button, to read the host again; no way into a new Session or its files');
     assert.deepEqual($$('.rssh-fx-value', $('.rssh-furnace-host')).map(node => node.textContent), ['—', '—', '—'], 'a host with a Session running shows no figure it did not read');
     assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td', row).textContent), ['Fix the login', '未命名会话'], 'what is running, oldest first');
-    assert.deepEqual($$('.rssh-furnace-tile').map(node => node.dataset.kind), ['sessions', 'turns', 'average', 'asks', 'toolCalls', 'tokens']);
-    assert.deepEqual($$('.rssh-furnace-tile').map(node => $('.rssh-furnace-tile-value', node).textContent), ['4', '12', '1m 20s', '3', '30', '1.5K']);
-    assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.textContent), ['会话', '对话轮次', '每轮平均用时', '等待授权', '工具调用', 'Token'], 'the metric name is plain text, not an icon');
+    assert.deepEqual($$('.rssh-furnace-tile').map(node => node.dataset.kind), ['sessions', 'turns', 'duration', 'toolCalls', 'failedTurns', 'ttft', 'inputTokens', 'outputTokens', 'cacheRead', 'cacheHit', 'toolsPerTurn', 'tps']);
+    assert.deepEqual($$('.rssh-furnace-tile').map(node => $('.rssh-furnace-tile-value', node).textContent), ['4', '12', '1m 0s', '30', '1', '3s', '1.2K', '300', '900', '42.9%', '2.5', '48.6']);
+    assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.textContent), ['会话', '对话轮次', 'Turn耗时', '工具调用', '失败轮次', 'TTFT', '输入 Token', '输出 Token', '缓存读取', '缓存命中率', '平均每轮工具调用', 'TPS'], 'the metric name is plain text, not an icon');
     assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.getAttribute('aria-label')), [
-      '会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', '每轮平均用时 · 每轮平均用了多久',
-      '等待授权 · Agent 等待你授权的次数', '工具调用 · 工具被调用的次数', 'Token · 已上报的输入和输出 Token']);
+      '会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', 'Turn耗时 · Turn耗时的 P50 中位与 P90 分位', '工具调用 · 工具被调用的次数',
+      '失败轮次 · 此范围内失败的对话轮次', 'TTFT · 从提交到首个文本或思考 Token 的平均等待', '输入 Token · 范围内已上报的输入 Token', '输出 Token · 范围内已上报的输出 Token',
+      '缓存读取 · 范围内已上报的缓存读取 Token', '缓存命中率 · 缓存读取 ÷（输入 + 缓存读取 + 缓存写入）', '平均每轮工具调用 · 工具调用次数 ÷ 对话轮次',
+      'TPS · 输出 Token ÷（Turn耗时 − TTFT）']);
     assert.equal($$('.rssh-furnace-tile-label svg').length, 0, 'no icon is drawn in a metric label');
     const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
     const legend = node => $$('.rssh-fx-donut-key', node).map(key => [$('.rssh-fx-donut-name', key).textContent, $('.rssh-fx-donut-count', key).textContent]);
-    assert.equal($$('.rssh-fx-stat-visual').length, 6, 'each metric has a small chart');
+    assert.equal($$('.rssh-fx-stat-visual').length, 8, 'the share rings and the duration distribution have small charts');
     assert.equal($$('.rssh-fx-stat-visual canvas').every(canvas => Chart.getChart(canvas)), true, 'each metric visual is a live Chart.js chart');
     assert.deepEqual(legend(tile('sessions')), [['claude', '3'], ['codex', '1']], 'sessions are a part-to-whole ring by Agent');
     const sessions = chartOf('.rssh-fx-donut', tile('sessions'));
@@ -380,22 +402,32 @@ if (installed && uiDeps) {
     assert.equal(sessions.options.animation, false);
     assert.equal($('.rssh-fx-donut', tile('sessions')).getAttribute('aria-label'), '会话 · claude 75% · codex 25%');
     assert.deepEqual(legend(tile('turns')), [['claude', '8'], ['codex', '4']]);
-    assert.deepEqual(legend(tile('asks')), [['claude', '2'], ['codex', '1']]);
     assert.deepEqual(legend(tile('toolCalls')), [['claude', '20'], ['codex', '10']]);
-    assert.deepEqual(['turns', 'asks', 'toolCalls'].map(kind => chartOf('.rssh-fx-donut', tile(kind)).data.datasets[0].data), [[8, 4], [2, 1], [20, 10]], 'the remaining Agent rings carry the same shares as their legends');
-    assert.deepEqual(legend(tile('tokens')), [['输入', '1.2K'], ['输出', '300']], 'input and output only, no invented cache share');
-    const tokenChart = chartOf('.rssh-fx-donut', tile('tokens'));
-    assert.deepEqual(tokenChart.data.labels, ['输入', '输出']);
-    assert.deepEqual(tokenChart.data.datasets[0].data, [1200, 300], 'input and output only');
-    assert.equal($('.rssh-furnace-tile-detail', tile('average')).textContent, '中位 1m 0s · 12 轮');
-    const duration = chartOf('.rssh-fx-donut', tile('average'));
-    assert.equal(duration.config.type, 'doughnut');
-    assert.deepEqual(duration.data.datasets[0].data, [80000, 120000], 'the mean against the rest of the longest turn');
-    assert.equal(duration.data.datasets[0].data[0] / 200000, 0.4, 'the mean is 40% of the longest turn');
-    assert.equal(duration.options.rotation, -90);
-    assert.match(text('.rssh-furnace-tile[data-kind="average"] .rssh-furnace-tile-detail'), /中位 1m 0s · 12 轮/);
-    assert.equal($('.rssh-fx-donut', tile('average')).getAttribute('aria-label'), '平均 1m 20s · 中位 1m 0s · 最长 3m 20s');
-    assert.match(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the six metrics are light cards in the design system');
+    assert.deepEqual(['turns', 'toolCalls'].map(kind => chartOf('.rssh-fx-donut', tile(kind)).data.datasets[0].data), [[8, 4], [20, 10]], 'the remaining Agent rings carry the same shares as their legends');
+    assert.deepEqual(legend(tile('inputTokens')), [['claude', '1K'], ['codex', '200']], 'input tokens split by Agent');
+    assert.deepEqual(legend(tile('outputTokens')), [['claude', '250'], ['codex', '50']]);
+    assert.deepEqual(legend(tile('cacheRead')), [['claude', '900']], 'cache-read tokens split by Agent where they were reported');
+    assert.deepEqual(['inputTokens', 'outputTokens', 'cacheRead'].map(kind => chartOf('.rssh-fx-donut', tile(kind)).data.datasets[0].data), [[1000, 200], [250, 50], [900]]);
+    assert.equal($('.rssh-fx-donut', tile('cacheRead')).getAttribute('aria-label'), '缓存读取 · claude 100%');
+    assert.deepEqual(legend(tile('cacheHit')), [['命中', '900'], ['未命中', '1.2K']], 'hits are cache reads; misses are uncached input + cache write');
+    const hitChart = chartOf('.rssh-fx-donut', tile('cacheHit'));
+    assert.deepEqual(hitChart.data.labels, ['命中', '未命中']);
+    assert.deepEqual(hitChart.data.datasets[0].data, [900, 1200]);
+    assert.equal($('.rssh-fx-donut', tile('cacheHit')).getAttribute('aria-label'), '缓存命中率 · 命中 43% · 未命中 57%');
+    assert.equal($('.rssh-furnace-tile-detail', tile('duration')).textContent, 'P90 2m 0s · 12 轮');
+    const duration = chartOf('.rssh-fx-duration', tile('duration'));
+    assert.equal(duration.config.type, 'bar');
+    assert.equal(duration.options.indexAxis, 'y', 'P50 and P90 run left to right on one time scale');
+    assert.deepEqual(duration.data.labels, ['P50', 'P90']);
+    assert.deepEqual(duration.data.datasets[0].data, [60_000, 120_000], 'the median and the 90th-percentile turn');
+    assert.equal(duration.options.scales.x.max, 120_000);
+    assert.equal($('.rssh-fx-duration', tile('duration')).getAttribute('aria-label'), 'Turn耗时 · P50 1m 0s · P90 2m 0s · 12 轮');
+    assert.equal($('.rssh-furnace-tile-detail', tile('failedTurns')).textContent, '失败率 8.3%');
+    assert.equal($('.rssh-furnace-tile-detail', tile('ttft')).textContent, '中位 2s · 12 轮');
+    assert.equal($('.rssh-furnace-tile-detail', tile('toolsPerTurn')).textContent, '30 次 ÷ 12 轮');
+    assert.equal($('.rssh-furnace-tile-detail', tile('tps')).textContent, 'tok/s');
+    assert.equal($('.rssh-furnace-tile-detail', tile('turns')), null, 'failures have their own tile');
+    assert.match(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the twelve metrics are light cards in the design system');
     assert.match(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*font-size: 12px/, 'the metric label is plain text, not an icon chip');
     assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*width: 30px/, 'the icon chip styling is gone');
     assert.match(furnaceCss, /\.rssh-furnace-host-foot \{[^}]*justify-content: space-between/, 'the host footer puts its note left and its refresh control right');
@@ -413,7 +445,27 @@ if (installed && uiDeps) {
     assert.equal(text('.rssh-fx-daily-head h3'), '每天各 Agent 完成的轮次');
     assert.equal($('.rssh-fx-chart').getAttribute('aria-label'), '每天各 Agent 完成的轮次 · 7 天');
     assert.deepEqual(daily.data.datasets.map(dataset => dataset.backgroundColor), ['hsl(215 85% 56%)', 'hsl(160 62% 38%)'], 'each Agent keeps its own colour in the chart');
-    activity.resize(1100, 48); daily.resize(1100, 232); // Chart.js needs a size to run its draw pass and canvas-label plugins
+    assert.equal(text('.rssh-fx-token-head h3'), 'Token 消耗');
+    assert.equal(text('.rssh-fx-token-scope'), '7 天');
+    assert.deepEqual($$('.rssh-fx-token-legend-item').map(node => node.textContent), ['输入 Token', '输出 Token', '缓存读取（右轴）']);
+    const tokenChart = chartOf('.rssh-fx-token-chart');
+    assert.equal(tokenChart?.config.type, 'bar', 'the time-axis Token card is a Chart.js mixed chart');
+    assert.deepEqual(tokenChart.data.labels, ['12/11', '12/12', '12/13', '12/14', '12/15', '12/16', '今天']);
+    assert.deepEqual(tokenChart.data.datasets.map(dataset => [dataset.type, dataset.label]), [['bar', '输入 Token'], ['bar', '输出 Token'], ['line', '缓存读取（右轴）']]);
+    assert.deepEqual(tokenChart.data.datasets.map(dataset => dataset.data), [
+      [null, null, null, null, null, 400, 800], [null, null, null, null, null, 100, 200], [null, null, null, null, null, null, 900]], 'reported tokens only; quiet buckets are gaps');
+    assert.equal(tokenChart.data.datasets[0].stack, 'tokens');
+    assert.equal(tokenChart.data.datasets[1].stack, 'tokens');
+    assert.equal(tokenChart.options.scales.y.stacked, true);
+    assert.equal(tokenChart.options.scales.x.stacked, true);
+    assert.equal(tokenChart.options.scales.y1.position, 'right');
+    assert.equal(tokenChart.options.scales.y1.stacked, undefined, 'cache read is not stacked and has its own scale');
+    assert.equal(tokenChart.options.scales.y.ticks.callback(1200), '1.2K');
+    assert.equal(tokenChart.options.scales.y1.ticks.callback(900), '900');
+    assert.equal(tokenChart.options.plugins.tooltip.callbacks.title([{ dataIndex: 6 }]), '今天');
+    assert.equal(tokenChart.options.plugins.tooltip.callbacks.label({ dataset: { label: '输入 Token' }, raw: 800 }), '输入 Token · 800');
+    assert.equal($('.rssh-fx-token-chart').getAttribute('aria-label'), 'Token 消耗 · 7 天');
+    activity.resize(1100, 48); daily.resize(1100, 232); tokenChart.resize(1100, 232); // Chart.js needs a size to run its draw pass and canvas-label plugins
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.textContent), ['claude', 'codex']);
     assert.equal(text('.rssh-fx-legend-item'), 'claude');
     // Seen in the owner's window on 2026-12-17: the bars stood grey. A share is painted only by the colour its Agent lends it,
@@ -463,12 +515,21 @@ if (installed && uiDeps) {
     assert.equal($('.rssh-furnace').getAttribute('aria-busy'), null);
     assert.equal(text('.rssh-fx-activity-scope'), '今天', 'the activity card follows the range too');
     assert.deepEqual(chartOf('.rssh-fx-activity-plot').data.datasets[0].data.map(bucket => bucket.v), today.activity.counts, 'it shows the today answer’s hourly buckets');
+    assert.equal(text('.rssh-fx-token-scope'), '今天', 'the token timeline follows the range too');
+    const todayToken = chartOf('.rssh-fx-token-chart');
+    assert.equal(todayToken.data.labels.length, TODAY_HOURS, 'its time axis is today’s elapsed hours');
+    assert.deepEqual(todayToken.data.datasets.map(dataset => dataset.data), [
+      today.activity.tokens.map(bucket => bucket.input), today.activity.tokens.map(bucket => bucket.output), today.activity.tokens.map(bucket => bucket.cachedRead)], 'its bars and line carry the today answer’s hourly token buckets');
     // Going back shows the saved seven-day answer at once; the fresh read can take its time.
     await click(weekButton);
     await settle();
     assert.equal(text('.rssh-furnace-tile[data-kind="sessions"] .rssh-furnace-tile-value'), '4', 'the cached range is shown without waiting for the new read');
     assert.equal(text('.rssh-fx-activity-scope'), '过去 7 天', 'the saved seven-day activity returns with its range');
     assert.deepEqual(chartOf('.rssh-fx-activity-plot').data.datasets[0].data.map(bucket => bucket.v), [0, 0, 0, 0, 0, 5, 7]);
+    assert.equal(text('.rssh-fx-token-scope'), '7 天', 'the saved seven-day token timeline returns with it');
+    assert.deepEqual(chartOf('.rssh-fx-token-chart').data.labels, ['12/11', '12/12', '12/13', '12/14', '12/15', '12/16', '今天']);
+    assert.deepEqual(chartOf('.rssh-fx-token-chart').data.datasets.map(dataset => dataset.data), [
+      week.activity.tokens.map(bucket => bucket.input), week.activity.tokens.map(bucket => bucket.output), week.activity.tokens.map(bucket => bucket.cachedRead)]);
     assert.deepEqual(app.calls.filter(([method]) => method === 'overviewSnapshot').map(([, args]) => args.range), ['7d', 'today', '7d']);
   });
 
@@ -572,8 +633,26 @@ if (installed && uiDeps) {
     await settle();
     assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr').map(row => $('td', row).textContent), ['glm-5-4', '未标明'], 'a Session whose model is not known is a group of its own, and not a model');
     assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr .rssh-fx-num').slice(0, 3).map(node => node.textContent), ['3', '8', '20'], 'sessions, turns and tool calls');
-    // The tokens tile names the parts it was given, and no other.
-    assert.equal($$('.rssh-furnace-tile').at(-1).querySelector('.rssh-furnace-tile-detail').textContent, '输入 1.2K · 输出 300 · 缓存读取 900 · 5 轮上报', 'the cache where it was named; a cache write of zero is not worth a word');
+    // The token parts now live in their own tiles; the old aggregate and reported-turn count are gone.
+    assert.equal($('.rssh-furnace-tile[data-kind="tokens"]'), null, 'the combined Token tile is gone');
+    assert.equal($('.rssh-furnace-tile[data-kind="asks"]'), null, 'waiting for permission is gone from the statistics');
+    assert.equal($$('.rssh-furnace-tile-detail').some(node => node.textContent.includes('轮上报')), false, 'the reported-turn count is gone');
+    assert.equal($('.rssh-furnace-tile[data-kind="cacheRead"] .rssh-furnace-tile-detail'), null, 'no cache write was reported, so the cache-read tile carries no extra note');
+  });
+
+  test('a reported cache write adds a note under cache-read and stays in the hit-rate denominator', async t => {
+    const withWrite = snapshot();
+    withWrite.stats.tokens.cachedWrite = 150;
+    const app = harness({ answers: { overviewSnapshot: withWrite, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
+    assert.equal($('.rssh-furnace-tile-detail', tile('cacheRead')).textContent, '缓存写入 150', 'a positive cache write is named under cache read, without a thirteenth tile');
+    assert.equal($$('.rssh-furnace-tile').length, 12, 'still 6 + 6 cards');
+    assert.equal($('.rssh-furnace-tile-value', tile('cacheHit')).textContent, '40.0%', 'cache read / (input + cache read + cache write)');
+    assert.deepEqual(chartOf('.rssh-fx-donut', tile('cacheHit')).data.datasets[0].data, [900, 1350], 'the miss ring includes the write');
   });
 
   test('a reading that takes longer than the next picture is shown when it comes, and the host is not asked again meanwhile', async t => {
@@ -692,6 +771,18 @@ if (installed && uiDeps) {
     assert.equal(calls.at(-1)[1].range, 'today');
   });
 
+  test('a range with no reported Token use says so in a note and draws no all-zero chart', async t => {
+    const none = snapshot();
+    none.activity = { ...none.activity, tokens: none.activity.tokens.map(() => noTokens()) };
+    const app = harness({ answers: { overviewSnapshot: none, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    assert.equal($('.rssh-fx-token-chart'), null, 'no fabricated all-zero Token chart');
+    assert.ok($$('.rssh-furnace-note').some(node => node.textContent === '这段时间没有上报 Token 消耗。'));
+  });
+
   test('a pending quick retry is dropped when the page goes away', async t => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     t.after(() => { delete document.visibilityState; });
@@ -761,7 +852,7 @@ if (installed && uiDeps) {
     t.after(() => page.unmount());
     await settle(); await settle(); await settle();
     const labels = $$('.rssh-furnace-tile-label');
-    assert.equal(labels.length, 6);
+    assert.equal(labels.length, 12);
     const tips = [];
     for (const label of labels) {
       assert.equal($('[role="tooltip"]'), null, 'nothing is raised before a hover');
@@ -774,8 +865,10 @@ if (installed && uiDeps) {
       await act(async () => { label.dispatchEvent(new dom.window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })); });
       assert.equal($('[role="tooltip"]'), null, 'and it is put away when the pointer leaves');
     }
-    assert.deepEqual(tips, ['会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', '每轮平均用时 · 每轮平均用了多久',
-      '等待授权 · Agent 等待你授权的次数', '工具调用 · 工具被调用的次数', 'Token · 已上报的输入和输出 Token']);
+    assert.deepEqual(tips, ['会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', 'Turn耗时 · Turn耗时的 P50 中位与 P90 分位', '工具调用 · 工具被调用的次数',
+      '失败轮次 · 此范围内失败的对话轮次', 'TTFT · 从提交到首个文本或思考 Token 的平均等待', '输入 Token · 范围内已上报的输入 Token', '输出 Token · 范围内已上报的输出 Token',
+      '缓存读取 · 范围内已上报的缓存读取 Token', '缓存命中率 · 缓存读取 ÷（输入 + 缓存读取 + 缓存写入）', '平均每轮工具调用 · 工具调用次数 ÷ 对话轮次',
+      'TPS · 输出 Token ÷（Turn耗时 − TTFT）']);
   });
   test('a theme change event rebuilds the Chart.js charts in the new theme', async t => {
     const app = harness({ answers: { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
@@ -803,6 +896,7 @@ if (installed && uiDeps) {
     await settle(); await settle(); await settle();
     assert.deepEqual($$('.rssh-furnace-host-activity').map(node => node.textContent), ['最近活动 5 分钟前', '最近活动 5 天前']);
   });
+
 
 } else {
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {

@@ -134,6 +134,28 @@ export function tokenTotals(stats) {
   return tokenParts(stats?.tokens);
 }
 
+/** The token parts of the activity strip's buckets, normalized; [] if the Host did not give a series aligned with the counts. */
+export function tokenActivity(activity) {
+  if (!Array.isArray(activity?.counts) || !Array.isArray(activity?.tokens) || activity.tokens.length !== activity.counts.length) return [];
+  return activity.tokens.map(bucket => ({ input: nonnegative(bucket?.input), output: nonnegative(bucket?.output),
+    cachedRead: nonnegative(bucket?.cachedRead), cachedWrite: nonnegative(bucket?.cachedWrite) }));
+}
+
+/** Cache-hit share, from the same formula as the Session usage: cache read over uncached input + cache read + cache write. */
+export function cacheHitRate(stats) {
+  const tokens = tokenParts(stats?.tokens);
+  if (tokens.cachedRead === null) return null;
+  const denominator = (tokens.input ?? 0) + tokens.cachedRead + (tokens.cachedWrite ?? 0);
+  return denominator > 0 ? tokens.cachedRead / denominator * 100 : null;
+}
+
+/** Average tool calls per turn in the range, or null when no turn was measured. */
+export function toolCallsPerTurn(stats) {
+  const turns = nonnegative(stats?.turns);
+  const calls = nonnegative(stats?.toolCalls);
+  return turns && calls !== null ? calls / turns : null;
+}
+
 /** The rows of the statistics' breakdown, by Agent or by model: the most turns first, then by name; each with its figures as the Host summed them. */
 export function breakdownRows(stats, by) {
   const groups = by === 'model' ? stats?.byModel : stats?.byAgent;

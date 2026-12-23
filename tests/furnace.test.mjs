@@ -2,7 +2,7 @@
 // the Host (furnace.js) — which asks nothing of a remote host except, under its own rules, one reading of an idle one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
+import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, hourlyTokens, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
 import { createFurnace, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
 
 // A fixed "now": 2026-12-17 10:30:00 by this machine's clock, so that the days below are what the calendar says.
@@ -11,14 +11,16 @@ const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 const event = (type, at, extra = {}) => ({ type, seq: at % 1000 + 1, ts: at, ...extra });
 // A turn: begun by the person, two tools, an answer asked for and given after `wait` ms, ended `duration` ms after it began.
-function turn(at, id, { duration = 60_000, wait = 5000, stopReason = 'end_turn', usage = { input: 100, output: 20 }, error } = {}) {
+function turn(at, id, { duration = 60_000, wait = 5000, stopReason = 'end_turn', usage = { input: 100, output: 20 }, error, ttftMs } = {}) {
   const events = [event('turn_start', at, { turnId: id, submitted: true }), event('tool_call', at + 1000, { turnId: id, title: 'Bash: ls' }),
     event('permission', at + 2000, { turnId: id, requestId: 'r-' + id }), event('permission_resolved', at + 2000 + wait, { turnId: id, requestId: 'r-' + id, outcome: 'selected' }),
     event('tool_call', at + 3000 + wait, { turnId: id, title: 'Read' })];
   if (error) events.push(event('error', at + 4000, { turnId: id, code: 'model_error' }));
-  events.push(event('stop', at + duration, { turnId: id, stopReason, ...(usage ? { usage } : {}) }));
+  events.push(event('stop', at + duration, { turnId: id, stopReason, ...(ttftMs !== undefined ? { ttftMs } : {}), ...(usage ? { usage } : {}) }));
   return events;
 }
+const noTokenBucket = () => ({ input: null, output: null, cachedRead: null, cachedWrite: null });
+const tokenBucket = (input, output, cachedRead = null, cachedWrite = null) => ({ input, output, cachedRead, cachedWrite });
 
 /* ---------- the range ---------- */
 
@@ -68,13 +70,34 @@ test('what one Session did inside a window: turns by when they ended, how long, 
   assert.equal(summary.runningSince, today + 4 * HOUR - 5000, 'the turn the person started, not the Agent\x27s own');
   assert.deepEqual(summary.lastTool, { at: today + 4 * HOUR, title: 'a tool of a turn that is still running' });
   assert.deepEqual(summary.context, { used: 12_000, size: 200_000 });
-  assert.deepEqual(summary.days['2026-12-17'], { turns: 3, toolCalls: 6 });
-  assert.equal(summary.days['2026-12-15'], undefined, 'a day outside the window has no bucket');
+  assert.deepEqual(summary.days['2026-12-17'], { turns: 3, toolCalls: 6, tokens: { input: 200, output: 40, cachedRead: null, cachedWrite: null } }, 'the day keeps the token parts its turns reported');
+  assert.deepEqual(summary.days['2026-12-15'], undefined, 'a day outside the window has no bucket');
+  assert.deepEqual(summarizeActivity(events, { since: today, until: NOW }).tokens, { input: 200, output: 40, cachedRead: null, cachedWrite: null });
   const week = summarizeActivity(events, { since: rangeStart('7d', NOW), until: NOW });
   assert.equal(week.turns, 4, 'over the week the old turn is counted too');
   assert.equal(week.days['2026-12-15'].turns, 1);
-  assert.deepEqual(summarizeActivity([], { since: 0, until: NOW }), { turns: 0, toolCalls: 0, durations: [], failedTurns: 0, asks: 0, waits: [], unansweredAsks: 0,
+  assert.deepEqual(week.days['2026-12-15'].tokens, { input: 100, output: 20, cachedRead: null, cachedWrite: null });
+  assert.deepEqual(summarizeActivity([], { since: 0, until: NOW }), { turns: 0, toolCalls: 0, durations: [], ttft: [], speed: { tokens: 0, ms: 0 }, failedTurns: 0, asks: 0, waits: [], unansweredAsks: 0,
     tokens: { input: null, output: null, cachedRead: null, cachedWrite: null }, tokenTurns: 0, days: {}, lastStop: null, lastActivityAt: null, runningSince: null, lastTool: null, lastError: null, context: null });
+});
+
+test('TTFT and TPS use the reported first-token time and the generation window, and omit what was not measured', () => {
+  const since = rangeStart('today', NOW);
+  const events = [
+    ...turn(NOW - 30_000, 'a', { duration: 10_000, ttftMs: 2_000, usage: { input: 100, output: 50 } }),
+    ...turn(NOW - 20_000, 'b', { duration: 6_000, ttftMs: 1_000, usage: { input: 100, output: 40 } }),
+    ...turn(NOW - 10_000, 'c', { duration: 8_000, usage: { input: 100, output: 20 } }),
+    ...turn(NOW - 5_000, 'd', { duration: 3_000, ttftMs: 4_000, usage: { input: 100, output: 20 } }),
+  ];
+  const summary = summarizeActivity(events, { since, until: NOW });
+  assert.deepEqual(summary.ttft, [2_000, 1_000], 'only valid first-token readings, in turn order');
+  assert.deepEqual(summary.speed, { tokens: 90, ms: 13_000 }, 'output tokens and the generation window after the first token; an invalid TTFT adds nothing');
+  const totals = aggregateActivity([{ agent: 'claude', summary }], { range: 'today', now: NOW });
+  assert.deepEqual(totals.ttft, { count: 2, averageMs: 1_500, medianMs: 1_000, p90Ms: 2_000, maxMs: 2_000 });
+  assert.equal(totals.tps, 6.9, '90 output tokens over 13 generation seconds');
+  const empty = summarizeActivity([], { since, until: NOW });
+  assert.equal(aggregateActivity([{ agent: 'claude', summary: empty }], { range: 'today', now: NOW }).tps, null);
+  assert.equal(aggregateActivity([{ agent: 'claude', summary: empty }], { range: 'today', now: NOW }).ttft, null);
 });
 
 test('a turn whose start was never seen is not a turn, and a stop without a reason is no failure', () => {
@@ -98,25 +121,28 @@ test('the totals: by day across the whole range, by Agent, with the spread of wh
   assert.equal(totals.sessions, 2, 'a Session with no turn, tool or answer in the range is not counted as active');
   assert.equal(totals.turns, 3);
   assert.equal(totals.toolCalls, 6);
-  assert.deepEqual(totals.durations, { count: 3, averageMs: 73_333, medianMs: 60_000, maxMs: 100_000 });
-  assert.deepEqual(totals.waits, { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 5000 });
+  assert.deepEqual(totals.durations, { count: 3, averageMs: 73_333, medianMs: 60_000, p90Ms: 100_000, maxMs: 100_000 });
+  assert.deepEqual(totals.waits, { count: 3, averageMs: 5000, medianMs: 5000, p90Ms: 5000, maxMs: 5000 });
   assert.deepEqual(totals.tokens, { input: 150, output: 25, cachedRead: 700, cachedWrite: null, agents: ['claude', 'codex'], turns: 2 }, 'the cache read is summed over the one turn that named it, and nothing stands in for the other');
   assert.deepEqual(totals.byAgent, {
-    claude: { sessions: 1, turns: 1, toolCalls: 2, asks: 1, durations: { count: 1, averageMs: 60_000, medianMs: 60_000, maxMs: 60_000 }, tokens: { input: 100, output: 20, cachedRead: 700, cachedWrite: null, turns: 1 } },
-    codex: { sessions: 1, turns: 2, toolCalls: 4, asks: 2, durations: { count: 2, averageMs: 80_000, medianMs: 60_000, maxMs: 100_000 }, tokens: { input: 50, output: 5, cachedRead: null, cachedWrite: null, turns: 1 } },
+    claude: { sessions: 1, turns: 1, toolCalls: 2, asks: 1, durations: { count: 1, averageMs: 60_000, medianMs: 60_000, p90Ms: 60_000, maxMs: 60_000 }, tokens: { input: 100, output: 20, cachedRead: 700, cachedWrite: null, turns: 1 } },
+    codex: { sessions: 1, turns: 2, toolCalls: 4, asks: 2, durations: { count: 2, averageMs: 80_000, medianMs: 60_000, p90Ms: 100_000, maxMs: 100_000 }, tokens: { input: 50, output: 5, cachedRead: null, cachedWrite: null, turns: 1 } },
   }, 'each Agent with its Sessions, turns, tools, answers, durations and such tokens as were reported');
   assert.deepEqual(Object.keys(totals.byModel), ['glm-5-4', 'gpt-5-codex'], 'and each model the same way; a Session with no model is one group of its own');
   assert.deepEqual(totals.byModel['gpt-5-codex'].tokens, { input: 50, output: 5, cachedRead: null, cachedWrite: null, turns: 1 });
   assert.equal(aggregateActivity([{ agent: 'claude', summary: entries[0].summary }], { range: 'today', now: NOW }).byModel.unknown.turns, 1);
-  assert.deepEqual(totals.byDay, [{ day: '2026-12-17', turns: 3, toolCalls: 6, byAgent: { claude: 1, codex: 2 } }]);
+  assert.deepEqual(totals.byDay, [{ day: '2026-12-17', turns: 3, toolCalls: 6, byAgent: { claude: 1, codex: 2 }, tokens: { input: 150, output: 25, cachedRead: 700, cachedWrite: null } }], 'the day sums the same token parts as the range');
   const week = aggregateActivity(entries, { range: '7d', now: NOW });
   assert.equal(week.byDay.length, 7);
   assert.deepEqual(week.byDay.map(day => day.turns), [0, 0, 0, 0, 0, 0, 3], 'the days before the range\x27s turns are there, empty');
+  assert.deepEqual(week.byDay[6].tokens, { input: 150, output: 25, cachedRead: 700, cachedWrite: null });
+  assert.deepEqual(week.byDay[0].tokens, { input: null, output: null, cachedRead: null, cachedWrite: null }, 'a day with no token report has null parts, not zeros');
   const empty = aggregateActivity([], { range: '7d', now: NOW });
   assert.equal(empty.durations, null);
   assert.equal(empty.waits, null);
   assert.deepEqual(empty.tokens, { input: null, output: null, cachedRead: null, cachedWrite: null, agents: [], turns: 0 });
-  assert.deepEqual(spread([5, 1, 3, null, NaN]), { count: 3, averageMs: 3, medianMs: 3, maxMs: 5 });
+  assert.deepEqual(spread([5, 1, 3, null, NaN]), { count: 3, averageMs: 3, medianMs: 3, p90Ms: 5, maxMs: 5 });
+  assert.equal(spread([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).p90Ms, 9, 'P90 is nearest-rank: the 9th of 10 sorted values');
   assert.equal(spread([]), null);
 });
 
@@ -170,6 +196,8 @@ test('a context reading and the hours of today’s activity', () => {
   const today = rangeStart('today', NOW);
   assert.deepEqual(hourlyTurns(events, { now: NOW, since: today }), [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2], 'from today’s midnight through its elapsed hour');
   assert.deepEqual(hourlyTurns([], { now: NOW, since: today }), new Array(11).fill(0));
+  assert.deepEqual(hourlyTokens(events, { now: NOW, since: today }), Array.from({ length: 11 }, (_, index) => index === 7 || index === 10 ? tokenBucket(100, 20) : noTokenBucket()), 'token buckets use the same hours, by when the turn ended');
+  assert.deepEqual(hourlyTokens([], { now: NOW, since: today }), Array.from({ length: 11 }, noTokenBucket), 'no reported turns mean null parts, not zeroes');
 });
 
 /* ---------- the gathering on the Host ---------- */
@@ -243,7 +271,7 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.equal(complete.stats.unavailable, 1, 'a record that could not be read is named');
   assert.equal(complete.stats.turns, 2);
   assert.equal(complete.attention.unreachable.length, 0);
-  assert.deepEqual(complete.activity, { unit: 'hour', counts: [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0] }, 'today counts turns in each elapsed local hour from midnight');
+  assert.deepEqual(complete.activity, { unit: 'hour', counts: [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0], tokens: Array.from({ length: 11 }, (_, index) => index === 1 || index === 2 ? tokenBucket(100, 20) : noTokenBucket()) }, 'today counts turns and their reported tokens in each elapsed local hour from midnight');
   assert.equal(complete.activity.counts.reduce((sum, n) => sum + n, 0), complete.stats.turns, 'the hourly total is the range total');
   await assert.rejects(service.snapshot({ range: '30d' }), { code: 'invalid_furnace_range' });
 });
@@ -256,12 +284,12 @@ test('the activity series follows the range: today’s elapsed hours, or one buc
   };
   const fake = furnace({ sessions, held });
   const week = await fake.service.snapshot({ range: '7d' });
-  assert.deepEqual(week.activity, { unit: 'day', counts: [0, 0, 0, 0, 0, 0, 2] }, 'seven calendar days, oldest first, with both hosts’ turns in the one global series');
+  assert.deepEqual(week.activity, { unit: 'day', counts: [0, 0, 0, 0, 0, 0, 2], tokens: [...Array.from({ length: 6 }, noTokenBucket), tokenBucket(200, 40)] }, 'seven calendar days, oldest first, with both hosts’ turns and token reports in the one global series');
   assert.equal(week.activity.counts.reduce((sum, n) => sum + n, 0), week.stats.turns, 'the daily buckets add up to the range’s turns');
   assert.equal('activity' in week.hosts[0], false, 'the activity series is global, not kept for a host');
   assert.equal('activity' in week.hosts[1], false);
   const today = await fake.service.snapshot({ range: 'today' });
-  assert.deepEqual(today.activity, { unit: 'hour', counts: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0] }, 'today’s elapsed local hours from midnight carry the same turns');
+  assert.deepEqual(today.activity, { unit: 'hour', counts: [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0], tokens: Array.from({ length: 11 }, (_, index) => index === 8 || index === 9 ? tokenBucket(100, 20) : noTokenBucket()) }, 'today’s elapsed local hours from midnight carry the same turns and their tokens');
   assert.equal(today.activity.counts.reduce((sum, n) => sum + n, 0), today.stats.turns, 'the hourly buckets add up to the range’s turns');
   assert.equal('hourly' in today, false, 'the fixed twelve-hour strip is gone');
 });

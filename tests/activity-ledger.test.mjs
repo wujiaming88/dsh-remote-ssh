@@ -50,6 +50,8 @@ test('one line per event of the kinds that matter, with no content: no thought, 
   assert.deepEqual(kept[4], { type: 'permission_resolved', seq: 5, ts: 1_700_000_005_000, turnId: 't1', requestId: 'r1', outcome: 'selected' });
   assert.deepEqual(kept[0], { type: 'turn_start', seq: 1, ts: 1_700_000_001_000, turnId: 't1', submitted: true });
   assert.deepEqual(kept[7], { type: 'stop', seq: 8, ts: 1_700_000_008_000, turnId: 't1', stopReason: 'end_turn', usage: { input: 100, output: 20, cachedRead: 0, cachedWrite: 0 } });
+  assert.deepEqual(projectActivity(event(15, 'stop', { turnId: 't1', stopReason: 'end_turn', ttftMs: 1250 })), { type: 'stop', seq: 15, ts: 1_700_000_015_000, turnId: 't1', stopReason: 'end_turn', ttftMs: 1250 }, 'a numeric TTFT travels with the stop, and no text does');
+  assert.deepEqual(projectActivity(event(16, 'stop', { turnId: 't1', stopReason: 'end_turn', ttftMs: -1 })), { type: 'stop', seq: 16, ts: 1_700_000_016_000, turnId: 't1', stopReason: 'end_turn' }, 'a negative TTFT is not a measurement');
   assert.equal(projectActivity(event(9, 'permission', { requestId: 'r2', autoResolved: true })), null, 'a request the Agent answered by its own rule is not a wait');
   assert.deepEqual(projectActivity(event(10, 'error', { code: 'model_error', message: 'a long message', fatal: false })), { type: 'error', seq: 10, ts: 1_700_000_010_000, code: 'model_error', fatal: false });
   for (const type of ['user_message', 'text', 'thought', 'title']) assert.equal(projectActivity(event(11, type, { text: 'x' })), null, type + ' is not kept');

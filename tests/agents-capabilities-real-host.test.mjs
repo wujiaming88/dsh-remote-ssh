@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ACP_AGENTS, AcpStore, createAcpRuntime, resolvePermissionMode } from '../lib/acp.js';
 import { PERMISSION_MODES } from '../lib/acp-config.js';
-import { realHostKit, permissionFor, settled, ending, said, describe, journalOf, listing, modelFailure } from './helpers/real-host-agents.mjs';
+import { realHostKit, permissionFor, settled, ending, said, describe, journalOf, listing, modelFailure, allowEveryPermission } from './helpers/real-host-agents.mjs';
 
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 // The Agents to ask, comma-separated: Claude and Codex when DSH_REAL_AGENTS is not set (AGENTS.md), and every Agent
@@ -283,8 +283,16 @@ if (target) {
       const plan = await session.setMode('plan');
       const codeword = 'VELVET-' + nonce();
       const from = journal.length;
-      await ending(session.prompt('Remember this codeword for later: ' + codeword + '. Reply with exactly the word: stored.', { requestId: `caps-codeword-${agent}-${nonce()}` }), session, 'the codeword being stored');
+      // In Plan mode TRAE CLI answers this prompt with a plan and waits for the person to allow it to go on
+      // ("Implement this plan?"); a real person would answer. Answer every permission it puts, and record what was asked.
+      const planPermission = allowEveryPermission(session);
+      try {
+        await ending(session.prompt('Remember this codeword for later: ' + codeword + '. Reply with exactly the word: stored.', { requestId: `caps-codeword-${agent}-${nonce()}` }), session, 'the codeword being stored');
+      } finally { planPermission.stop(); }
       assert.match(said(journal.slice(from)), /stored/i);
+      // Allowing the plan let TRAE CLI leave Plan mode for its default mode. It is Plan mode that this fork is
+      // about (a mode that is not the adapter's first, as the comment above says), so enter it again for the fork.
+      await session.setMode('plan');
       const forkCapability = session.capabilities.agentCapabilities.sessionCapabilities.fork;
       const openedAt = Date.now();
       side = await runtime.sideChats.open({ sourceId: session.id });
@@ -293,6 +301,7 @@ if (target) {
       const found = { forkCapability: copy(forkCapability), declaresOptions: !!(forkCapability && Object.hasOwn(forkCapability, 'options')), mainModeId: modeOf(session), planModeId: plan.modeId,
         forkMs, sideSessionId: side.sessionId, mainSessionId: session.sessionId, sideModeId: modeOf(side), sidePermissionMode: side.permissionMode, sidePermissionStatus: copy(side.permissionStatus),
         sideModel: side.config?.models?.currentValue ?? null, mainModel: session.config?.models?.currentValue ?? null, sideReasoning: side.config?.reasoning?.currentValue ?? null, mainReasoning: session.config?.reasoning?.currentValue ?? null };
+      found.planPermissions = planPermission.asked.map(permissionOutcome);
       assert.equal(typeof forkCapability, 'object', 'sessionCapabilities.fork is declared');
       assert.notEqual(side.sessionId, session.sessionId, 'the fork has a remote session of its own');
       assert.equal(side.side.sourceSessionId, session.sessionId);
@@ -301,7 +310,11 @@ if (target) {
       assert.equal(side.permissionStatus.applied, true, 'the mode of the side conversation was confirmed with the Agent');
       assert.equal(found.sideModel, found.mainModel, 'and its model');
       assert.equal(found.sideReasoning, found.mainReasoning, 'and its reasoning effort');
-      await ending(side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) }), side, 'the side conversation answering');
+      const sidePermission = allowEveryPermission(side);
+      try {
+        await ending(side.prompt('What codeword did I ask you to remember earlier in this conversation? Reply with only the codeword, nothing else.', { preamble: runtime.sideChats.preamble(side) }), side, 'the side conversation answering');
+      } finally { sidePermission.stop(); }
+      found.sidePermissions = sidePermission.asked.map(permissionOutcome);
       found.answer = said(sideJournal).slice(0, 200);
       assert.ok(found.answer.includes(codeword), 'the side conversation knew what was said in the main one; it answered: ' + found.answer);
       const ended = await runtime.sideChats.end(side.id);
