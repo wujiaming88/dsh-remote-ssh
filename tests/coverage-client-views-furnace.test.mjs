@@ -276,16 +276,29 @@ if (installed && uiDeps) {
     assert.equal($$('button', $('.rssh-furnace-host')).length, 1, 'the card has one button, to read the host again; no way into a new Session or its files');
     assert.deepEqual($$('.rssh-fx-value', $('.rssh-furnace-host')).map(node => node.textContent), ['—', '—', '—'], 'a host with a Session running shows no figure it did not read');
     assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td', row).textContent), ['Fix the login', '未命名会话'], 'what is running, oldest first');
-    assert.deepEqual($$('.rssh-furnace-tile').map(node => [$('.rssh-furnace-tile-label', node).textContent, $('.rssh-furnace-tile-value', node).textContent]),
-      [['会话', '4'], ['对话轮次', '12'], ['每轮平均用时', '1m 20s'], ['等待授权', '3'], ['工具调用', '30'], ['Token', '1.5K']]);
     assert.deepEqual($$('.rssh-furnace-tile').map(node => node.dataset.kind), ['sessions', 'turns', 'average', 'asks', 'toolCalls', 'tokens']);
-    assert.equal($$('.rssh-fx-stat-visual').length, 6, 'each metric has its own mark, not a boxed tile');
-    assert.equal($$('.rssh-furnace-tile[data-kind="sessions"] .rssh-fx-share > span').length, 2, 'sessions split by the two Agents');
-    assert.equal($$('.rssh-furnace-tile[data-kind="turns"] .rssh-fx-trend > span').length, 7, 'seven days of turns');
-    assert.equal($$('.rssh-furnace-tile[data-kind="toolCalls"] .rssh-fx-trend > span').length, 7, 'seven days of tool calls');
-    assert.deepEqual($$('.rssh-furnace-tile[data-kind="average"] .rssh-fx-durationscale-mark').map(node => [node.dataset.kind, node.style.left]), [['median', '30%'], ['average', '40%']]);
-    assert.equal($$('.rssh-furnace-tile[data-kind="asks"] .rssh-fx-askdot').length, 3, 'one dot for each waited answer');
-    assert.equal($$('.rssh-furnace-tile[data-kind="tokens"] .rssh-fx-token-split > span').length, 2, 'input and output split without inventing a cache share');
+    assert.deepEqual($$('.rssh-furnace-tile').map(node => $('.rssh-furnace-tile-value', node).textContent), ['4', '12', '1m 20s', '3', '30', '1.5K']);
+    assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.dataset.icon), ['message', 'refresh', 'clock', 'permission', 'tool', 'usage']);
+    assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.getAttribute('aria-label')), [
+      '会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', '每轮平均用时 · 每轮平均用了多久',
+      '等待授权 · Agent 等待你授权的次数', '工具调用 · 工具被调用的次数', 'Token · 已上报的输入和输出 Token']);
+    assert.equal(text('.rssh-furnace-tile-label'), '', 'the metric name is an icon now');
+    assert.equal($$('.rssh-furnace-tile-label svg').length, 6, 'six native glyphs, no emoji');
+    const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
+    const legend = node => $$('.rssh-fx-donut-key', node).map(key => [$('.rssh-fx-donut-name', key).textContent, $('.rssh-fx-donut-count', key).textContent]);
+    assert.equal($$('.rssh-fx-stat-visual').length, 6, 'each metric has a small chart');
+    assert.deepEqual(legend(tile('sessions')), [['claude', '3'], ['codex', '1']], 'sessions are a part-to-whole ring by Agent');
+    assert.deepEqual($$('.rssh-fx-donut-part', tile('sessions')).map(node => node.dataset.part), ['claude', 'codex']);
+    assert.equal($('.rssh-fx-donut', tile('sessions')).getAttribute('aria-label'), '会话 · claude 75% · codex 25%');
+    assert.deepEqual(legend(tile('turns')), [['claude', '8'], ['codex', '4']]);
+    assert.deepEqual(legend(tile('asks')), [['claude', '2'], ['codex', '1']]);
+    assert.deepEqual(legend(tile('toolCalls')), [['claude', '20'], ['codex', '10']]);
+    assert.deepEqual(legend(tile('tokens')), [['输入', '1.2K'], ['输出', '300']], 'input and output only, no invented cache share');
+    assert.deepEqual($$('.rssh-fx-donut-part', tile('tokens')).map(node => node.dataset.part), ['input', 'output']);
+    assert.equal($('.rssh-furnace-tile-detail', tile('average')).textContent, '中位 1m 0s · 12 轮');
+    assert.equal($('.rssh-fx-duration-arc', tile('average')).getAttribute('stroke-dasharray'), '40 100', 'the mean is 40% of the longest turn');
+    assert.equal($('.rssh-fx-duration-median', tile('average')).getAttribute('transform'), 'rotate(18 22 22)', 'the median tick is on the rim');
+    assert.equal($('.rssh-fx-donut', tile('average')).getAttribute('aria-label'), '平均 1m 20s · 中位 1m 0s · 最长 3m 20s');
     assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid/, 'the metric strip is not a row of boxed cards');
     assert.equal($$('.rssh-fx-day').length, 7);
     assert.deepEqual($$('.rssh-fx-day-total').map(node => node.textContent), ['', '', '', '', '', '5', '7']);
@@ -539,6 +552,34 @@ if (installed && uiDeps) {
       await leave(title);
       assert.equal($('[role="tooltip"]'), null, 'and it is put away when the pointer leaves');
     }
+  });
+  test('each metric label is a native icon; hover shows its name and a short plain-word explanation', async t => {
+    // jsdom has no pointer event; this small stand-in carries the pointerType React reads.
+    dom.window.PointerEvent ??= class PointerEvent extends dom.window.MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; } };
+    const priorObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; } observe() {} disconnect() {} };
+    t.after(() => { globalThis.ResizeObserver = priorObserver; });
+    const app = harness({ answers: { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const labels = $$('.rssh-furnace-tile-label');
+    assert.equal(labels.length, 6);
+    const tips = [];
+    for (const label of labels) {
+      assert.equal($('[role="tooltip"]'), null, 'nothing is raised before a hover');
+      await act(async () => { label.dispatchEvent(new dom.window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+      const tip = $('[role="tooltip"]');
+      assert.ok(tip, 'the icon raises the app\'s tooltip');
+      assert.equal(tip.textContent, label.getAttribute('aria-label'));
+      tips.push(tip.textContent);
+      await act(async () => { label.dispatchEvent(new dom.window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse' })); });
+      assert.equal($('[role="tooltip"]'), null, 'and it is put away when the pointer leaves');
+    }
+    assert.deepEqual(tips, ['会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', '每轮平均用时 · 每轮平均用了多久',
+      '等待授权 · Agent 等待你授权的次数', '工具调用 · 工具被调用的次数', 'Token · 已上报的输入和输出 Token']);
   });
 } else {
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
