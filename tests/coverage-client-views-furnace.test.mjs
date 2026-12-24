@@ -20,9 +20,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, pendingRetryDelay,
-  attentionItemKey, attentionDismissed, ATTENTION_DISMISSED_KEY } from '../src/client/furnace-model.js';
+import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, averageTurn, chartModel, dayLabel, hostName, hostNames, minutesAgo,
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, pendingRetryDelay } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -44,15 +43,12 @@ const tokenUse = (input, output, cachedRead = null, cachedWrite = null) => ({ in
 
 // ---- furnace-model.js -----------------------------------------------------------------------------------------
 
-const snapshot = () => ({ ok: true, generatedAt: NOW, activity: { unit: 'day', counts: [0, 0, 0, 0, 0, 5, 7], tokens: [noTokens(), noTokens(), noTokens(), noTokens(), noTokens(), tokenUse(400, 100), tokenUse(800, 200, 900)] }, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0, attentionCount: 2,
+const snapshot = () => ({ ok: true, generatedAt: NOW, activity: { unit: 'day', counts: [0, 0, 0, 0, 0, 5, 7], tokens: [noTokens(), noTokens(), noTokens(), noTokens(), noTokens(), tokenUse(400, 100), tokenUse(800, 200, 900)] }, range: '7d', since: NOW - 6 * 86400000, pending: 0, unavailable: 0,
   hosts: [{ id: 'p1', name: 'devbox', host: '10.0.0.1', state: 'online', lastActivityAt: NOW - 30_000, sessions: { running: 1, waiting: 0, idle: 2, sleeping: 1, error: 0 }, turnsToday: 99, latest: { sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'A' } },
     { id: 'p2', name: 'devbox2', host: '10.0.0.2', state: 'unreachable', lastActivityAt: NOW - 2 * HOUR, sessions: { running: 0, waiting: 0, idle: 0, sleeping: 0, error: 1 }, turnsToday: 0, latest: null }],
   running: [{ sessionId: 'acp_a', dshSessionId: 'dsh-a', title: 'Fix the login', profileId: 'p1', agent: 'claude', agentLabel: 'Claude Code', bucket: 'running', since: NOW - 125_000, waitingSince: null, waitingFor: null, tool: 'npm test', context: { used: 50_000, size: 200_000, percent: 25 } },
     { sessionId: 'acp_b', dshSessionId: 'dsh-b', title: null, profileId: 'p1', agent: 'codex', agentLabel: 'Codex', bucket: 'waiting', since: NOW - 200_000, waitingSince: NOW - 40_000, waitingFor: 'Write', tool: null, context: { used: null, size: null, percent: null } }],
   recent: [{ sessionId: 'acp_c', dshSessionId: 'dsh-c', title: 'Write docs', profileId: 'p2', agent: 'hermes', agentLabel: 'Hermes', endedAt: NOW - HOUR, stopReason: 'end_turn', durationMs: 90_000, turnsToday: 3 }],
-  attention: { waiting: [{ kind: 'waiting', sessionId: 'acp_b', dshSessionId: 'dsh-b', title: null, profileId: 'p1', since: NOW - 40_000, waitingFor: 'Write' }],
-    failed: [{ kind: 'failed', sessionId: 'acp_d', dshSessionId: 'dsh-d', title: 'Broken', profileId: 'p1', at: NOW - HOUR, reason: 'model_error' }],
-    unreachable: [{ kind: 'unreachable', profileId: 'p2', name: 'devbox2' }] },
   stats: { sessions: 4, turns: 12, toolCalls: 30, failedTurns: 1, ttft: { count: 12, averageMs: 3000, medianMs: 2000, p90Ms: 6000, maxMs: 8000 }, tps: 48.6, asks: 3, durations: { count: 12, averageMs: 80_000, medianMs: 60_000, p90Ms: 120_000, maxMs: 200_000 }, waits: { count: 3, averageMs: 5000, medianMs: 5000, maxMs: 9000 },
     tokens: { input: 1200, output: 300, cachedRead: 900, cachedWrite: null, agents: ['claude', 'codex'], turns: 5 },
     byAgent: { claude: { sessions: 3, turns: 8, toolCalls: 20, asks: 2, durations: { count: 8, averageMs: 60_000, medianMs: 60_000, maxMs: 90_000 }, tokens: { input: 1000, output: 250, cachedRead: 900, cachedWrite: null, turns: 4 } },
@@ -88,7 +84,7 @@ test('an answer is taken only when it is the whole picture; anything else is no 
   assert.equal(takeSnapshot(snapshot())?.hosts.length, 2);
   assert.equal(takeSnapshot({ ok: false, code: 'x' }), null);
   assert.equal(takeSnapshot(null), null);
-  for (const broken of [{ hosts: null }, { running: null }, { recent: 'no' }, { attention: null }, { generatedAt: 'now' }, { range: '30d' }])
+  for (const broken of [{ hosts: null }, { running: null }, { recent: 'no' }, { generatedAt: 'now' }, { range: '30d' }])
     assert.equal(takeSnapshot({ ...snapshot(), ...broken }), null, JSON.stringify(broken));
   assert.equal(takeResources({ ok: true, reason: 'read', metrics: {} })?.reason, 'read');
   assert.equal(takeResources({ ok: false }), null);
@@ -199,7 +195,6 @@ test('the activity histogram, the figures of the statistics, the header and the 
   assert.deepEqual(breakdownRows(snapshot().stats, 'model').map(row => row.key), ['glm-5-4', 'unknown']);
   assert.deepEqual(breakdownRows({ byAgent: {} }, 'agent'), []);
   assert.deepEqual(breakdownRows(null, 'agent'), []);
-  assert.deepEqual(headerCounts(snapshot()), { running: 2, pending: 2, online: 1 });
   assert.equal(hostName({ name: 'devbox' }), 'devbox');
   assert.equal(hostName({ host: '10.0.0.1' }), '10.0.0.1');
   assert.equal(hostName({ id: 'p9' }), 'p9');
@@ -209,10 +204,6 @@ test('the activity histogram, the figures of the statistics, the header and the 
   assert.equal(rowSessionId({ dshSessionId: 'dsh-a' }), 'dsh-a');
   assert.equal(rowSessionId({ dshSessionId: '' }), null);
   assert.equal(rowSessionId(null), null);
-  assert.deepEqual(attentionItems(snapshot(), 'dsh-b').map(item => item.kind), ['failed', 'unreachable'], 'the Session being viewed asks in its own conversation');
-  assert.equal(attentionItems(snapshot(), 'acp_b').length, 3, 'compared by the id the app opens a Session by, not by the id of the plugin');
-  assert.deepEqual(attentionItems(snapshot(), null).map(item => item.kind), ['waiting', 'failed', 'unreachable']);
-  assert.deepEqual(attentionItems(null, null), []);
   assert.deepEqual(runningProgress(snapshot().running[0], NOW), { elapsed: '2m 5s', waiting: null });
   assert.deepEqual(runningProgress(snapshot().running[1], NOW), { elapsed: '3m 20s', waiting: '40s' });
   assert.deepEqual(runningProgress({ since: 'x' }, NOW), { elapsed: null, waiting: null });
@@ -223,22 +214,6 @@ test('the activity histogram, the figures of the statistics, the header and the 
   assert.equal(minutesAgo(null, NOW), null);
   assert.equal(RANGES.at(-1), '7d', 'the page opens on the week');
   assert.equal(PANEL_ID, 'alchemy-furnace');
-});
-
-test('a manually closed attention item is one occurrence: a later approval or failure, or an unseen item, opens the list again', () => {
-  const [waiting, failed, unreachable] = attentionItems(snapshot(), null);
-  assert.notEqual(attentionItemKey(waiting), attentionItemKey({ ...waiting, since: waiting.since + 1 }), 'a later approval for the same Session is a new occurrence');
-  assert.notEqual(attentionItemKey(failed), attentionItemKey({ ...failed, at: failed.at + 1 }), 'a later failed turn for the same Session is a new occurrence');
-  assert.equal(attentionItemKey(waiting), attentionItemKey({ ...waiting, title: 'renamed' }), 'a renamed Session is the same occurrence');
-  assert.equal(attentionItemKey(unreachable), attentionItemKey({ ...unreachable, name: 'renamed' }), 'a host with another name is the same occurrence');
-  assert.equal(attentionItemKey(null), ''); assert.equal(attentionItemKey('x'), ''); assert.equal(attentionItemKey({}), ''); assert.equal(attentionItemKey({ kind: '' }), '');
-  const items = attentionItems(snapshot(), null), keys = items.map(attentionItemKey);
-  assert.equal(attentionDismissed(items, keys), true);
-  assert.equal(attentionDismissed(items.slice(1), keys), true, 'items that merely fall away stay covered');
-  assert.equal(attentionDismissed(items, keys.slice(1)), false, 'an item not in the closed list opens it again');
-  assert.equal(attentionDismissed(items, ['nope']), false); assert.equal(attentionDismissed([null], ['']), false, 'a malformed item is never covered');
-  assert.equal(attentionDismissed([], keys), false, 'an empty list is never dismissed'); assert.equal(attentionDismissed(null, keys), false);
-  assert.equal(attentionDismissed(items, null), false); assert.equal(attentionDismissed(items, []), false);
 });
 
 // ---- furnace.js, the page --------------------------------------------------------------------------------------
@@ -361,9 +336,11 @@ if (installed && uiDeps) {
     await settle(); await settle(); await settle();
     assert.equal($('.rssh-fx-skeleton'), null);
     assert.equal(text('.rssh-furnace-title'), '炼丹炉');
-    assert.deepEqual($$('.rssh-furnace-count').map(node => [node.textContent, $('b', node).textContent]), [['2 运行中', '2'], ['2 待处理', '2'], ['1 机器在线', '1']], 'the figure leads its label, without a box around it');
-    assert.deepEqual($$('.rssh-furnace-attention-row').map(node => [node.dataset.kind, $('.rssh-furnace-attention-title', node).textContent]), [['waiting', '未命名会话'], ['failed', 'Broken'], ['unreachable', 'devbox2']]);
-    assert.match(text('.rssh-furnace-attention-row'), /等待你允许「Write」，已等待 4\ds/);
+    assert.deepEqual($$('.rssh-furnace-count').map(node => [node.textContent, $('b', node).textContent]), [['2 运行中', '2'], ['1 机器在线', '1']], 'the figure leads its label, without a box around it');
+    assert.equal($$('.rssh-furnace-count').length, 2, 'the removed Needs you count is not in the header');
+    assert.equal($('.rssh-furnace-attention'), null, 'there is no Needs you list');
+    assert.equal($$('.rssh-furnace-section').some(node => text('h2', node) === '待处理'), false, 'and no Needs you section');
+    assert.equal(furnaceCss.includes('rssh-furnace-attention'), false, 'nor any Needs you style');
     assert.equal($$('.rssh-furnace-host').length, 2);
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-name'), 'devbox');
     assert.equal($('.rssh-furnace-host').dataset.state, 'online');
@@ -493,14 +470,9 @@ if (installed && uiDeps) {
     const codex = $$('.rssh-furnace-table tbody tr')[1];
     assert.equal($('[data-tone="waiting"]', codex) !== null, true);
     assert.equal($('td:last-child', codex).textContent, '—', 'a context the Agent did not report');
-    // A row opens its Session; the attention rows do the same.
+    // A row opens its Session.
     await click($$('.rssh-furnace-table tbody tr')[0]);
-    await click($('.rssh-furnace-attention-row button'));
-    assert.deepEqual(app.opened, ['dsh-a', 'dsh-b']);
-    // The Session being viewed is not listed as needing a person.
-    app.current.set({ key: 'dsh-b' });
-    await settle();
-    assert.equal($$('.rssh-furnace-attention-row').length, 2);
+    assert.deepEqual(app.opened, ['dsh-a']);
     // The range is the page's question; changing it asks again with the new one.
     await click($$('.rssh-furnace-range button')[0]);
     await settle();
@@ -585,7 +557,7 @@ if (installed && uiDeps) {
   test('off screen the page asks for nothing; a failed read says so and offers to try again; a host is read when it may be', async t => {
     let fail = true, reads = 0;
     // The first host has no Session running or waiting here, as the Host would have it answer a reading; the second cannot be reached.
-    const idle = { ...snapshot(), hosts: [{ ...snapshot().hosts[0], sessions: { running: 0, waiting: 0, idle: 3, sleeping: 1, error: 0 } }, snapshot().hosts[1]], running: [], attention: { waiting: [], failed: [], unreachable: [] }, attentionCount: 0 };
+    const idle = { ...snapshot(), hosts: [{ ...snapshot().hosts[0], sessions: { running: 0, waiting: 0, idle: 3, sleeping: 1, error: 0 } }, snapshot().hosts[1]], running: [] };
     const app = harness({ answers: { overviewSnapshot: () => fail ? { ok: false, error: { code: 'host_stopped', message: 'The Host has stopped' } } : idle,
       overviewHostMetrics: args => { reads++; return args.profileId === 'p1' ? { ok: true, reason: 'read', metrics: { cpu: { percent: 10, cores: 8 }, memory: { percent: 50, totalBytes: 10 }, disk: { percent: 91, totalBytes: 9 }, at: Date.now() } } : { ok: true, reason: 'unreachable', metrics: null }; },
       listWorkspaces: { ok: true, workspaces: [] } } });
@@ -675,7 +647,7 @@ if (installed && uiDeps) {
   test('a reading that takes longer than the next picture is shown when it comes, and the host is not asked again meanwhile', async t => {
     // A host an ocean away may need more than fifteen seconds to answer; the next picture must not throw the answer away.
     let release = null; const pending = new Map();
-    const idle = { ...snapshot(), hosts: [{ ...snapshot().hosts[0], sessions: { running: 0, waiting: 0, idle: 3, sleeping: 1, error: 0 } }, snapshot().hosts[1]], running: [], attention: { waiting: [], failed: [], unreachable: [] }, attentionCount: 0 };
+    const idle = { ...snapshot(), hosts: [{ ...snapshot().hosts[0], sessions: { running: 0, waiting: 0, idle: 3, sleeping: 1, error: 0 } }, snapshot().hosts[1]], running: [] };
     const app = harness({ answers: { overviewSnapshot: idle, overviewHostMetrics: args => new Promise(resolve => { pending.set(args.profileId, resolve); }) } });
     app.panelInfo.set({ activePanelId: PANEL_ID });
     const page = await mount(React.createElement(app.Page));
@@ -707,7 +679,7 @@ if (installed && uiDeps) {
   });
 
   test('a page with no host, no running Session and nothing ended says so in so many words', async t => {
-    const empty = { ...snapshot(), hosts: [], running: [], recent: [], attention: { waiting: [], failed: [], unreachable: [] }, attentionCount: 0,
+    const empty = { ...snapshot(), hosts: [], running: [], recent: [],
       stats: { sessions: 0, turns: 0, toolCalls: 0, failedTurns: 0, asks: 0, durations: null, waits: null, tokens: { input: null, output: null, cachedRead: null, cachedWrite: null, agents: [], turns: 0 }, byAgent: {}, byModel: {}, byDay: [], unavailable: 1 }, pending: 2 };
     const app = harness({ answers: { overviewSnapshot: empty, overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
     app.panelInfo.set({ activePanelId: PANEL_ID });
@@ -820,7 +792,7 @@ if (installed && uiDeps) {
     // the title column showed only its first line. It still stays to one line; the app's tooltip shows it whole.
     const longTitle = '{ "ResponseMetadata": { "RequestId": "' + '0123456789ABCDEF'.repeat(8) + '", "Result": { "Name": "豆包" } }';
     const data = snapshot();
-    data.running[0].title = longTitle; data.recent[0].title = longTitle; data.attention.failed[0].title = longTitle;
+    data.running[0].title = longTitle; data.recent[0].title = longTitle;
     // jsdom has no pointer event; the same small stand-in the tooltip test uses carries the pointerType React reads.
     dom.window.PointerEvent ??= class PointerEvent extends dom.window.MouseEvent { constructor(type, init = {}) { super(type, init); this.pointerType = init.pointerType ?? ''; } };
     const priorObserver = globalThis.ResizeObserver;
@@ -838,11 +810,9 @@ if (installed && uiDeps) {
     const titles = [
       $('td.rssh-furnace-cell-main span.rssh-furnace-session-title', runningTable),
       $('td.rssh-furnace-cell-main span.rssh-furnace-session-title', recentTable),
-      $('.rssh-furnace-attention-row[data-kind="failed"] .rssh-furnace-session-title'),
     ];
-    assert.deepEqual(titles.map(node => node?.textContent), [longTitle, longTitle, longTitle], 'the whole title is still in the page, not cut in its text');
+    assert.deepEqual(titles.map(node => node?.textContent), [longTitle, longTitle], 'the whole title is still in the page, not cut in its text');
     assert.match(furnaceCss, /\.rssh-furnace-cell-main \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap/);
-    assert.match(furnaceCss, /\.rssh-furnace-attention-title \{[^}]*text-overflow: ellipsis;/);
     const hover = async node => {
       await act(async () => { node.dispatchEvent(new dom.window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })); });
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
@@ -916,52 +886,6 @@ if (installed && uiDeps) {
   });
 
 
-  test('the Needs you list has a close control; closing hides the whole list for those occurrences while the header count stays, and a new occurrence or a later empty list brings it back', async () => {
-    window.localStorage.setItem(ATTENTION_DISMISSED_KEY, '{broken');
-    const answers = { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } };
-    const app = harness({ answers });
-    app.panelInfo.set({ activePanelId: PANEL_ID });
-    let page = await mount(React.createElement(app.Page));
-    try {
-      await settle(); await settle(); await settle();
-      const before = $$('.rssh-furnace-count').map(node => node.textContent);
-      const control = $('.rssh-furnace-attention-dismiss');
-      assert.ok(control, 'the attention list has a close control despite malformed old storage');
-      assert.equal(control.textContent, '关闭');
-      assert.equal(control.getAttribute('aria-label'), '关闭待处理提示');
-      assert.equal(control.title, '关闭待处理提示');
-      assert.equal($$('.rssh-furnace-attention-row').length, 3);
-      await click(control);
-      assert.equal($('.rssh-furnace-attention-row'), null, 'closing hides every attention row');
-      assert.equal($$('.rssh-furnace-section').some(node => text('h2', node) === '待处理'), false, 'and the whole section, its heading too');
-      assert.deepEqual($$('.rssh-furnace-count').map(node => node.textContent), before, 'the header still reports the same pending count');
-      assert.match(before[1], /^2 待处理$/, 'the count is not hidden with the list');
-      const stored = JSON.parse(window.localStorage.getItem(ATTENTION_DISMISSED_KEY));
-      assert.deepEqual(stored, attentionItems(snapshot(), null).map(attentionItemKey), 'the close remembers the exact occurrences shown');
-      await page.unmount(); page = null;
-      page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
-      assert.equal($('.rssh-furnace-attention-dismiss'), null, 'the closed list stays hidden after a remount');
-      assert.equal($$('.rssh-furnace-attention-row').length, 0);
-      const subset = snapshot(); subset.attention = { ...subset.attention, waiting: [] }; subset.attentionCount = 2;
-      answers.overviewSnapshot = subset;
-      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
-      assert.equal($('.rssh-furnace-attention-dismiss'), null, 'a remaining closed subset stays hidden');
-      const fresh = snapshot(); fresh.attention = { ...fresh.attention, waiting: [...fresh.attention.waiting, { ...fresh.attention.waiting[0], sessionId: 'acp_new', dshSessionId: 'dsh-new' }] }; fresh.attentionCount = 3;
-      answers.overviewSnapshot = fresh;
-      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
-      assert.ok($('.rssh-furnace-attention-dismiss'), 'a new attention item opens the list again');
-      assert.equal($$('.rssh-furnace-attention-row').length, 4);
-      await click($('.rssh-furnace-attention-dismiss'));
-      assert.equal(JSON.parse(window.localStorage.getItem(ATTENTION_DISMISSED_KEY)).length, 4, 'closing again remembers all occurrences then shown');
-      const empty = snapshot(); empty.attention = { waiting: [], failed: [], unreachable: [] }; empty.attentionCount = 0;
-      answers.overviewSnapshot = empty;
-      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
-      assert.equal(window.localStorage.getItem(ATTENTION_DISMISSED_KEY), null, 'an empty attention list clears a previous dismissal');
-      answers.overviewSnapshot = snapshot();
-      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
-      assert.ok($('.rssh-furnace-attention-dismiss'), 'after it was empty, the same alert can be shown again');
-    } finally { if (page) await page.unmount(); window.localStorage.removeItem(ATTENTION_DISMISSED_KEY); }
-  });
 } else {
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);

@@ -20,7 +20,7 @@ import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
 export { messages };
 import { PANEL_ID, RANGES, takeSnapshot, takeResources, shouldReadResources, resourceBars, resourceView, chartModel, turnHistogram, histogramTotal, histogramPeak, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, breakdownRows,
-  headerCounts, hostName, hostNames, hostStanding, rowSessionId, attentionItems, attentionItemKey, attentionDismissed, ATTENTION_DISMISSED_KEY, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
+  hostName, hostNames, hostStanding, rowSessionId, runningProgress, dayLabel, minutesAgo, agentOrder, pendingRetryDelay } from './furnace-model.js';
 
 // The charts use only these controllers and the tooltip; legends, labels and the live data stay ordinary DOM text.
 Chart.register(DoughnutController, ArcElement, BarController, BarElement, LineController, LineElement, PointElement, CategoryScale, LinearScale, Tooltip, MatrixController, MatrixElement);
@@ -34,13 +34,6 @@ const agentStyle = index => ({ '--fx-agent-color': agentColor(index) });
 const timeText = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const elapsedText = ms => { const total = Math.round(ms / 1000); return total < 60 ? `${total}s` : total < 3600 ? `${Math.floor(total / 60)}m ${total % 60}s` : `${Math.floor(total / 3600)}h ${Math.floor(total % 3600 / 60)}m`; };
 const stopReasonText = (reason, t) => ['end_turn', 'error', 'cancelled', 'aborted'].includes(reason) ? t(`furnace.stopReason.${reason}`) : typeof reason === 'string' && reason ? reason : t('furnace.stopReason.other');
-function readDismissedAttention() {
-  try { const value = JSON.parse(window.localStorage.getItem(ATTENTION_DISMISSED_KEY) || '[]'); return Array.isArray(value) ? value.filter(key => typeof key === 'string').slice(0, 64) : []; }
-  catch { return []; }
-}
-function writeDismissedAttention(keys) {
-  try { if (keys.length) window.localStorage.setItem(ATTENTION_DISMISSED_KEY, JSON.stringify(keys)); else window.localStorage.removeItem(ATTENTION_DISMISSED_KEY); } catch {}
-}
 
 // One clock per page. Its value is handed to the few components that show moving relative times, so the tick does not
 // redraw the statistics, the tables and the chart once a second while the reading itself has not changed.
@@ -76,9 +69,8 @@ function Segmented({ options, value, onChange, label, words }) {
 const RangeControl = ({ range, onChange, t }) => h(Segmented, { options: RANGES, value: range, onChange, label: t('furnace.rangeLabel'),
   words: RANGES.map(name => t(`furnace.range.${name}`)) });
 
-function Section({ title, children, action }) {
-  return h('section', { className: 'rssh-furnace-section' },
-    action ? h('div', { className: 'rssh-furnace-section-head' }, h('h2', null, title), action) : h('h2', null, title), children);
+function Section({ title, children }) {
+  return h('section', { className: 'rssh-furnace-section' }, h('h2', null, title), children);
 }
 
 function Skeleton() {
@@ -92,23 +84,6 @@ function Skeleton() {
       h('div', { className: 'rssh-fx-skeleton', style: { height: 5 } }),
       h('div', { className: 'rssh-fx-skeleton', style: { width: '44%', height: 22 } })))),
     h('div', { className: 'rssh-fx-skeleton', style: { width: '100%', height: 74 } }));
-}
-
-/** What needs a person: each row names the thing and opens its Session, or says why there is nothing to open. */
-function Attention({ items, t, open }) {
-  const now = useNow();
-  return h('div', { className: 'rssh-furnace-attention' }, items.map(item => {
-    const detail = item.kind === 'waiting' && Number.isSafeInteger(item.since) ? t('furnace.attention.waitingDetail', { tool: item.waitingFor || '—', waiting: elapsedText(Math.max(0, now - item.since)) })
-      : item.kind === 'failed' ? t('furnace.attention.failedDetail', { reason: stopReasonText(item.reason, t) }) : t('furnace.attention.unreachableDetail');
-    const target = rowSessionId(item);
-    return h('div', { key: `${item.kind}:${item.sessionId || item.profileId}`, className: 'rssh-furnace-attention-row', 'data-kind': item.kind },
-      h('div', { className: 'rssh-furnace-attention-text' },
-        h('span', { className: 'rssh-furnace-attention-kind' }, t(`furnace.attention.${item.kind}`)),
-        item.kind === 'unreachable' ? h('span', { className: 'rssh-furnace-attention-title' }, hostName(item))
-          : h(SessionTitle, { title: item.title, t, className: 'rssh-furnace-attention-title' }),
-        h('span', { className: 'rssh-furnace-attention-detail' }, detail)),
-      target ? h(ui.Button, { size: 'sm', variant: 'ghost', onClick: () => open(target) }, t('furnace.attention.open')) : null);
-  }));
 }
 
 function ResourceRow({ name, part, t }) {
@@ -632,14 +607,12 @@ export function createFurnacePage(ctx) {
     const t = useT();
     const theme = React.useSyncExternalStore(subscribeTheme, themeRevision);
     const visible = React.useSyncExternalStore(ctx.layout.panelInfo.subscribe, () => ctx.layout.panelInfo.getSnapshot().activePanelId === PANEL_ID);
-    const viewed = React.useSyncExternalStore(ctx.uiSession.adapter.current.subscribe, () => ctx.uiSession.adapter.current.getSnapshot().key || '');
     const [range, setRange] = React.useState(RANGES.at(-1));
     const [attempt, setAttempt] = React.useState(0);
     const [snapshot, setSnapshot] = React.useState(null);
     const [failure, setFailure] = React.useState(null);
     const [resources, setResources] = React.useState({});
     const [actions, setActions] = React.useState({});
-    const [dismissedAttention, setDismissedAttention] = React.useState(readDismissedAttention);
     const held = React.useRef(resources), asking = React.useRef(new Set()), shown = React.useRef(false), snapshots = React.useRef(new Map());
     held.current = resources;
 
@@ -692,16 +665,9 @@ export function createFurnacePage(ctx) {
         }, () => { asking.current.delete(host.id); });
       }
     }, [visible, snapshot]);
-    // A dismissal only covers the occurrences it was asked to close. When there is nothing left to need a person the next occurrence must be able to speak again.
-    React.useEffect(() => {
-      if (!snapshot || !dismissedAttention.length) return;
-      if (!attentionItems(snapshot, '').length) { setDismissedAttention([]); writeDismissedAttention([]); }
-    }, [snapshot, dismissedAttention]);
     if (!visible && !snapshot) return null;
     const switching = snapshot ? snapshot.range !== range : false;
-    const counts = snapshot ? { ...headerCounts(snapshot), online: snapshot.hosts.filter(host => hostStanding(host, held.current[host.id]) === 'online').length } : null;
-    const items = snapshot ? attentionItems(snapshot, viewed) : [];
-    const attentionClosed = attentionDismissed(items, dismissedAttention);
+    const counts = snapshot ? { running: snapshot.running.length, online: snapshot.hosts.filter(host => hostStanding(host, held.current[host.id]) === 'online').length } : null;
     const names = hostNames(snapshot);
     // What an action failed with, as words — an error object's own message when it has one.
     const report = (host, patch) => setActions(current => ({ ...current, [host.id]: { ...(current[host.id] || {}), ...patch,
@@ -713,19 +679,12 @@ export function createFurnacePage(ctx) {
       if (taken) setResources(current => ({ ...current, [host.id]: { ...taken, at: Date.now() } })); else report(host, { error: formatError(result) });
       report(host, { refreshing: false });
     };
-    const dismissAttention = () => {
-      const keys = items.map(attentionItemKey).filter(Boolean);
-      if (!keys.length) return;
-      setDismissedAttention(keys); writeDismissedAttention(keys);
-    };
-
     return h('main', { className: 'rssh-furnace', 'aria-label': t('furnace.title'), 'aria-busy': switching ? 'true' : undefined },
       h(ThemeContext.Provider, { value: theme }, h(NowTicker, { visible }, h('div', { className: 'rssh-furnace-inner' },
         h('header', { className: 'rssh-furnace-head' },
           h('h1', { className: 'rssh-furnace-title' }, t('furnace.title')),
           counts ? h('div', { className: 'rssh-furnace-counts' },
             h('span', { className: 'rssh-furnace-count', 'data-tone': 'running', 'data-zero': counts.running === 0 ? 'true' : undefined }, h('b', null, counts.running), ' ', t('furnace.header.running')),
-            h('span', { className: 'rssh-furnace-count', 'data-tone': counts.pending ? 'error' : undefined, 'data-zero': counts.pending === 0 ? 'true' : undefined }, h('b', null, counts.pending), ' ', t('furnace.header.pending')),
             h('span', { className: 'rssh-furnace-count', 'data-tone': counts.online ? 'done' : undefined, 'data-zero': counts.online === 0 ? 'true' : undefined }, h('b', null, counts.online), ' ', t('furnace.header.online'))) : null,
           h('span', { className: 'rssh-furnace-spacer' }),
           h(RangeControl, { range, onChange: setRange, t }),
@@ -738,7 +697,6 @@ export function createFurnacePage(ctx) {
           : h(React.Fragment, null,
             snapshot.pending ? h('p', { className: 'rssh-furnace-note', role: 'status' }, t('furnace.pendingReading', { n: snapshot.pending })) : null,
             snapshot.stats?.unavailable ? h('p', { className: 'rssh-furnace-note' }, t('furnace.unavailable', { n: snapshot.stats.unavailable })) : null,
-            items.length && !attentionClosed ? h(Section, { title: t('furnace.attention.title'), action: h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-furnace-attention-dismiss', 'aria-label': t('furnace.attention.dismissLabel'), title: t('furnace.attention.dismissLabel'), onClick: dismissAttention }, h(NativeIcon, { name: 'close', size: 14 }), t('furnace.attention.dismiss')) }, h(Attention, { items, t, open })) : null,
             h(Section, { title: t('furnace.hosts.title') },
               snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, onRefresh: refresh,
                 refreshing: actions[host.id]?.refreshing === true, actionError: actions[host.id]?.error || null })))

@@ -38,7 +38,7 @@ export function hostNames(snapshot) {
 
 /** The Host's answer as the page takes it, or null when it is not an answer the page can show. */
 export function takeSnapshot(result) {
-  if (result?.ok !== true || !Array.isArray(result.hosts) || !Array.isArray(result.running) || !Array.isArray(result.recent) || !result.attention
+  if (result?.ok !== true || !Array.isArray(result.hosts) || !Array.isArray(result.running) || !Array.isArray(result.recent)
     || !Number.isSafeInteger(result.generatedAt) || !RANGES.includes(result.range)) return null;
   return result;
 }
@@ -164,12 +164,6 @@ export function breakdownRows(stats, by) {
     asks: group.asks || 0, averageMs: nonnegative(group.durations?.averageMs), tokens: tokenParts(group.tokens) })).sort((left, right) => right.turns - left.turns || (left.key < right.key ? -1 : 1));
 }
 
-/** The count of what is on the page's header: Sessions running, items needing a person, hosts online. */
-export function headerCounts(snapshot) {
-  return { running: snapshot.running.length, pending: snapshot.attentionCount || 0,
-    online: snapshot.hosts.filter(host => host.state === 'online').length };
-}
-
 /** A host's name as the page shows it. */
 export function hostName(host) {
   return typeof host?.name === 'string' && host.name ? host.name : host?.host || host?.id || '';
@@ -178,28 +172,6 @@ export function hostName(host) {
 /** The session a row opens, or null when the Host named none. */
 export function rowSessionId(row) {
   return typeof row?.dshSessionId === 'string' && row.dshSessionId ? row.dshSessionId : null;
-}
-
-/** The items that need a person, the one being viewed left out — its own conversation asks for the answer itself. */
-export function attentionItems(snapshot, viewedSessionId) {
-  const all = [...(snapshot?.attention?.waiting || []), ...(snapshot?.attention?.failed || []), ...(snapshot?.attention?.unreachable || [])];
-  return all.filter(item => item.kind !== 'waiting' || rowSessionId(item) !== viewedSessionId);
-}
-
-/** Local-only memory of a manually closed "Needs you" list; kept across page remounts. */
-export const ATTENTION_DISMISSED_KEY = 'remote-acp.furnace.attention-dismissed.v1';
-
-/** The identity of one attention row: the occurrence time separates a later approval or failure for the same Session. */
-export function attentionItemKey(item) {
-  if (!item || typeof item !== 'object' || typeof item.kind !== 'string' || !item.kind) return '';
-  const occurrence = item.kind === 'waiting' ? item.since : item.kind === 'failed' ? item.at : null;
-  return JSON.stringify([item.kind, String(item.sessionId || ''), String(item.profileId || ''), Number.isSafeInteger(occurrence) ? occurrence : null]);
-}
-/** Whether every item on display was covered by the last manual close; an empty list is never dismissed. */
-export function attentionDismissed(items, dismissed) {
-  if (!Array.isArray(items) || !items.length || !Array.isArray(dismissed) || !dismissed.length) return false;
-  const keys = new Set(dismissed);
-  return items.every(item => { const key = attentionItemKey(item); return !!key && keys.has(key); });
 }
 
 /** Which of a running Session's words are shown: what it is doing, and for how long. */
