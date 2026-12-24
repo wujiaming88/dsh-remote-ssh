@@ -18,8 +18,9 @@ export function queueAttachment(file = {}) {
   const bytes = file.size ?? file.bytes;
   const size = Number.isFinite(bytes) && bytes >= 0 ?
     bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB` : '';
-  // Queue records carry metadata, NOT an authorized image resource. Do not use
-  // remotePath, URL, previewUrl or mimeType as an image URL.
+  // Queue records carry only metadata, never a URL. remotePath, URL, previewUrl
+  // and mimeType are not image sources; the view asks sentImageURL for its
+  // scoped authorized route instead.
   return {name, size, image: file.type === 'image'};
 }
 

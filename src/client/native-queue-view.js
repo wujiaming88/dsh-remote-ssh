@@ -1,9 +1,9 @@
 // COPY/ADAPT: DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/queue/QueueDock.tsx
 // and QueueDock.module.css, with dsh-client-ui-primitives/src/client/InlineEditor.tsx
 // and InlineEditor.module.css for the row's editor (MIT). Props-only remote snapshot;
-// atomic edit/remove/promote. Not copied: image thumbnails (.thumb — a queue record
-// carries metadata, not an authorized image resource) and local pending rows
-// (.pendingRow — the plugin queues only what the Host reports).
+// atomic edit/remove/promote. Image thumbnails use .thumb's 24×24 rule; the URL is
+// the Host-authorized message-image route for the queued turn, not a metadata URL.
+// Not copied: local pending rows (.pendingRow — the plugin queues only what the Host reports).
 // Re-read in 3.0.0-rc.151 (lifecycle batch 3): the header's count is the app's own words (QueueDock.tsx:204, `queue.count`:
 // 「{n} 条排队消息」), and each action of a row is explained by the app's Tooltip — a bubble after 500 ms of hover or a keyboard focus
 // (QueueDock.tsx:263-344), the plugin's copy of it in native-overlays.js — in place of a `title`. As in the app, a hint for a button that
@@ -11,6 +11,7 @@
 import React from 'react';
 import {h,NativeIcon,ui} from './shared.js';
 import {queueRows,queuePresentation,queueAttachment,queueSendNowFailureKey,queueSendNowShortKey} from './native-queue-model.js';
+import {sentImageURL} from './sent-attachments-model.js';
 
 // InlineEditor.tsx: an autofocused textarea that grows with its text up to six lines, then
 // scrolls. Enter saves, Shift+Enter breaks the line, Enter during IME composition does
@@ -38,14 +39,28 @@ function InlineEditor({value,label,onChange,onSave,onCancel,disabled,className})
     }});
 }
 
-function QueueAttachment({file,t}) {
+function QueueThumb({context,turnId,index,label}) {
+  const load=context?.loadImage,src=context&&turnId?sentImageURL(context,turnId,index):null;
+  const [url,setUrl]=React.useState(()=>src?load?.peek?.(src)||null:null);
+  React.useEffect(()=>{
+    let live=true;
+    if(!src||!load){setUrl(null);return;}
+    const cached=load.peek?.(src);setUrl(cached||null);
+    if(cached)return;
+    load(src).then(value=>{if(live)setUrl(value);},()=>{if(live)setUrl(null);});
+    return ()=>{live=false;};
+  },[src,load]);
+  return url?h('img',{className:'rssh-native-queue-thumb',src:url,alt:label,decoding:'async',onError:()=>setUrl(null)}):h('span',{className:'rssh-native-queue-thumb','aria-hidden':true});
+}
+function QueueAttachment({file,t,context,turnId,index}) {
   const view=queueAttachment(file),name=view.name||t(view.image?'acp.imageAttachment':'acp.fileAttachment');
-  return h('span',{className:'rssh-native-queue-file',title:view.image?`${name} · ${t('acp.queueImageMetadata')}`:name},
-    h('span',{className:'rssh-native-queue-fileIcon','aria-hidden':true},h(NativeIcon,{name:view.image?'image':'file',size:16})),
+  if(view.image)return h(QueueThumb,{context,turnId,index,label:name});
+  return h('span',{className:'rssh-native-queue-file',title:name},
+    h('span',{className:'rssh-native-queue-fileIcon','aria-hidden':true},h(NativeIcon,{name:'file',size:16})),
     h('span',{className:'rssh-native-queue-fileName'},name),
     view.size?h('span',{className:'rssh-native-queue-fileSize'},view.size):null);
 }
-export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNowReason='',onRemove,onEdit,onSendNow,t,notify}) {
+export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNowReason='',onRemove,onEdit,onSendNow,t,notify,imageContext=null}) {
   const rows=queueRows(items),[collapsed,setCollapsed]=React.useState(true),[busy,setBusy]=React.useState(null);
   const [busyKind,setBusyKind]=React.useState(null),[error,setError]=React.useState(null);
   const [editing,setEditing]=React.useState(null);
@@ -84,7 +99,7 @@ export function NativeQueueView({items=[],disabled=false,canSendNow=false,sendNo
         const rowEditing=editing?.requestId===row.requestId;
         return h('li',{key:row.requestId,className:'rssh-native-queue-row','data-editing':rowEditing?'':undefined,'aria-busy':busy===row.requestId},
           rows.length===1?h('span',{className:'rssh-native-queue-lead'},h(NativeIcon,{name:'queue',size:14})):null,
-          Array.isArray(row.attachments)&&row.attachments.length?h('span',{className:'rssh-native-queue-attachments'},row.attachments.map((file,index)=>h(QueueAttachment,{key:index,file,t}))):null,
+          Array.isArray(row.attachments)&&row.attachments.length?h('span',{className:'rssh-native-queue-attachments'},row.attachments.map((file,index)=>h(QueueAttachment,{key:index,file,t,context:imageContext,turnId:row.turnId,index}))):null,
           rowEditing?h('div',{className:'rssh-native-queue-editor'},
             h(InlineEditor,{className:'rssh-native-queue-editor-input',value:editing.text,label:t('acp.queueEdit'),disabled:disabled||!!busy,
               onChange:text=>setEditing(current=>current&&current.requestId===row.requestId?{...current,text}:current),

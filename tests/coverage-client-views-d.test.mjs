@@ -1064,6 +1064,24 @@ if (!installed || !uiDeps) {
       assert.deepEqual(loads.slice(1), ['invalidated /remote-ssh/v3/message-image?id=ctx1&dshSessionId=dsh1&turnId=t1&index=0', '/remote-ssh/v3/message-image?id=ctx1&dshSessionId=dsh1&turnId=t1&index=0'], 'the old address is dropped and asked for again');
     } finally { await page.unmount(); }
   });
+  test('a steered message asks for its own request-scoped image identity, not the active prompt', async () => {
+    const loads = []; let finish = () => {};
+    const loadImage = src => { loads.push(src); return new Promise(resolve => { finish = resolve; }); };
+    loadImage.peek = () => null; loadImage.invalidate = () => {};
+    const base = { turnId: 't1', attachments: [{ type: 'image', name: 'steered.png' }] };
+    answer('messageAttachments', { ok: true, status: 'available', attachments: [{ index: 0, type: 'image', status: 'available', mimeType: 'image/png' }] });
+    const page = await mount(SentAttachments, { item: { ...base, delivery: 'steered', requestId: 'req-1' }, context: { ...context, loadImage }, phase: 'p', t });
+    try {
+      assert.deepEqual(asked('messageAttachments'), [{ id: 'ctx1', dshSessionId: 'dsh1', turnId: 't1', steerRequestId: 'req-1' }], 'the steered request identity is sent with the message identity');
+      await act(async () => { await sleep(5); });
+      assert.equal(loads[0], '/remote-ssh/v3/message-image?id=ctx1&dshSessionId=dsh1&turnId=t1&index=0&steerRequestId=req-1', 'the image URL is request-scoped too');
+      finish('blob:steered'); await act(async () => { await sleep(5); });
+      assert.equal(page.container.querySelector('img').getAttribute('src'), 'blob:steered');
+    } finally { await page.unmount(); }
+    answer('messageAttachments', { ok: true, status: 'available', attachments: [] });
+    const noRequest = await mount(SentAttachments, { item: { ...base, delivery: 'steered', requestId: '' }, context: { ...context, loadImage }, phase: 'p', t });
+    try { await act(async () => { await sleep(5); }); assert.deepEqual(asked('messageAttachments').at(-1), { id: 'ctx1', dshSessionId: 'dsh1', turnId: 't1' }, 'without a request identity no steer identity is invented'); } finally { await noRequest.unmount(); }
+  });
   test('while the Host has the images still pending, or could not give them, the message offers to ask again, and asking again is one more request', async () => {
     const loadImage = src => new Promise(() => {}); loadImage.peek = () => null; loadImage.invalidate = () => {};
     const item = { turnId: 't1', attachments: [{ type: 'image', name: 'a.png' }] };

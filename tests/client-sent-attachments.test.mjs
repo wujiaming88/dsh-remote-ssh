@@ -4,12 +4,14 @@ import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import {transform} from 'esbuild';
 import {sentAttachmentKey,sentImageURL,sentImagePresentation,sentAttachmentName,sentImagePreview,shouldLoadSentAttachments} from '../src/client/sent-attachments-model.js';
+import {safeImagePreviewURL} from '../src/client/attachments-model.js';
 const context={id:'acp:1',dshSessionId:'session-1'},turn='turn-1';
 const file={type:'image',name:'attachment',mimeType:'image/png'};
 const available={ok:true,status:'available',attachments:[{type:'image',index:0,mimeType:'image/png',status:'available',url:'https://untrusted.invalid/track'}]};
 
 test('sent image identity requires the native session, ACP session and exact turn',()=>{
   assert.equal(sentAttachmentKey(context,turn),'["acp:1","session-1","turn-1"]');
+  assert.equal(sentAttachmentKey(context,turn,'req-1'),'["acp:1","session-1","turn-1","req-1"]');
   for(const [value,id] of [[null,turn],[{id:'a'},turn],[context,null]])assert.equal(sentAttachmentKey(value,id),null);
   assert.equal(sentImageURL(context,turn,-1),null);assert.equal(sentImageURL(context,turn,16),null);
 });
@@ -20,8 +22,22 @@ test('sent image URLs are constructed from scoped identities, never borrowed fro
   assert.equal(url.origin,'http://localhost');assert.equal(url.pathname,'/remote-ssh/v3/message-image');
   assert.equal(url.searchParams.get('id'),'acp:1');assert.equal(url.searchParams.get('dshSessionId'),'session-1');
   assert.equal(url.searchParams.get('turnId'),turn);assert.equal(url.searchParams.get('index'),'0');
+  const steered=sentImagePresentation(file,0,available,context,turn,'req-1');
+  assert.equal(new URL(steered.src,'http://localhost').searchParams.get('steerRequestId'),'req-1');
+  assert.equal(sentImagePresentation(file,0,available,context,turn).src,sentImageURL(context,turn,0));
   const escaped=sentImageURL({...context,id:'../?id=other&x=1'},'turn&index=9',1);
   assert.equal(new URL(escaped,'http://localhost').searchParams.get('id'),'../?id=other&x=1');
+});
+test('the preview URL accepts only the optional, bounded steered request identity',()=>{
+  const base='http://localhost/remote-ssh/v3/message-image?id=acp%3A1&dshSessionId=session-1&turnId=turn-1&index=0';
+  const origin='http://localhost/';
+  assert.equal(typeof safeImagePreviewURL(base,origin),'string');
+  assert.equal(typeof safeImagePreviewURL(base+'&steerRequestId=req-1',origin),'string');
+  assert.equal(safeImagePreviewURL(base+'&steerRequestId=',origin),null);
+  assert.equal(safeImagePreviewURL(base+'&steerRequestId=req-1&steerRequestId=req-2',origin),null);
+  assert.equal(safeImagePreviewURL(base+'&steerRequestId='+'x'.repeat(201),origin),null);
+  assert.equal(safeImagePreviewURL(base+'&steerRequestId=req-1&extra=1',origin),null);
+  assert.equal(safeImagePreviewURL(base+'&steerRequestId=req-1&index=1',origin),null);
 });
 test('pending, missing, denied and invalid resources are explicit, never rendered as fabricated images',()=>{
   assert.equal(sentImagePresentation(file,0,null,context,turn).status,'loading');
@@ -68,7 +84,10 @@ test('sent renderer aborts old requests, ignores token deltas and provides reado
   parse(transcript,{ecmaVersion:'latest',sourceType:'module'});
   assert.match(source,/live=false;controller.abort\(\)/);
   assert.match(source,/if\(live\)setLoaded\(\{key,response\}\)/);
-  assert.match(source,/\[key,hasImages,phase,attempt\]/);
+  assert.match(source,/\[key,hasImages,phase,attempt,steerRequestId\]/);
+  assert.match(source,/item\.delivery==='steered'/);
+  assert.match(source,/api\('messageAttachments',\{[^\n]*steerRequestId/);
+  assert.match(source,/sentImagePresentation\(file,index,response,context,item\.turnId,steerRequestId\)/);
   assert.match(source,/loaded\?\.key===key\?loaded.response:null/);
   assert.match(source,/h\(ImagePreviewModal/);assert.match(view,/loading:'lazy'/);
   // Pending always has an explicit recovery path; no session-wide polling.

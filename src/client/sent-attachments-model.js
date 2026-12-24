@@ -9,24 +9,26 @@ export const isSentImage=file=>file?.type==='image';
  * @param resource what the loader has given so far, or nothing yet
  */
 export const sentImagePreview=(resource,src,attempt,load)=>resource&&resource.src===src&&resource.attempt===attempt&&resource.load===load?resource.url:null;
-export function sentAttachmentKey(context,turnId) {
+export function sentAttachmentKey(context,turnId,steerRequestId) {
   return context?.id&&context?.dshSessionId&&turnId?
-    JSON.stringify([String(context.id),String(context.dshSessionId),String(turnId)]):null;
+    JSON.stringify([String(context.id),String(context.dshSessionId),String(turnId),...(typeof steerRequestId==='string'&&steerRequestId?[steerRequestId]:[])]):null;
 }
 // Construct the one session-scoped endpoint ourselves. Event/response URLs are
 // never navigation targets, and a hash or native storage path is never accepted.
-export function sentImageURL(context,turnId,index) {
+export function sentImageURL(context,turnId,index,steerRequestId) {
   if(!sentAttachmentKey(context,turnId)||!Number.isSafeInteger(index)||index<0||index>=16)return null;
-  return HTTP_BASE+'/message-image?'+new URLSearchParams({id:context.id,dshSessionId:context.dshSessionId,turnId,index:String(index)});
+  const query={id:context.id,dshSessionId:context.dshSessionId,turnId,index:String(index)};
+  if(typeof steerRequestId==='string'&&steerRequestId)query.steerRequestId=steerRequestId;
+  return HTTP_BASE+'/message-image?'+new URLSearchParams(query);
 }
-export function sentImagePresentation(file,index,response,context,turnId) {
+export function sentImagePresentation(file,index,response,context,turnId,steerRequestId) {
   if(!isSentImage(file)||!sentAttachmentKey(context,turnId))return {status:'unavailable'};
   if(!response)return {status:'loading'};
   if(response.status==='pending')return {status:'pending'};
   if(response.ok!==true||response.status!=='available')return {status:'unavailable'};
   const asset=Array.isArray(response.attachments)?response.attachments.find(value=>value?.index===index):null;
   if(!asset||asset.type!=='image'||asset.status!=='available'||!IMAGE_TYPES.has(asset.mimeType))return {status:'unavailable'};
-  const src=sentImageURL(context,turnId,index);
+  const src=sentImageURL(context,turnId,index,steerRequestId);
   return src?{status:'available',src,mimeType:asset.mimeType}:{status:'unavailable'};
 }
 export function sentAttachmentName(file,index,t) {

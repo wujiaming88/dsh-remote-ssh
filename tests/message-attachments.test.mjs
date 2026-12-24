@@ -23,10 +23,10 @@ function fixture({ name = true, prefix = args, busy = false, liveTurn = args.tur
   for (const event of events) state = remoteTurnProjectionDefinition.apply(state, event);
   const calls = { reads: 0, waits: 0, inspect: 0, disposed: 0, records: 0 };
   const options = {
-    record: async input => { calls.records++; if (input.id !== args.id || input.dshSessionId !== args.dshSessionId) throw Object.assign(Error('denied binding'), { code: 'binding_mismatch' }); return { state: { dshSessionId: 'native', pendingTurns: busy ? 1 : 0 }, session: { busy, activeTurn: busy ? { id: liveTurn } : null, turnQueue: queued.map(id => ({ id })) } }; },
+    record: async input => { calls.records++; if (input.id !== args.id || input.dshSessionId !== args.dshSessionId) throw Object.assign(Error('denied binding'), { code: 'binding_mismatch' }); return { state: { dshSessionId: 'native', pendingTurns: busy ? 1 : 0 }, session: { busy, activeTurn: busy ? { id: liveTurn } : null, turnQueue: queued.map(value => typeof value === 'string' ? { id: value } : value) } }; },
     recorder: { stateOf: () => state, waitForSession: async () => { calls.waits++; } },
     // The app's session query as DSH 0.3.0 has it: an observation leases the Session's data and is disposed by its reader.
-    query: { observeSession: async sid => { calls.inspect++; assert.equal(sid, 'native'); return { data: native, [Symbol.dispose]: () => { calls.disposed++; } }; }, readEvent: async request => { assert.deepEqual(request, { sessionId: 'native', seq: 1, before: 0, after: 0 }); return { session: { id: 'native' }, target: structuredClone(events[1]) }; } },
+    query: { observeSession: async sid => { calls.inspect++; assert.equal(sid, 'native'); return { data: native, [Symbol.dispose]: () => { calls.disposed++; } }; }, readEvent: async request => { assert.equal(request.sessionId, 'native'); assert.equal(request.before, 0); assert.equal(request.after, 0); return { session: { id: 'native' }, target: structuredClone(events.find(event => event.seq === request.seq)) }; } },
     approvedFork: () => proof,
     attachments: { readImage: async supplied => { calls.reads++; assert.deepEqual(supplied, image); return { ref: image, data: bytes }; } },
   };
@@ -68,6 +68,62 @@ test('unknown and not-yet-recorded messages distinguish unavailable and pending'
   assert.equal((await fixture({ hasMessage: false, queued: [args.turnId] }).service.list(args)).status, 'pending');
   const f = fixture(); f.options.query = undefined;
   assert.equal((await createMessageAttachments(f.options).list(args)).reason, 'native_query_unavailable');
+});
+
+test('a live queued turn serves its Host-owned image bytes before the native message exists', async () => {
+  const data = bytes.toString('base64');
+  const f = fixture({ hasMessage: false, queued: [{ id: args.turnId, prompt: [
+    { type: 'file', name: 'notes.txt', mimeType: 'text/plain' },
+    { type: 'image', name: '排队截图.png', mimeType: 'image/png', data },
+  ] }] });
+  const url = '/remote-ssh/v3/message-image?id=acp&dshSessionId=native&turnId=turn&index=1';
+  const listed = await f.service.list(args);
+  assert.equal(listed.status, 'available');
+  assert.deepEqual(listed.attachments, [{ type: 'image', index: 1, name: '排队截图.png', mimeType: 'image/png', bytes: bytes.length, status: 'available', url, thumbnailUrl: url }]);
+  assert.doesNotMatch(JSON.stringify(listed), /iVBORw0KGgo|base64/);
+  assert.equal(f.calls.waits, 0); assert.equal(f.calls.inspect, 0); assert.equal(f.calls.reads, 0);
+  const got = await f.service.read({ ...args, index: 1 });
+  assert.deepEqual(got.data, bytes); assert.equal(got.mimeType, 'image/png'); assert.equal(got.name, '排队截图.png');
+});
+test('queued attachment bytes and kinds are checked, never fabricated', async () => {
+  for (const block of [
+    { type: 'image', name: 'x.svg', mimeType: 'image/svg+xml', data: bytes.toString('base64') },
+    { type: 'image', name: 'bad.png', mimeType: 'image/png', data: 'not-base64' },
+  ]) {
+    const f = fixture({ hasMessage: false, queued: [{ id: args.turnId, prompt: [block] }] });
+    assert.deepEqual(await f.service.list(args), { ok: true, status: 'unavailable', attachments: [{ type: 'image', index: 0, name: 'image', status: 'unavailable', reason: 'invalid_image_reference' }], reason: 'native_images_unavailable' });
+    await assert.rejects(f.service.read({ ...args, index: 0 }), { code: 'image_not_found' });
+    await assert.rejects(f.service.read({ ...args, index: 1 }), { code: 'image_not_found' });
+  }
+});
+test('a steered follow-up is read from its request-scoped native message, never the active prompt', async () => {
+  const f = fixture({ busy: true });
+  const requestId = 'f31274d1-b672-4a49-b91d-dd2f673f9e64';
+  const steeredId = remoteMessageId('native', 'acp', 'turn', `steer:${requestId}`);
+  const steeredRef = { ...ref, name: '追加截图.png' };
+  f.events.push({ seq: 3, type: 'user/message', data: { id: steeredId, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'follow-up' }, { type: 'image', attachment: steeredRef }] } });
+  const baseState = f.options.recorder.stateOf();
+  const state = { ...baseState, messages: { ...baseState.messages, [steeredId]: { turn: 1, ended: true, seq: 3 } } };
+  f.options.recorder.stateOf = () => state;
+  let reads = 0; f.options.attachments.readImage = async supplied => { reads++; assert.equal(supplied.name, '追加截图.png'); return { ref: supplied, data: bytes }; };
+  assert.equal((await f.service.list(args)).attachments[0].name, '截图.png', 'without a steer identity the original prompt is still what it was');
+  const url = '/remote-ssh/v3/message-image?id=acp&dshSessionId=native&turnId=turn&index=0&steerRequestId=' + requestId;
+  const listed = await f.service.list({ ...args, steerRequestId: requestId });
+  assert.equal(listed.status, 'available');
+  assert.deepEqual(listed.attachments, [{ type: 'image', index: 0, name: '追加截图.png', mimeType: 'image/png', width: 1, height: 1, bytes: bytes.length, status: 'available', url, thumbnailUrl: url }]);
+  assert.deepEqual((await f.service.read({ ...args, index: 0, steerRequestId: requestId })).data, bytes);
+  assert.equal(reads, 1);
+  f.options.recorder.stateOf = () => baseState;
+  const pending = await f.service.list({ ...args, steerRequestId: requestId });
+  assert.equal(pending.status, 'pending'); assert.deepEqual(pending.attachments, [], 'the active base prompt is never borrowed for the steered item');
+});
+test('an invalid steered request identity is refused before any lookup, and the image route forwards it', async () => {
+  const f = fixture();
+  for (const steerRequestId of ['', 'x'.repeat(201), 1, null]) await assert.rejects(f.service.list({ ...args, steerRequestId }), { code: 'invalid_message_identity' });
+  assert.equal(f.calls.records, 0); assert.equal(f.calls.waits, 0); assert.equal(f.calls.inspect, 0);
+  let seen; const handler = messageImageHandler({ authorize: (_req, method, identity) => { assert.equal(method, 'messageAttachments'); assert.equal(identity.steerRequestId, 'req-1'); seen = identity; return () => true; }, images: { read: async input => { assert.equal(input.steerRequestId, 'req-1'); return { data: bytes, mimeType: 'image/png', name: '追' }; } } });
+  const res = response(); await handler(request('/remote-ssh/v3/message-image?id=acp&dshSessionId=native&turnId=turn&index=1&steerRequestId=req-1'), res);
+  assert.equal(res.status, 200); assert.equal(seen.steerRequestId, 'req-1'); assert.deepEqual(res.body, bytes);
 });
 
 test('binding and full native message membership reject cross-session and arbitrary references', async () => {

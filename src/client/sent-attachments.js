@@ -60,20 +60,21 @@ export function SentTextFile({file,name,meta,title,sessionId,t}) {
           sourceContext?h(SourceContextBody,{text:view.text,t,name}):h('pre',{className:'rssh-sent-text-preview','aria-label':name},view.text)):null);
 }
 export function SentAttachments({item,context,phase,t}) {
-  const files=Array.isArray(item.attachments)?item.attachments:[],hasImages=files.some(isSentImage),key=sentAttachmentKey(context,item.turnId);
+  const steerRequestId=item.delivery==='steered'&&typeof item.requestId==='string'&&item.requestId?item.requestId:null;
+  const files=Array.isArray(item.attachments)?item.attachments:[],hasImages=files.some(isSentImage),key=sentAttachmentKey(context,item.turnId,steerRequestId);
   const [loaded,setLoaded]=React.useState(null),[attempt,setAttempt]=React.useState(0);
   const previousAttempt=React.useRef(0);
   React.useEffect(()=>{
     if(!hasImages||!shouldLoadSentAttachments(key,loaded,previousAttempt.current,attempt))return;
     previousAttempt.current=attempt;
     let live=true;const controller=new AbortController();
-    api('messageAttachments',{id:context.id,dshSessionId:context.dshSessionId,turnId:item.turnId},controller.signal).then(response=>{
+    api('messageAttachments',{id:context.id,dshSessionId:context.dshSessionId,turnId:item.turnId,...(steerRequestId?{steerRequestId}:{})},controller.signal).then(response=>{
       if(live)setLoaded({key,response});
     });
     return ()=>{live=false;controller.abort();};
     // Lifecycle changes retry pending admission; token deltas never poll metadata.
     // Once available, keep the same images/modal mounted through completion.
-  },[key,hasImages,phase,attempt]);
+  },[key,hasImages,phase,attempt,steerRequestId]);
   if(!files.length)return null;
   const response=loaded?.key===key?loaded.response:null;
   const retryable=hasImages&&key&&response&&(response.ok!==true||['unavailable','pending'].includes(response.status));
@@ -83,7 +84,7 @@ export function SentAttachments({item,context,phase,t}) {
     h('div',{className:'rssh-native-sent-attachmentRow','data-message-attachments':''},files.map((file,index)=>{
       const name=sentAttachmentName(file,index,t),previewable=file?.type==='text'&&typeof file.remotePath==='string'&&file.remotePath.startsWith('/')&&Number.isSafeInteger(file.size)&&file.size>=0&&file.size<=64*1024&&!!context?.dshSessionId;
       return isSentImage(file)?h('div',{key:JSON.stringify([key,index]),className:'rssh-native-image-gallery','data-align':'end'},
-        h(Guard,null,h(SentImage,{name,t,load:context?.loadImage,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId)}))):
+        h(Guard,null,h(SentImage,{name,t,load:context?.loadImage,variant:files.length>1?'tile':'single',presentation:sentImagePresentation(file,index,response,context,item.turnId,steerRequestId)}))):
         previewable?h(SentTextFile,{key:JSON.stringify([file.remotePath,index]),file,name,meta:attachmentFileMeta(name,file.size??file.bytes),sessionId:context.dshSessionId,t,
           title:`${name}\n${file.remotePath}`}):
         h(NativeSentFile,{key:index,name,meta:attachmentFileMeta(name,file.size??file.bytes),
