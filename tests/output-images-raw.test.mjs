@@ -62,7 +62,7 @@ test('an image arrives as its raw bytes in one Buffer of its own size, through o
   assert.equal(result.data.byteLength, PNG.length); assert.equal(result.data.buffer.byteLength, PNG.length, 'one allocation of exactly the image, not a view of a larger one');
   assert.equal(f.calls.ssh, 1); assert.equal(f.calls.opens, 1);
   assert.ok(!f.commands[0].includes('base64') && !f.commands[0].includes('b64'), 'nothing is encoded');
-  assert.match(f.commands[0], /python3 -c '[\s\S]*' 'read' '.*shot\.png' '8388608' '-'$/, 'the remote program is given the operation, the path, the limit and no known version');
+  assert.match(f.commands[0], /python3 -c '[\s\S]*' 'read' '.*shot\.png' '52428800' '-'$/, 'the remote program is given the operation, the path, the limit and no known version');
   assert.equal(f.commands[0].split('shot.png').length, 2, 'the path is named once, as an argument');
   let ended; const res = { headersSent: false, writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { ended = body; } };
   const req = Object.assign(new EventEmitter(), { method: 'GET', url: '/remote-ssh/v3/output-image?' + new URLSearchParams(baseArgs()) });
@@ -135,7 +135,7 @@ test('with a cache, one image read by many requests at once costs one connection
   assert.deepEqual(cache.metrics(), { hits: 0, misses: 3, loads: 1, joined: 2, unchanged: 0, failures: 0, aborted: 0, evicted: 0, tooLarge: 0, invalidations: 0, entries: 1, bytes: PNG.length, inflight: 0 });
   assert.strictEqual(await service.read(args), reads[0]); assert.equal(f.calls.ssh, 1, 'fresh: no connection'); assert.equal(cache.metrics().hits, 1);
   clock += 1001; assert.strictEqual(await service.read(args), reads[0]);
-  assert.equal(f.calls.ssh, 2, 'stale: one connection to ask about the file'); assert.match(f.commands[1], /'8388608' '\d+:\d+'$/, 'asked about the version read before');
+  assert.equal(f.calls.ssh, 2, 'stale: one connection to ask about the file'); assert.match(f.commands[1], /'52428800' '\d+:\d+'$/, 'asked about the version read before');
   assert.equal(cache.metrics().unchanged, 1); assert.equal(cache.metrics().entries, 1); assert.equal(cache.metrics().bytes, PNG.length);
   // The file changed: it is read again, whole, and what was kept is replaced.
   clock += 1001; const changed = Buffer.concat([PNG, Buffer.from([1])]); await writeFile(path, changed);

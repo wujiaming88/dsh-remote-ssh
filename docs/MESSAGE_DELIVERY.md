@@ -69,7 +69,7 @@ queue、prompt、steer 共用 Host 授权、远端引用校验和 native admissi
 - 队列实际由独立远端 owner 持有，不依赖网页或本机 Host 存活；SSH/Host 恢复后重新附着同一 owner。
 - queue/updateQueued/promoteQueued/removeQueued/steer 通过 durable broker 的操作日志、参数摘要、稳定 operation ID 和 query-first 协议恢复。并发同 ID 请求共享完整 receipt 与 authoritative state 同步门。
 - 自动 tool-boundary 注入（`later` 或回退 `now`）与显式 `now` 注入共用同一 steering 并发保护；手动“立即发送”遇到同一 requestId 的自动注入时会等待并复用同一个 steer，不会重复发送。队列 drain 在注入 ACK 期间暂停，避免同一 requestId 又被当成独立 turn 启动。tool 追踪只针对当前根 session、无 parentToolCallId 的前台工具。
-- `queuedMessages` 快照与 `queue_snapshot` 事件只包含未开始项。容量为 **32 条 / 32 MiB**，每条预览最多 **4096 字符**，有明确截断标志；实际执行内容不截断。浏览器忽略比最新队列状态更旧的 HTTP 快照。
+- `queuedMessages` 快照与 `queue_snapshot` 事件只包含未开始项。容量为 **32 条 / 96 MiB**（容纳一条 50 MiB 图片经 base64 编码后的 66.7M 字符及消息外壳），每条预览最多 **4096 字符**，有明确截断标志；实际执行内容不截断。浏览器忽略比最新队列状态更旧的 HTTP 快照。
 - 为保持幂等，queue 和 steer 各最多保留 **512** 个请求身份；达到限制明确拒绝，不淘汰后重新执行。
 - 发送 steer 前捕获原 turn；即使 prompt 先完成，也等待已发 steer 的有限时 ACK 再记 stop/启动下一轮，避免把输入挂到下一轮。
 - steer 结果未知时不重发、不自动排队，不取消仍运行的模型或待审批请求；冻结后续 admission/drain。当前 prompt 真正结束后才进入明确错误状态并撤销未提交队列。

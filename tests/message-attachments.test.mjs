@@ -6,6 +6,7 @@ import { remoteMessageId, remoteTurnProjectionDefinition, RemoteTurnRecorder } f
 import { normalizeAttachments } from '../lib/workspace-backend.js';
 import { nativeContentConverter } from '../lib/native-content.js';
 import { AcpSession } from '../lib/acp.js';
+import { IMAGE_ATTACHMENT_LIMIT } from '../lib/file-attachments.js';
 
 const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
 const ref = { attachmentId: 'sha256:' + 'a'.repeat(64), mediaType: 'image/png', bytes: bytes.length, width: 1, height: 1, name: '截图.png' };
@@ -95,6 +96,15 @@ test('queued attachment bytes and kinds are checked, never fabricated', async ()
     await assert.rejects(f.service.read({ ...args, index: 0 }), { code: 'image_not_found' });
     await assert.rejects(f.service.read({ ...args, index: 1 }), { code: 'image_not_found' });
   }
+});
+test('a queued image at the shared 50 MiB limit is served', async () => {
+  const data = Buffer.alloc(IMAGE_ATTACHMENT_LIMIT).toString('base64');
+  const f = fixture({ hasMessage: false, queued: [{ id: args.turnId, prompt: [{ type: 'image', name: 'big.png', mimeType: 'image/png', data }] }] });
+  const listed = await f.service.list(args);
+  assert.equal(listed.status, 'available');
+  assert.equal(listed.attachments[0].bytes, IMAGE_ATTACHMENT_LIMIT);
+  const got = await f.service.read({ ...args, index: 0 });
+  assert.equal(got.data.length, IMAGE_ATTACHMENT_LIMIT);
 });
 test('a steered follow-up is read from its request-scoped native message, never the active prompt', async () => {
   const f = fixture({ busy: true });

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
 import { createFiles } from '../lib/files.js';
-import { IMAGE_ATTACHMENT_LIMIT, BATCH_ATTACHMENT_LIMIT } from '../lib/file-attachments.js';
+import { IMAGE_ATTACHMENT_LIMIT, BATCH_ATTACHMENT_LIMIT, isCanonicalBase64 } from '../lib/file-attachments.js';
 import { createSshExecutor, error, quote } from '../lib/ssh.js';
 import { normalizeAttachments } from '../lib/workspace-backend.js';
 import { AcpSession } from '../lib/acp.js';
@@ -25,6 +25,11 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const png = size => Buffer.concat([PNG_MAGIC, Buffer.alloc(size - PNG_MAGIC.length, 66)]);
 const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const profile = { id: 'p', name: 'local fixture', host: 'never-connect.invalid', user: 'fixture', authMethod: 'key' };
+
+test('canonical base64 validation is a linear scan with the old acceptance', () => {
+  for (const valid of ['', 'AA==', 'AAA=', 'AAAA']) assert.equal(isCanonicalBase64(valid), true, valid);
+  for (const invalid of ['A', 'AAA', 'AAAA=', 'AA=A', 'A===', '====', 'not-base64', 'AA==AA']) assert.equal(isCanonicalBase64(invalid), false, invalid);
+});
 
 // The Host's own preparePrompt (lib/index.js), run with a real Session file service and a real ACP Session: what the
 // page asks for by path is read by the service, normalized as the Host normalizes it, admitted as the recorder admits
@@ -64,9 +69,9 @@ async function fixture(t) {
   return { root, remote, mirror, commands, files, session, admitted, prepare };
 }
 
-test('a path image and an inline image meet one contract of 2 MiB: what is within it goes whole into the prompt, and what is beyond it is refused by its size before a byte is read', async t => {
+test('a path image and an inline image meet one contract of 50 MiB: what is within it goes whole into the prompt, and what is beyond it is refused by its size before a byte is read', async t => {
   const f = await fixture(t); const limit = IMAGE_ATTACHMENT_LIMIT;
-  assert.equal(limit, 2 * MiB, 'the limit of an image sent to an Agent, inline or by its path');
+  assert.equal(limit, 50 * MiB, 'the limit of an image sent to an Agent, inline or by its path');
   // Exactly the limit, by its path: read whole and admitted whole, and what the Agent is prompted with is the whole image.
   await writeFile(join(f.remote, 'shot.png'), png(limit));
   const taken = await f.prepare([{ path: 'shot.png' }]);
@@ -81,16 +86,16 @@ test('a path image and an inline image meet one contract of 2 MiB: what is withi
   // nobody may read is still said to be too large, not unreadable — and nothing of it reaches the prompt.
   const tooLarge = join(f.remote, 'too-large.png'); await writeFile(tooLarge, png(limit + 1)); await chmod(tooLarge, 0o000);
   const before = f.commands.length;
-  await assert.rejects(f.prepare([{ path: 'too-large.png' }]), { code: 'attachment_too_large', message: 'Image path attachments are limited to 2 MiB' });
+  await assert.rejects(f.prepare([{ path: 'too-large.png' }]), { code: 'attachment_too_large', message: 'Image path attachments are limited to 50 MiB' });
   assert.equal(f.commands.length, before + 1, 'one bounded read, which stated the size and read nothing');
   assert.equal(f.admitted.length, 1, 'nothing beyond the limit reached the prompt');
   // One byte beyond, inline: the same refusal, at the gate every image passes as it enters a prompt.
   const inline = size => [{ type: 'image', mimeType: 'image/png', name: 'inline.png', data: png(size).toString('base64') }];
-  assert.throws(() => normalizeAttachments(inline(limit + 1)), { code: 'attachment_too_large', message: 'Image attachments exceed 2 MiB' });
+  assert.throws(() => normalizeAttachments(inline(limit + 1)), { code: 'attachment_too_large', message: 'Image attachments exceed 50 MiB' });
   assert.equal(normalizeAttachments(inline(limit))[0].type, 'image');
   // The limit is one for a whole message: two path images each within it do not fit together.
   await writeFile(join(f.remote, 'half-a.png'), png(Math.floor(limit / 2) + 1)); await writeFile(join(f.remote, 'half-b.png'), png(Math.floor(limit / 2) + 1));
-  await assert.rejects(f.prepare([{ path: 'half-a.png' }, { path: 'half-b.png' }]), { code: 'attachment_too_large', message: 'Image attachments exceed 2 MiB' });
+  await assert.rejects(f.prepare([{ path: 'half-a.png' }, { path: 'half-b.png' }]), { code: 'attachment_too_large', message: 'Image attachments exceed 50 MiB' });
   assert.equal(f.admitted.length, 1);
   // What a file holds decides, not its name: a .png that is no image is refused at that same gate.
   await writeFile(join(f.remote, 'fake.png'), Buffer.from('not an image at all'));
@@ -107,7 +112,7 @@ test('a path image and an inline image meet one contract of 2 MiB: what is withi
 // what a Buffer is held for is streamed over real SSH to the remote staging file and verified there by its digest, and
 // that an image of the workspace comes back as its raw bytes, once, through a permit of the scheduler's bulk lane.
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
-if (target) realHostTest(test)(`on ${target.host}: an attachment past 2 MiB is streamed and verified, and a workspace image is read as raw bytes`, { timeout: 240000 }, async t => {
+if (target) realHostTest(test)(`on ${target.host}: a 5 MiB attachment is streamed and verified, and a workspace image is read as raw bytes`, { timeout: 240000 }, async t => {
   const real = { id: target.id || 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', remoteRoot: target.remoteRoot || '~' };
   const scheduler = createScheduler(), ssh = createSshExecutor();
   let created = '';

@@ -15,6 +15,7 @@ import { Socket } from 'node:net';
 import { EventEmitter } from 'node:events';
 import { createNativeSession } from './helpers/native-session.mjs';
 import { HTTP_BASE } from '../lib/protocol.js';
+import { IMAGE_ATTACHMENT_LIMIT } from '../lib/file-attachments.js';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
@@ -331,6 +332,7 @@ test('local Session resolution never touches ACP store or unrelated broken roots
     f.runtime.list = () => { throw Error('ACP store must not be read'); };
     const value = await f.host.api.sessionBackend({ sessionId: session.id });
     assert.equal(value.remote, false); assert.equal(value.backend.type, 'dsh');
+    assert.equal(value.capabilities.attachments.maxImageBytes, IMAGE_ATTACHMENT_LIMIT);
   } finally { await f.close(); }
 });
 test('blank Sessions require explicit selection and never inherit legacy workspace defaults', { skip: !installed }, async () => {

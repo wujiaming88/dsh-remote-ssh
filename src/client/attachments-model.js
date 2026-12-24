@@ -1,6 +1,6 @@
 // Preview state is view-local. Never add URLs or status fields to the wire attachment.
 const IMAGE_TYPES=new Set(['image/png','image/jpeg','image/webp','image/gif']);
-export const IMAGE_PREVIEW_LIMIT=2*1024*1024;
+export const IMAGE_PREVIEW_LIMIT=50*1024*1024;
 const ownedPreviewURLs=new Set();
 // Only this view's live Blob resources or the authenticated durable-image route.
 // Metadata-provided external URLs, data URLs and unrelated same-origin APIs are not images.
