@@ -88,7 +88,7 @@ if (!installed) {
     return { host, ssh, async close() { await host.dispose(); await root.fiber.dispose(); } };
   }
 
-  test('the whole picture comes from what the Host holds: hosts, what runs, what needs a person, the totals — and no command to any host', async t => {
+  test('the whole picture comes from what the Host holds: hosts, what runs, the totals — and no command to any host', async t => {
     const { host, ssh, close } = await fixture();
     t.after(close);
     const snapshot = await host.api.overviewSnapshot({ range: '7d' });
@@ -101,8 +101,8 @@ if (!installed) {
     assert.deepEqual(await host.api.overviewHostMetrics({ profileId: 'p1' }), { ok: true, reason: 'busy', metrics: null });
     assert.deepEqual(await host.api.overviewHostMetrics({ profileId: 'p1', refresh: true }), { ok: true, reason: 'busy', metrics: null });
     assert.deepEqual(snapshot.running.map(row => [row.sessionId, row.bucket, row.dshSessionId, row.title, row.waitingFor]), [['acp_running', 'running', 'dsh-acp_running', 'A running turn', null], ['acp_waiting', 'waiting', 'dsh-acp_waiting', 'Waiting', 'Write']]);
-    assert.deepEqual(snapshot.attention.waiting.map(item => item.sessionId), ['acp_waiting']);
-    assert.deepEqual(snapshot.attention.failed, []);
+    assert.equal('attention' in snapshot, false, 'the removed Needs you list is not in the Host answer');
+    assert.equal('attentionCount' in snapshot, false, 'the header count is gone too');
     assert.deepEqual(snapshot.recent, []);
     assert.equal(snapshot.stats.turns, 0, 'no journal, no turn — and that is a count of zero, not a figure made up');
     assert.equal(snapshot.stats.durations, null);
@@ -117,7 +117,7 @@ if (!installed) {
     assert.equal(ssh.calls, 1, 'one command, on the plugin\x27s usual terms');
     const snapshot = await host.api.overviewSnapshot({ range: '7d' });
     assert.equal(snapshot.hosts[0].state, 'unreachable', 'and the host stands as unreachable in the picture');
-    assert.deepEqual(snapshot.attention.unreachable, [{ kind: 'unreachable', profileId: 'p1', name: 'fixture' }]);
+    assert.equal('attention' in snapshot, false, 'an unreachable host no longer adds a Needs you item');
     await assert.rejects(host.api.overviewHostMetrics({ profileId: 'nope' }), { code: 'profile_not_found' });
   });
 }

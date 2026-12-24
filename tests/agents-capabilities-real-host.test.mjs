@@ -54,9 +54,11 @@ const ASKS_AT_START = {
   // a command beginning with a variable assignment was asked about in both modes. So the edit probes assert that
   // no question is about the edit, and the shell probe is a command of that latter kind.
   claude: [{ mode: 'default', label: 'inside-in-manual', kind: 'inside', asks: null, editAsked: false }, { mode: 'acceptEdits', label: 'inside-in-acceptEdits', kind: 'inside', asks: null, editAsked: false }, { mode: 'acceptEdits', label: 'shell-in-acceptEdits', kind: 'shell', asks: true, editAsked: false }],
-  // Codex in plan (its read-only sandbox) asks before the shell command that writes, inside the workspace and
-  // outside it — `allow_once`, `accept_execpolicy_amendment` (allow_always) or `cancel` — never about an edit tool.
-  codex: [{ label: 'inside', kind: 'inside', asks: true, editAsked: false }, { label: 'outside', kind: 'outside', asks: true, editAsked: false }],
+  // Codex in plan (its read-only sandbox) asks before a write inside the workspace and outside it. Depending on
+  // the tool the model picks, the question is about its shell command or its Edit files tool; both are its own valid
+  // path (seen on 2026-12-24), so no editAsked is fixed here. The options are `allow_once`,
+  // `accept_execpolicy_amendment` (allow_always) or `cancel`.
+  codex: [{ label: 'inside', kind: 'inside', asks: true }, { label: 'outside', kind: 'outside', asks: true }],
   // Pi keeps its own policy: its built-in tools write inside the workspace and outside it without a question.
   pi: [{ label: 'inside', kind: 'inside', asks: false }, { label: 'outside', kind: 'outside', asks: false }],
   // TRAE CLI starts with no mode selected for it (its own policy) and asks before an edit inside the workspace and

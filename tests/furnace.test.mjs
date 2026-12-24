@@ -219,7 +219,7 @@ function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = 
 }
 const base = (id, profileId, extra = {}) => ({ id, dshSessionId: 'dsh-' + id, title: 'Session ' + id, profileId, agent: 'claude', agentLabel: 'Claude Code', status: 'ready', busy: false, pendingTurns: 0, lifecycle: 'active', config: { model: 'glm-5-4' }, updatedAt: NOW, remotePath: '/home/me/proj', ...extra });
 
-test('the snapshot: hosts with their counts and standing, the Sessions running, what needs a person, what ended, and the totals', async () => {
+test('the snapshot: hosts with their counts and standing, the Sessions running, what ended, and the totals', async () => {
   const today = new Date(2026, 11, 17).getTime();
   const sessions = [
     base('run', 'p1', { status: 'prompting', busy: true }),
@@ -261,17 +261,15 @@ test('the snapshot: hosts with their counts and standing, the Sessions running, 
   assert.deepEqual(snapshot.running[0].context, { used: 1000, size: 4000, percent: 25 });
   assert.equal(snapshot.running[0].title, 'Session run');
   assert.equal(snapshot.running[1].waitingFor, 'Write');
-  assert.deepEqual(snapshot.attention.waiting.map(item => [item.kind, item.sessionId, item.since]), [['waiting', 'wait', NOW - 120_000]]);
-  assert.deepEqual(snapshot.attention.failed.map(item => [item.kind, item.sessionId, item.at, item.reason, item.title]), [['failed', 'failed', today + HOUR + 60_000, 'error', null]]);
-  assert.deepEqual(snapshot.attention.unreachable, [{ kind: 'unreachable', profileId: 'p1', name: 'devbox' }]);
-  assert.equal(snapshot.attentionCount, 3);
+  assert.equal('attention' in snapshot, false, 'the removed Needs you data is no longer part of the snapshot');
+  assert.equal('attentionCount' in snapshot, false, 'and neither is its header count');
   assert.deepEqual(snapshot.recent.map(row => [row.sessionId, row.stopReason, row.durationMs, row.turnsToday]), [['gone', 'end_turn', 60_000, 1], ['failed', 'error', 60_000, 1]], 'the newest ending first, closed Sessions included');
 
   const complete = await furnace({ sessions, held: { failed: { events: [...turn(today + HOUR, 'f', { stopReason: 'error' })], complete: true }, gone: { events: [...turn(today + 2 * HOUR, 'g')], complete: true }, run: { events: [], complete: true, unavailable: true } } }).service.snapshot({ range: 'today' });
   assert.equal(complete.pending, 0);
   assert.equal(complete.stats.unavailable, 1, 'a record that could not be read is named');
   assert.equal(complete.stats.turns, 2);
-  assert.equal(complete.attention.unreachable.length, 0);
+  assert.equal('attention' in complete, false, 'the snapshot has no Needs you data in any range');
   assert.deepEqual(complete.activity, { unit: 'hour', counts: [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0], tokens: Array.from({ length: 11 }, (_, index) => index === 1 || index === 2 ? tokenBucket(100, 20) : noTokenBucket()) }, 'today counts turns and their reported tokens in each elapsed local hour from midnight');
   assert.equal(complete.activity.counts.reduce((sum, n) => sum + n, 0), complete.stats.turns, 'the hourly total is the range total');
   await assert.rejects(service.snapshot({ range: '30d' }), { code: 'invalid_furnace_range' });
