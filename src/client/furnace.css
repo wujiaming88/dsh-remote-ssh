@@ -54,6 +54,8 @@ body[data-ds-dark-theme] .rssh-furnace {
 .rssh-furnace-updated { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
 .rssh-furnace-section h2 { font-size: 16px; font-weight: 650; margin: 0 0 14px; letter-spacing: -.005em; color: var(--dsw-alias-label-primary); }
+.rssh-furnace-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+.rssh-furnace-section-head h2 { margin: 0; }
 .rssh-fx-subtitle { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: .02em; }
 .rssh-furnace-note { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); margin: 0; }
 .rssh-furnace-empty { padding: 20px 16px; border-radius: 10px; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary);
@@ -70,6 +72,7 @@ body[data-ds-dark-theme] .rssh-furnace {
 .rssh-furnace-attention-row[data-kind="unreachable"] .rssh-furnace-attention-kind { color: var(--dsw-alias-state-error-primary); }
 .rssh-furnace-attention-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; font-weight: 500; }
 .rssh-furnace-attention-detail { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); }
+.rssh-furnace-attention-dismiss { flex: none; white-space: nowrap; }
 
 /* Hosts: a card for each, in as many columns as the width allows. */
 .rssh-furnace-hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
