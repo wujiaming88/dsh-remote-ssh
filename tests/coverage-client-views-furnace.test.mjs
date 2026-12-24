@@ -21,7 +21,8 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PANEL_ID, RANGES, RESOURCE_INTERVAL_MS, RESOURCE_STALE_MS, agentOrder, attentionItems, averageTurn, chartModel, dayLabel, headerCounts, hostName, hostNames, minutesAgo,
-  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, pendingRetryDelay } from '../src/client/furnace-model.js';
+  resourceBars, resourceView, breakdownRows, hostStanding, rowSessionId, runningProgress, shouldReadResources, turnHistogram, histogramTotal, histogramPeak, dailyValues, takeResources, takeSnapshot, tokenTotals, tokenActivity, cacheHitRate, toolCallsPerTurn, pendingRetryDelay,
+  attentionItemKey, attentionDismissed, ATTENTION_DISMISSED_KEY } from '../src/client/furnace-model.js';
 
 const furnaceCss = readFileSync(new URL('../src/client/furnace.css', import.meta.url), 'utf8');
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
@@ -222,6 +223,22 @@ test('the activity histogram, the figures of the statistics, the header and the 
   assert.equal(minutesAgo(null, NOW), null);
   assert.equal(RANGES.at(-1), '7d', 'the page opens on the week');
   assert.equal(PANEL_ID, 'alchemy-furnace');
+});
+
+test('a manually closed attention item is one occurrence: a later approval or failure, or an unseen item, opens the list again', () => {
+  const [waiting, failed, unreachable] = attentionItems(snapshot(), null);
+  assert.notEqual(attentionItemKey(waiting), attentionItemKey({ ...waiting, since: waiting.since + 1 }), 'a later approval for the same Session is a new occurrence');
+  assert.notEqual(attentionItemKey(failed), attentionItemKey({ ...failed, at: failed.at + 1 }), 'a later failed turn for the same Session is a new occurrence');
+  assert.equal(attentionItemKey(waiting), attentionItemKey({ ...waiting, title: 'renamed' }), 'a renamed Session is the same occurrence');
+  assert.equal(attentionItemKey(unreachable), attentionItemKey({ ...unreachable, name: 'renamed' }), 'a host with another name is the same occurrence');
+  assert.equal(attentionItemKey(null), ''); assert.equal(attentionItemKey('x'), ''); assert.equal(attentionItemKey({}), ''); assert.equal(attentionItemKey({ kind: '' }), '');
+  const items = attentionItems(snapshot(), null), keys = items.map(attentionItemKey);
+  assert.equal(attentionDismissed(items, keys), true);
+  assert.equal(attentionDismissed(items.slice(1), keys), true, 'items that merely fall away stay covered');
+  assert.equal(attentionDismissed(items, keys.slice(1)), false, 'an item not in the closed list opens it again');
+  assert.equal(attentionDismissed(items, ['nope']), false); assert.equal(attentionDismissed([null], ['']), false, 'a malformed item is never covered');
+  assert.equal(attentionDismissed([], keys), false, 'an empty list is never dismissed'); assert.equal(attentionDismissed(null, keys), false);
+  assert.equal(attentionDismissed(items, null), false); assert.equal(attentionDismissed(items, []), false);
 });
 
 // ---- furnace.js, the page --------------------------------------------------------------------------------------
@@ -899,6 +916,52 @@ if (installed && uiDeps) {
   });
 
 
+  test('the Needs you list has a close control; closing hides the whole list for those occurrences while the header count stays, and a new occurrence or a later empty list brings it back', async () => {
+    window.localStorage.setItem(ATTENTION_DISMISSED_KEY, '{broken');
+    const answers = { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } };
+    const app = harness({ answers });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    let page = await mount(React.createElement(app.Page));
+    try {
+      await settle(); await settle(); await settle();
+      const before = $$('.rssh-furnace-count').map(node => node.textContent);
+      const control = $('.rssh-furnace-attention-dismiss');
+      assert.ok(control, 'the attention list has a close control despite malformed old storage');
+      assert.equal(control.textContent, '关闭');
+      assert.equal(control.getAttribute('aria-label'), '关闭待处理提示');
+      assert.equal(control.title, '关闭待处理提示');
+      assert.equal($$('.rssh-furnace-attention-row').length, 3);
+      await click(control);
+      assert.equal($('.rssh-furnace-attention-row'), null, 'closing hides every attention row');
+      assert.equal($$('.rssh-furnace-section').some(node => text('h2', node) === '待处理'), false, 'and the whole section, its heading too');
+      assert.deepEqual($$('.rssh-furnace-count').map(node => node.textContent), before, 'the header still reports the same pending count');
+      assert.match(before[1], /^2 待处理$/, 'the count is not hidden with the list');
+      const stored = JSON.parse(window.localStorage.getItem(ATTENTION_DISMISSED_KEY));
+      assert.deepEqual(stored, attentionItems(snapshot(), null).map(attentionItemKey), 'the close remembers the exact occurrences shown');
+      await page.unmount(); page = null;
+      page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
+      assert.equal($('.rssh-furnace-attention-dismiss'), null, 'the closed list stays hidden after a remount');
+      assert.equal($$('.rssh-furnace-attention-row').length, 0);
+      const subset = snapshot(); subset.attention = { ...subset.attention, waiting: [] }; subset.attentionCount = 2;
+      answers.overviewSnapshot = subset;
+      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
+      assert.equal($('.rssh-furnace-attention-dismiss'), null, 'a remaining closed subset stays hidden');
+      const fresh = snapshot(); fresh.attention = { ...fresh.attention, waiting: [...fresh.attention.waiting, { ...fresh.attention.waiting[0], sessionId: 'acp_new', dshSessionId: 'dsh-new' }] }; fresh.attentionCount = 3;
+      answers.overviewSnapshot = fresh;
+      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
+      assert.ok($('.rssh-furnace-attention-dismiss'), 'a new attention item opens the list again');
+      assert.equal($$('.rssh-furnace-attention-row').length, 4);
+      await click($('.rssh-furnace-attention-dismiss'));
+      assert.equal(JSON.parse(window.localStorage.getItem(ATTENTION_DISMISSED_KEY)).length, 4, 'closing again remembers all occurrences then shown');
+      const empty = snapshot(); empty.attention = { waiting: [], failed: [], unreachable: [] }; empty.attentionCount = 0;
+      answers.overviewSnapshot = empty;
+      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
+      assert.equal(window.localStorage.getItem(ATTENTION_DISMISSED_KEY), null, 'an empty attention list clears a previous dismissal');
+      answers.overviewSnapshot = snapshot();
+      await page.unmount(); page = null; page = await mount(React.createElement(app.Page)); await settle(); await settle(); await settle();
+      assert.ok($('.rssh-furnace-attention-dismiss'), 'after it was empty, the same alert can be shown again');
+    } finally { if (page) await page.unmount(); window.localStorage.removeItem(ATTENTION_DISMISSED_KEY); }
+  });
 } else {
   test('the overview page, drawn into a page by the DSH\x27s Electron', !process.env.DSH_NODE_EXECUTABLE || !uiDeps ? { skip: 'needs DSH_NODE_EXECUTABLE (the DSH\x27s Electron), DSH_INSTALL_DIR and DSH_UI_DEPS; see the note at the top of this file' } : () => {
     const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1' }; markRenderChild(env);

@@ -186,6 +186,22 @@ export function attentionItems(snapshot, viewedSessionId) {
   return all.filter(item => item.kind !== 'waiting' || rowSessionId(item) !== viewedSessionId);
 }
 
+/** Local-only memory of a manually closed "Needs you" list; kept across page remounts. */
+export const ATTENTION_DISMISSED_KEY = 'remote-acp.furnace.attention-dismissed.v1';
+
+/** The identity of one attention row: the occurrence time separates a later approval or failure for the same Session. */
+export function attentionItemKey(item) {
+  if (!item || typeof item !== 'object' || typeof item.kind !== 'string' || !item.kind) return '';
+  const occurrence = item.kind === 'waiting' ? item.since : item.kind === 'failed' ? item.at : null;
+  return JSON.stringify([item.kind, String(item.sessionId || ''), String(item.profileId || ''), Number.isSafeInteger(occurrence) ? occurrence : null]);
+}
+/** Whether every item on display was covered by the last manual close; an empty list is never dismissed. */
+export function attentionDismissed(items, dismissed) {
+  if (!Array.isArray(items) || !items.length || !Array.isArray(dismissed) || !dismissed.length) return false;
+  const keys = new Set(dismissed);
+  return items.every(item => { const key = attentionItemKey(item); return !!key && keys.has(key); });
+}
+
 /** Which of a running Session's words are shown: what it is doing, and for how long. */
 export function runningProgress(row, now) {
   const since = Number.isSafeInteger(row?.since) ? row.since : null;
