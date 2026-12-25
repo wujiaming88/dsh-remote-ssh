@@ -5,6 +5,8 @@
  * The values are kept as the source writes them; only the class names are the plugin's. Not copied: the warning tag and its popover
  * (the plugin has no warning to show), the subject row and the remember box (an ACP request offers its own options instead, and the
  * refusal keeps the name the Agent gave it, so the hover of the app's one .reject is given to each refusal by .rssh-approval-reject). */
+/* The plugin replaces the app's ConversationRoot, so the shared width axis is given the same fallbacks as
+ * the plugin's other native-style conversation pieces: 748px content width, 16px side clearance. */
 
 /* The card in the composer's place, as the app's card sits in the composer seat it takes over (ConversationContent.tsx:209-213). */
 .rssh-approval-seat {
@@ -14,7 +16,7 @@
   flex: none;
   box-sizing: border-box;
   width: 100%;
-  padding: 8px calc(var(--dsh-composer-side-clearance) + 16px) 12px;
+  padding: 8px calc(var(--dsh-composer-side-clearance, 16px) + 16px) 12px;
 }
 
 /* The composer under the card is kept mounted and hidden, as the app keeps its composer under the card elected over it
@@ -24,7 +26,7 @@
 .rssh-approval-card {
   overflow: hidden;
   width: 100%;
-  max-width: var(--dsh-chat-content-width);
+  max-width: var(--dsh-chat-content-width, 748px);
   border: 1px solid var(--dsw-alias-state-warn-secondary);
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-specific-input-major);
