@@ -200,17 +200,27 @@ npm run build
 npm test
 ```
 
+### 分支、发布与本地安装
+
+`main` 是唯一的长期分支，也始终可发布。每个任务从最新 `main` 起一个短命分支，经 PR 用 merge commit 合并；合并后立刻切回 `main`、快进并删除本地与远端分支，下一次再从新的 `main` 起。不要在本机同时留多个未合并分支，也不从旧分支继续做（依赖前一个改动时等它合入 `main`）。
+
+tag 只在合并后的 `main` 提交上打：PR 合并后 `git switch main && git pull --ff-only origin main`，在该提交上 `git tag -a v<版本>`；不在特性分支上打 tag。
+
+本地平时安装并运行 `origin/main` 的最新 tag（从 tag 树打包、核对安装文件与 tag 一致，而不是运行特性分支构建）；迭代期间可以临时安装未合并分支的构建，但它不是发布版、不打 tag。分支合并发布后立刻切回 main 并安装最新 tag，覆盖临时安装。完整规则见 [AGENTS.md](./AGENTS.md)。
+
 主会话整合所有改动后，完整门禁只跑一次。`test:full` 默认并发执行 4 个测试文件，避免每个子代理各自重复全量；需要对照共享资源竞态时再使用串行命令：
 
 ```bash
 DSH_REAL_HOST='{"name":"h","host":"10.0.0.1","user":"me","authMethod":"kerberos","remotePath":"~"}' \
-DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps \
+DSH_REAL_AGENT=claude DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps \
 npm run test:full
 
 # 仅在需要串行对照时：
-# DSH_REAL_HOST=… DSH_REAL_AGENT=pi DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps npm run test:full:serial
+# DSH_REAL_HOST=… DSH_REAL_AGENT=claude DSH_REAL_HOSTS=devbox DSH_UI_DEPS=/tmp/ui-deps npm run test:full:serial
 
-# 真机测试默认只跑 Claude 和 Codex（DSH_REAL_AGENTS 未设置时），不同 Agent 的测试并行运行；
+# 多 Agent 的循环测试文件默认只跑 Claude 和 Codex（DSH_REAL_AGENTS 未设置时），不同 Agent 的测试并行运行；
+# 单 Agent 真机测试看 DSH_REAL_AGENT；未设时各有自己的默认：latency-budgets 和 real-host-rebuild 是 traecli，side-chat 是 pi。
+# 走默认的 Claude/Codex 全量门禁时显式设 DSH_REAL_AGENT=claude，并保持 DSH_REAL_AGENTS 未设置。
 # 发布涉及 Agent 相关代码的版本之前，或改动 Agent 相关代码时，用 DSH_REAL_AGENTS=claude,codex,pi,traecli,hermes 跑全部五个。
 # 发布前的这一次同时设 DSH_REAL_HOST_LOCK=host，让真机测试逐个运行（五个同时运行会超出时限）。
 ```
