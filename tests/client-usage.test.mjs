@@ -137,7 +137,7 @@ test('session statistics pill is a click-open dock entry beside the context mete
   assert.match(usage,/\x27data-composer-stat\x27:stat/);
   // Beside the context meter, in the dock. The pills count the whole Session
   // (`dock`, from the journal's turn boundaries) and the meter reads now.
-  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)\)/);
+  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{state:dock,metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)\)/);
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
   assert.match(view,/h\(\x27div\x27, \{className: \x27rssh-native-composer-dock\x27, \x27data-composer-dock\x27: \x27\x27\}, dock\)/);
 });
@@ -178,11 +178,13 @@ test('usage and activity use the native pills\x27 icons, honest labels, and inde
   assert.match(source,/~\$\{formatTokens\(details\.used\)\} \/ \$\{formatTokens\(details\.capacity\)\}/);
   assert.doesNotMatch(source,/row\(\x27usage\.capacity\x27/);
   assert.doesNotMatch(source,/const reading=stats\.running>0/);
-  // Speed figures are the native DSH\x27s own; ACP reports none of them, so
-  // none may be invented here. Cache hit is different: both codex and claude
-  // report the buckets it is computed from, so it is shown — in the usage
-  // dialog, from the summed per-turn detail.
-  assert.doesNotMatch(source,/tok\/s|decodeSpeed|stats\.steps/);
+  // ACP has no provider speed. TTFT/TPS now come only from the Host's step
+  // ledger, built from observed step boundaries; with no metrics neither row
+  // is drawn. Cache hit is different: both codex and claude report the buckets
+  // it is computed from, so it is shown — in the usage dialog.
+  assert.match(source,/if\(metrics\?\.ttft\)rows\.push\(\[t\('stats\.ttftLabel'\),formatElapsed\(metrics\.ttft\.averageMs\)\]\)/);
+  assert.match(source,/if\(metrics\?\.tps!=null\)rows\.push\(\[t\('stats\.tpsLabel'\),`\$\{metrics\.tps\.toFixed\(1\)\} tok\/s`\]\)/);
+  assert.doesNotMatch(source,/decodeSpeed/);
   assert.match(source,/rollup\.cacheHit/);
   // Only Claude Code reports money, as a Session-running total. It is stated
   // as such and never as this turn\x27s cost or an invoice.

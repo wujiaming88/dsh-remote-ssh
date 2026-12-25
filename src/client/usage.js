@@ -11,6 +11,7 @@ export const messages = {
     // Dock pills, worded after the native StatsPills (counts · speed / total · cache hit).
     'stats.turnsLabel':'{count} 轮','stats.cancelled':'{count} 取消','stats.turnsCount':'{count} 轮',
     'stats.completed':'已完成','stats.cancelledLabel':'已取消','stats.interrupted':'中断','stats.elapsedLabel':'会话时长',
+    'stats.ttftLabel':'首 token 平均（TTFT）','stats.tpsLabel':'输出速度（TPS）',
     'stats.tokens':'{value} tok','stats.cacheHit':'缓存命中 {percent}%','stats.cacheHitLabel':'缓存命中',
     'stats.usageTitle':'用量','stats.exactTokens':'共 {value} tok',
     'stats.input':'输入','stats.cacheRead':'缓存读取','stats.cacheWrite':'缓存写入','stats.output':'输出',
@@ -23,6 +24,7 @@ export const messages = {
     'usage.contextUsed':'Current context tokens','usage.capacity':'Context capacity',
     'stats.turnsLabel':'{count} turns','stats.cancelled':'{count} cancelled','stats.turnsCount':'{count} turns',
     'stats.completed':'Completed','stats.cancelledLabel':'Cancelled','stats.interrupted':'Interrupted','stats.elapsedLabel':'Session age',
+    'stats.ttftLabel':'Average first token (TTFT)','stats.tpsLabel':'Output speed (TPS)',
     'stats.tokens':'{value} tok','stats.cacheHit':'cache hit {percent}%','stats.cacheHitLabel':'Cache hit',
     'stats.usageTitle':'Usage','stats.exactTokens':'{value} tok in total',
     'stats.input':'Input','stats.cacheRead':'Cache read','stats.cacheWrite':'Cache write','stats.output':'Output',
@@ -119,7 +121,7 @@ function StatPill({stat,icon,title,segments,headline,rows}){
 }
 
 // Turn counts with whole-Session age, opening the turn dialog.
-export function SessionStatsPill({state}) {
+export function SessionStatsPill({state,metrics}) {
   const t=useT();
   const [now,setNow]=React.useState(()=>Date.now());
   React.useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(id);},[]);
@@ -132,6 +134,9 @@ export function SessionStatsPill({state}) {
   // An interrupted turn lost its stop event. It is stated, not folded into the
   // count: the reader did not choose it, and it explains a reply that looks cut.
   if(stats.interrupted>0)rows.push([t('stats.interrupted'),t('stats.turnsCount',{count:stats.interrupted})]);
+  // Step-level readings from the Host; both stay out when nothing was measured.
+  if(metrics?.ttft)rows.push([t('stats.ttftLabel'),formatElapsed(metrics.ttft.averageMs)]);
+  if(metrics?.tps!=null)rows.push([t('stats.tpsLabel'),`${metrics.tps.toFixed(1)} tok/s`]);
   rows.push([t('stats.elapsed'),formatElapsed(elapsedMs)]);
   return h(StatPill,{stat:'activity',icon:h(ActivityIcon),title:t('stats.title'),segments,headline:null,rows});
 }

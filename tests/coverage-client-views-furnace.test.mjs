@@ -379,9 +379,9 @@ if (installed && uiDeps) {
     assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.textContent), ['会话', '对话轮次', 'Turn耗时', '工具调用', '失败轮次', 'TTFT', '输入 Token', '输出 Token', '缓存读取', '缓存命中率', '平均每轮工具调用', 'TPS'], 'the metric name is plain text, not an icon');
     assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.getAttribute('aria-label')), [
       '会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', 'Turn耗时 · Turn耗时的 P50 中位与 P90 分位', '工具调用 · 工具被调用的次数',
-      '失败轮次 · 此范围内失败的对话轮次', 'TTFT · 从提交到首个文本或思考 Token 的平均等待', '输入 Token · 范围内已上报的输入 Token', '输出 Token · 范围内已上报的输出 Token',
+      '失败轮次 · 此范围内失败的对话轮次', 'TTFT · 每个模型步开始到首个文本或思考 Token 的平均等待', '输入 Token · 范围内已上报的输入 Token', '输出 Token · 范围内已上报的输出 Token',
       '缓存读取 · 范围内已上报的缓存读取 Token', '缓存命中率 · 缓存读取 ÷（输入 + 缓存读取 + 缓存写入）', '平均每轮工具调用 · 工具调用次数 ÷ 对话轮次',
-      'TPS · 输出 Token ÷（Turn耗时 − TTFT）']);
+      'TPS · 输出 Token ÷ 各步首 Token 到步结束的生成时长']);
     assert.equal($$('.rssh-furnace-tile-label svg').length, 0, 'no icon is drawn in a metric label');
     const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
     const legend = node => $$('.rssh-fx-donut-key', node).map(key => [$('.rssh-fx-donut-name', key).textContent, $('.rssh-fx-donut-count', key).textContent]);
@@ -417,7 +417,7 @@ if (installed && uiDeps) {
     assert.equal(duration.options.scales.x.max, 120_000);
     assert.equal($('.rssh-fx-duration', tile('duration')).getAttribute('aria-label'), 'Turn耗时 · P50 1m 0s · P90 2m 0s · 12 轮');
     assert.equal($('.rssh-furnace-tile-detail', tile('failedTurns')).textContent, '失败率 8.3%');
-    assert.equal($('.rssh-furnace-tile-detail', tile('ttft')).textContent, '中位 2s · 12 轮');
+    assert.equal($('.rssh-furnace-tile-detail', tile('ttft')).textContent, '中位 2s · 12 步');
     assert.equal($('.rssh-furnace-tile-detail', tile('toolsPerTurn')).textContent, '30 次 ÷ 12 轮');
     assert.equal($('.rssh-furnace-tile-detail', tile('tps')).textContent, 'tok/s');
     assert.equal($('.rssh-furnace-tile-detail', tile('turns')), null, 'failures have their own tile');
@@ -854,9 +854,9 @@ if (installed && uiDeps) {
       assert.equal($('[role="tooltip"]'), null, 'and it is put away when the pointer leaves');
     }
     assert.deepEqual(tips, ['会话 · 此范围内的会话数', '对话轮次 · 此范围内的对话轮次', 'Turn耗时 · Turn耗时的 P50 中位与 P90 分位', '工具调用 · 工具被调用的次数',
-      '失败轮次 · 此范围内失败的对话轮次', 'TTFT · 从提交到首个文本或思考 Token 的平均等待', '输入 Token · 范围内已上报的输入 Token', '输出 Token · 范围内已上报的输出 Token',
+      '失败轮次 · 此范围内失败的对话轮次', 'TTFT · 每个模型步开始到首个文本或思考 Token 的平均等待', '输入 Token · 范围内已上报的输入 Token', '输出 Token · 范围内已上报的输出 Token',
       '缓存读取 · 范围内已上报的缓存读取 Token', '缓存命中率 · 缓存读取 ÷（输入 + 缓存读取 + 缓存写入）', '平均每轮工具调用 · 工具调用次数 ÷ 对话轮次',
-      'TPS · 输出 Token ÷（Turn耗时 − TTFT）']);
+      'TPS · 输出 Token ÷ 各步首 Token 到步结束的生成时长']);
   });
   test('a theme change event rebuilds the Chart.js charts in the new theme', async t => {
     const app = harness({ answers: { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });

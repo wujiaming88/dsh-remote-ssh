@@ -218,7 +218,7 @@ test('the page asks only while the window is short, drops stale answers, and giv
   assert.match(pane, /h\(Transcript,\{guardItems:true,items:answeredItems,running:state\.running,turns:state\.turns,/, 'the conversation area keeps the turns the page itself loaded (see the test on why, below)');
   assert.match(chat, /import \{ dockState, tailState \} from '\.\/session-ledger-model\.js';/);
   // the two counting pills read the whole; the context meter reads now
-  assert.match(pane, /h\(SessionStatsPill,\{state:dock\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
+  assert.match(pane, /h\(SessionStatsPill,\{state:dock,metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
   assert.doesNotMatch(pane, /h\(SessionStatsPill,\{state\}\)|h\(UsagePill,\{state\}\)/, 'no pill is left counting the page');
   // the usage view itself is untouched: it still reads only what it is given
   const usage = readFileSync(new URL('../src/client/usage.js', import.meta.url), 'utf8');
