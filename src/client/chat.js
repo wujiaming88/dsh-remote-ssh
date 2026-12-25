@@ -40,6 +40,7 @@ import {installQuoteBridge,makeQuote} from './quote-bridge.js';
 import {showComposer} from './draft-bridge.js';
 import {SessionRows,ComposerReferences} from './session-reference.js';
 import {readCandidates,readHome,MAX_REFERENCES,atMention,replaceMention,referenceFailure} from './session-reference-model.js';
+import {slashCommandAt,pickSlashCommand} from './command-trigger-model.js';
 
 function useClient(backend,clients) {
   const [client,setClient]=React.useState(()=>clients.peek(backend));
@@ -163,7 +164,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }, [composerFailure]);
   const error=actionError||(notify?'':composerFailure)||(state.binding?.status==='closed'?state.error:'');
   const [preparePlan, setPreparePlan] = React.useState(null);
-  const [commandOpen, setCommandOpen] = React.useState(false);
+  const [caretAt,setCaretAt]=React.useState(undefined);
   const [commandDismissed,setCommandDismissed]=React.useState(false);
   // What is being typed after `@` — its words, and whether they are quoted — as taken up to the caret (atMention); nothing while no `@` is being typed.
   const [mention, setMention] = React.useState(null);
@@ -228,14 +229,14 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     // Asked again when the quote is typed or taken back: the same words are another ask.
   }, [sid, fileQuery, quoted]);
 
-  const commandQuery = draft.startsWith('/') ? draft.slice(1).trim() : '';
+  const commandHit = mention ? null : slashCommandAt(draft, caretAt);
+  const commandQuery = commandHit ? commandHit.query : '';
   const commandGroups = acpCommandGroups(state.commands, commandQuery, backend.backend?.type);
   const commands = commandGroups.flatMap(group => group.items);
-  const commandMenuOpen = commandOpen || (!!draft.startsWith('/') && !/\s/.test(draft) && !commandDismissed);
+  const commandMenuOpen = !!commandHit && !commandDismissed;
   // The text as the person changed it, and where the caret is in it: the `@` panel is opened, or kept open, for an `@` whose words end at the caret.
   function input(value, caret) {
-    setDraft(value); setChoice(0); setCommandDismissed(false);
-    setCommandOpen(value.startsWith('/') && !/\s/.test(value));
+    setDraft(value); setChoice(0); setCommandDismissed(false); setCaretAt(caret);
     setMention(atMention(value, caret));
     caretRef.current = caret;
     dismissedRef.current = null;
@@ -247,6 +248,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const caretMoved = event => {
     const caret = event.target.selectionStart, found = atMention(event.target.value, caret), dismissed = dismissedRef.current;
     caretRef.current = caret;
+    setCaretAt(caret);
     setMention(found && dismissed && dismissed.query === found.query && dismissed.quoted === found.quoted && dismissed.caret === caret ? null : found);
   };
   // After a pick from a panel — by the pointer, a touch or a screen reader — the text has the focus again, as the app's own composer keeps it.
@@ -259,7 +261,17 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     input(replaceMention(draftRef.current, caretRef.current));
     backToEditor();
   }
-  function chooseCommand(command) { input(`/${acpCommandName(command)} `); setCommandOpen(false); setCommandDismissed(false); backToEditor(); }
+  function chooseCommand(command) {
+    const text = `/${acpCommandName(command)} `;
+    const chosen = pickSlashCommand(draftRef.current, caretRef.current, text) || { value: draftRef.current, caret: draftRef.current.length };
+    const editor = editorRef.current;
+    input(chosen.value, chosen.caret);
+    backToEditor();
+    // The draft has been rendered by the next frame: leave the caret after the command picked in the middle, not at the text's end.
+    if (editor) requestAnimationFrame(() => {
+      if (editorRef.current === editor && editor.value === chosen.value) editor.setSelectionRange(chosen.caret, chosen.caret);
+    });
+  }
   // A conversation chosen becomes a block above the composer, kept with the draft; what was typed to find it is taken out of the draft.
   function chooseSession(candidate) {
     if(composer.getSnapshot().sending||composer.getSnapshot().readingFiles)return;
@@ -576,7 +588,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             const gesture=composerEnterGesture(event);
             if(event.key==='Enter'&&gesture===null)return;
             if ((commandMenuOpen || fileQuery !== null) && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(event.key)) {
-              if (event.key === 'Escape') { event.preventDefault(); setCommandOpen(false); setCommandDismissed(true); dismissedRef.current = mention ? { ...mention, caret: caretRef.current } : null; setMention(null); return; }
+              if (event.key === 'Escape') { event.preventDefault(); setCommandDismissed(true); dismissedRef.current = mention ? { ...mention, caret: caretRef.current } : null; setMention(null); return; }
               const count = fileQuery !== null ? fileOptions.length + sessionCandidates.length : commands.length;
               if (count && !event.shiftKey) {
                 event.preventDefault();
