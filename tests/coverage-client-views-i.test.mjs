@@ -338,6 +338,34 @@ if (!installed || !uiDeps) {
     } finally { await codex.unmount(); }
   });
 
+  test('a slash opens after whitespace or punctuation in the middle of a draft, and picking replaces only that token', async t => {
+    const commands = [{ name: 'plan', description: 'Plan the turn' }, { name: 'review', description: 'Review the changes' }];
+    const page = await up(t, { snapshot: agent({ commands }) });
+    try {
+      await typeInto(page.editor(), '你好/'); await settle();
+      assert.equal(panel(), null, 'a slash written onto a word is not a command, as in the app');
+      await typeInto(page.editor(), '你好 /pl'); await settle();
+      assert.deepEqual(options().map(node => text(one(node, '.rssh-cmd-item-name'))), ['plan'], 'a slash after a space opens the menu in the middle of a draft');
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.editor().value, '你好 /plan ', 'picking replaces the slash token and leaves what stood before it');
+      await flushFrames();
+      assert.equal(page.editor().selectionStart, '你好 /plan '.length, 'the caret waits after the picked command');
+      assert.equal(panel(), null, 'and the menu closes after the pick');
+      await typeInto(page.editor(), '你好，/rev'); await settle();
+      assert.deepEqual(options().map(node => text(one(node, '.rssh-cmd-item-name'))), ['review'], 'punctuation is a boundary for the slash too');
+      const withSuffix = '你好，/rev 请看';
+      await typeInto(page.editor(), withSuffix); await settle();
+      assert.equal(panel(), null, 'a caret after the following word is outside the token');
+      page.editor().setSelectionRange(withSuffix.indexOf('/rev') + 4, withSuffix.indexOf('/rev') + 4);
+      await use(page.editor(), new window.KeyboardEvent('keyup', { bubbles: true })); await settle();
+      assert.deepEqual(options().map(node => text(one(node, '.rssh-cmd-item-name'))), ['review'], 'moving the caret back into the token opens its menu');
+      await keyOn(page.editor(), 'Tab'); await settle();
+      assert.equal(page.editor().value, '你好，/review  请看', 'the command replaces only the token, and the text after the caret is kept');
+      await flushFrames();
+      assert.equal(page.editor().selectionStart, '你好，'.length + '/review '.length, 'the caret is just after the picked command, before the text that followed');
+    } finally { await page.unmount(); }
+  });
+
   test('typing "@" looks up the files of the remote workspace; a file is attached by its path and a folder is stepped into, and nothing is listed the Host has not said', async t => {
     const listing = { '.': [{ name: 'readme.md', type: 'file', description: 'Read me first' }, { name: 'src', type: 'directory' }, { name: 'notes.txt', type: 'file' }], src: [{ name: 'main.js', type: 'file' }, { name: 'make', type: 'file' }] };
     let lookup = () => ({ ok: true, entries: [] });
