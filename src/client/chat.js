@@ -6,6 +6,7 @@ import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
 import { dockState, tailState } from './session-ledger-model.js';
 import { useTurnLedger } from './session-ledger.js';
+import { useSessionMetrics } from './session-metrics.js';
 import { ComposerControls, AttachmentButton } from './composer-controls.js';
 import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
@@ -71,6 +72,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // Whole-Session turns for the dock and for the running line (session-ledger.js,
   // session-ledger-model.js).
   const ledger=useTurnLedger(state,sid);
+  const metrics=useSessionMetrics(state,sid);
   const dock=dockState(state,ledger);
   const tail=tailState(state,ledger);
   // The items with the answers drawn into them change only when the items do: the transcript is not drawn again for another reason.
@@ -600,7 +602,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         primary: h(ComposerControls, {running:state.running,personRunning,draft,quotes,attachments,references,sending,readingFiles,busy,status:state.binding.status,
           mode:primaryMode,pendingKind,disabled:inputUnavailable,
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
-        dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
+        dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock,metrics}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
       }))),
     // Two things can be done with selected text: quote it in this conversation,
     // or ask about it beside the conversation (docs/SIDE_CHAT.md). One floating

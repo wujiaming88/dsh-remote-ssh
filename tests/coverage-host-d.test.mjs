@@ -358,6 +358,53 @@ if (!installed) {
     } finally { await f.close(); }
   });
 
+  test('the Session statistics API is pending until the step ledger catches up, then answers step-level TTFT and TPS from the observed steps', async t => {
+    const f = await fixture(t);
+    try {
+      const { base, session } = await f.start('session-metrics');
+      const waitMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+      await f.post('acpQueue', { ...base, text: 'first', requestId: 'r1' });
+      await until(() => f.agent.latest().gates.length === 1, 'the first prompt to reach the Agent');
+      const emit = update => session._emitUpdate(update, { sessionId: session.sessionId });
+      await waitMs(5);
+      emit({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } });
+      await waitMs(5);
+      emit({ sessionUpdate: 'tool_call', toolCallId: 'call-1', status: 'pending', title: 'Bash' });
+      emit({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed' });
+      await waitMs(5);
+      emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } });
+      await waitMs(5);
+      f.agent.latest().gates[0].resolve({ stopReason: 'end_turn', response: { usage: { inputTokens: 100, outputTokens: 20 } } });
+      await until(() => session.status === 'ready', 'the measured turn to end');
+
+      let answer = await f.post('acpSessionMetrics', base);
+      assert.equal(answer.ok, true);
+      assert.equal(answer.state, 'pending', 'the first ask starts the journal scan and does not answer with a partial reading');
+      for (let tries = 0; tries < 200 && answer.state === 'pending'; tries++) { await tick(); answer = await f.post('acpSessionMetrics', base); }
+      assert.equal(answer.state, 'ready', JSON.stringify(answer));
+      assert.equal(answer.metrics.ttft.count, 2, 'both steps had a first streamed chunk');
+      assert.ok(answer.metrics.ttft.averageMs > 0);
+      assert.ok(answer.metrics.tps > 0, 'the decode window from the first token to each step end');
+      const refused = await f.post('acpSessionMetrics', { id: base.id });
+      assert.deepEqual([refused.ok, refused.error.code], [false, 'invalid_turn_boundary_request']);
+      const other = await f.post('acpSessionMetrics', { id: base.id, dshSessionId: 'another-conversation' });
+      assert.deepEqual([other.ok, other.error.code], [false, 'binding_mismatch']);
+
+      // A step scan that cannot read its journal is named unavailable on the next settled turn, never passed off as numbers.
+      await f.post('acpQueue', { ...base, text: 'second', requestId: 'r2' });
+      await until(() => f.agent.latest().gates.length === 2, 'the second prompt to reach the Agent');
+      emit({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'second answer' } });
+      f.agent.latest().gates[1].resolve({ stopReason: 'end_turn', response: { usage: { inputTokens: 10, outputTokens: 5 } } });
+      await until(() => session.status === 'ready', 'the second turn to end');
+      const realScan = f.runtime.store.scanEvents.bind(f.runtime.store);
+      f.runtime.store.scanEvents = async () => { throw Object.assign(new Error('disk'), { code: 'EIO' }); };
+      let failed = await f.post('acpSessionMetrics', base);
+      for (let tries = 0; tries < 100 && failed.state === 'pending'; tries++) { await tick(); failed = await f.post('acpSessionMetrics', base); }
+      assert.deepEqual([failed.ok, failed.state], [true, 'unavailable']);
+      f.runtime.store.scanEvents = realScan;
+    } finally { await f.close(); }
+  });
+
   /* ------------------------------------------------------------------ *
    * After a reload: a cold conversation is closed or resumed, and the
    * recorder finds the native Session the SessionController resolved

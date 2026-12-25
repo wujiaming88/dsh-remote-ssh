@@ -2,7 +2,7 @@
 // the Host (furnace.js) — which asks nothing of a remote host except, under its own rules, one reading of an idle one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, hourlyTokens, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, spread, summarizeActivity } from '../lib/furnace-model.js';
+import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, hourlyTokens, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, sessionPerformance, spread, summarizeActivity } from '../lib/furnace-model.js';
 import { createFurnace, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
 
 // A fixed "now": 2026-12-17 10:30:00 by this machine's clock, so that the days below are what the calendar says.
@@ -81,7 +81,7 @@ test('what one Session did inside a window: turns by when they ended, how long, 
     tokens: { input: null, output: null, cachedRead: null, cachedWrite: null }, tokenTurns: 0, days: {}, lastStop: null, lastActivityAt: null, runningSince: null, lastTool: null, lastError: null, context: null });
 });
 
-test('TTFT and TPS use the reported first-token time and the generation window, and omit what was not measured', () => {
+test('TTFT and TPS come only from step records: every timed step counts, TPS only from turns whose every step was timed', () => {
   const since = rangeStart('today', NOW);
   const events = [
     ...turn(NOW - 30_000, 'a', { duration: 10_000, ttftMs: 2_000, usage: { input: 100, output: 50 } }),
@@ -89,15 +89,25 @@ test('TTFT and TPS use the reported first-token time and the generation window, 
     ...turn(NOW - 10_000, 'c', { duration: 8_000, usage: { input: 100, output: 20 } }),
     ...turn(NOW - 5_000, 'd', { duration: 3_000, ttftMs: 4_000, usage: { input: 100, output: 20 } }),
   ];
-  const summary = summarizeActivity(events, { since, until: NOW });
-  assert.deepEqual(summary.ttft, [2_000, 1_000], 'only valid first-token readings, in turn order');
-  assert.deepEqual(summary.speed, { tokens: 90, ms: 13_000 }, 'output tokens and the generation window after the first token; an invalid TTFT adds nothing');
+  const steps = [
+    { seq: 1, turnId: 'a', ts: NOW - 20_000, submitted: true, ttftMs: [2_000, 1_000], decodeMs: 10_000, complete: true, output: 50 },
+    { seq: 2, turnId: 'b', ts: NOW - 14_000, submitted: true, ttftMs: [500], decodeMs: 2_000, complete: true, output: 40 },
+    { seq: 3, turnId: 'c', ts: NOW - 2_000, submitted: true, ttftMs: [900], decodeMs: 4_000, complete: false, output: 20 },
+    { seq: 4, turnId: 'd', ts: NOW - 1_000, submitted: true, ttftMs: [4_000], decodeMs: 0, complete: true, output: 20 },
+    { seq: 5, turnId: 'side', ts: NOW - 1000, submitted: false, ttftMs: [1], decodeMs: 0, complete: true, output: 1 },
+    { seq: 6, turnId: 'old', ts: since - 1, submitted: true, ttftMs: [1], decodeMs: 1, complete: true, output: 1 },
+  ];
+  const summary = summarizeActivity(events, { since, until: NOW, steps });
+  assert.deepEqual(summary.ttft, [2_000, 1_000, 500, 900, 4_000], 'all timed steps, in record order; the incomplete turn still contributes its measured step');
+  assert.deepEqual(summary.speed, { tokens: 90, ms: 12_000 }, 'only complete turns with output and decode time; the incomplete turn cannot split its one total across steps');
   const totals = aggregateActivity([{ agent: 'claude', summary }], { range: 'today', now: NOW });
-  assert.deepEqual(totals.ttft, { count: 2, averageMs: 1_500, medianMs: 1_000, p90Ms: 2_000, maxMs: 2_000 });
-  assert.equal(totals.tps, 6.9, '90 output tokens over 13 generation seconds');
+  assert.deepEqual(totals.ttft, { count: 5, averageMs: 1680, medianMs: 1000, p90Ms: 4000, maxMs: 4000 });
+  assert.equal(totals.tps, 7.5, '90 output tokens over 12 decode seconds');
+  assert.deepEqual(sessionPerformance(summary), { ttft: { count: 5, averageMs: 1680 }, tps: 7.5 }, 'the dialog reads the same step-level summary');
   const empty = summarizeActivity([], { since, until: NOW });
   assert.equal(aggregateActivity([{ agent: 'claude', summary: empty }], { range: 'today', now: NOW }).tps, null);
   assert.equal(aggregateActivity([{ agent: 'claude', summary: empty }], { range: 'today', now: NOW }).ttft, null);
+  assert.deepEqual(sessionPerformance(empty), { ttft: null, tps: null });
 });
 
 test('a turn whose start was never seen is not a turn, and a stop without a reason is no failure', () => {
@@ -202,8 +212,8 @@ test('a context reading and the hours of today’s activity', () => {
 
 /* ---------- the gathering on the Host ---------- */
 
-function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = {}, readFailure = null } = {}) {
-  const calls = { ensure: [], prewarm: [], read: [] };
+function furnace({ sessions, held = {}, steps = {}, breaker = {}, standing = {}, readings = {}, readFailure = null } = {}) {
+  const calls = { ensure: [], prewarm: [], read: [], stepEnsure: [] };
   const activity = {
     peek: id => held[id] || { events: [], complete: true },
     ensure: id => { calls.ensure.push(id); return Promise.resolve(); },
@@ -213,8 +223,12 @@ function furnace({ sessions, held = {}, breaker = {}, standing = {}, readings = 
     cached: id => readings[id] || null,
     readProfile: async (profile, path, options) => { calls.read.push({ profile: profile.id, path, ...options }); if (readFailure) throw Object.assign(new Error('ssh said so'), { code: readFailure, error: 'ssh exited 255' }); return { cpu: { percent: 7 }, at: NOW }; },
   };
+  const stepLedger = {
+    peek: (id, lastStop) => steps[id] || { records: [], complete: true },
+    ensure: (id, lastStop) => { calls.stepEnsure.push([id, lastStop]); return Promise.resolve(); },
+  };
   const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox', host: '10.0.0.1', remoteRoot: '~' }, { id: 'p2', name: 'devbox2', host: '10.0.0.2', remoteRoot: '/data' }],
-    sessions: () => sessions, activity, breakerOf: profile => breaker[profile.id] || 'closed', standingOf: profile => standing[profile.id] || false, hostMetrics, now: () => NOW });
+    sessions: () => sessions, activity, stepLedger, breakerOf: profile => breaker[profile.id] || 'closed', standingOf: profile => standing[profile.id] || false, hostMetrics, now: () => NOW });
   return { service, calls };
 }
 const base = (id, profileId, extra = {}) => ({ id, dshSessionId: 'dsh-' + id, title: 'Session ' + id, profileId, agent: 'claude', agentLabel: 'Claude Code', status: 'ready', busy: false, pendingTurns: 0, lifecycle: 'active', config: { model: 'glm-5-4' }, updatedAt: NOW, remotePath: '/home/me/proj', ...extra });
@@ -299,6 +313,35 @@ test('a record still being read is left out without holding back the other recor
   assert.deepEqual(cold.activity.counts, [0, 0, 0, 0, 0, 0, 0]);
 });
 
+test('a step ledger behind the newest stop holds back only its Session, and available step records feed TTFT/TPS', async () => {
+  const sessions = [base('done', 'p1'), base('waiting', 'p1')];
+  const doneEvents = turn(NOW - 2 * HOUR, 'done', { duration: 10_000, usage: { input: 100, output: 50 } });
+  const doneStop = doneEvents.find(event => event.type === 'stop');
+  const steps = {
+    done: { records: [{ seq: doneStop.seq, turnId: 'done', ts: doneStop.ts, submitted: true, ttftMs: [1000, 500], decodeMs: 2000, complete: true, output: 50 }], complete: true },
+    waiting: { records: [], complete: false },
+  };
+  const held = { done: { events: doneEvents, complete: true }, waiting: { events: turn(NOW - HOUR, 'waiting'), complete: true } };
+  const { service, calls } = furnace({ sessions, held, steps });
+  const first = await service.snapshot({ range: '7d' });
+  assert.equal(first.pending, 1, 'one Session has step records behind its newest stop');
+  assert.equal(first.stats.turns, 1);
+  assert.equal(first.stats.ttft.count, 2, 'both timed steps of the complete Session are counted');
+  assert.equal(first.stats.tps, 25, '50 tokens over 2 decode seconds');
+  assert.deepEqual(calls.stepEnsure.map(([id]) => id), ['waiting']);
+  assert.equal(calls.ensure.length, 0, 'the activity file was already complete and not scanned again');
+  steps.waiting.complete = true;
+  const after = await service.snapshot({ range: '7d' });
+  assert.equal(after.pending, 0);
+  assert.equal(after.stats.turns, 2);
+  assert.equal(after.stats.ttft.count, 2, 'the new Session has no timed steps yet');
+  assert.equal(after.stats.tps, 25);
+
+  const unavailable = await furnace({ sessions: [base('u', 'p1')], held: { u: { events: turn(NOW - HOUR, 'u'), complete: true } }, steps: { u: { records: [], complete: true, unavailable: true } } }).service.snapshot({ range: '7d' });
+  assert.equal(unavailable.stats.unavailable, 1, 'a step ledger read that failed is named');
+  assert.equal(unavailable.pending, 0);
+});
+
 test('the activity series follows the range: today’s elapsed hours, or one bucket per day for seven days', async () => {
   const sessions = [base('a', 'p1'), base('b', 'p2')];
   const held = {
@@ -355,6 +398,7 @@ test('a host that did not answer is said so with ssh\x27s words and known as one
   const fail = code => async () => { throw Object.assign(new Error(code), { code }); };
   let read = fail('remote_host_circuit_open');
   const service = createFurnace({ profiles: () => [{ id: 'p1', name: 'devbox' }], sessions: () => [{ ...base('idle', 'p1'), updatedAt: NOW - HOUR }], activity: { peek: () => ({ events: [], complete: true }), prewarm: () => ({ done: Promise.resolve() }) },
+    stepLedger: { peek: () => ({ records: [], complete: true }), ensure: () => Promise.resolve() },
     standingOf: () => false, hostMetrics: { cached: () => null, readProfile: (...args) => read(...args) }, now: () => NOW });
   assert.deepEqual(await service.resources({ profileId: 'p1' }), { reason: 'unreachable', metrics: null }, 'the scheduler\x27s circuit says so first, and nothing is sent');
   assert.equal((await service.snapshot({ range: '7d' })).hosts[0].state, 'unknown', 'a host the page has not read yet is not called anything');
