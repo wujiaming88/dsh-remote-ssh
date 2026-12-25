@@ -7,7 +7,7 @@ export const MAX_ATTACHMENTS = 16;
 // file. Pasting 20 MB into a prompt is not a bigger allowance; it is a message
 // no model can take.
 export const MAX_TEXT_BYTES = 1024 * 1024;
-export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_BINARY_BYTES = 256 * 1024 * 1024;
 

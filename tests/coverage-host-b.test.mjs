@@ -600,7 +600,7 @@ test('prompts are validated and prepared as content blocks the adapter advertise
   assert.throws(() => f.session.preparePrompt('x', { attachments: [{ type: 'resource_link' }] }), code('bad_attachment'));
   assert.deepEqual(f.session.preparePrompt('', { attachments: [{ type: 'resource', resource: { uri: 'u', mimeType: 'a/b', blob: 'AA' } }] }).prompt, [{ type: 'resource', resource: { uri: 'u', mimeType: 'a/b', blob: 'AA' } }]);
   assert.equal(f.session.preparePrompt(42).value, '42');
-  assert.throws(() => f.session.preparePrompt('x', { attachments: [{ type: 'text', text: 'x'.repeat(8 * 1024 * 1024 + 10) }] }), code('attachment_too_large'));
+  assert.throws(() => f.session.preparePrompt('x', { attachments: [{ type: 'text', text: 'x'.repeat(80 * 1024 * 1024 + 10) }] }), code('attachment_too_large'));
   const limited = sessionFixture(t, {}, { ready: Promise.resolve({ sessionId: 'r', sessionResponse: { sessionId: 'r', modes: f.sessionResponse().modes }, initialize: { agentCapabilities: { promptCapabilities: {} } } }) });
   await limited.session.start();
   assert.throws(() => limited.session.preparePrompt('x', { attachments: [{ type: 'image', mimeType: 'image/png', data: 'AA' }] }), code('attachment_unsupported'));
@@ -838,7 +838,7 @@ test('queued work is admitted with a receipt, can be rewritten or removed, and i
   assert.equal((await f.session.removeQueued('q2')).deduplicated, true);
   assert.equal(f.session.requests.get('q2').status, 'removed');
   f.session.requests.get('q1').updateDigest = 'other';
-  await assert.rejects(f.session.updateQueued({ targetRequestId: 'q1', text: 'x'.repeat(33 * 1024 * 1024) }), code('queue_full'));
+  await assert.rejects(f.session.updateQueued({ targetRequestId: 'q1', text: 'x'.repeat(97 * 1024 * 1024) }), code('queue_full'));
   assert.equal(f.session.turnQueue.length, 1);
   f.gates[0].resolve(done('end_turn'));
   await active;

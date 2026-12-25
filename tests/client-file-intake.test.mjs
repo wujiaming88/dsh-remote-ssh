@@ -198,13 +198,20 @@ test('image capability is required before content is read', async () => {
   }
 });
 
-test('2 MiB image total is inclusive and includes existing base64 data', async () => {
+test('50 MiB image total is inclusive and includes existing base64 data', async () => {
   const full = makeFile('image.png', 'image/png', [new Uint8Array(MAX_IMAGE_BYTES)]);
   const result = await prepare([full]);
   assert.equal(Buffer.from(result[0].data, 'base64').length, MAX_IMAGE_BYTES);
   await rejectsCode(prepare([makeFile('one.png', 'image/png', ['a'])], result), 'attachmentImageTooLarge');
   await rejectsCode(prepare([makeFile('large.png', 'image/png', [full, 'a'])]), 'attachmentImageTooLarge');
   await rejectsCode(prepare([noRead(makeFile('full.png', 'image/png', [full])), makeFile('extra.gif', 'image/gif', ['a'])]), 'attachmentImageTooLarge');
+});
+
+test('the 2,123,414-byte image batch from the owner’s screenshot is accepted', async () => {
+  const bytes = 2_123_414;
+  const [attachment] = await prepare([makeFile('shot.png', 'image/png', [new Uint8Array(bytes)])]);
+  assert.equal(attachment.type, 'image');
+  assert.equal(Buffer.from(attachment.data, 'base64').length, bytes);
 });
 
 test('mixed text, image and binary budgets remain independent', async () => {

@@ -468,13 +468,12 @@ test('Workspace unregister preserves remote worktree and local mirror; invalid b
   for (const branch of ['-option', 'bad\nbranch', '']) await assert.rejects(f.create(branch), code('invalid_worktree'));
 });
 
-// One contract for every image sent to an Agent, inline or by its path: 2 MiB, the limit an image meets as it enters a
-// prompt and the one the composer holds itself to. The path limit was 5 MiB for a while; an image between the two was
-// read in full and then refused. It is now refused by its size before a byte of it is read — shown by a file that could
-// not be read at all: it is still said to be too large, not unreadable.
-test('an image attached by its path is taken up to 2 MiB, whole, and refused beyond with its own reason before it is read', async t => {
+// One contract for every image sent to an Agent, inline or by its path: 50 MiB, the limit an image meets as it enters a
+// prompt and the one the composer holds itself to. It is refused by its size before a byte of it is read — shown by a
+// file that could not be read at all: it is still said to be too large, not unreadable.
+test('an image attached by its path is taken up to 50 MiB, whole, and refused beyond with its own reason before it is read', async t => {
   const f = await filesFixture(t);
-  const limit = 2 * 1024 * 1024;
+  const limit = 50 * 1024 * 1024;
   await writeFile(join(f.remoteRoot, 'large-shot.png'), Buffer.alloc(limit, 66));
   const taken = await f.files.snapshotAttachment({ sessionId: 'session', path: 'large-shot.png' });
   assert.equal(taken.type, 'image'); assert.equal(taken.mimeType, 'image/png'); assert.equal(taken.name, 'large-shot.png');

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { parse } from 'acorn';
 import { createFiles, TRANSFER_LIMIT } from '../lib/files.js';
-import { attachmentIdentity, attachmentCommand, attachmentText, streamAttachmentUpload, BATCH_ATTACHMENT_LIMIT, REFERENCE_TEXT_LIMIT } from '../lib/file-attachments.js';
+import { attachmentIdentity, attachmentCommand, attachmentText, streamAttachmentUpload, BATCH_ATTACHMENT_LIMIT, REFERENCE_TEXT_LIMIT, IMAGE_ATTACHMENT_LIMIT } from '../lib/file-attachments.js';
 import { parsePublication } from '../lib/session-files.js';
 import { createSshExecutor, error } from '../lib/ssh.js';
 import { normalizeAttachments } from '../lib/workspace-backend.js';
@@ -284,6 +284,7 @@ test('Host enforces 256 MiB batch before remote reads and accepts the exact boun
   assert.equal(reads, 0); assert.equal(admissions, 0);
   await prepare({ attachments: [...attachments, { text: 'a'.repeat(1048576) }] });
   assert.equal(reads, 4); assert.equal(admissions, 1);
-  const capabilities = new Function('TRANSFER_LIMIT', 'BATCH_ATTACHMENT_LIMIT', 'configuration', `${functionCode('capabilities')} return capabilities;`)(TRANSFER_LIMIT, BATCH_ATTACHMENT_LIMIT, { snapshot: () => ({ ownerSleep: { autoAgents: [] } }) })();
+  const capabilities = new Function('TRANSFER_LIMIT', 'BATCH_ATTACHMENT_LIMIT', 'IMAGE_ATTACHMENT_LIMIT', 'configuration', `${functionCode('capabilities')} return capabilities;`)(TRANSFER_LIMIT, BATCH_ATTACHMENT_LIMIT, IMAGE_ATTACHMENT_LIMIT, { snapshot: () => ({ ownerSleep: { autoAgents: [] } }) })();
   assert.equal(capabilities.attachments.maxBatchFileBytes, 268435456);
+  assert.equal(capabilities.attachments.maxImageBytes, IMAGE_ATTACHMENT_LIMIT);
 });

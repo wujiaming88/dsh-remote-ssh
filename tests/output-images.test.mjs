@@ -340,7 +340,7 @@ test('symlink (final and intermediate) is rejected without following it', async 
   }
 });
 
-test('files larger than 8 MiB are rejected remotely as file_too_large', async t => {
+test('files larger than 50 MiB are rejected remotely as file_too_large', async t => {
   const f = await fixture(t);
   const big = join(f.base, 'big.png');
   await writeFile(big, Buffer.concat([PNG, Buffer.alloc(OUTPUT_IMAGE_LIMIT - PNG.length + 1)]));

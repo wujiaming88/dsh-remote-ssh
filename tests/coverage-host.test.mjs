@@ -567,7 +567,7 @@ test('an assistant image reference is proven from the journal before the remote 
   assert.equal(f.sshCommands.length, 1);
   const command = f.sshCommands[0].command;
   assert.match(command, /python3 -c/);
-  assert.match(command, /'read' '\/tmp\/qr\.png' '8388608' '-'$/);
+  assert.match(command, /'read' '\/tmp\/qr\.png' '52428800' '-'$/);
   assert.match(command, /remote_python_missing/);
   assert.equal(f.sshCommands[0].options.idleMs, 30000, 'a raw read is bounded by idle time, not by an aggregated byte budget');
 });
@@ -597,7 +597,7 @@ test('the remote path follows the reference form and the captured remote root', 
     const f = imageFixture({ events: [textEvent(1, `![x](<${href}>)`), textEvent(2, '')] });
     if (resolved) f.found.resolved = resolved;
     await createOutputImages(f).read({ ...base, href });
-    return f.sshCommands[0].command.match(/'read' '(.*)' '8388608' '-'$/)[1];
+    return f.sshCommands[0].command.match(/'read' '(.*)' '52428800' '-'$/)[1];
   };
   assert.equal(await read('~/Pictures/a.png'), '~/Pictures/a.png');
   assert.equal(await read('docs/a.png'), '/remote/canonical/docs/a.png');
@@ -646,7 +646,7 @@ test('remote read failures, oversized or unsupported bytes and a changed binding
   await assert.rejects(raw(JSON.stringify({ ok: 'yes' })), code('remote_protocol_error'));
   // The remote program refuses a file past the limit before its header; a header that claims more than the limit is a protocol fault.
   await assert.rejects(read({ ok: true, data: Buffer.alloc(OUTPUT_IMAGE_LIMIT + 1).toString('base64') }), code('remote_protocol_error'));
-  await assert.rejects(read({ ok: false, code: 'file_too_large', error: 'The image is larger than 8 MiB' }), code('file_too_large'));
+  await assert.rejects(read({ ok: false, code: 'file_too_large', error: 'The image is larger than 50 MiB' }), code('file_too_large'));
   await assert.rejects(read({ ok: true, data: Buffer.from('not an image').toString('base64') }), code('unsupported_image_type'));
   assert.equal((await read({ ok: true, data: Buffer.from('ffd8ffe00000', 'hex').toString('base64') })).mimeType, 'image/jpeg');
   assert.equal((await read({ ok: true, data: Buffer.from('GIF89a....', 'ascii').toString('base64') })).mimeType, 'image/gif');
