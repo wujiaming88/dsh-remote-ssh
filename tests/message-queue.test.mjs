@@ -138,8 +138,12 @@ test('promote injects into the active turn and removes only that queued identity
   assert.deepEqual(steers, [[{ type: 'text', text: 'send now' }]]); assert.equal(steerCalls[0].options.priority, 'now'); assert.equal(prompts.length, 1); assert.equal(calls.cancelled, 0);
   assert.deepEqual(session.state().queuedMessages.map(item => item.text), ['keep']);
   assert.equal(session.events.filter(event => event.type === 'user_message' && event.requestId === 'now').at(-1).delivery, 'steered');
+  assert.deepEqual(session.events.filter(event => event.type === 'steering_result').map(event => ({
+    requestId: event.requestId, outcome: event.outcome, steering: event.steering, turnId: event.turnId,
+  })), [{ requestId: 'now', outcome: 'injected', steering: true, turnId: session.activeTurn.id }]);
   assert.equal(session.events.some(event => event.type === 'stop' && event.requestId === 'now'), false);
   assert.deepEqual(await session.promoteQueued({ targetRequestId: 'now' }), { ...promoted, deduplicated: true });
+  assert.equal(session.events.filter(event => event.type === 'steering_result').length, 1, 'a deduplicated promotion does not emit a second result');
   prompts[0].resolve({ stopReason: 'end_turn' }); await tick();
   assert.equal(prompts[1].value, 'keep'); assert.equal(session.busy, true);
 });
@@ -181,6 +185,8 @@ test('manual send-now joins Claude automatic later injection instead of failing 
   release({ outcome: 'injected' });
   const promoted = await manual;
   assert.equal(promoted.outcome, 'injected'); assert.equal(promoted.deduplicated, true);
+  const joinedResults = session.events.filter(event => event.type === 'steering_result');
+  assert.equal(joinedResults.length, 1, 'joining an automatic injection reports one success');
   assert.deepEqual(session.state().queuedMessages, []);
   assert.equal(steerCalls.length, 1);
   prompts[0].resolve({ stopReason: 'end_turn' }); await tick();
