@@ -159,3 +159,13 @@ test('the native question card and its stylesheet are copied from DSH 0.3.0-rc.2
     assert.ok(en.includes('"' + key + '"'), 'en ' + key);
   }
 });
+
+test('the question and approval cards keep the plugin content width when the host width axis is absent', () => {
+  for (const name of ['question-card.css', 'approval-card.css']) {
+    const css = source(name);
+    assert.match(css, /padding: 8px calc\(var\(--dsh-composer-side-clearance, 16px\) \+ 16px\) 12px;/);
+    assert.match(css, /max-width: var\(--dsh-chat-content-width, 748px\);/);
+    assert.doesNotMatch(css, /max-width: var\(--dsh-chat-content-width\);/);
+    assert.doesNotMatch(css, /var\(--dsh-composer-side-clearance\)/);
+  }
+});

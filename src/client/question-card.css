@@ -7,6 +7,9 @@
  * note (.reviewNote) and the optionless custom block (.customBlock: the plugin draws the generic form for optionless
  * questions instead). The native .questionTitle expand and .description expand toggles are kept, with their scroll
  * timelines, as in the source. The focus rings below are the plugin's (the app paints them from its theme).
+ * This view replaces the app's ConversationRoot, so the host width axis is absent here: the two fallbacks
+ * (748px for the shared content width, 16px for its side clearance) match the rest of the plugin's
+ * native-style conversation column. When the app does expose the tokens, its values still win.
  */
 
 /* The takeover seat, centred on the InputBar axis at the shared content width, as .rssh-approval-seat is. */
@@ -17,7 +20,7 @@
   flex: none;
   box-sizing: border-box;
   width: 100%;
-  padding: 8px calc(var(--dsh-composer-side-clearance) + 16px) 12px;
+  padding: 8px calc(var(--dsh-composer-side-clearance, 16px) + 16px) 12px;
 }
 .rssh-question-seat > * + * { margin-top: 6px; }
 
@@ -27,7 +30,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: var(--dsh-chat-content-width);
+  max-width: var(--dsh-chat-content-width, 748px);
   /* Composer seat sits in a fixed-height conversation column (overflow
      hidden): cap the card against the viewport and scroll the option list
      so header and footer actions stay reachable on long batches. */
