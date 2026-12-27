@@ -17,7 +17,8 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createNativeSession } from './helpers/native-session.mjs';
 import { EventEmitter } from 'node:events';
-import { writeFileSync, mkdtempSync as mkdtempSync0 } from 'node:fs';
+import { writeFileSync, readFileSync, mkdtempSync as mkdtempSync0 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 
 // How long the things a person waits for take on a real host, with nothing faked:
 // the real Host, runtime, SSH, remote bootstrap, durable owner and Agent. Opt in
@@ -168,8 +169,21 @@ if (!installed && target) {
       t.diagnostic('after hibernate: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
       await waitFor(() => host.store?.get?.(id)?.remoteExecution?.sleeping === true || host.runtime.store.get(id)?.remoteExecution?.sleeping === true, 'the record saying asleep', 30000);
       t.diagnostic('asleep: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
-      const woken = await timed('open.wake', () => host.api.acpResume({ id, dshSessionId: native.id }));
+      const wakeTraceId = randomUUID();
+      const woken = await timed('open.wake', () => host.api.acpResume({ id, dshSessionId: native.id, wakeTraceId }));
       assert.equal(woken.session.status, 'ready');
+      // Read the actual asynchronous Host log, not an in-memory list of what the tracer meant to write.
+      let stages;
+      await waitFor(() => {
+        let contents; try { contents = readFileSync(join(host.stateDir, 'wake.log'), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+        stages = contents.split('\n').slice(0, -1).filter(line => line.includes(wakeTraceId)).map(line => JSON.parse(line.slice(line.indexOf('{'))));
+        return stages.at(-1)?.phase === 'completed';
+      }, 'the real wake trace to reach disk', 5000);
+      let index = -1;
+      for (const phase of ['received', 'permit-acquired', 'ssh-spawn', 'launcher', 'attached', 'completed']) {
+        index = stages.findIndex((entry, i) => i > index && entry.phase === phase); assert.ok(index >= 0, phase + ' observed in order');
+      }
+      t.diagnostic('real wake phases (Host elapsed ms): ' + stages.map(s => s.phase + '=' + s.elapsedMs).join(', '));
       t.diagnostic('after wake: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
     }
     const reported = (await host.api.hostMetrics({ sessionId: native.id })).latency;

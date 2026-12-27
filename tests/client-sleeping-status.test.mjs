@@ -49,8 +49,8 @@ test('asleep: one calm notice in the polite region, no action, no detail and not
   const presentation=connectionPresentation(state(standby));
   assert.deepEqual(presentation,{kind:'sleeping',labelKey:null,titleKey:'flow.sleepingTitle',tone:'neutral',manual:false});
   assert.equal(presentation.detailKey,undefined);assert.equal(presentation.causeKey,undefined);assert.equal(presentation.attempt,undefined);
-  // The bar owns this state: the running line knows the Session is not to be watched and stays still.
-  assert.equal(runningTailPresentation(state(standby)).unobservable,true);
+  // The bar owns this state; the transcript must not render a nameless running line.
+  assert.equal(runningTailPresentation(state(standby)),null);
 });
 
 test('waking: said from its first moment, before the grace window, in place of "connecting"',()=>{

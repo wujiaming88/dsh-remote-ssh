@@ -63,6 +63,81 @@ test('the page of history is asked for with the resume, and can be read while th
   assert.deepEqual(client.state.permissions,[{requestId:'approval'}]);assert.equal(client.state.running,true);assert.equal(client.state.title,'Live title');
 });
 
+const sleeping={...recorded,status:'detached',transportState:'detached',remoteExecution:{sleeping:true}};
+const awake={...live,transportState:'connected',remoteExecution:{sleeping:false}};
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+function captureWake(t){
+  const rows=[];t.mock.method(console,'info',(tag,entry)=>{assert.equal(tag,'[remote-wake]');rows.push(entry);});return rows;
+}
+test('subscribers stop showing the wake on the owner response, without waiting for history or claiming connection',async t=>{
+  const rows=captureWake(t);const {client,hold,calls,attach}=opened(t,{binding:sleeping,owner:awake});
+  const history=hold('acpEvents'),seen=[];client.subscribe(()=>seen.push(client.getSnapshot()));
+  const opening=client.connect();assert.equal(seen.at(-1).waking,true);await tick();
+  assert.equal(seen.at(-1).waking,false);assert.equal(seen.at(-1).binding.title,awake.title);
+  assert.equal(seen.at(-1).connecting,true);assert.equal(seen.at(-1).connected,false);assert.equal(client.ready,false);assert.equal(attach(),undefined);
+  assert.deepEqual(texts(seen.at(-1)),[]);history.resolve(pageOf(journal,sleeping));await opening;
+  assert.equal(seen.at(-1).binding.remoteExecution.sleeping,false);assert.deepEqual(texts(seen.at(-1)),['hello','hi']);
+  const {wakeTraceId}=calls.find(x=>x.method==='acpResume').args;assert.match(wakeTraceId,uuid);
+  assert.deepEqual(rows.map(x=>x.phase),['waiting_published','history_request','resume_request','resume_response','resume_published','history_response','history_published']);
+  for(const [i,row] of rows.entries()){
+    assert.deepEqual(Object.keys(row).sort(),['elapsedMs','phase','side','wakeTraceId']);assert.equal(row.side,'client');assert.equal(row.wakeTraceId,wakeTraceId);
+    assert.ok(Number.isSafeInteger(row.elapsedMs)&&row.elapsedMs>=(rows[i-1]?.elapsedMs??0));
+  }
+});
+test('history cannot dismiss a sleeping owner wait; a standby answer can, even when the logger fails',async t=>{
+  t.mock.method(console,'info',()=>{throw Error('console unavailable')});
+  const {client,hold}=opened(t,{binding:sleeping});const owner=hold('acpResume'),seen=[];client.subscribe(()=>seen.push(client.getSnapshot()));
+  const opening=client.connect();await tick();assert.equal(seen.at(-1).waking,true);assert.deepEqual(texts(seen.at(-1)),['hello','hi']);
+  owner.resolve({ok:true,session:sleeping});await opening;assert.equal(seen.at(-1).waking,false);assert.equal(client.ready,true);
+});
+test('a healthy open does not trace; unavailable wake telemetry never prevents a sleeping owner resume',async t=>{
+  const rows=captureWake(t);const healthy=opened(t);await healthy.client.connect();
+  assert.equal('wakeTraceId' in healthy.calls.find(x=>x.method==='acpResume').args,false);assert.deepEqual(rows,[]);
+  t.mock.method(crypto,'randomUUID',()=>{throw Error('unavailable')});const cold=opened(t,{binding:sleeping,owner:awake});await cold.client.connect();
+  assert.equal(cold.client.ready,true);assert.equal(cold.client.state.waking,false);assert.deepEqual(rows,[]);
+});
+test('late replies cannot settle the replacement wake or retire its single-flight promise after returning',async t=>{
+  const rows=captureWake(t),{client,hold,calls}=opened(t,{binding:sleeping,owner:awake});
+  const oldOwner=hold('acpResume'),oldPage=hold('acpEvents');const old=client.connect();client.suspend();client.resume();
+  const newOwner=hold('acpResume');const replacement=client.connect();await tick();assert.equal(client.state.waking,true);
+  oldOwner.resolve({ok:true,session:sleeping});oldPage.resolve({ok:false,code:'remote_access_denied',error:'stale'});await old;
+  assert.equal(client.connect(),replacement);assert.equal(client.state.waking,true);assert.equal(client.state.connecting,true);assert.equal(client.state.failure,null);
+  newOwner.resolve({ok:true,session:awake});await replacement;assert.equal(client.state.waking,false);assert.equal(client.ready,true);
+  const ids=calls.filter(x=>x.method==='acpResume').map(x=>x.args.wakeTraceId);assert.equal(new Set(ids).size,2);
+  assert.deepEqual(rows.filter(x=>x.phase==='resume_published').map(x=>x.wakeTraceId),[ids[1]]);
+});
+test('an access refusal from the old history request cannot invalidate a retry of the wake',async t=>{
+  captureWake(t);const h=opened(t,{binding:sleeping});const oldPage=h.hold('acpEvents'),lost=h.hold('acpResume');
+  const first=h.client.connect();lost.resolve({ok:false,error:'failed to open'});await first;
+  const resumed=h.hold('acpResume');const retry=h.client.connect();await tick();
+  oldPage.resolve({ok:false,code:'remote_access_denied',error:'old attempt'});await tick();
+  assert.equal(h.client.state.waking,true);assert.equal(h.client.state.failure,null);
+  resumed.resolve({ok:true,session:awake});await retry;assert.equal(h.client.ready,true);
+});
+test('a repeated standby control snapshot cannot veto the awake receipt, or an old standby undo an observed wake',async t=>{
+  captureWake(t);
+  for(const [duringResume,receipt] of [[sleeping,awake],[awake,sleeping]]){
+    const {client,hold}=opened(t,{binding:sleeping});const owner=hold('acpResume'),page=hold('acpEvents');
+    const seen=[];client.subscribe(()=>seen.push(client.getSnapshot()));const opening=client.connect();
+    client.receive({type:'snapshot',state:{...duringResume,cursor:client.state.cursor}});
+    owner.resolve({ok:true,session:receipt});await tick();
+    assert.equal(seen.at(-1).binding.remoteExecution.sleeping,false);assert.equal(seen.at(-1).waking,false);
+    page.resolve(pageOf(journal,sleeping));await opening;assert.equal(client.state.binding.remoteExecution.sleeping,false);
+  }
+});
+test('a wake cannot replace a newer terminal snapshot with the resume receipt',async t=>{
+  captureWake(t);const {client,hold}=opened(t,{binding:sleeping});const owner=hold('acpResume');const opening=client.connect();await tick();
+  client.markClosed({...awake,status:'closed',lastError:'ended'});owner.resolve({ok:true,session:awake});await opening;
+  assert.equal(client.state.binding.status,'closed');assert.equal(client.state.waking,false);assert.equal(client.ready,false);
+});
+test('wake failures are traced by phase without logging remote error details',async t=>{
+  const rows=captureWake(t),h=opened(t,{binding:sleeping});const denied=h.hold('acpResume');const open=h.client.connect();
+  denied.resolve({ok:false,code:'remote_error',error:'secret error text'});await open;assert.equal(h.client.state.waking,false);
+  assert.equal(rows.at(-1).phase,'resume_failed');const other=opened(t,{binding:sleeping,owner:awake});const page=other.hold('acpEvents');const opening=other.client.connect();await tick();
+  page.reject(Error('secret error text'));await opening;assert.equal(other.client.state.waking,false);
+  assert.deepEqual(rows.slice(-2).map(x=>x.phase),['history_failed','open_failed']);assert.doesNotMatch(JSON.stringify(rows),/secret/);
+});
+
 test('the page speaks for the conversation and the resume for the owner, whichever lands first',async t=>{
   // The resume lands first: the owner has answered, its conversation is not read yet.
   const first=opened(t);const page=first.hold('acpEvents');

@@ -45,8 +45,8 @@ function retryReported(items) {
 // observed: only while the status bar is showing why it cannot be does the line stand at it.
 export function runningTailPresentation(state, now=Date.now(), saved=now) {
   if(remoteConnectionPresentation(state).closed)return null;
-  // An owner that sleeps has nothing running: the line is not to be watched, and stays still.
-  if(remoteSleeping(state))return {scope:null,startedAt:null,unobservable:true,holding:false,waiting:false,seconds:null,ticking:false};
+  // The connection bar owns sleep and wake. There is no running Turn to name.
+  if(remoteSleeping(state))return null;
   const unobservable=connectionPresentation(state,{now:()=>now})!==null;
   const root=state.binding?.sessionId,open=root?activeRootScope(state.turns,root):null;
   // A turn's Host event timestamp, never Session age or component mount time.
