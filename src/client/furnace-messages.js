@@ -1,6 +1,7 @@
 // The words of the overview page (src/client/furnace.js), in both of the plugin's languages.
 export const messages = {
   zh: {
+    'furnace.entryTitle': '炼丹炉',
     'furnace.title': '运行看板',
     'furnace.noHosts': '还没有远端机器。在插件的设置里添加一台。',
     'furnace.host.resources.refresh': '重新读取这台机器的资源',
@@ -130,6 +131,7 @@ export const messages = {
     'furnace.stopReason.other': '已结束',
   },
   en: {
+    'furnace.entryTitle': 'The Crucible',
     'furnace.title': 'Activity Dashboard',
     'furnace.noHosts': 'No remote host yet. Add one in the settings of the plugin.',
     'furnace.host.resources.refresh': 'Read the resources of this host again',
