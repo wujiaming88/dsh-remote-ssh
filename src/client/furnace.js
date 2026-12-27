@@ -717,5 +717,5 @@ export function installFurnace(ctx) {
   // Both are drawn through the guard, as everything handed to the app is: what fails is left out and said on the console,
   // and the rest of the page stays.
   slots.inject('main', () => slots.register({ name: 'main', key: PANEL_ID }, guarded(Page, error => { console.warn('[dsh-remote-ssh] overview page:', error?.message || error); })));
-  slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 12, label: () => locale.t('furnace.title') }, guarded(FurnaceIcon)));
+  slots.inject('sidebar.panellist', () => slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 12, label: () => locale.t('furnace.entryTitle') }, guarded(FurnaceIcon)));
 }

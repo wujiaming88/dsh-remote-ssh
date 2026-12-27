@@ -565,7 +565,7 @@ if (installed && uiDeps) {
     t.after(() => page.unmount());
     await settle();
     assert.equal(app.calls.length, 0, 'nothing is asked while the page is not on screen');
-    assert.equal(app.Icon.label(), '运行看板', 'the plugin list shows the page by its name');
+    assert.equal(app.Icon.label(), '炼丹炉', 'the sidebar identifies the plugin, not the dashboard page');
     assert.notEqual(app.IconComponent, FurnaceIcon, 'the mark is handed to the app through the guard');
     assert.equal(typeof app.IconComponent, 'function');
     assert.equal(React.isValidElement(React.createElement(FurnaceIcon, { size: 18 })), true);
