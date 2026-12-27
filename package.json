@@ -1,7 +1,7 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.204",
-  "description": "Remote-only Claude Code, Codex, Pi, TRAE CLI and Hermes sessions over SSH, with Host-owned workspaces, durable lifecycle, human input and session-scoped files.",
+  "version": "3.0.0-rc.205",
+  "description": "Run coding agents over SSH without changing your local sessions.",
   "keywords": [
     "dsh",
     "ssh",
@@ -40,6 +40,7 @@
     "./client": {
       "default": "./lib/client.js"
     },
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "dsh": {
@@ -81,6 +82,9 @@
     "cordis.patch.yml",
     "README.md",
     "README_EN.md",
+    "GUIDE.md",
+    "GUIDE_EN.md",
+    "locale/*.json",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "docs/NATIVE_UI.md",

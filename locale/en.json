@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Remote SSH",
+    "description": "Run coding agents over SSH without changing your local sessions."
+  }
+}
