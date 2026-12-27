@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.204 — Adapt remote workspaces and sessions to DSH 0.4
+
+DSH 0.4.0-rc.1 refused rc.203 (`incompatible-version`, required `^0.3.0-rc.1`). This release targets `^0.4.0-rc.1` and Cordis 4.3 without a version exemption. Stay on rc.203 for DSH 0.3.
+
+Use native Session membership and the default environment’s main directory rather than inferring ownership from cwd. Fork via observed Session data, release the relevant handles on batched stops, and do not reconnect an idle or sleeping owner merely to stop it. Update the authentication service key and the remote subagent capability declaration. Existing unowned bindings are not automatically reassigned.
+
+Validation on the installed DSH: full suite 2620/2625 passed, zero skipped. After updating three tests for the new theme and native stylesheets, their focused reruns passed; the Codex real-host permission run that timed out passed 5/5 on retry. No second full-suite run. Changed production line coverage: 91/92. Tested the local candidate built from b4096fa, including a successful live `remote_session_status` call; 5be746a changed tests only.
+
 ## 3.0.0-rc.203 — Clear the wake notice on resume and trace wake stages
 
 Opening a sleeping conversation could leave “正在唤醒远端…” visible after its owner answered, because the client waited for the history page before notifying subscribers. Publish the wake result immediately, without starting the subscription before its history cursor is known. Omit the nameless running row during sleep. SSH startup and Agent environment selection are unchanged.
