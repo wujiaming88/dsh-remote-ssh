@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
 stopUnlessElectron('latency-budgets-real-host.test.mjs');
 
@@ -11,7 +12,7 @@ const hostTest = realHostTest(test, { keys: realHostKeys(process.env.DSH_REAL_AG
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -69,21 +70,22 @@ if (!installed && target) {
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     const listModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
-    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read.
     await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
     const list = new listModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
       agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
-      logger: root.logger }, 5);
+      logger: root.logger }, 5, 100);
     await list.initialize();
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
     const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: target.remotePath || '~' };
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: target.remotePath || '~', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: agent, permission, ...(ownRuntime ? { remoteRuntimeDir: ownRuntime } : {}) } }] };
+    const registry = await mountNativeWorkspaces(root, directory);
+    const shell = await registry.create(mirror, 'remote');
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: target.remotePath || '~', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: agent, permission, ...(ownRuntime ? { remoteRuntimeDir: ownRuntime } : {}) } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
-    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpathSync(path), title, setTitle: async () => {} }), delete: async () => true });
-    return { root, config, mirror };
+    return { shell, root, config, mirror };
   }
   // The response the subscription stream writes to: enough of a ServerResponse for the stream to send its frames
   // and notice a close, and a record of every frame with the moment it arrived.
@@ -115,7 +117,7 @@ if (!installed && target) {
       // What this test created on the host: the owner's directory and the file it read.
       if (execution) spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', `${target.user}@${target.host}`, `rm -rf "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"* "$HOME/latency-1mib.txt"`], { encoding: 'utf8', timeout: 60000 });
     });
-    const native = await createNativeSession(world.root, 'latency-budgets', { meta: { cwd: world.mirror } });
+    const native = await createNativeSession(world.root, 'latency-budgets', { workspace: world.shell, meta: { cwd: world.mirror } });
     await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
     const started = await timed('start.cold', () => host.api.acpStart({ dshSessionId: native.id }));
     const id = started.session.id; execution = started.session.remoteExecution.id;

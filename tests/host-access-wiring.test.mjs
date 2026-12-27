@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 // The Host exposes search, the Git view, port forwards and the terminal launcher as thin routes, and ends them with itself.
 // Runs against the installed DSH runtime, as the other Host contracts do.
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
@@ -29,10 +30,10 @@ const nativeListModule = installed ? await import(pathToFileURL(join(dirname(ins
 // What the Host's turn recorder needs of a real Session store.
 async function nativeProjections(root) {
   await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
-  // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+  // The app's session query, which registers the Session-list metadata projection the list and the Host read.
   await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
   const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
-    attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+    attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
   await list.initialize(); return list;
 }
 
@@ -45,12 +46,13 @@ async function fixture() {
   const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
   await nativeProjections(root);
   await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-  const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: 'native-w1', worktree: { owned: false } }] };
+  const registry = await mountNativeWorkspaces(root, directory);
+  const shell = await registry.create(mirror, 'remote');
+  const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: shell.id, worktree: { owned: false } }] };
   const config = configModule.Config(raw);
   root.provide('profileContext', { dir: directory });
   root.provide('attachments', { admitPromptContent: async parts => parts });
   root.provide('sessionController', { resolveAgent: async () => ({ agent: { session: null } }) });
-  root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: path, title, setTitle: async () => {} }), delete: async () => true });
   root.provide('configEditor', { edit: async (_entry, change) => { const next = change(raw); Object.assign(raw, next); const refs = configModule.Config(next); for (const key of Object.keys(refs)) config[key] = refs[key]; } });
   const controller = { config: { shellCandidates: ['zsh'] } };
   root.provide('terminalController', controller);

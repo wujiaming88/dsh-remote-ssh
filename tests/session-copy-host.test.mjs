@@ -30,7 +30,7 @@ if(!installed){
     await root.plugin(WorkspaceRegistry);await root.plugin(AgentRegistry);root.provide('llm',{stream(){throw Error('native model must not run');}});root.provide('tools',{list:()=>[]});root.provide('systemPrompt',{variable:()=>()=>{}});
     await root.plugin(AgentLoop,{maxParallelToolCalls:1});await root.plugin(SessionQueryEngine);
     const nativeWorkspace=await root.workspaceRegistry.create(cwd,'remote');
-    const workspace={id:'w',profileId:'p',title:'remote',remotePath:'/remote',mirrorPath:cwd,shellWorkspaceId:nativeWorkspace.id};
+    const workspace={id:'w',profileId:'p',title:'remote',remotePath:'/remote',mirrorPath:root.workspaceRegistry.environments.mainDirectory(nativeWorkspace.defaultEnvironmentId),shellWorkspaceId:nativeWorkspace.id};
     const profile={id:'p',name:'fixture',host:'fixture.invalid',user:'fixture',port:22,authMethod:'key',remoteRoot:'~'};
     const configuration={snapshot:()=>({workspaces:[workspace]}),profile:()=>profile};
     const store=new AcpStore({storePath:join(directory,'sessions.json')}),actions=new SessionActionStore(join(directory,'session-actions.json')),bindings=new BackendBindings(join(directory,'bindings.json'));
@@ -39,6 +39,7 @@ if(!installed){
     const append=(id,seq,type,data={})=>store.appendEvent(id,{eventVersion:1,generation:'g',sessionId:'remote-'+id,seq,type,...data});
     append('source-acp',1,'user_message',{text:'remember the frozen source',turnId:'t1',requestId:'r1',delivery:'accepted'});
     const sourceHandle=await root.agents.create({sessionId:'source-native',meta:{cwd,agentPreset:'fixture'}}),native=sourceHandle.agent.session;
+    await nativeWorkspace.attachSession(native.id);
     const resolved={sessionId:native.id,remote:true,archived:true,workspace,backend,binding:state,cwd,remoteCwd:'/remote',agentPath};
     const sessionBackend=async id=>{if(id===native.id)return resolved;const selected=await bindings.get(id);if(!selected)throw Error('unknown child');return{sessionId:id,remote:true,workspace,backend:selected.backend,binding:{id:'child-acp',sessionId:'remote-child',agent,remotePath:'/remote',configuredRemotePath:'/remote',status:'ready'},cwd,remoteCwd:'/remote',agentPath:selected.agentPath,contextCopy:selected.contextCopy};};
     const calls={uploads:[],verifies:0,directReads:0};let permit=true,missing=true,direct=null,stopped=false;
@@ -124,6 +125,9 @@ if(!installed){
     f.options.ctx=await f.createPluginContext();f.service=createSessionCopyActions(f.options);
     assert.equal((await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-reinstall-one'})).recovered,true);
     assert.equal((await f.service.copyToNew({sessionId:f.native.id,operationId:'copy-reinstall-two'})).recovered,true);assert.equal(f.root.agents.list().length,agentCount,'completed recovery never duplicates native Agents');
+    await f.root.workspaceRegistry.deleteSession(first.sessionId);
+    assert.equal(f.root.sessions.get(first.sessionId),undefined,'permanent deletion releases the root-owned copy after plugin reinstall');
+    assert.ok(f.root.sessions.get(second.sessionId),'other copies stay live');
   });
   test('creation warms one TXT upload and an early first prompt joins it without duplication',async t=>{
     const f=await fixture(t,{preload:true}),original=f.options.files.uploadAttachment,entered=deferred();let release;

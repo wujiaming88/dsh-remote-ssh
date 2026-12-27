@@ -216,7 +216,7 @@ if (!installed || !uiDeps) {
       unload() { for (const record of effects.splice(0).reverse()) { record.disposed = true; record.cleanup(); } },
       effects: () => effects.length,
     };
-    const rows = observable({ byId: { s1: row('s1') } }), current = observable({ key: 's1' }), workspaces = observable({ items: [{ workspaceId: 'ws-1', path: '/work/app' }] }), panelInfo = observable({ activePanelId: null });
+    const rows = observable({ byId: { s1: row('s1') } }), current = observable({ key: 's1' }), workspaces = observable({ items: [{ workspaceId: 'ws-2', defaultEnvironmentId:'env-2', path: '/mirror/w2', sessionIds:['fresh2'] }, { workspaceId:'ws-3', defaultEnvironmentId:'env-3', path:'/mirror/w2',sessionIds:['fresh3'] }] }), panelInfo = observable({ activePanelId: null });
     Object.assign(app, { rows, current, workspaces, panelInfo });
     // What the Host computed about a Session, as the app holds it: one source per fact.
     const projections = new Map();
@@ -598,7 +598,7 @@ if (!installed || !uiDeps) {
     try {
       assert.equal(page.state(), 'app', 'a blank conversation in a workspace the Host has not listed is not known to be remote');
       assert.deepEqual(asked('listWorkspaces'), [{}], 'the list is asked for once, when the plugin loads');
-      const [w1, w2, w3] = [{ id: 'w1', mirrorPath: '/mirror/w1', remotePath: '/work/one' }, { id: 'w2', mirrorPath: '/mirror/w2', remotePath: '/work/two' }, { id: 'w3', mirrorPath: '/mirror/w3', remotePath: '/work/three' }];
+      const [w1, w2, w3] = [{ id: 'w1', mirrorPath: '/mirror/w1', remotePath: '/work/one' }, { id: 'w2', shellWorkspaceId:'ws-2', mirrorPath: '/mirror/w2', remotePath: '/work/two' }, { id: 'w3', shellWorkspaceId:'ws-3', mirrorPath: '/mirror/w3', remotePath: '/work/three' }];
       // What the plugin's settings, or the way a workspace is picked, tells the entry about the Host's workspaces.
       const changedOf = name => faceOf(app.entries(name)[0]).onBackendChanged;
       changedOf('settings.section')({ workspaces: [w1, w2] }); await settle();
@@ -627,9 +627,9 @@ if (!installed || !uiDeps) {
       // The app's own list of workspaces changed: the Host's list is asked for again. The same list again is not a change.
       answer('listWorkspaces', { ok: true, workspaces: [w1, w2, w3] });
       const items = app.workspaces.getSnapshot().items;
-      await act(async () => { app.workspaces.set({ items: [...items, { workspaceId: 'ws-2', path: '/work/two' }] }); }); await settle();
+      await act(async () => { app.workspaces.set({ items: [...items, { workspaceId: 'ws-4', defaultEnvironmentId:'env-4', path: '/work/four', sessionIds:[] }] }); }); await settle();
       assert.equal(asked('listWorkspaces').length, listAt + 2, 'asked again for the Host\u2019s list'); assert.equal(page.state(), 'plugin');
-      app.workspaces.set({ items: [...items, { workspaceId: 'ws-2', path: '/work/two' }] }); await settle();
+      app.workspaces.set({ items: [...items, { workspaceId: 'ws-4', defaultEnvironmentId:'env-4', path: '/work/four', sessionIds:[] }] }); await settle();
       assert.equal(asked('listWorkspaces').length, listAt + 2, 'the same list is not a change');
       // Once the plugin is unloaded nothing asks the Host any more, and an answer still on its way is not used.
       const late = deferred(); answer('listWorkspaces', () => late.promise);

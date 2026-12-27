@@ -181,7 +181,7 @@ if (!installed || !uiDeps) {
 
   // The seats of the app this plugin asks for, declared before plugins are loaded, as the app declares them.
   const SEATS = ['main.conversation', 'sidebar.right.pane.tab', 'settings.section', 'shell.overlay', 'sidebar.session.row.leading', 'sidebar.session.row.trailing',
-    'conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow', 'contextMenu.icon'];
+    'conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow', 'workspace.dialogs.directoryFlow', 'contextMenu.icon'];
   function createApp({ webTerminals } = {}) {
     const effects = [], services = new Map(), tabTypes = new Map(), closeHandlers = new Map(), menus = new Map(), tables = new Map(), configForms = new Map();
     const menuService = createMenuService();
@@ -212,7 +212,7 @@ if (!installed || !uiDeps) {
       unload() { for (const record of effects.splice(0).reverse()) { record.disposed = true; record.cleanup(); } },
       effects: () => effects.length,
     };
-    const rows = observable({ byId: { s1: row('s1') } }), current = observable({ key: 's1' }), workspaces = observable({ items: [{ workspaceId: 'ws-1', path: '/work/app' }] }), panelInfo = observable({ activePanelId: null });
+    const rows = observable({ byId: { s1: row('s1') } }), current = observable({ key: 's1' }), workspaces = observable({ items: [{ workspaceId: 'ws-1', defaultEnvironmentId:'env-1', path: '/work/app', sessionIds:['blank'] }] }), panelInfo = observable({ activePanelId: null });
     Object.assign(app, { rows, current, workspaces, panelInfo });
     // What the Host computed about a Session, as the app holds it: one source per fact.
     const projections = new Map();
@@ -289,7 +289,7 @@ if (!installed || !uiDeps) {
   const native = sessionId => ({ ok: true, sessionId, remote: false, backend: { type: 'dsh' } });
   const selection = sessionId => remote(sessionId, { selectionRequired: true, backend: null });
   // The Host for the plugin: what it says of each conversation, and what a conversation's page asks it for.
-  function host(backends, { workspaces = [{ id: 'w1', mirrorPath: '/mirror/w1', remotePath: '/work/app' }] } = {}) {
+  function host(backends, { workspaces = [{ id: 'w1', shellWorkspaceId:'ws-1', mirrorPath: '/mirror/w1', remotePath: '/work/app' }] } = {}) {
     answer('sessionBackend', args => backends[args.sessionId] || failed('session_not_found', 'The session is not there'));
     answer('listWorkspaces', { ok: true, workspaces });
     answer('acpResume', args => ({ ok: true, session: agent(args.dshSessionId) }));
@@ -355,6 +355,7 @@ if (!installed || !uiDeps) {
     assert.equal(settings[0].options.id, 'remote-ssh'); assert.equal(settings[0].options.order, 40); assert.equal(settings[0].options.label(), zh['rssh.settings.title']);
     assert.equal(app.entries('sidebar.right.pane.tab').length, 2);
     for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']) assert.equal(app.entries(name).length, 1, name);
+    assert.equal(app.injectors('workspace.dialogs.directoryFlow').length, 0, 'Add folder stays with the composed picker');
     // Start-up: the workspaces, the list of Sessions once (restoring rows copied before an upgrade), the overview of remote sessions, and the session actions.
     assert.deepEqual(asked('listWorkspaces'), [{}]); assert.equal(app.calls.refresh, 1);
     assert.equal(requests.filter(request => request.method === 'sessionActivityEvents').length, 1, 'the overview of remote sessions is followed');

@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
 stopUnlessElectron('scale-real-host.test.mjs');
 
@@ -10,7 +11,7 @@ const hostTest = realHostTest(test);
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -222,23 +223,24 @@ if (!installed && target) {
       const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
       await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
       const listModule = await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href);
-      // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+      // The app's session query, which registers the Session-list metadata projection the list and the Host read.
       await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
       const list = new listModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
-        agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxMessageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
-        logger: root.logger }, 5);
+        agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
+        logger: root.logger }, 5, 100);
       await list.initialize();
       await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
       const remoteRoot = target.remoteRoot || target.remotePath || '~';
       const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot };
-      const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: remoteRoot, mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: CONVERSATIONS[0].agent, permission: CONVERSATIONS[0].permission } }] };
+      const registry = await mountNativeWorkspaces(root, directory);
+      const shell = await registry.create(mirror, 'remote');
+      const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: remoteRoot, mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: CONVERSATIONS[0].agent, permission: CONVERSATIONS[0].permission } }] };
       const buildConfig = () => configModule.Config(raw);
       root.provide('profileContext', { dir: directory });
       // Host preferences are saved through the profile config editor, as the settings page does: here into the same configuration.
       root.provide('configEditor', { edit: async (_entry, change) => { Object.assign(raw, change(raw)); } });
       root.provide('attachments', { admitPromptContent: async parts => parts });
       root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
-      root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpathSync(path), title, setTitle: async () => {} }), delete: async () => true });
       // What the Host warns about or reports as an error while the rounds run is kept, and still goes to the log.
       const base = root.logger;
       const pass = level => (...args) => { if (level === 'warn' || level === 'error') logs.push({ at: Date.now(), level, text: args.map(arg => typeof arg === 'string' ? arg : String(arg?.message ?? arg)).join(' ') }); return base[level](...args); };
@@ -257,7 +259,7 @@ if (!installed && target) {
 
       // Three conversations, one Agent each, started one after the other: a cold start is not what is measured here.
       for (const [index, c] of CONVERSATIONS.entries()) {
-        const { value: native } = await measure('start.native.' + c.agent, () => createNativeSession(root, 'scale-real-host-' + c.agent, { meta: { cwd: mirror } }));
+        const { value: native } = await measure('start.native.' + c.agent, () => createNativeSession(root, 'scale-real-host-' + c.agent, { workspace: shell, meta: { cwd: mirror } }));
         await measure('start.backend.' + c.agent, () => host.api.selectSessionBackend({ sessionId: native.id, backend: { type: c.agent, permission: c.permission } }));
         const { value: started } = await measure('start.cold.' + c.agent, () => host.api.acpStart({ dshSessionId: native.id }));
         assert.equal(started.session.status, 'ready', c.agent + ' started');

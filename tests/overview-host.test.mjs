@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 // The overview page's two reads, through the plugin's Host itself (lib/index.js): that the whole picture is answered
 // from what the Host holds, and that a host's resources are refused — not read — when no connection stands for it.
 // The Host is started as the modern Host tests start it (tests/modern-host.test.mjs), against the installed DSH
@@ -12,7 +13,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -33,7 +34,7 @@ async function nativeProjections(root) {
   await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
   await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
   const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
-    agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+    agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
   await list.initialize(); return list;
 }
 
@@ -68,16 +69,17 @@ if (!installed) {
     };
   }
   async function fixture(options = {}) {
-    const directory = await mkdtemp(join(tmpdir(), 'overview-remote-host-')); const mirror = join(directory, 'mirror');
+    const directory = await mkdtemp(join(tmpdir(), 'overview-remote-host-')); const mirror = join(directory, 'mirror'); await mkdir(mirror);
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     await nativeProjections(root);
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: 'claude', permission: 'plan' } }] };
+    const registry = await mountNativeWorkspaces(root, directory);
+    const shell = await registry.create(mirror, 'remote');
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: 'claude', permission: 'plan' } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
-    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async () => ({ id: 'new-native', path: directory, title: '', setTitle: async () => {} }), delete: async () => true });
     root.provide('configEditor', { edit: async () => {} });
     const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'offline-entry' } }) });
     // The fixture's one host cannot be reached: every command to it fails as ssh fails.

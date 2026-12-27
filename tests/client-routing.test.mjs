@@ -37,14 +37,17 @@ test('disposal prevents delayed requests and listeners from reviving UI',async t
  pending[0].resolve(remote('s'));await settle();assert.equal(calls,count);assert.equal(visible.at(-1),false);
 });
 
-test('only genuine blank workspace metadata can provide a startup placeholder',()=>{
- const workspace={mirrorPath:'/private/profile/anchors/w',backend:{type:'claude'}};
- assert.equal(knownRemoteBlank({blank:true,cwd:workspace.mirrorPath},[workspace]),true);
- assert.equal(knownRemoteBlank({blank:false,cwd:workspace.mirrorPath},[workspace]),false);
- assert.equal(knownRemoteBlank({blank:true,cwd:workspace.mirrorPath+'-other'},[workspace]),false);
- assert.equal(knownRemoteBlank({blank:true,cwd:'/Users/local'},[workspace]),false);
- assert.equal(knownRemoteBlank({blank:true,cwd:'/Users/local'},undefined),false);
- assert.equal(knownRemoteBlank({blank:true,cwd:'/Users/local'},[null]),false);
+test('blank routing uses explicit membership, never a shared directory or its descendants',()=>{
+ const views = [{workspaceId:'local',sessionIds:['l']}, {workspaceId:'ssh',sessionIds:['r']}];
+ const catalog = [{shellWorkspaceId:'ssh',mirrorPath:'/mirror'}];
+ const blank = {blank:true,cwd:'/mirror'};
+ assert.equal(knownRemoteBlank({...blank,cwd:'/elsewhere'},'r',views,catalog),true);
+ assert.equal(knownRemoteBlank(blank,'l',views,catalog),false);
+ assert.equal(knownRemoteBlank({...blank,cwd:'/mirror/sub'},'ungrouped',views,catalog),false);
+ assert.equal(knownRemoteBlank({blank:false},'r',views,catalog),false);
+ assert.equal(knownRemoteBlank(blank,'',views,catalog),false);
+ assert.equal(knownRemoteBlank(blank,'r',[],catalog),false);
+ assert.equal(knownRemoteBlank(blank,'r',views,[]),false);
 });
 test('known remote startup failures retain an error placeholder, not native Chat',async t=>{
  const {router,pending,visible}=setup(t);router.select('r',true,{blankWorkspace:true});await settle();
@@ -53,7 +56,7 @@ test('known remote startup failures retain an error placeholder, not native Chat
  router.select('local',true,{});await settle();assert.equal(visible.at(-1),false);
 });
 test('backend-free workspaces own their blank-session placeholder',()=>{
- assert.equal(knownRemoteBlank({blank:true,cwd:'/remote/w/sub'},[{mirrorPath:'/remote/w'}]),true);
+ assert.equal(knownRemoteBlank({blank:true},'s',[{workspaceId:'ws',sessionIds:['s']}],[{shellWorkspaceId:'ws'}]),true);
 });
 test('unselected remote sessions show setup, never native or an active runtime',async t=>{
  const {router,pending,visible}=setup(t);router.select('s');await settle();

@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
 stopUnlessElectron('forwards-panel.test.mjs');
 
@@ -102,10 +103,10 @@ if (!installed || !uiDeps) {
   // What the Host's turn recorder needs of a real Session store.
   async function nativeProjections(root) {
     await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
-    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read.
     await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
     const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
-      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
     await list.initialize(); return list;
   }
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -167,20 +168,21 @@ if (!installed || !uiDeps) {
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     await nativeProjections(root);
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
+    const registry = await mountNativeWorkspaces(root, directory);
+    const shell = await registry.create(mirror, 'remote');
     const raw = { schemaVersion: 3, profiles: [connection],
-      workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: 'native-w1', worktree: { owned: false } }] };
+      workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: shell.id, worktree: { owned: false } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async () => ({ agent: { session: null } }) });
-    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path, title, setTitle: async () => {} }), delete: async () => true });
     // A change of the configuration is kept, as the real editor keeps it: adding a workspace writes one.
     root.provide('configEditor', { edit: async (_entry, change) => { Object.assign(raw, change(raw)); const refs = configModule.Config(raw); for (const key of Object.keys(refs)) config[key] = refs[key]; } });
     root.provide('terminalController', { config: { shellCandidates: ['zsh'] } });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'panel-test' } } }) });
-    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection:authentication`), and the plugin
     // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
-    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
+    root.provide('connection:authentication', { register: () => () => {}, authenticate: () => undefined });
     root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
     const routes = []; root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
     // The plugin also offers a tool of its own to Sessions, and shows a page of settings; neither is what is looked at here.
@@ -222,7 +224,7 @@ if (!installed || !uiDeps) {
       })().catch(error => { response.writeHead(500); response.end(String(error)); });
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    return { directory, mirror, root, processes, calls, route, server, port: server.address().port, name: connection.name, fail() { failing = true; }, async close() { await root.fiber.dispose(); } };
+    return { directory, mirror, shell, root, processes, calls, route, server, port: server.address().port, name: connection.name, fail() { failing = true; }, async close() { await root.fiber.dispose(); } };
   }
 
   // A page holding the panel, with the client's requests carried to the Host's own route.
@@ -609,7 +611,7 @@ if (!installed || !uiDeps) {
     // What the app hands a surface for drawing a thought's body: it is passed to the page here, as the app passes it.
     const factory = (name, props) => React.createElement('div', { 'data-factory': name }, props.text);
     const render = () => act(async () => { root.render(React.createElement(SideChatSidebar, { sessionId: native.id, bridge, openRemoteFile() {}, renderFactorySlot: factory, useChatPreferences: select => select({ value: { transcriptView: 'verbose' } }) })); });
-    const native = await createNativeSession(f.root, 'side-panel', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'side-panel', { workspace: f.shell, meta: { cwd: f.mirror } });
     const request = async (method, args) => (await nativeFetch('http://127.0.0.1:' + f.port + HTTP_BASE + '/api/' + method, { method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'XMLHttpRequest' }, body: JSON.stringify(args) })).json();
     const text = () => container.textContent;
     const alert = () => container.querySelector('[role="alert"]')?.textContent || '';
@@ -807,7 +809,7 @@ if (!installed || !uiDeps) {
     globalThis.fetch = (url, init) => nativeFetch(new URL(String(url), 'http://127.0.0.1:' + f.port).href, init);
     let root = null;
     try {
-      const native = await createNativeSession(f.root, 'header', { meta: { cwd: f.mirror } });
+      const native = await createNativeSession(f.root, 'header', { workspace: f.shell, meta: { cwd: f.mirror } });
       // What the app and the Agent report of the Session, stood in for: the reading of the host is not.
       // As the real client keeps one state object until it changes, so does this one.
       let reported = { items: [ { type: 'text', text: 'an answer' }, subagentItem('review the cache', 'in_progress'), subagentItem('tidy the docs', 'running', { background: true }), subagentItem('count the tests', 'completed') ], binding: { createdAt: Date.now() - 3 * 3600000 } };

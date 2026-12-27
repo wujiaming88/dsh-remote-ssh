@@ -107,7 +107,7 @@ if (!installed) {
     await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
     await root.plugin(LocalAttachmentStore, { dshHome: directory });
     const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
-      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
     await list.initialize();
     await root.plugin((await import('@deepseek-ai/dsh-fs-local')).LocalFileSystem, { cwd: directory });
     const shell = await root.workspaceRegistry.create(mirror, 'remote');
@@ -166,7 +166,7 @@ if (!installed) {
     return { directory, mirror, elsewhere, root, runtime, agent: agentSide, post, call, lines, lose, record,
       /** A remote conversation opened for a native Session, through the API, as the page opens one. */
       async open(title, type = 'claude') {
-        const native = await createNativeSession(root, title, { meta: { cwd: mirror } });
+        const native = await createNativeSession(root, title, { workspace: shell, meta: { cwd: mirror } });
         // The permission modes each Agent offers (lib/acp-agents.js): pi has only the default one.
         const selected = await post('selectSessionBackend', { sessionId: native.id, backend: { type, permission: type === 'pi' || type === 'traecli' ? 'default' : 'plan' } });
         assert.equal(selected.status, 200, JSON.stringify(selected));

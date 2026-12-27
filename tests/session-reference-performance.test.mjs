@@ -91,7 +91,7 @@ if (!installed) {
     await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
     await root.plugin(LocalAttachmentStore, { dshHome: directory });
     const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
-      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
     await list.initialize();
     await root.plugin((await import('@deepseek-ai/dsh-fs-local')).LocalFileSystem, { cwd: directory });
     const shell = await root.workspaceRegistry.create(mirror, 'remote');
@@ -133,7 +133,7 @@ if (!installed) {
     return { directory, mirror, root, runtime, agent: agentSide, post,
       /** A remote conversation opened for a native Session, through the API, as the page opens one. */
       async open(title) {
-        const native = await createNativeSession(root, title, { meta: { cwd: mirror } });
+        const native = await createNativeSession(root, title, { workspace: shell, meta: { cwd: mirror } });
         const selected = await post('selectSessionBackend', { sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
         assert.equal(selected.status, 200, JSON.stringify(selected));
         const started = await post('acpStart', { dshSessionId: native.id });

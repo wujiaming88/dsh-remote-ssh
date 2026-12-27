@@ -148,7 +148,8 @@ export function apply(ctx) {
   slots.inject('settings.section', () => slots.register({ name: 'settings.section', id: 'remote-ssh', order: 40,
     label: () => locale.t('rssh.settings.title'), locale: NAMESPACE,
     inject: () => ({ onBackendChanged: changed }) }, guarded(SettingsSection)));
-  // All three seats are declared by the current 0.2.2 Workspace implementation.
+  // These seats adopt a workspace. Leave workspace.dialogs.directoryFlow (Add folder) to the
+  // composed directory picker: creating an SSH workspace there would mutate the registry even on Cancel.
   for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']) {
     slots.inject(name, () => slots.register({ name, priority: -100, locale: NAMESPACE,
       inject: () => ({ onBackendChanged: changed }) }, guarded(RemoteWorkspaceFlow)));
@@ -262,7 +263,7 @@ export function apply(ctx) {
       // by the standard useProjection hook, not a DOM or private-journal guess.
       const source = id ? ctx.sessions.binding(id)?.session.projections.faceOf(REMOTE_SESSION_PROJECTION_KEY) : null;
       if(source!==projectionSource){disposeProjection();projectionSource=source;disposeProjection=source?source.subscribe(()=>refresh(true)):()=>{};}
-      const evidence={recorded:source?.getSnapshot()?.remote===true,blankWorkspace:knownRemoteBlank(row,catalog)};
+      const evidence={recorded:source?.getSnapshot()?.remote===true,blankWorkspace:knownRemoteBlank(row,id,ctx.workspaces.list.getSnapshot().items,catalog)};
       const next = `${id}\n${row?.cwd || ''}\n${row?.blank}\n${evidence.recorded}\n${evidence.blankWorkspace}`;
       if (force || next !== identity) { identity = next; router.select(id, true, evidence); }
     };

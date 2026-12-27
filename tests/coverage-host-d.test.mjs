@@ -109,7 +109,7 @@ if (!installed) {
     await root.plugin(LocalAttachmentStore, { dshHome: directory });
     // The list projection the sidebar reads a blank Session's metadata through.
     const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
-      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+      attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
     await list.initialize();
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
     const shell = await root.workspaceRegistry.create(mirror, 'remote');
@@ -179,8 +179,8 @@ if (!installed) {
       return response;
     }
     const post = async (method, body) => { const response = await call('/api/' + method, { body }); return { status: response.status, ...response.payload }; };
-    return { directory, mirror, gate: dirname(mirror), root, config, raw, runtime, agent: agentSide, access, post, call, commands, route, faults, transfers,
-      native: async (title, meta = {}) => await createNativeSession(root, title, { meta: { cwd: mirror, ...meta } }),
+    return { directory, mirror, shell, gate: dirname(mirror), root, config, raw, runtime, agent: agentSide, access, post, call, commands, route, faults, transfers,
+      native: async (title, meta = {}) => await createNativeSession(root, title, { workspace: shell, meta: { cwd: mirror, ...meta } }),
       /** A remote conversation started for a native Session through the API. */
       async start(title) {
         const native = title && typeof title === 'object' ? title : await this.native(title);
@@ -436,6 +436,7 @@ if (!installed) {
       // The native Session belongs to the native Agent the app made for it, as every Session with a history does.
       const nativeHandle = await f.root.agents.create({ sessionId: 'resumed-after-reload', meta: { cwd: f.mirror, agentPreset: 'fixture-preset' } });
       const native = nativeHandle.agent.session;
+      await f.shell.attachSession(native.id);
       const { base, session } = await f.start(native);
       await f.post('acpQueue', { ...base, text: 'before the reload', requestId: 'r1' });
       f.agent.latest().gates[0].resolve({ stopReason: 'end_turn' });

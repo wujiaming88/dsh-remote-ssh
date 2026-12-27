@@ -80,7 +80,7 @@ async function world() {
     const root = new cordis.Context(), routes = new Map(), saves = [];
     root.provide('webServer', { protocol: 'http:', port: 45678, register: route => { routes.set(route.path, route); return () => routes.delete(route.path); } });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) });
-    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
+    root.provide('connection:authentication', { register: () => () => {}, authenticate: () => undefined });
     await root.plugin(sessionModule.SessionStore); await root.plugin(dataModule.PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     await root.plugin(persistence, { root: join(dir, 'native-logs'), compression: 'none' });
     await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(dir, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
@@ -118,7 +118,7 @@ async function world() {
       const response = new Answer(); await routes.get(HTTP_BASE + '/api').handler(request, response); return { status: response.status, ...response.payload };
     };
     const stateDir = join(dir, 'data', 'remote-acp', 'v3');
-    const withPath = path => root.workspaceRegistry.list().filter(ws => ws.path === path).map(ws => ws.id);
+    const withPath = path => root.workspaceRegistry.list().filter(ws => root.workspaceRegistry.environments.mainDirectory(ws.defaultEnvironmentId) === path).map(ws => ws.id);
     return { root, post, plugin, agent: agentSide, saves, raw, withPath, stateDir };
   }
   return { start, untilReady, profile };
@@ -136,7 +136,7 @@ async function installation(t, afterConversation = () => {}) {
   assert.equal(created.ok, true, 'the workspace is made');
   const mirror = created.mirrorPath;
   assert.ok(mirror.startsWith(join(stateDir, 'workspaces')), 'the mirror folder lies among the plugin\'s managed workspaces');
-  const id = (await first.root.sessionController.commands.create({ cwd: mirror })).sessionId;
+  const id = (await first.root.sessionController.commands.create({ workspaceId: created.workspaceId })).sessionId;
   assert.equal((await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } })).ok, true);
   const started = await first.post('acpStart', { dshSessionId: id }); assert.equal(started.ok, true, 'the remote Agent starts');
   await first.post('acpQueue', { id: started.session.id, dshSessionId: id, text: 'remote work', requestId: 'r1', references: [] });
@@ -166,6 +166,26 @@ test('A profile that never had the plugin removed: the next start changes nothin
   assert.deepEqual(again.withPath(f.mirror), [f.shellId], 'the application\'s registry holds the workspace once'); assert.deepEqual(again.raw, f.saved, 'nothing is saved'); assert.equal(again.saves.length, 0);
   assert.deepEqual(f.store(), f.stored, 'no record of the conversation is changed');
   await again.root.fiber.dispose();
+});
+
+test('a shared mirror is not membership and environment edits cannot redirect SSH', async t => {
+  const f = await installation(t); if (!f) return;
+  const again = await f.start(f.data, f.saved), { root } = again;
+  try {
+    const other = await root.workspaceRegistry.create(f.data);
+    await root.workspaceRegistry.environments.setResources(other.defaultEnvironmentId, [{ kind: 'dir', path: f.mirror }]);
+    const foreign = (await root.sessionController.commands.create({ workspaceId: other.id })).sessionId;
+    assert.equal((await again.post('sessionBackend', { sessionId: foreign })).remote, false);
+    const owned = root.workspaceRegistry.get(f.shellId);
+    await owned.detachSession(f.id);
+    assert.equal((await again.post('sessionBackend', { sessionId: f.id })).error.code, 'binding_mismatch');
+    await owned.attachSession(f.id);
+    await root.workspaceRegistry.archiveSession(f.id);
+    const archived = await again.post('sessionBackend', { sessionId: f.id });
+    assert.equal(archived.remote, true); assert.equal(archived.archived, true);
+    await root.workspaceRegistry.environments.setResources(owned.defaultEnvironmentId, [{ kind: 'dir', path: f.data }]);
+    assert.equal((await again.post('sessionBackend', { sessionId: f.id })).error.code, 'workspace_environment_changed');
+  } finally { await root.fiber.dispose(); }
 });
 
 test('Installed again with its profile: the workspace is taken up again at the start, once, and its conversation resumes', { timeout: 240000 }, async t => {

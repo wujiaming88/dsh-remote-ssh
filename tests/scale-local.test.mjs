@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
 stopUnlessElectron('scale-local.test.mjs');
 
@@ -5,7 +6,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir, cpus, totalmem } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
@@ -123,13 +124,15 @@ if (!installed) {
     const mirror = join(directory, 'mirror'); await mkdir(mirror, { recursive: true });
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
-    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read.
     await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
     const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
-      agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxMessageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger });
+      agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
     await list.initialize();
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: 'claude', permission: 'plan' } }],
+    const registry = await mountNativeWorkspaces(root, directory);
+    const shell = await registry.create(mirror, 'remote');
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: 'claude', permission: 'plan' } }],
       // Two looks at one host's old owners stand the default 5 s apart — a timer, not work. With it, a sweep that looks at two
       // cannot end under 2 s by design, so the sweep is timed with the spacing short; everything else is the default.
       ownerSleep: { hibernateSpacingMs: 100 } };
@@ -137,8 +140,7 @@ if (!installed) {
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
-    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpath(path), title, setTitle: async () => {} }), delete: async () => true });
-    return { root, list, config, mirror };
+    return { shell, root, list, config, mirror };
   }
   // A Host on a directory, its owners started on this machine and its SSH commands run here through the shim.
   async function startHost(world, directory, children, behavior) {
@@ -163,7 +165,7 @@ if (!installed) {
   async function startOwners(setup, first) {
     const sessions = setup.sessions;
     for (let n = 0; n < OWNERS; n++) {
-      const native = await createNativeSession(setup.world.root, 'scale-' + randomUUID(), { meta: { cwd: setup.world.mirror } });
+      const native = await createNativeSession(setup.world.root, 'scale-' + randomUUID(), { workspace: setup.world.shell, meta: { cwd: setup.world.mirror } });
       await first.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
       sessions.push({ native, id: '' });
     }

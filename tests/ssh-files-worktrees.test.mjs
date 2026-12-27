@@ -100,9 +100,10 @@ async function workspacesFixture(t, { failRegistration = false } = {}) {
   const { configuration } = configurationFixture();
   const records = []; const native = new Map(); const shutdowns = [];
   const registry = {
+    environments: { mainDirectory: id => native.get(id).directory },
     async create(path, title) {
       if (failRegistration) throw new Error('fixture registration failure');
-      const item = { id: 'shell-' + native.size, path: await realpath(path), title, async setTitle(next) { this.title = next; } };
+      const item = { id: 'shell-' + native.size, defaultEnvironmentId: 'shell-' + native.size, directory: await realpath(path), title, async setTitle(next) { this.title = next; } };
       native.set(item.id, item); return item;
     },
     get: id => native.get(id),
@@ -133,7 +134,7 @@ test('Workspace registration uses the registry canonical path rather than the re
   assert.equal(result.ok, true);
   assert.equal(Object.hasOwn(result.workspace, 'backend'), false);
   assert.equal(result.mirrorPath, join(canonicalState, 'workspaces', result.workspace.id));
-  assert.equal(result.workspace.mirrorPath, f.native.get(result.workspaceId).path);
+  assert.equal(result.workspace.mirrorPath, f.native.get(result.workspaceId).directory);
   assert.equal(result.workspace.mirrorPath, await realpath(join(state, 'workspaces', result.workspace.id)));
 });
 

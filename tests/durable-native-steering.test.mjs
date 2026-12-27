@@ -71,7 +71,7 @@ if (!process.versions.electron) {
       agents: { get: () => undefined, prompt: () => { nativeCalls++; throw Error('Native model must not run'); } },
       attachments: { imageLimits: { maxImageBytes: 1, maxImagesPerMessage: 1, maxMessageImageBytes: 1, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
       logger: ctx.logger,
-    }, 5);
+    }, 5, 100);
     await list.initialize();
 
     const directory = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-native-steering-'));
