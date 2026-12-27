@@ -1,4 +1,4 @@
-// The overview page — "炼丹炉", the Alchemy Furnace — and its entry in the sidebar's plugin list.
+// The overview page — the Activity Dashboard — and its entry in the sidebar's plugin list.
 //
 // The page watches every remote Session and every host of the plugin at once: what is running, what waits for a
 // person, how each host stands, and what was done in the range chosen. Everything it shows was computed by the Host

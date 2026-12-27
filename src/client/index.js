@@ -93,7 +93,7 @@ function RemoteConversation(props) {
 
 export function apply(ctx) {
   const { slots } = ctx;
-  // The overview page — "炼丹炉" — and its entry in the sidebar's plugin list (src/client/furnace.js).
+  // The overview page — "运行看板" — and its entry in the sidebar's plugin list (src/client/furnace.js).
   installFurnace(ctx);
   const clients=new SessionClientPool({onTurnStart:sessionId=>refreshRemoteSessionListForTurn(ctx,sessionId)});
   ctx.effect(()=>()=>clients.dispose());

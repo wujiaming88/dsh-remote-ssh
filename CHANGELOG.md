@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-rc.206 — Rename the plugin The Crucible and its overview Activity Dashboard
+
+The generic Remote SSH label did not distinguish the coding-agent plugin from a terminal. Rename the plugin and settings to 炼丹炉 / The Crucible, and the existing statistics page to 运行看板 / Activity Dashboard. Package name, stored settings, session bindings, SSH behavior and page identifiers are unchanged. The client bundle was reproduced and the corresponding settings/dashboard rendering tests passed; a live GUI inspection was not performed.
+
+Release qualification: full run 2621/2625 passed, 0 skipped. Focused rerun of the affected files: 13/14 passed, 0 skipped, including Codex permissions and durable recovery. The Claude real-host side-chat test failed again with ERR_STREAM_WRITE_AFTER_END. Its test and the directly used runtime code are unchanged from rc.205; the cause remains unconfirmed. The owner approved this branding release with that failure disclosed.
+
 ## 3.0.0-rc.205 — Shorten the plugin overview and localize its summary
 
 The plugin detail page showed a developer guide and an obsolete rc.161 version alongside the installed rc.204 version. Use a short localized description and a two-paragraph overview; keep the full Chinese and English guides as separate package files. The overview no longer embeds a version number. No SSH, session or permission behavior changed.

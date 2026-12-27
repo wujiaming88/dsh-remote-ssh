@@ -1303,7 +1303,7 @@ if (!installed || !uiDeps) {
     answer('listProfiles', () => new Promise(resolve => { finish = resolve; })); answer('listWorkspaces', { ok: true, workspaces: [] }); answer('getHostPreferences', prefs());
     const page = await openSettings();
     try {
-      assert.equal(page.group('远程 SSH'), page.container.querySelector('section.rssh-settings'), 'the page is one section named for the plugin');
+      assert.equal(page.group('炼丹炉'), page.container.querySelector('section.rssh-settings'), 'the page is one section named for the plugin');
       assert.equal(page.group('连接配置').querySelectorAll('.rssh-settings-row').length, 0, 'nothing is shown as a connection before the Host has answered');
       assert.equal(page.group('连接配置').querySelector('[role="status"]').textContent, '加载中…', 'only that it is being loaded');
       assert.equal(page.labelled('刷新').disabled, true, 'and it cannot be asked again while that is so');

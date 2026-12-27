@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "远程 SSH",
+    "title": "炼丹炉",
     "description": "通过 SSH 在远端运行编程 Agent，本机会话不受影响。"
   }
 }
