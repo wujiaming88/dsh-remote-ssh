@@ -316,6 +316,23 @@ if (!installed || !uiDeps) {
     } finally { await again.unmount(); }
   });
 
+  test('a resumed sleeping conversation stops saying waking before its history page arrives', async t => {
+    const resume = deferred(), history = deferred();
+    const asleep = agent({ status: 'detached', transportState: 'detached', remoteExecution: { id: 'owner', sleeping: true } });
+    const page = await open(t, { backend: session({ binding: asleep }), snapshot: asleep,
+      answered: { acpResume: () => resume.promise, acpEvents: () => history.promise } });
+    try {
+      await settle();
+      assert.match(text(page.view()), /正在唤醒远端/);
+      assert.equal(one(page.view(), '.rssh-running-tail'), null);
+      resume.resolve({ ok: true, session: agent() }); await settle();
+      assert.doesNotMatch(text(page.view()), /正在唤醒远端/, 'an authoritative awake answer ends the wake notice');
+      assert.equal(page.the.sent('acpAttach').length, 0, 'do not subscribe from an unestablished history cursor');
+      history.resolve({ ok: true, events: [], cursor: { generation: 'g1', seq: 0 }, hasEarlier: false });
+      await untilConnected(page);
+    } finally { await page.unmount(); }
+  });
+
   test('the first connection of a page is silent inside the grace window, whether the Host already holds the link or has to attach it again, and is named once the window has lapsed', async t => {
     const resuming = deferred();
     const page = await open(t, { backend: session({ binding: agent() }), answered: { acpResume: () => resuming.promise } });

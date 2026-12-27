@@ -20,6 +20,16 @@ const subscriptionFailureCode=error=>ACCESS_DENIED.has(error.code)||TERMINAL_ATT
 // sleeping facade reports itself once more while it is being replaced — until the wake's own answer, event or failure ends it.
 const settled=state=>remoteSleeping(state)?state:{...state,waking:false};
 
+// One clock per sleeping-owner resume. These are store/request milestones, not browser paint times.
+function wakeTrace() {
+  try {
+    const wakeTraceId=crypto.randomUUID(),start=performance.now();
+    return {wakeTraceId,mark(phase){
+      try { console.info('[remote-wake]',{side:'client',wakeTraceId,phase,elapsedMs:Math.round(performance.now()-start)}); } catch {}
+    }};
+  } catch { return null; } // Diagnostics must not be required to open the Session.
+}
+
 // Browser subscription lifetime is independent from the remote agent lifetime.
 export class SessionClient {
   constructor(backend, dependencies = {}) {
@@ -44,6 +54,7 @@ export class SessionClient {
     this.connecting = null;
     this.ready = false;
     this.epoch = 0;
+    this.attempt = 0;
     this.replayRevision = 0;
     // Control snapshots can change SSH/runtime state without advancing the journal.
     this.snapshotRevision = 0;
@@ -148,12 +159,12 @@ export class SessionClient {
     this.controllers.add(controller);
     return controller;
   }
-  async request(method, payload = {}) {
+  async request(method, payload = {}, canApply) {
     const epoch=this.epoch;
     const controller = this.controller();
     try {
       const result = await this.api(method, payload, controller.signal);
-      if (this.disposed||this.suspended||controller.signal.aborted||epoch!==this.epoch) throw Object.assign(new Error('Conversation detached'), { code: 'cancelled' });
+      if (this.disposed||this.suspended||controller.signal.aborted||epoch!==this.epoch||(!result.ok&&canApply?.()===false)) throw Object.assign(new Error('Conversation detached'), { code: 'cancelled' });
       if (!result.ok) {
         const error=responseError(result);
         if(ACCESS_DENIED.has(error.code))this.onAccessDenied(error);
@@ -175,15 +186,16 @@ export class SessionClient {
     const recreate=mode==='recreate'&&!!(this.state.binding?.remoteExecution?.persistenceError||this.state.failure?.code==='remote_broker_lost');
     if(this.ready&&!this.state.failure&&this.state.binding?.status!=='error'&&!['error','disconnected','detached'].includes(this.state.binding?.transportState)){this.attach();return Promise.resolve();}
     this.retryBlocked=false;
-    this.connecting = this.startConnection({recreate}).finally(() => { this.connecting = null; });
-    return this.connecting;
+    const opening = this.startConnection({recreate}).finally(() => { if(this.connecting===opening)this.connecting=null; });
+    return this.connecting=opening;
   }
   async startConnection({recreate=false}={}) {
     const epoch=this.epoch;this.ready=false;
     // Each attempt has a number. A page of history is asked for on behalf of one,
     // and is applied by that one only: a later attempt — a retry, a recreate —
     // has its own, and the journal it reads may be another.
-    const attempt=this.attempt=(this.attempt||0)+1;
+    const attempt=++this.attempt;
+    const current=()=>!this.disposed&&!this.suspended&&epoch===this.epoch&&attempt===this.attempt;
     this.cancelTimer(this.retryTimer);this.attachController?.abort();
     // Keep a previously loaded transcript visible while the durable owner is
     // re-attached; only a genuinely cold Session needs the full-page loader.
@@ -192,8 +204,12 @@ export class SessionClient {
     const id = this.state.binding?.id || this.backend.binding?.id;
     const binding = this.state.binding || this.backend.binding;
     // Opening a sleeping Session wakes it: the resume takes seconds, and that wait is said to be a wake (stream-view-model.js).
-    this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false,
-      waking: !!id && remoteSleeping({binding}), error: '', failure: null });
+    const waking=!!id && remoteSleeping({binding});
+    const wakeResume=waking&&!recreate;
+    const trace=wakeResume ? wakeTrace() : null;
+    const snapshotRevision=this.snapshotRevision;
+    this.publish({ loading: !id, resuming: !!id && remoteRecoveryRequired(binding), connecting:true, connected:false, waking, error: '', failure: null });
+    trace?.mark('waiting_published');
     // The journal is the record of what happened, and it is local. The owner's
     // snapshot is of what is happening now, and it may be a world away. Reading
     // the one does not wait for the other: the page of history is asked for
@@ -202,33 +218,47 @@ export class SessionClient {
     // doing is the resume's to say — so it does not matter which lands first.
     // A recreate is the exception: it is about to discard a journal it cannot
     // vouch for, and its history is read after.
-    const page = id && !recreate ? this.history(undefined, {control:false, canApply: () => attempt === this.attempt}) : null;
-    if (page) page.catch(() => {}); // reported where it is awaited, never as a stray rejection
+    const page = id && !recreate ? this.history(undefined, {control:false, canApply: () => attempt === this.attempt, trace}) : null;
+    if (page) page.catch(error => trace?.mark(error?.code==='cancelled'||error?.name==='AbortError'?'history_cancelled':'history_failed')); // reported where it is awaited
+    let resumeAnswered=false;
     try {
+      trace?.mark('resume_request');
       const result = !id ? await this.request('acpStart', { dshSessionId: this.backend.sessionId })
         : recreate ? await this.request('acpRecreate', { id, dshSessionId: this.backend.sessionId, confirm: true })
-        : await this.request('acpResume', { id, dshSessionId: this.backend.sessionId });
-      if(this.disposed||this.suspended||epoch!==this.epoch)return;
-      if (!result.session?.id) throw new Error('Invalid ACP session response');
-      this.onBinding(result.session);
-      // The owner has answered: a control snapshot, by the same count as any other. The wait for that answer is over,
-      // whether it woke the owner or found it asleep and attached to its standby: only a message asks for a wake now.
-      this.snapshotRevision++;
-      this.state = {...settled(applySnapshot(this.state, result.session)),waking:false};
+        : await this.request('acpResume', { id, dshSessionId: this.backend.sessionId, ...(trace && {wakeTraceId:trace.wakeTraceId}) });
+      trace?.mark('resume_response');
+      if(!current())return;
+      if (!result.session?.id || (wakeResume && result.session.id!==id)) throw new Error('Invalid ACP session response');
+      resumeAnswered=true;
+      // A standby can repeat its sleeping snapshot before the wake reply. It must not veto the awake
+      // owner. Conversely, never revive a closed owner or roll a newer awake observation back to standby.
+      const observed=this.state.binding;
+      if(wakeResume && snapshotRevision!==this.snapshotRevision && (observed?.status==='closed' ||
+        (!remoteSleeping(this.state) && remoteSleeping({binding:result.session}) && result.session.status!=='closed'))){
+        this.publish({waking:false});
+      } else {
+        this.onBinding(result.session);
+        this.snapshotRevision++;
+        const next={...applySnapshot(this.state,result.session),waking:false};
+        if(wakeResume)this.publish(next); // Wake feedback is independent of the journal.
+        else this.state=next;
+      }
+      trace?.mark('resume_published');
       // The page asked for above, if there is one; otherwise the first page,
       // read now that the owner has answered.
       if (page) await page; else await this.history();
-      if(this.disposed||this.suspended||this.retryBlocked||epoch!==this.epoch)return;
+      if(!current()||this.retryBlocked)return;
       this.onAuthorized();
       if(this.state.binding?.status==='closed'){this.markClosed(this.state.binding);return;}
       this.ready=true;this.publish({resuming:false});this.attach();
     } catch (error) {
-      if (!this.disposed&&!this.suspended&&epoch===this.epoch) this.publish({ loading: false, resuming:false, waking:false, error: error.message, failure: error.result || { code: error.code } });
+      trace?.mark(error?.code==='cancelled'||error?.name==='AbortError'?'cancelled':resumeAnswered?'open_failed':'resume_failed');
+      if (current()) this.publish({ loading: false, resuming:false, waking:false, error: error.message, failure: error.result || { code: error.code } });
     } finally {
-      if(!this.disposed&&!this.suspended&&epoch===this.epoch)this.publish({connecting:false});
+      if(current())this.publish({connecting:false});
     }
   }
-  async history(beforeSeq,{beforeApply,canApply,control=true}={}) {
+  async history(beforeSeq,{beforeApply,canApply,control=true,trace}={}) {
     const epoch=this.epoch,revision=this.replayRevision,snapshotRevision=this.snapshotRevision;
     const id = this.state.binding?.id;
     if (!id) return;
@@ -237,8 +267,10 @@ export class SessionClient {
     // holds at least HISTORY_MIN_TURNS whole turns and never splits one. The
     // event ceiling is only a safety cap; previously a flat 250-event page
     // covered ~2 turns and cut the last one in half.
+    trace?.mark('history_request');
     const result = await this.request('acpEvents', { id, limit: HISTORY_PAGE_LIMIT, turnWindow: { minTurns: HISTORY_MIN_TURNS },
-      ...(beforeSeq == null ? { tail: true } : { beforeSeq }) });
+      ...(beforeSeq == null ? { tail: true } : { beforeSeq }) },canApply);
+    trace?.mark('history_response');
     if(this.disposed||this.suspended||epoch!==this.epoch||revision!==this.replayRevision||canApply?.()===false)return;
     // A page is read for one Session. One that is not a page, or that speaks for
     // another Session, is not merged into this one — it is said so instead.
@@ -284,6 +316,7 @@ export class SessionClient {
     if(!reset)beforeApply?.();
     this.publish({ ...next, replayRevision:this.replayRevision, connected:current.connected, everConnected:current.everConnected,
       transportError:current.transportError,subscriptionDiagnostic:current.subscriptionDiagnostic,oldestSeq: result.oldestSeq, hasEarlier: !!result.hasEarlier });
+    trace?.mark('history_published');
     for (const event of result.events) this.reconcileSubmission(event);
   }
   attach() {
@@ -508,7 +541,7 @@ export class SessionClient {
   // instead of re-running resume/history. Never cancels or closes remote work.
   suspend() {
     if (this.disposed || this.suspended) return;
-    this.suspended = true;
+    this.suspended = true;this.attempt++;
     this.cancelTimer(this.retryTimer);this.retryTimer=null;
     this.cancelTimer(this.heartbeatTimer);this.heartbeatTimer=null;
     this.cancelTimer(this.probeTimer);this.probeTimer=null;this.probeController=null;

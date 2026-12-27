@@ -10,6 +10,23 @@
 
 **原 owner 已不在时。** 远端主机报告原 owner 已不存在、且没有留下结束记录时（主机重启、进程被杀），接管一律拒绝（`remote_broker_lost`），不重发任何消息；Host 把这次拒绝记入会话记录。界面对这种状态提供「重建远端执行」，需要二次确认：Host 归档原运行目录并启动新的 owner，Agent 新建会话而不尝试恢复原会话，对话记录中写入一条提示，说明 Agent 不再记得之前的内容。本机保留的对话记录不受影响。
 
+## 排查「正在唤醒远端…」
+
+机器指标是独立的 SSH 采样，顶部也可能先显示仍然新鲜的缓存；它不是 Agent 就绪信号。打开休眠会话时，页面并行请求历史和恢复。收到有效的恢复响应就通知视图结束唤醒提示，不等待历史；消息订阅仍等到历史游标确定。
+
+**复现时怎么取证。** 在浏览器开发者工具的 Console 打开 Info 级别和 Preserve log（保留日志），按 `[remote-wake]` 过滤。一次打开有一个 `wakeTraceId`；复制该 ID，在本地使用中的 DSH profile 下的 `data/remote-acp/v3/wake.log` 和上一份 `wake.log.1` 中搜索即可。不必开启 SSH 调试或导出整份会话。没有浏览器日志时，仍可按复现时间在 Host 文件里找到最近一次唤醒。
+
+| 观察点 | 能解释的等待 |
+| --- | --- |
+| 浏览器 `waiting_published`、`history_request/response/published`、`resume_request/response/published` | 历史和恢复谁先到；恢复到通知订阅者之间过了多久。`published` 不是屏幕像素绘制完成。 |
+| Host `received` → `record-ready`；`permit-wait` → `permit-acquired` | Host 进入处理后解析会话、等待唤醒名额的时间。 |
+| Host `resume-start` → `ssh-spawn` → `launcher` | 到本地 SSH 子进程成功启动；再到 Host 收到远端交互式 shell 的 Node 路径标记。这段包含建连、认证、shell 和标记回传，不能单独称为 SSH 握手。 |
+| Host `launcher` → `attached` → `resume-returned` → `completed` | 到 Host 校验并应用首次附着快照，再到恢复调用、整个处理函数返回。`completed` 不是浏览器收到响应。 |
+
+按同一端的 `elapsedMs` 比较；Host 另有相邻阶段的 `deltaMs`。不能直接相减两端的时钟，也不能把缺失阶段解释为零耗时。例如直接复用活跃会话只有 `reuse-live` 而没有新 SSH。失败看 `failed` 之前最后一个已观测阶段。关联 ID 用于一次打开，不是会话 ID；旧客户端或无法生成 ID 时照常恢复，但不会生成这组关联日志。
+
+Host 只写阶段、时间和关联 ID，不写聊天内容、会话路径、命令、凭据或原始错误。文件权限为 `0600`，当前与上一份各最多 256 KiB；异步写入，磁盘异常、队列过满或进程异常退出可能丢记录，不影响唤醒。浏览器侧记录在控制台，不写入远端。
+
 ## 从 rc.17 及更早版本升级与回滚
 
 - **安装前先结束旧版活跃任务。** 热升级会卸载旧 Host 插件；旧版 dispose 仍会清理本地待审批/队列并关闭 SSH transport，不能把新实现的断网保护追溯到旧的 live 对象。确认所有任务已完成且没有等待权限/问题后再安装。
