@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.203 — Clear the wake notice on resume and trace wake stages
+
+Opening a sleeping conversation could leave “正在唤醒远端…” visible after its owner answered, because the client waited for the history page before notifying subscribers. Publish the wake result immediately, without starting the subscription before its history cursor is known. Omit the nameless running row during sleep. SSH startup and Agent environment selection are unchanged.
+
+An open now correlates browser milestones with a bounded, private Host wake log using `wakeTraceId`. Log only observed stages and timings, not prompts, paths, commands or credentials. See [the diagnostic guide](docs/DURABLE_EXECUTION.md). Two real wakes completed on the Host in 3558 and 3438 ms and their stages were read back from disk; these are new observations, not a reconstruction of the original screenshot or a measured SSH speedup.
+
+Verification: build and DOM regression passed; 164/164 changed non-generated source lines covered. Full five-Agent gate: 2652/2661 passed, 9 failed (including parent test counts), 0 skipped. After correcting the test environment, all previously failing files were rerun for the affected cases, including TRAE CLI timeouts: 127/127 passed, 0 skipped. The full suite was not rerun.
+
 ## 3.0.0-rc.202 — Open slash commands at the caret in the middle of a draft
 
 **Symptom (the owner’s screenshots and words, 2026-12-25, rc.200).** In a remote Codex conversation typing `/` as the first character opened the command menu (`plan`, `mcp`, `skills`, …), while the composer holding 「你好/」 showed none. The owner said 「只有在首个输入字符的数据才触发选择弹框，而在内容的中间时，无法触发」. In `chat.js` both `commandQuery` and `commandMenuOpen` required `draft.startsWith('/')` with no whitespace, so a slash after a space or punctuation inside a longer draft could never open; picking a command also replaced the whole draft with `/name `.
