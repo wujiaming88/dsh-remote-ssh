@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 // The Host's side of the same question: what the plugin's HTTP routes answer, and what its event listeners do, when
 // something fails under them — and that nothing is left as a rejection nobody handles. The routes and the listeners are
 // the real ones of lib/index.js, registered the way the app registers them, on the installed DSH runtime; what is stood
@@ -29,10 +30,10 @@ const installedRequire = installed ? (await import('node:module')).createRequire
 const nativeListModule = installed ? await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href) : null;
 async function nativeProjections(root) {
   await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
-  // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+  // The app's session query, which registers the Session-list metadata projection the list and the Host read.
   await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
   const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery, agents: { get: () => undefined },
-    attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+    attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
   await list.initialize(); return list;
 }
 const profile = { id: 'p1', name: 'box', host: '10.0.0.5', user: 'me', port: 22, authMethod: 'kerberos', remoteRoot: '~' };
@@ -64,12 +65,13 @@ if (!installed) {
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     await nativeProjections(root);
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: 'native-w1', worktree: { owned: false } }] };
+    const registry = await mountNativeWorkspaces(root, directory);
+    const shell = await registry.create(mirror, 'remote');
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '~/proj', mirrorPath: mirror, shellWorkspaceId: shell.id, worktree: { owned: false } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async () => ({ agent: { session: null } }) });
-    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path, title, setTitle: async () => {} }), delete: async () => true });
     root.provide('configEditor', { edit: async (_entry, change) => { Object.assign(raw, change(raw)); } });
     root.provide('tools', { register: () => () => {} });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner-fixture' } } }) });
@@ -109,6 +111,19 @@ if (!installed) {
     assert.deepEqual(unhandled.map(String), [], 'no rejection is left unhandled');
   });
 
+  test('batch stop reconnects to active durable work only, never to an idle or sleeping Session', async () => {
+    const resumed = [], cancelled = [], released = [];
+    const records = ['busy', 'idle', 'sleeping', 'closed'].map(id => ({ id, dshSessionId: id, remoteExecution: { taskStatus: id === 'closed' ? 'closed' : 'ready', busy: id !== 'idle', sleeping: id === 'sleeping' } }));
+    const f = await fixture({ runtimeFactory: () => ({ list: ({ dshSessionId }) => records.filter(row => row.dshSessionId === dshSessionId),
+      findActive: () => null, store: { list: () => [], get: () => null }, get: () => null,
+      resume: async (id, options) => { resumed.push([id, options]); return { id, cancel: async () => { cancelled.push(id); } }; },
+      shutdownSession: async id => { released.push(id); }, shutdown: async () => {}, detachTransports: async () => {}, sideChats: { endOfSource: async () => {} },
+    }) });
+    try {
+      await f.pluginContext.parallel('workspace/session-stop', { sessionIds: records.map(row => row.id) });
+      assert.deepEqual(resumed, [['busy', { wake: false }]]); assert.deepEqual(cancelled, ['busy']); assert.deepEqual(released, ['busy']);
+    } finally { await f.close(); }
+  });
   test('archiving a conversation still ends its remote session when ending its side conversation fails', async () => {
     let active = null; const shutdowns = [];
     const f = await fixture({ runtimeFactory: () => ({
@@ -129,7 +144,8 @@ if (!installed) {
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(shutdowns, ['a1'], 'the remote session is ended although the side conversation could not be');
       // What the app asks to stop a conversation's work: the remote turn is told to stop.
-      await f.pluginContext.parallel('workspace/session-stop', { sessionId: 's1' });
+      await assert.rejects(f.pluginContext.parallel('workspace/session-stop', { sessionIds: ['unrelated', 's1'] }));
+      assert.deepEqual(shutdowns, ['a1', 'a1'], 'a failing side cleanup does not prevent releasing the stopped Session');
       assert.deepEqual(cancels, ['a1'], 'the remote session is told to stop');
     } finally { await f.close(); }
     await new Promise(resolve => setImmediate(resolve));

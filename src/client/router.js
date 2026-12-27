@@ -1,14 +1,11 @@
 import { formatError } from './api.js';
 import { ACP_AGENT_IDS } from '../../lib/acp-agents.js';
 
-export function knownRemoteBlank(session, workspaces) {
-  if (session?.blank !== true || typeof session.cwd !== 'string' || !Array.isArray(workspaces)) return false;
-  const path = session.cwd.replaceAll('\\', '/').replace(/\/$/, '');
-  return workspaces.some(workspace => {
-    if (typeof workspace?.mirrorPath !== 'string') return false;
-    const root = workspace.mirrorPath.replaceAll('\\', '/').replace(/\/$/, '');
-    return root.length > 1 && (path === root || path.startsWith(root + '/'));
-  });
+// Different workspaces may share a directory. Only the Workspace list establishes membership.
+export function knownRemoteBlank(session, sessionId, workspaceViews, catalog) {
+  if (session?.blank !== true || !sessionId) return false;
+  const owner = workspaceViews.find(view => view.sessionIds?.includes(sessionId));
+  return !!owner && catalog.some(workspace => workspace.shellWorkspaceId === owner.workspaceId);
 }
 
 // Metadata evidence may show a remote loading/error placeholder, never start an

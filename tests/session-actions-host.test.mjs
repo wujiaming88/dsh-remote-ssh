@@ -50,7 +50,7 @@ if (!installed) {
     await root.plugin(SessionQueryEngine); await root.plugin(SessionTitleService, { fallbackMaxWords: 5, fallbackMaxBytes: 100, maxTitleBytes: 200 });
     const workspace = await root.workspaceRegistry.create(cwd, 'remote');
     const profile = { id: 'profile', host: 'fixture.invalid', user: 'fixture', port: 22 };
-    const workspaceRecord = { id: 'remote-w', profileId: profile.id, remotePath: '/canonical/remote', mirrorPath: cwd, shellWorkspaceId: workspace.id };
+    const workspaceRecord = { id: 'remote-w', profileId: profile.id, remotePath: '/canonical/remote', mirrorPath: root.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId), shellWorkspaceId: workspace.id };
     let configured = true;
     const configuration = { snapshot: () => ({ workspaces: configured ? [workspaceRecord] : [] }), profile: () => profile };
     const bindings = new BackendBindings(join(directory, 'bindings.json'));
@@ -109,13 +109,15 @@ if (!installed) {
     // no service or prototype is modified for fault injection.
     const actionCtx = { sessions: { get: root.sessions.get.bind(root.sessions), flush: async session => { if (session.id !== native.id && flushFailure) throw flushFailure; return root.sessions.flush(session); } }, sessionQuery: root.sessionQuery, sessionTitle: root.sessionTitle,
       sessionController: root.sessionController, workspaceRegistry: root.workspaceRegistry, logger: root.logger,
-      on: root.on.bind(root), get: root.get.bind(root), agents: { create: async options => {
-        calls.nativeCreated++; if (nativeFailure) throw nativeFailure;
-        assert.equal(options.parentSession, undefined); assert.equal(options.meta.agentPreset, 'fixture-preset');
-        const handle = await originalAgents.create(options);
+      on: root.on.bind(root), get: root.get.bind(root), agents: { createFromData: async (data, options) => {
+        calls.nativeCreated++; if (nativeFailure) { await data.close(); throw nativeFailure; }
+        assert.equal(data.header.parentSession, undefined); assert.equal(data.header.agentPreset, 'fixture-preset');
+        const handle = await originalAgents.createFromData(data, options);
         return { ...handle, dispose: async () => { calls.nativeDisposed++; await handle.dispose(); } };
       } } };
-    const actionOptions = { ctx: actionCtx, stateDir: directory, runtime, bindings, configuration, workspaces: { assertAvailable() {} }, sessionBackend, recorder, attachRecorder };
+    const actionOptions = { ctx: actionCtx, stateDir: directory, runtime, bindings, configuration, workspaces: { assertAvailable() {} }, sessionBackend, recorder, attachRecorder, stopRemoteSession: async id => {
+      const entry = [...attached.values()].find(value => value.acp.dshSessionId === id); if (entry) await entry.detach();
+    } };
     if (scopedContext) {
       // Real title/query/agent services are sibling plugins, not plain properties
       // or ancestor provisions: Cordis must enforce the production inject list.
@@ -224,6 +226,9 @@ if (!installed) {
       assert.ok(f.actions.approvedFork(child.id)); assert.equal(f.calls.fork, 1); assert.equal(f.modelCalls(), 0);
       const again = await f.actions.api.sessionFork({ sessionId: f.native.id, operationId: 'op-one' }); assert.equal(again.sessionId, child.id); assert.equal(f.calls.fork, 1);
       assert.ok(before.length > 0);
+      await f.root.workspaceRegistry.deleteSession(child.id);
+      assert.equal(f.root.sessions.get(child.id), undefined, 'the fork handle releases its writer before deletion');
+      assert.ok(f.root.sessions.get(f.native.id), 'deleting the fork does not release its parent');
     } finally { await f.close(); }
   });
   test('remote rename failure preserves native title and survives ledger reload', async () => {
@@ -519,7 +524,7 @@ if (!installed) {
       root.provide('connection', { admit: () => ({ peer: { principal } }) });
       // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
       // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
-      root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
+      root.provide('connection:authentication', { register: () => () => {}, authenticate: () => undefined });
       root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
       await root.plugin(hostModule, {});
       const route = routes.find(r => r.path === HTTP_BASE + '/api'); assert.ok(route);

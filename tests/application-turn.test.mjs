@@ -76,7 +76,7 @@ if (!installed) {
     const root = new cordis.Context(), routes = new Map();
     root.provide('webServer', { protocol: 'http:', port: 45678, register: route => { routes.set(route.path, route); return () => routes.delete(route.path); } });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) });
-    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
+    root.provide('connection:authentication', { register: () => () => {}, authenticate: () => undefined });
     await root.plugin(sessionModule.SessionStore); await root.plugin(dataModule.PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     await root.plugin(persistence, { root: join(dir, 'native-logs'), compression: 'none' });
     await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(dir, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
@@ -118,7 +118,7 @@ if (!installed) {
       }
       const response = new Answer(); await routes.get(HTTP_BASE + '/api').handler(request, response); return { status: response.status, ...response.payload };
     };
-    return { root, post, agent: agentSide };
+    return { root, post, shell, agent: agentSide };
   }
 
   /** The application's own rule (dsh-session-auto-resume) for a latest turn it continues with its native Agent at the next start. */
@@ -129,7 +129,7 @@ if (!installed) {
   async function conversation(t) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'application-turn-'))), counts = new Map();
     const first = await start(dir, counts);
-    const id = (await first.root.sessionController.commands.create({ cwd: join(dir, 'mirror') })).sessionId;
+    const id = (await first.root.sessionController.commands.create({ workspaceId: first.shell.id })).sessionId;
     await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } });
     const started = await first.post('acpStart', { dshSessionId: id });
     await first.post('acpQueue', { id: started.session.id, dshSessionId: id, text: 'remote work', requestId: 'r1', references: [] });

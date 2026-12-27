@@ -1,3 +1,5 @@
+import { copyLargestJournal } from './helpers/real-ledger.mjs';
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
 stopUnlessElectron('e2e-open.test.mjs');
 
@@ -5,8 +7,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
-import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
@@ -67,10 +68,10 @@ async function until(predicate, label, timeout = 15000) {
 }
 async function nativeProjections(root) {
   await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
-  // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+  // The app's session query, which registers the Session-list metadata projection the list and the Host read.
   await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
   const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
-    agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger });
+    agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
   await list.initialize(); return list;
 }
 
@@ -90,13 +91,14 @@ if (!installed) {
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     const list = await nativeProjections(root);
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: 'claude', permission: 'plan' } }] };
+    const registry = await mountNativeWorkspaces(root, directory);
+    const shell = await registry.create(mirror, 'remote');
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: 'claude', permission: 'plan' } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
     root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
-    root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpath(path), title, setTitle: async () => {} }), delete: async () => true });
-    return { root, list, config, mirror };
+    return { shell, root, list, config, mirror };
   }
   // A Host on a directory, its agent started on this machine.
   async function startHost(world, directory, children, behavior) {
@@ -178,7 +180,7 @@ if (!installed) {
       await writeFile(behavior, JSON.stringify({ chunkCount: 3, chunkDelayMs: 10 }));
       const world = await startWorld(directory); closers.push(() => world.root.fiber.dispose());
       const first = await startHost(world, directory, children, behavior); closers.push(() => first.close());
-      const native = await createNativeSession(world.root, 'e2e-reopened', { meta: { cwd: world.mirror } });
+      const native = await createNativeSession(world.root, 'e2e-reopened', { workspace: world.shell, meta: { cwd: world.mirror } });
       await first.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
       const servedA = await serve(first.host, log); closers.push(() => servedA.close());
       // The first open: no binding yet, so the owner is started.
@@ -235,7 +237,7 @@ if (!installed) {
     await writeFile(setup.behavior, JSON.stringify(behavior));
     const owner = await startHost(world, setup.directory, setup.children, setup.behavior); setup.closers.push(() => owner.close());
     const served = await serve(owner.host, setup.log, hold); setup.closers.push(() => served.close());
-    const native = await createNativeSession(world.root, 'e2e-' + randomUUID(), { meta: { cwd: world.mirror } });
+    const native = await createNativeSession(world.root, 'e2e-' + randomUUID(), { workspace: world.shell, meta: { cwd: world.mirror } });
     await owner.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const first = openClient(await owner.host.sessionStatus(native.id), served.port);
     setup.closers.push(() => first.client.dispose(), first.restore);
@@ -377,20 +379,14 @@ if (!installed) {
   test('the largest real ledger is opened through the same path: its conversation shows while its owner is still being resumed', { timeout: 180_000 }, async t => {
     // A copy of one record and of its journal, from this machine's own store.
     // The original is read, never written: everything below happens to the copy.
-    const source = join(process.env.HOME, '.dsh', 'profiles', 'desktop', 'data', 'remote-acp', 'v3');
-    if (!existsSync(join(source, 'sessions.json'))) return t.skip('No real ledger on this machine');
-    const setup = await directoryFor(t);
-    const store = JSON.parse(readFileSync(join(source, 'sessions.json'), 'utf8'));
-    const sessions = Array.isArray(store.sessions) ? Object.fromEntries(store.sessions.map(value => [value.id, value])) : store.sessions;
-    const hex = id => Buffer.from(String(id)).toString('hex') + '.ndjson';
-    const size = id => { try { return statSync(join(source, 'sessions.json.events', hex(id))).size; } catch { return 0; } };
-    const [id, record] = Object.entries(sessions).sort((a, b) => size(b[0]) - size(a[0]))[0];
-    assert.ok(size(id) > 50 * 1024 * 1024, 'a journal of some size');
+    const source = join(process.env.DSH_PROFILE_DIR || join(process.env.HOME, '.dsh', 'profiles', 'desktop'), 'data', 'remote-acp', 'v3', 'sessions.json');
+    const setup = await directoryFor(t), storePath = join(setup.directory, 'acp-store.json');
+    const ledger = copyLargestJournal(source, storePath);
+    if (!ledger) return t.skip('No real ledger in the active profile');
+    const { record } = ledger;
     const world = await startWorld(setup.directory); setup.closers.push(() => world.root.fiber.dispose());
-    const native = await createNativeSession(world.root, 'e2e-real-ledger', { meta: { cwd: world.mirror } });
-    writeFileSync(join(setup.directory, 'acp-store.json'), JSON.stringify({ ...store, sessions: [{ ...record, dshSessionId: native.id, profileId: 'p1', workspaceId: 'w1', cwd: world.mirror, remotePath: '/remote/repo', configuredRemotePath: '/remote/repo' }], forkOperations: [] }));
-    mkdirSync(join(setup.directory, 'acp-store.json.events'));
-    copyFileSync(join(source, 'sessions.json.events', hex(id)), join(setup.directory, 'acp-store.json.events', hex(id)));
+    const native = await createNativeSession(world.root, 'e2e-real-ledger', { workspace: world.shell, meta: { cwd: world.mirror } });
+    new acpModule.AcpStore({ storePath }).upsert({ ...record, dshSessionId: native.id, profileId: 'p1', workspaceId: 'w1', cwd: world.mirror, remotePath: '/remote/repo', configuredRemotePath: '/remote/repo' });
     // The owner takes 1.5 s to say it cannot come back: a stand-in is not put in
     // place of the Session's real owner.
     const owner = await restarted(world, setup, { resumeDelayMs: 1500, resumeFails: true });
@@ -401,11 +397,15 @@ if (!installed) {
     const connecting = opened.client.connect();
     await until(() => opened.client.state.items.length > 0, 'the conversation', 30000);
     const page = served(setup.log, 'acpEvents')[0], shown = timeline.find(point => point.items > 0);
-    console.log(JSON.stringify({ ledgerBytes: size(id), recordedEvents: record.eventSeq, itemsShown: opened.client.state.items.length, oldestSeq: opened.client.state.oldestSeq, hasEarlier: opened.client.state.hasEarlier,
+    console.log(JSON.stringify({ ledgerBytes: ledger.bytes, sealedBlocks: ledger.blocks, recordedEvents: record.eventSeq, itemsShown: opened.client.state.items.length, oldestSeq: opened.client.state.oldestSeq, hasEarlier: opened.client.state.hasEarlier,
       toConversationMs: Math.round(shown.t), pageMs: Math.round(page.answered - page.asked), shownWhile: { connecting: shown.connecting, connected: shown.connected, ready: shown.ready } }));
     assert.equal(shown.connecting, true, 'the owner has not answered'); assert.equal(shown.connected, false);
     assert.equal(opened.client.state.hasEarlier, true, 'the page is the tail of a longer conversation');
+    const shownAt = performance.now();
     await connecting;
+    const resume = served(setup.log, 'acpResume')[0];
+    assert.ok(resume.answered > shownAt, 'the real ledger was visible before the resume request completed');
+    assert.ok(resume.answered - resume.asked >= 1400, 'the slow owner did not answer immediately');
     assert.equal(opened.client.ready, false); assert.ok(opened.client.state.failure, 'the refusal is reported');
     assert.ok(opened.client.state.items.length > 0, 'and the conversation stays');
     assert.equal(served(setup.log, 'acpEvents').length, 1, 'one page');

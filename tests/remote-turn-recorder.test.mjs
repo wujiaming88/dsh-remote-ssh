@@ -42,7 +42,7 @@ if (!process.versions.electron) {
     await ctx.plugin(SessionStore);
     await ctx.plugin((await import(installed.resolve('@deepseek-ai/dsh-session-data-persisted'))).PersistedSessionDataService); await ctx.plugin(SessionProjectionRegistry);
     let nativeCalls = 0;
-    // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+    // The app's session query, which registers the Session-list metadata projection the list and the Host read.
     await ctx.plugin((await import(installed.resolve('@deepseek-ai/dsh-session-query'))).SessionQueryEngine);
     const list = new ApiSessionList({
       sessionProjections: ctx.sessionProjections,
@@ -50,7 +50,7 @@ if (!process.versions.electron) {
       agents: { get: () => undefined, prompt: () => { nativeCalls++; throw Error('Native model must not run'); } },
       attachments: { imageLimits: { maxImageBytes: 1, maxImagesPerMessage: 1, maxMessageImageBytes: 1, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } },
       logger: ctx.logger,
-    }, 5);
+    }, 5, 100);
     await list.initialize();
     const detachments = [], recorders = [], acps = [];
     t.after(async () => {

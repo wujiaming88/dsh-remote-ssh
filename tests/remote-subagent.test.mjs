@@ -62,7 +62,7 @@ test('the three remote providers are named and specified exactly once', () => {
   for (const [agent, info] of Object.entries(REMOTE_SUBAGENTS)) {
     const provider = remote.provider(agent);
     assert.equal(provider.name, info.provider);
-    assert.deepEqual(provider.capabilities, { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false });
+    assert.deepEqual(provider.capabilities, { agentOptions: false, agentPreset: false, depthLimit: false });
     assert.equal(provider.inheritsParentContext, false);
     assert.equal(provider.continuable, undefined);
     assert.equal(typeof provider.start, 'function');

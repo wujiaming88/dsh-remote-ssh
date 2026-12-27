@@ -1,5 +1,5 @@
 // The plugin loaded as the app loads it — through cordis, under its own `inject` list — on the installed DSH runtime, with the app's real
-// Connection and browser-token authentication in front of its routes and the real Session services behind them.
+// Connection, browser-token authentication and access decisions in front of its routes and the real Session services behind them.
 //
 // Why this file exists. Every other Host fixture applies the plugin's `apply` to a context extended from the root, which may read every
 // service, and stands in the Connection. A plugin's own context may read only what it declares, and an app service called from it reads what
@@ -7,7 +7,7 @@
 // as 3.0.0-rc.137 on DSH 0.3.0-rc.1, the plugin's page said at load 「无法读取远端会话配置 — cannot get property
 // "connection.authentication" without inject」: its first request (`sessionBackend`) was refused in the Host before any work was done.
 //
-// What is stood in here: the remote Agent (an ACP connection that records what it is asked), the access policy, the SessionController, the
+// What is stood in here: the remote Agent (an ACP connection that records what it is asked), the SessionController, the
 // profile's config editor, the Web server's two faces (it keeps the routes; the app's Web server admits a request itself and hands the
 // admitted Peer to the handler) and the credential store (memory-only, this file's own secret). Nothing is contacted and no model runs.
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
@@ -75,7 +75,7 @@ if (!installed) {
     t.after(() => rm(directory, { recursive: true, force: true }));
     const mirror = await realpath(await mkdtemp(join(directory, 'mirror-')));
     const root = new cordis.Context(), routes = new Map();
-    // How a browser is let in on DSH 0.3.0: the Connection service, then the token provider that authenticates a browser through it.
+    // How a browser is let in on DSH 0.4: the Connection service, then the token provider that authenticates a browser through it.
     root.provide('webServer', { protocol: 'http:', port: 45678, register: route => { routes.set(route.path, route); return () => routes.delete(route.path); } });
     root.provide('credentials', { modifyRecord: async (_key, change) => change(undefined) });
     await root.plugin(connectionModule); await root.plugin(tokenModule, { cookieMaxAgeDays: 1 });
@@ -101,7 +101,7 @@ if (!installed) {
     root.provide('profileContext', { dir: directory });
     root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
     root.provide('configEditor', { edit: async () => { throw Error('This fixture never edits the configuration'); } });
-    root.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) });
+    await root.plugin((await import('@deepseek-ai/dsh-api-remote-access')).RemoteAccessService);
     const shell = await root.workspaceRegistry.create(mirror, 'remote');
     const agentSide = agent();
     const runtime = acpModule.createAcpRuntime({ store: new acpModule.AcpStore({ storePath: join(directory, 'acp', 'sessions.json') }), connectImpl: agentSide.connect, startTimeoutMs: 5000, getProfile: () => profile });
@@ -115,7 +115,7 @@ if (!installed) {
     await root.plugin({ ...hostModule, apply: (ctx, config) => hostModule.apply(ctx, config, replacements) },
       { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: profile.id, title: 'Remote repository', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id }] });
     // What this file depends on: the plugin declares the sub-service that the Connection's `admit` reads through its caller's context.
-    assert.ok(hostModule.inject.includes('connection') && hostModule.inject.includes('connection.authentication'), 'the plugin declares `connection` and `connection.authentication`');
+    assert.ok(hostModule.inject.includes('connection') && hostModule.inject.includes('connection:authentication'), 'the plugin declares `connection` and `connection:authentication`');
     assert.ok(routes.has(HTTP_BASE + '/api'), 'the plugin registered its API route');
     class Answer extends EventEmitter {
       constructor() { super(); this.headersSent = false; this.destroyed = false; this.status = null; this.headers = null; this.writes = []; }
@@ -135,7 +135,7 @@ if (!installed) {
       await routes.get(HTTP_BASE + '/api').handler(request, response);
       return { status: response.status, ...response.payload };
     }
-    const native = title => createNativeSession(root, title, { meta: { cwd: mirror } });
+    const native = title => createNativeSession(root, title, { meta: { cwd: mirror }, workspace: shell });
     return { root, post, agent: agentSide, native,
       close: async () => { launchSocket.destroy(); await root.fiber.dispose(); } };
   }
@@ -179,7 +179,12 @@ if (!installed) {
       // Copied to a new conversation: the new conversation's Agent is created in the application's root, not in the plugin's own context.
       const copied = await f.post('sessionCopyToNew', { sessionId: blank.id, operationId: 'copy-once' });
       assert.equal(copied.ok, true, JSON.stringify(copied).slice(0, 300));
-      assert.ok(f.root.sessions.get(copied.sessionId), 'the copied conversation is a native Session the app knows');
+      const nativeCopy = f.root.sessions.get(copied.sessionId);
+      assert.ok(nativeCopy, 'the copied conversation is a native Session the app knows');
+      const copyAgent = f.root.agents.get(copied.sessionId);
+      assert.equal(copyAgent?.session, nativeCopy, 'the real AgentRegistry owns the copied Session');
+      assert.equal(copyAgent.inbox.hasPending, false, 'copying starts no native turn');
+      assert.equal(f.root.workspaceRegistry.resolveBySession(copied.sessionId)?.id, f.root.workspaceRegistry.resolveBySession(blank.id).id, 'the copy is an explicit member of the source workspace');
       // A request without the owner's cookie is refused through the app's Connection: nothing of the plugin's own work is reached.
       const refused = await f.post('sessionBackend', { sessionId: blank.id }, { owner: false });
       assert.equal(refused.status, 401, JSON.stringify(refused).slice(0, 300));

@@ -75,7 +75,7 @@ if (!installed) {
     const root = new cordis.Context(), routes = new Map();
     root.provide('webServer', { protocol: 'http:', port: 45678, register: route => { routes.set(route.path, route); return () => routes.delete(route.path); } });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'owner' } } }) });
-    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
+    root.provide('connection:authentication', { register: () => () => {}, authenticate: () => undefined });
     await root.plugin(sessionModule.SessionStore); await root.plugin(dataModule.PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
     await root.plugin(persistence, { root: join(dir, 'native-logs'), compression: 'none' });
     await root.plugin(storage.Storage); await root.plugin(storageJson, { root: join(dir, 'native-storage') }); await root.plugin(storageDomain, { backend: 'json' });
@@ -117,6 +117,7 @@ if (!installed) {
         kerberosManagerFactory: () => ({ state: () => ({ enabled: false, managed: false, supported: true, phase: 'disabled', credential: 'unknown' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }) };
       await root.plugin({ ...hostModule, apply: (ctx, config) => hostModule.apply(ctx, config, replacements) },
         { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: profile.id, title: 'Remote repository', remotePath: '/remote/repo', mirrorPath: join(dir, 'mirror'), shellWorkspaceId: shell.id }] });
+      return shell;
     }
     return { root, post, agent: agentSide, model, addHost };
   }
@@ -129,8 +130,8 @@ if (!installed) {
     // The child Host: a settled application process starts a remote turn, then the process dies without dispose.
     const dir = process.env.CRASH_AUTO_RESUME_DIR;
     const first = await world(dir, { autoResumeConfig: { policy: 'resume', unsettledPolicy: 'resume', settleMs: 0 } });
-    await first.addHost();
-    const id = (await first.root.sessionController.commands.create({ cwd: join(dir, 'mirror') })).sessionId;
+    const shell = await first.addHost();
+    const id = (await first.root.sessionController.commands.create({ workspaceId: shell.id })).sessionId;
     await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } });
     const started = await first.post('acpStart', { dshSessionId: id });
     await first.post('acpQueue', { id: started.session.id, dshSessionId: id, text: 'remote work before the crash', requestId: 'r1', references: [] });
@@ -213,8 +214,8 @@ if (!installed) {
   test('a native message sent through the application controller to a bound conversation is refused before its first step, and the log still opens', async t => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'native-turn-guard-bound-')));
     const roots = []; t.after(async () => { for (const root of roots) { try { await root.fiber.dispose(); } catch {} } });
-    const first = await world(dir, { autoResume: false }); roots.push(first.root); await first.addHost();
-    const id = (await first.root.sessionController.commands.create({ cwd: join(dir, 'mirror') })).sessionId;
+    const first = await world(dir, { autoResume: false }); roots.push(first.root); const shell = await first.addHost();
+    const id = (await first.root.sessionController.commands.create({ workspaceId: shell.id })).sessionId;
     const selected = await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } });
     assert.equal(selected.ok, true, JSON.stringify(selected.error ?? null));
     const live = first.root.sessions.get(id);
@@ -242,8 +243,8 @@ if (!installed) {
   test('a scheduled reminder delivered to a remote-recorded conversation is refused, and the remote Agent keeps working', async t => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'native-turn-guard-schedule-')));
     const roots = []; t.after(async () => { for (const root of roots) { try { await root.fiber.dispose(); } catch {} } });
-    const first = await world(dir, { autoResume: false }); roots.push(first.root); await first.addHost();
-    const id = (await first.root.sessionController.commands.create({ cwd: join(dir, 'mirror') })).sessionId;
+    const first = await world(dir, { autoResume: false }); roots.push(first.root); const shell = await first.addHost();
+    const id = (await first.root.sessionController.commands.create({ workspaceId: shell.id })).sessionId;
     await first.post('selectSessionBackend', { sessionId: id, backend: { type: 'claude', permission: 'plan' } });
     const started = await first.post('acpStart', { dshSessionId: id });
     assert.equal(started.ok, true, JSON.stringify(started.error ?? null));

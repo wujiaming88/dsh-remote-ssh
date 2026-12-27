@@ -18,7 +18,7 @@
 | `remote_codex` | `remote-ssh-codex` | Codex | `bypass`（完全权限） |
 | `remote_pi` | `remote-ssh-pi` | Pi | 只有 Pi 自身的策略（不设置 ACP 模式） |
 
-三个提供方都声明 `capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }` 与 `inheritsParentContext: false`，不声明 `continuable`。`cordis.patch.yml` 为每个提供方加一行 `dsh-tool-subagent`，配置 `provider`、`toolName` 和 `maxDepth: provider-managed`（提供方没有 `depthLimit` 能力时这一项是挂载必须的）。开关关闭时提供方注销，对应工具随之从模型工具清单消失。
+三个提供方都声明 `capabilities: { agentOptions: false, agentPreset: false, depthLimit: false }` 与 `inheritsParentContext: false`，不声明 `continuable`。`cordis.patch.yml` 为每个提供方加一行 `dsh-tool-subagent`，配置 `provider`、`toolName` 和 `maxDepth: provider-managed`（提供方没有 `depthLimit` 能力时这一项是挂载必须的）。开关关闭时提供方注销，对应工具随之从模型工具清单消失。
 
 工具参数是 DSH 固定的 `description`、`prompt`、可选 `name`；不能指定主机、目录、模型或权限。模型看到的工具描述是 DSH 固定的英文（`Delegate a self-contained task to a subagent…`），不会说「远端」；模型只从工具名 `remote_claude` / `remote_codex` / `remote_pi` 知道这是远端的 Agent。
 

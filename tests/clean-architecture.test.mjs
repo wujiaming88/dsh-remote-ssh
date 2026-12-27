@@ -58,8 +58,8 @@ test('local dependencies contain no remote adapter or removed YAML runtime',()=>
  assert.equal(pkg.dependencies.yaml,undefined);
  assert.equal(pkg.dependencies['@agentclientprotocol/sdk'],'2.9.1');
   // Built against one DSH release: the requirement names it as its exact lower bound, and the Host code's DSH peer is that same release.
-  assert.equal(pkg.engines.dsh,'^0.3.0-rc.1');
-  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tools'],'0.3.0-rc.1');
+  assert.equal(pkg.engines.dsh,'^0.4.0-rc.1');
+  for (const peer of ['dsh-tools','dsh-session','dsh-client-locale']) assert.equal(pkg.peerDependencies['@deepseek-ai/'+peer],'0.4.0-rc.1');
  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-client-ui-primitives'],undefined);
 });
 test('every literal runtime locale key has both Chinese and English text',async()=>{

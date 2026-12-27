@@ -1,3 +1,4 @@
+import { mountNativeWorkspaces } from './helpers/native-workspaces.mjs';
 import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs';
 stopUnlessElectron('modern-host.test.mjs');
 
@@ -32,10 +33,10 @@ const installedRequire = installed ? createRequire(join(process.env.DSH_INSTALL_
 const nativeListModule = installed ? await import(pathToFileURL(join(dirname(installedRequire.resolve('@deepseek-ai/dsh-api-session-controller/package.json')), 'lib/types/list.js')).href) : null;
 async function nativeProjections(root) {
   await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
-  // The app's session query, which registers the Session-list metadata projection the list and the Host read (DSH 0.3.0).
+  // The app's session query, which registers the Session-list metadata projection the list and the Host read.
   await root.plugin((await import('@deepseek-ai/dsh-session-query')).SessionQueryEngine);
   const list = new nativeListModule.ApiSessionList({ sessionProjections: root.sessionProjections, sessionQuery: root.sessionQuery,
-    agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5);
+    agents: { get: () => undefined }, attachments: { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'] } }, logger: root.logger }, 5, 100);
   await list.initialize(); return list;
 }
 const local = async () => mkdtemp(join(tmpdir(), 'modern-remote-host-'));
@@ -80,7 +81,9 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
   const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
   const list = await nativeProjections(root);
   await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-  const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: 'native-w1', backend: { type: workspaceBackend, permission: 'plan' } }] };
+  const registry = await mountNativeWorkspaces(root, directory);
+  const shell = await registry.create(mirror, 'remote');
+  const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: workspaceBackend, permission: 'plan' } }] };
   const config = configModule.Config(raw);
   let writes = 0;
   const { runtime, calls } = runtimeFixture();
@@ -88,7 +91,6 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
   if (subagents) root.provide('subagents', subagents);
   root.provide('attachments', { admitPromptContent: async parts => parts });
   root.provide('sessionController', { resolveAgent: async id => ({ agent: { session: root.sessions.get(id) } }) });
-  root.provide('workspaceRegistry', { archivedSessionIds: [], get: () => null, create: async (path, title) => ({ id: 'new-native', path: await realpath(path), title, setTitle: async () => {} }), delete: async () => true });
   root.provide('configEditor', { edit: async (_entry, change) => {
     writes++; const next = change(raw); Object.assign(raw, next);
     const refs = configModule.Config(next); for (const key of Object.keys(refs)) config[key] = refs[key];
@@ -103,7 +105,7 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
     beforeSsh: async () => kerberosState, dispose: () => kerberosCalls.push('disposed')
   });
   const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: runtimeFactory || (() => runtime), sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
-  return { directory, mirror, root, list, raw, config, host, runtime, calls, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
+  return { shell, directory, mirror, root, list, raw, config, host, runtime, calls, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
 }
 
 if (!installed) {
@@ -129,7 +131,7 @@ test('Host activation and disposal expose current bounded-lifecycle timings', as
 test('explicit close requires original identity and confirmation, retains history, and reopens without remote execution', async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'close-fixture', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'close-fixture', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     const args = { id: started.session.id, dshSessionId: native.id, confirm: true };
@@ -144,7 +146,7 @@ test('explicit close requires original identity and confirmation, retains histor
     const ended = await f.host.api.acpClose(args);
     assert.equal(ended.session.status, 'closed'); assert.equal(ended.historyPreserved, true); assert.equal(f.writes(), 0);
     const before = { create: f.calls.create, probe: f.calls.probe };
-    f.root.workspaceRegistry.archivedSessionIds.push(native.id);
+    await f.root.workspaceRegistry.archiveSession(native.id);
     assert.equal((await f.host.api.acpResume(args)).session.status, 'closed');
     assert.equal((await f.host.api.acpStart({ dshSessionId: native.id })).session.status, 'closed');
     assert.equal((await f.host.api.acpEvents(args)).ok, true);
@@ -156,7 +158,7 @@ test('explicit close requires original identity and confirmation, retains histor
 test('cold starts single-flight and reuse exact successful preflights with explicit invalidation', { skip: !installed }, async () => {
   const f = await fixture();
   const start = async title => {
-    const native = await createNativeSession(f.root, title, { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, title, { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     return { native, started: await f.host.api.acpStart({ dshSessionId: native.id }) };
   };
@@ -175,7 +177,7 @@ test('cold starts single-flight and reuse exact successful preflights with expli
 test('failed preflight is not cached and start failures retain preparation guidance', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'preflight-failure', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'preflight-failure', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const original = f.runtime.probeRemote;
     f.runtime.probeRemote = async options => { if (f.calls.probe === 0) { f.calls.probe++; throw Object.assign(new Error('prepare required'), { code: 'remote_prepare_required' }); } return original(options); };
@@ -186,7 +188,7 @@ test('failed preflight is not cached and start failures retain preparation guida
     await f.host.api.acpStart({ dshSessionId: native.id });
     assert.equal(f.calls.create, 1); assert.equal(f.calls.probe, 2);
     const resumed = await f.host.api.acpStart({ dshSessionId: native.id }); assert.ok(resumed.session.id); assert.equal(f.calls.probe, 2);
-    const second = await createNativeSession(f.root, 'stale-cached-runtime', { meta: { cwd: f.mirror } });
+    const second = await createNativeSession(f.root, 'stale-cached-runtime', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: second.id, backend: { type: 'claude', permission: 'plan' } });
     const create = f.runtime.create; f.runtime.create = async () => { throw Object.assign(new Error('runtime changed'), { code: 'remote_prepare_required' }); };
     await assert.rejects(f.host.api.acpStart({ dshSessionId: second.id }), error => error.details?.needsPrepare === true);
@@ -267,7 +269,7 @@ test('remote subagents register with the subagent runtime, follow saved switches
     assert.deepEqual([...providers.keys()], ['remote-ssh-claude', 'remote-ssh-codex', 'remote-ssh-pi']);
     for (const provider of providers.values()) {
       assert.equal(provider.inheritsParentContext, false);
-      assert.deepEqual(provider.capabilities, { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false });
+      assert.deepEqual(provider.capabilities, { agentOptions: false, agentPreset: false, depthLimit: false });
     }
     const initial = (await f.host.api.getHostPreferences({})).remoteSubagents;
     assert.equal(initial.claude.permission, 'bypass'); assert.equal(initial.startTimeoutSeconds, 90);
@@ -338,7 +340,7 @@ test('local Session resolution never touches ACP store or unrelated broken roots
 test('blank Sessions require explicit selection and never inherit legacy workspace defaults', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const first = await createNativeSession(f.root, 'first', { meta: { cwd: f.mirror } });
+    const first = await createNativeSession(f.root, 'first', { workspace: f.shell, meta: { cwd: f.mirror } });
     for (const value of [await f.host.api.sessionBackend({ sessionId: first.id }), await f.host.sessionStatus(first.id)]) {
       assert.equal(value.remote, true); assert.equal(value.selectionRequired, true); assert.equal(value.backend, null); assert.equal(value.binding, null);
     }
@@ -360,7 +362,7 @@ test('blank Sessions require explicit selection and never inherit legacy workspa
     await f.host.api.updateWorkspace({ id: 'w1', title: 'renamed' });
     assert.equal(f.calls.shutdown, 0); assert.equal(f.calls.create, 1); assert.equal(f.writes(), 1);
     assert.equal((await f.host.api.sessionBackend({ sessionId: first.id })).backend.type, 'codex');
-    const second = await createNativeSession(f.root, 'second', { meta: { cwd: f.mirror } });
+    const second = await createNativeSession(f.root, 'second', { workspace: f.shell, meta: { cwd: f.mirror } });
     assert.equal((await f.host.api.sessionBackend({ sessionId: second.id })).backend, null);
     assert.equal(await stored.get(second.id), null);
     const events = await f.host.api.acpEvents({ id: started.session.id }); assert.equal(events.session.id, started.session.id); assert.ok(events.cursor);
@@ -369,11 +371,13 @@ test('blank Sessions require explicit selection and never inherit legacy workspa
 test('cold blank Sessions classify through SessionQuery without binding or native runtime launch', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const snapshot = await createNativeSession(f.root, 'cold-snapshot', { meta: { cwd: f.mirror } });
+    // A stored, unattached Session with an explicitly accounted workspace, not a fabricated header.
+    const data = await f.root.sessionData.create('cold-blank', { cwd: f.mirror });
+    try { await f.root.sessionPersistence.flush(); } finally { await data.close(); }
+    await f.shell.attachSession('cold-blank');
     let inspected = 0;
-    f.root.provide('sessionPersistence', { stat: async id => id === 'cold-blank' ? { header: { ...snapshot.header, id } } : null });
-    // The app's session query as DSH 0.3.0 has it: an observation carries the projection values computed to the end of the closed Session's log.
-    f.root.sessionQuery.observeSession = async id => { assert.equal(id, 'cold-blank'); inspected++; return { projections: { values: f.root.sessionProjections.getProjections(snapshot).values }, [Symbol.dispose]: () => {} }; };
+    const observe = f.root.sessionQuery.observeSession.bind(f.root.sessionQuery);
+    f.root.sessionQuery.observeSession = (...args) => { inspected++; return observe(...args); };
     const status = await f.host.api.sessionBackend({ sessionId: 'cold-blank' });
     assert.equal(status.remote, true); assert.equal(status.selectionRequired, true); assert.equal(status.backend, null); assert.equal(status.binding, null); assert.equal(inspected, 1);
     await assert.rejects(readFile(join(f.host.stateDir, 'bindings.json')), { code: 'ENOENT' });
@@ -385,29 +389,29 @@ test('cold blank Sessions classify through SessionQuery without binding or nativ
 test('selection validates explicit fields, confirmation, Session state and racing immutable requests', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'selection-validation', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'selection-validation', { workspace: f.shell, meta: { cwd: f.mirror } });
     const choose = backend => f.host.api.selectSessionBackend({ sessionId: native.id, backend });
     for (const backend of [undefined, null, {}, { type: 'dsh', permission: 'plan' }, { type: 'claude' }, { permission: 'plan' }, { type: 'claude', permission: 'no' }, { type: 'claude', permission: 'default' }, { type: 'pi', permission: 'acceptEdits' }, { type: 'codex', permission: 'plan', model: 'injected' }]) {
       await assert.rejects(async () => choose(backend), { code: 'invalid_remote_backend' });
     }
     await assert.rejects(readFile(join(f.host.stateDir, 'bindings.json')), { code: 'ENOENT' });
-    const pi = await createNativeSession(f.root, 'selection-pi-default', { meta: { cwd: f.mirror } });
+    const pi = await createNativeSession(f.root, 'selection-pi-default', { workspace: f.shell, meta: { cwd: f.mirror } });
     const piSelected = await f.host.api.selectSessionBackend({ sessionId: pi.id, backend: { type: 'pi', permission: 'default' } });
     assert.equal(piSelected.backend.type, 'pi'); assert.equal(piSelected.backend.permission, 'default');
     await assert.rejects(async () => choose({ type: 'claude', permission: 'bypass' }), { code: 'confirmation_required' });
-    f.root.workspaceRegistry.archivedSessionIds.push(native.id);
+    await f.root.workspaceRegistry.archiveSession(native.id);
     await assert.rejects(choose({ type: 'claude', permission: 'plan' }), { code: 'session_archived' });
-    f.root.workspaceRegistry.archivedSessionIds.length = 0;
+    await f.root.workspaceRegistry.unarchiveSession(native.id);
     const results = await Promise.allSettled([choose({ type: 'claude', permission: 'plan' }), choose({ type: 'codex', permission: 'plan' })]);
     assert.equal(results[0].status, 'fulfilled'); assert.equal(results[1].status, 'rejected'); assert.equal(results[1].reason.code, 'binding_conflict');
     assert.equal((await choose({ type: 'claude', permission: 'plan' })).backend.type, 'claude');
     await assert.rejects(choose({ type: 'claude', permission: 'acceptEdits' }), { code: 'binding_conflict' });
-    const bypass = await createNativeSession(f.root, 'selection-bypass', { meta: { cwd: f.mirror } });
+    const bypass = await createNativeSession(f.root, 'selection-bypass', { workspace: f.shell, meta: { cwd: f.mirror } });
     const selected = await f.host.api.selectSessionBackend({ sessionId: bypass.id, backend: { type: 'codex', permission: 'bypass' }, confirmBypass: true });
     assert.equal(selected.backend.permission, 'bypass'); assert.equal(selected.backend.type, 'codex');
     const local = await createNativeSession(f.root, 'selection-local', { meta: { cwd: f.directory } });
     await assert.rejects(f.host.api.selectSessionBackend({ sessionId: local.id, backend: { type: 'claude', permission: 'plan' } }), { code: 'not_remote_workspace' });
-    const used = await createNativeSession(f.root, 'selection-used', { meta: { cwd: f.mirror } }); used.append('turn/start', { turn: 1 });
+    const used = await createNativeSession(f.root, 'selection-used', { workspace: f.shell, meta: { cwd: f.mirror } }); used.append('turn/start', { turn: 1 });
     await assert.rejects(f.host.api.selectSessionBackend({ sessionId: used.id, backend: { type: 'claude', permission: 'plan' } }), { code: 'session_not_blank' });
     assert.equal(f.calls.create, 0); assert.equal(f.calls.probe, 0); assert.equal(f.calls.prepare, 0); assert.equal(f.writes(), 0);
   } finally { await f.close(); }
@@ -415,7 +419,7 @@ test('selection validates explicit fields, confirmation, Session state and racin
 test('recorded remote history missing immutable binding fails closed', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'orphan-remote', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'orphan-remote', { workspace: f.shell, meta: { cwd: f.mirror } });
     native.append('turn/start', { turn: 1 });
     native.append('user/message', { id: 'remote-acp-turn:' + Buffer.from(JSON.stringify([native.id, 'acp-lost', 'turn-1', ''])).toString('base64url'), role: 'user', content: [{ type: 'text', text: 'remote prompt' }], source: { kind: 'user' } }, { surfaceOp: 'append' });
     native.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
@@ -428,7 +432,7 @@ test('recorded remote history missing immutable binding fails closed', { skip: !
 test('real remote execution records paired native lifecycle and consumes blank exactly once', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'recorded-prompt', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'recorded-prompt', { workspace: f.shell, meta: { cwd: f.mirror } });
     assert.equal(f.list.summaryFor(native).blank, true);
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
@@ -444,7 +448,7 @@ test('real remote execution records paired native lifecycle and consumes blank e
 test('canonical ACP-only history never blocks Host startup with a native projection popup', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'canonical-only-history', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'canonical-only-history', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const create = f.runtime.create;
     f.runtime.create = async options => {
@@ -461,7 +465,7 @@ test('canonical ACP-only history never blocks Host startup with a native project
 test('attach ensures the same durable owner after a post-resume disconnect', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'attach-after-disconnect', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'attach-after-disconnect', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     await f.host.api.acpResume({ id: started.session.id, dshSessionId: native.id });
@@ -483,7 +487,7 @@ test('attach ensures the same durable owner after a post-resume disconnect', { s
     assert.equal(f.calls.resume, 1, 'attach reacquires the existing durable owner');
     assert.equal(f.runtime.get(started.session.id).status, 'ready');
     assert.ok(frames.some(frame => frame.type === 'replay'));
-    f.root.workspaceRegistry.archivedSessionIds.push(native.id);
+    await f.root.workspaceRegistry.archiveSession(native.id);
     await assert.rejects(f.host.api.acpResume(args), { code: 'session_archived' });
     await assert.rejects(f.host.stream(args, req, res, false, () => true), { code: 'session_archived' });
     assert.equal(f.calls.resume, 1, 'an archived live facade cannot bypass the existing archive guard');
@@ -492,7 +496,7 @@ test('attach ensures the same durable owner after a post-resume disconnect', { s
 test('acpResume passes definitive terminal evidence into durable owner recovery', { skip: !installed }, async () => {
   const f=await fixture();
   try{
-    const native= await createNativeSession(f.root, 'terminal-owner-recovery',{meta:{cwd:f.mirror}});
+    const native= await createNativeSession(f.root, 'terminal-owner-recovery',{workspace:f.shell,meta:{cwd:f.mirror}});
     await f.host.api.selectSessionBackend({sessionId:native.id,backend:{type:'claude',permission:'plan'}});
     const started=await f.host.api.acpStart({dshSessionId:native.id}),session=f.runtime.get(started.session.id);
     session.status='error';session.lastError='API Error 429';session.eventSeq=2;session.remoteExecution={id:'owner',epoch:'epoch',taskStatus:'error',busy:false,pendingTurns:0};
@@ -515,7 +519,7 @@ test('acpResume passes definitive terminal evidence into durable owner recovery'
 test('a resume refused because the original owner is gone is recorded, and only then is the rebuild allowed', { skip: !installed }, async () => {
   const f=await fixture();
   try{
-    const native= await createNativeSession(f.root, 'owner-gone-without-a-record',{meta:{cwd:f.mirror}});
+    const native= await createNativeSession(f.root, 'owner-gone-without-a-record',{workspace:f.shell,meta:{cwd:f.mirror}});
     await f.host.api.selectSessionBackend({sessionId:native.id,backend:{type:'claude',permission:'plan'}});
     const started=await f.host.api.acpStart({dshSessionId:native.id}),session=f.runtime.get(started.session.id);
     session.remoteExecution={id:'owner',epoch:'epoch',taskStatus:'idle',busy:false,pendingTurns:0};
@@ -548,7 +552,7 @@ test('a resume refused because the original owner is gone is recorded, and only 
 test('the page of history is read without an owner: reading it resumes nothing, and the resume asked for alongside it needs no second read', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'history-without-owner', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'history-without-owner', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     // A Host that has just started holds the journal and the record of this
@@ -585,7 +589,7 @@ test('unknown existing nonblank native Session remains DSH', { skip: !installed 
 test('read-only status does not bind or convert a Session that already ran natively', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const native = await createNativeSession(f.root, 'native-first', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'native-first', { workspace: f.shell, meta: { cwd: f.mirror } });
     native.append('turn/start', { turn: 1 });
     const status = await f.host.sessionStatus(native.id);
     assert.equal(status.backend.type, 'dsh'); assert.equal(status.binding, null); assert.equal(f.calls.list, 0);
@@ -596,7 +600,7 @@ test('read-only status does not bind or convert a Session that already ran nativ
 test('prepare plan performs no SSH/runtime prepare until explicit confirmation', { skip: !installed }, async () => {
   const f = await fixture();
   try {
-    const session = await createNativeSession(f.root, 'prepare-fixture', { meta: { cwd: f.mirror } });
+    const session = await createNativeSession(f.root, 'prepare-fixture', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: session.id, backend: { type: 'claude', permission: 'plan' } });
     const plan = await f.host.api.acpPrepareRuntime({ sessionId: session.id });
     assert.equal(plan.confirmationRequired, true); assert.equal(f.calls.prepare, 0); assert.equal(f.calls.probe, 0);
@@ -643,9 +647,9 @@ test('actual RemoteAccess policy denies authenticated non-owner file/prompt/appr
     root.provide('configEditor', { edit: async () => { throw Error('Unauthorized write reached config editor'); } });
     root.provide('tools', { register: () => () => {} });
     root.provide('connection', { admit: () => ({ peer: { principal: { kind: 'read-only-fixture' } } }) });
-    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection.authentication`), and the plugin
+    // The Connection package provides this registry beside the service itself (dsh-client-connection: `connection:authentication`), and the plugin
     // declares it beside `connection`: its `admit` authenticates through it, on the context that called it.
-    root.provide('connection.authentication', { register: () => () => {}, authenticate: () => undefined });
+    root.provide('connection:authentication', { register: () => () => {}, authenticate: () => undefined });
     root.provide('webServer', { register: route => { routes.push(route); return () => {}; } });
     await root.plugin(hostModule, {});
     const route = routes.find(route => route.path === HTTP_BASE + '/api'); assert.ok(route);
@@ -752,7 +756,7 @@ test('a side conversation is opened through its main conversation, reached by th
   real.probeRemote = async () => ({ cwd: '/remote/repo', ok: true }); real.prepareRemote = async () => ({ ok: true });
   const f = await fixture({ runtimeFactory: () => real });
   try {
-    const native = await createNativeSession(f.root, 'side-fixture', { meta: { cwd: f.mirror } });
+    const native = await createNativeSession(f.root, 'side-fixture', { workspace: f.shell, meta: { cwd: f.mirror } });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     // Looked for, it is not started. Beside a main conversation that has no message yet, none is opened, and the reason is that.
