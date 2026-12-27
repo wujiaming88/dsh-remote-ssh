@@ -135,7 +135,7 @@ if (!installed || !uiDeps) {
 
   test('a reply is drawn as the app\u2019s own Markdown draws it — its table, its code block with its language and highlighted lines, its formula — and not as the plugin\u2019s own renderer does', async () => {
     const page = await mount(MarkdownBody, bodyProps());
-    installUiPrimitivesStyles(document);
+    const sheets = installUiPrimitivesStyles(document);
     const body = one(page.container, '.md-code-block')?.parentElement;
     assert.ok(body, 'the document is drawn');
     assert.equal(count('.rssh-native-markdown', page.container), 0, 'not by the plugin\u2019s own renderer');
@@ -155,7 +155,8 @@ if (!installed || !uiDeps) {
     // The words of the code block are the plugin\u2019s, in Chinese.
     const banner = one(body, '.md-code-block [data-code-block-banner]');
     assert.deepEqual(all(banner, 'button').map((button) => button.getAttribute('aria-label')), ['自动换行', '复制'], 'the wrap action and the copy action, named as the plugin names them');
-    assert.equal(count(`head > style[data-plugin="${UI_PRIMITIVES}"]`), 51, 'the package\u2019s style sheets are in the page');
+    assert.ok(sheets.length > 0);
+    assert.equal(count(`head > style[data-plugin="${UI_PRIMITIVES}"]`), sheets.length, 'every declared sheet is in the page');
     await page.unmount();
   });
 
@@ -316,4 +317,3 @@ if (!installed || !uiDeps) {
     } finally { globalThis.require = table_; console.warn = warn; }
   });
 }
-

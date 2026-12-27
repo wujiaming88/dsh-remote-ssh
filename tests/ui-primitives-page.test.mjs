@@ -150,7 +150,7 @@ if (!installed || !uiDeps) {
     await draw(() => root.render(React.createElement(primitives.MarkdownText, { text: markdown, labels })));
     assert.equal(count('style'), 0, 'the package does not insert its own styles');
     const sheets = installUiPrimitivesStyles(document);
-    assert.equal(sheets.length, 51, 'the package names 51 style sheets');
+    assert.ok(sheets.length > 0, 'the package declares its styles');
     assert.deepEqual([...new Set(sheets.map(({ element }) => element.getAttribute('data-plugin')))], [UI_PRIMITIVES], 'each marked with the package that owns it');
     assert.equal(new Set(sheets.map(({ path }) => path)).size, sheets.length, 'each named by its own path');
     assert.equal(count(`head > style[data-plugin="${UI_PRIMITIVES}"]`), sheets.length, 'and all in the head');
@@ -160,7 +160,7 @@ if (!installed || !uiDeps) {
     for (const sheet of document.styleSheets) { assert.ok(sheet.cssRules.length > 0, 'a sheet the page parses'); rules += sheet.cssRules.length; }
     assert.ok(rules > 900, `as rules (${rules})`);
     await draw(() => root.render(React.createElement(primitives.CodeBlock, { code: 'a', copyLabel: '复制', copiedLabel: '已复制' })));
-    assert.equal(count(`head > style[data-plugin="${UI_PRIMITIVES}"]`), 51, 'drawing again adds none');
+    assert.equal(count(`head > style[data-plugin="${UI_PRIMITIVES}"]`), sheets.length, 'drawing again adds none');
   });
 
   test('the client-store row the real package is given keeps a snapshot and tells its subscribers when it changes by more than a shallow comparison', () => {

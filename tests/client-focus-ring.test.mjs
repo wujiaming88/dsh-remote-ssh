@@ -254,15 +254,15 @@ if (!installed || !uiDeps) {
   test('a ring follows the app’s own rule for the pointer: the host marks pointer input, and the ring’s colour turns transparent', async () => {
     const element = document.querySelector('.rssh-flow-toggle');
     await act(async () => { element.focus(); });
-    // focus.css: `html[data-input-modality='pointer'] body :focus-visible:not(:read-write) { --dsw-focus-ring-color: transparent }`.
-    document.documentElement.setAttribute('data-input-modality', 'pointer');
+    // DSH 0.4 marks the focused control, not the root, on pointer input.
+    element.setAttribute('data-dsh-pointer-focus', '');
     try {
       const ring = ringOf(getComputedStyle(element).outline, inheritedBy(element));
       assert.deepEqual(ring.missing, []);
       assert.equal(ring.colour, 'transparent', 'the same suppression the app\'s own rings take, because the ring names the app\'s ring colour');
       assert.equal(ring.width, '2px', 'the ring keeps the theme’s width; only its paint is suppressed');
     } finally {
-      document.documentElement.removeAttribute('data-input-modality');
+      element.removeAttribute('data-dsh-pointer-focus');
       await act(async () => { element.blur(); });
     }
   });
