@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-rc.207 — Show The Crucible in the sidebar and Activity Dashboard on the page
+
+In rc.206 the sidebar displayed 运行看板 instead of the plugin name because the entry and heading shared a translation key. Use 炼丹炉 / The Crucible for the sidebar entry and keep 运行看板 / Activity Dashboard as the page heading. Panel identity, navigation, SSH and session behavior are unchanged.
+
+Validation: reproducible client build and local dashboard/architecture tests passed (dashboard Electron suite 27/27). The full run was stopped at the owner’s request; no real-host result or live-window visual acceptance is claimed.
+
 ## 3.0.0-rc.206 — Rename the plugin The Crucible and its overview Activity Dashboard
 
 The generic Remote SSH label did not distinguish the coding-agent plugin from a terminal. Rename the plugin and settings to 炼丹炉 / The Crucible, and the existing statistics page to 运行看板 / Activity Dashboard. Package name, stored settings, session bindings, SSH behavior and page identifiers are unchanged. The client bundle was reproduced and the corresponding settings/dashboard rendering tests passed; a live GUI inspection was not performed.
