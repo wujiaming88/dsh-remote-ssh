@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-rc.205 — Shorten the plugin overview and localize its summary
+
+The plugin detail page showed a developer guide and an obsolete rc.161 version alongside the installed rc.204 version. Use a short localized description and a two-paragraph overview; keep the full Chinese and English guides as separate package files. The overview no longer embeds a version number. No SSH, session or permission behavior changed.
+
+Validation: all six architecture tests passed with no skips; the pack file list includes both summaries and both guides. Live GUI layout was not verified.
+
 ## 3.0.0-rc.204 — Adapt remote workspaces and sessions to DSH 0.4
 
 DSH 0.4.0-rc.1 refused rc.203 (`incompatible-version`, required `^0.3.0-rc.1`). This release targets `^0.4.0-rc.1` and Cordis 4.3 without a version exemption. Stay on rc.203 for DSH 0.3.
