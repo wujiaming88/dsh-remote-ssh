@@ -335,7 +335,7 @@ if (installed && uiDeps) {
     release(snapshot());
     await settle(); await settle(); await settle();
     assert.equal($('.rssh-fx-skeleton'), null);
-    assert.equal(text('.rssh-furnace-title'), '炼丹炉');
+    assert.equal(text('.rssh-furnace-title'), '运行看板');
     assert.deepEqual($$('.rssh-furnace-count').map(node => [node.textContent, $('b', node).textContent]), [['2 运行中', '2'], ['1 机器在线', '1']], 'the figure leads its label, without a box around it');
     assert.equal($$('.rssh-furnace-count').length, 2, 'the removed Needs you count is not in the header');
     assert.equal($('.rssh-furnace-attention'), null, 'there is no Needs you list');
@@ -565,7 +565,7 @@ if (installed && uiDeps) {
     t.after(() => page.unmount());
     await settle();
     assert.equal(app.calls.length, 0, 'nothing is asked while the page is not on screen');
-    assert.equal(app.Icon.label(), '炼丹炉', 'the plugin list shows the page by its name');
+    assert.equal(app.Icon.label(), '运行看板', 'the plugin list shows the page by its name');
     assert.notEqual(app.IconComponent, FurnaceIcon, 'the mark is handed to the app through the guard');
     assert.equal(typeof app.IconComponent, 'function');
     assert.equal(React.isValidElement(React.createElement(FurnaceIcon, { size: 18 })), true);
