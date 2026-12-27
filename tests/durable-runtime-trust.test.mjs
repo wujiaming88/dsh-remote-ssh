@@ -4,6 +4,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createRequire} from 'node:module';
 import {runInNewContext} from 'node:vm';
+import {createHash} from 'node:crypto';
 import {buildDurableLaunchSpec,durableRemoteHelper} from '../lib/durable-launch.js';
 import {createDurableLink} from '../lib/durable-link.js';
 
@@ -16,7 +17,7 @@ const stats=({uid=currentUid,gid=20,mode=0o700,type='directory'}={})=>({uid,gid,
 
 // Execute the production zero-argument serialized helper, not a copy of its
 // policy. All filesystem calls are simulated; no SSH, disk writes or ACP spawn.
-async function runHelper({runtime=root,runtimeStat=stats(),entries={},ancestors={}}={}){
+async function runHelper({runtime=root,runtimeStat=stats(),entries={},ancestors={},metadata}={}){
   const inspected=[],resolved=[];
   const proc=new EventEmitter();
   proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.versions={node:'22.0.0'};
@@ -28,20 +29,26 @@ async function runHelper({runtime=root,runtimeStat=stats(),entries={},ancestors=
       inspected.push(value);
       if(value in entries)return entries[value];
       if(value===root+'/durable-runs'||value===directory)return stats();
-      if(value===directory+'/launch.json')throw Object.assign(Error('Private metadata checkpoint'),{code:'test_checkpoint'});
+      if(value.endsWith('-lock'))throw Object.assign(Error('Missing lock'),{code:'ENOENT'});
+      if(value===directory+'/launch.json'){
+        if(metadata)return stats({mode:0o600,type:'file'});
+        throw Object.assign(Error('Private metadata checkpoint'),{code:'test_checkpoint'});
+      }
       throw Error('Unexpected lstat: '+value);
     },
+    readFileSync(value){if(value===directory+'/launch.json')return JSON.stringify(metadata);throw Error('Unexpected read: '+value);},
+    existsSync(value){assert.equal(value,directory+'/ready.json');return false;},
   };
   const output=new Promise(resolve=>proc.stdout.once('data',chunk=>resolve(JSON.parse(String(chunk)))));
   runInNewContext('('+durableRemoteHelper.toString()+')()',{
-    Buffer,process:proc,require(name){
+    Buffer,process:proc,setTimeout,require(name){
       if(name==='node:fs')return fs;
       if(name==='node:child_process')return {spawn(){throw Error('Must not spawn ACP');}};
-      if(name==='node:net')return {createConnection(){throw Error('Must not connect');}};
+      if(name==='node:net')return {createConnection(){assert.fail('Must not connect to an untrusted socket');}};
       return require(name);
     },
   });
-  proc.stdin.write(JSON.stringify({v:1,type:'bootstrap',identity,create:false,runtimeDir:runtime})+'\n');
+  proc.stdin.write(JSON.stringify({v:1,type:'bootstrap',identity,create:false,runtimeDir:runtime,readyWaitMs:30})+'\n');
   const frame=await output;
   assert.equal(frame.type,'fatal');
   assert.equal(proc.exitCode,2);
@@ -57,7 +64,7 @@ for(const [name,uid,mode] of [
 ])test('trusted dependency runtime permits '+name+' roots and ancestors',async()=>{
   const {error,inspected}=await runHelper({runtimeStat:stats({uid,mode}),ancestors:{'/shared':stats({uid,mode}),'/shared/dependencies':stats({uid,mode})}});
   assert.equal(error.code,'test_checkpoint');
-  assert.deepEqual(inspected,[root,root+'/durable-runs',directory,directory+'/launch.json']);
+  assert.deepEqual(inspected.filter(path=>!path.endsWith('-lock')),[root,root+'/durable-runs',directory,directory,directory+'/launch.json']);
 });
 
 test('runtime aliases resolve to the canonical dependency directory before private checks',async()=>{
@@ -99,6 +106,15 @@ for(const [name,entry] of [
 ])test('private metadata still denies '+name,async()=>{
   const {error}=await runHelper({entries:{[directory+'/launch.json']:entry}});
   assert.equal(error.code,'remote_private_file');
+});
+
+test('even a liveness probe will not connect to a relative or non-private socket',async()=>{
+  const tokenHash=createHash('sha256').update(identity.token).digest('hex');
+  const metadata={protocol:'dsh-acp-broker/1',id:identity.id,epoch:'epoch-1',binding:identity.binding,tokenHash};
+  for(const socketPath of ['elsewhere/broker.sock','/private/owner.sock','/private/broker.sock','']){
+    const {error}=await runHelper({metadata:{...metadata,socketPath},entries:{'/private':stats({mode:0o750})}});
+    assert.equal(error.code,socketPath==='/private/broker.sock'?'remote_private_directory':'remote_private_socket');
+  }
 });
 
 test('durable startup reports missing Node as a terminal structured protocol error',()=>{

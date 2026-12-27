@@ -108,7 +108,7 @@ function fixture(t) {
     return local;
   }
   const runtimeOptions = { storePath: join(dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: build, createDurableLink: createLink };
-  function newRuntime() { runtime = createAcpRuntime(runtimeOptions); return runtime; }
+  function newRuntime(options) { runtime = createAcpRuntime({ ...runtimeOptions, ...options }); return runtime; }
   const args = { id: 'host-session', profile, workspaceId: 'workspace', dshSessionId: 'native-session', cwd: dir, remotePath: '/remote/repo', agent: 'claude', permission: 'plan' };
   return { dir, args, owners, links, launches, dispatched, newRuntime, settled, build, track, broadcast, snapshot, get runtime() { return runtime; }, set runtime(value) { runtime = value; } };
 }
@@ -480,8 +480,19 @@ async function sleepFixture(t, hooks = {}) {
     const local = { options, network: true, closed: false, calls: [] };
     base.links.push(local);
     local.start = async () => {
-      const wake = options.launchSpec.options?.wake || null;
-      world.attaches.push({ wake: wake || undefined, create: options.create, epoch: options.identity.epoch, sessionOptions: options.launchSpec.options?.sessionOptions });
+      let launch = options.launchSpec.options, wake = launch.wake || null;
+      if (world.sleeping === 'helper' && options.prepareWakeOffer) {
+        const proposed = await options.prepareWakeOffer(sleepingFrame(), { signal: new AbortController().signal, observe() {} });
+        proposed.beforeCommit(); proposed.persist(); proposed.beforeCommit();
+        launch = proposed.bootstrap; wake = launch.wake;
+        world.continuationIntent = base.runtime.store.get(base.args.id).remoteExecution.wakeIntent;
+      }
+      if (wake) {
+        options.beforeWakeCommit?.();
+        const rollback = options.persistWakeCommit?.();
+        try { options.beforeWakeCommit?.(); } catch (error) { rollback?.(); throw error; }
+      }
+      world.attaches.push({ wake: wake || undefined, create: options.create, epoch: options.identity.epoch, sessionOptions: launch.sessionOptions });
       if (world.sleeping === 'lost') { options.onConnection({ state: 'error', code: 'remote_broker_lost', message: 'Owner lost' }); throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' }); }
       options.onConnection({ state: 'connected' });
       // A wake replaces the sleeping owner: its directory is set aside and a new worker is started.
@@ -492,8 +503,8 @@ async function sleepFixture(t, hooks = {}) {
       let owner = base.owners.get(options.identity.id);
       if (wake || !owner) {
         if (!owner && !options.create) throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' });
-        owner = { epoch: 'owner-epoch-' + ++owners, operations: new Map(), prompts: [], starts: 0, cancelled: 0, closed: 0, forkReservation: null };
-        const source = options.launchSpec.options.sessionOptions;
+        owner = { epoch: wake?.nextEpoch || 'owner-epoch-' + ++owners, operations: new Map(), prompts: [], starts: 0, cancelled: 0, closed: 0, forkReservation: null };
+        const source = launch.sessionOptions;
         const controller = { ready: Promise.resolve({ sessionId: 'remote-session', protocolCwd: '/remote/repo', capabilities: { agentCapabilities: { promptCapabilities: { image: true } } }, sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }] } } }),
           async setMode() { return {}; }, prompt() { return new Promise(() => {}); }, async cancel() { return true; }, async close() {}, async dispose() { this.disposed = true; } };
         if (world.failResume) controller.ready = Promise.reject(Object.assign(new Error('No conversation found'), { code: 'session_not_found' }));
@@ -502,7 +513,13 @@ async function sleepFixture(t, hooks = {}) {
         local.owner = owner;
         try { await owner.session.start(); } catch (error) { owner.startError = error; }
       }
+      if (wake && world.dropWakeReceipt) {
+        world.dropWakeReceipt(base.runtime.store.get(base.args.id));
+        throw Object.assign(new Error('Lost confirmation'), { code: 'remote_wake_unconfirmed' });
+      }
+      if (!wake && options.identity.epoch && owner.epoch !== options.identity.epoch) throw Object.assign(new Error('Wrong target'), { code: 'remote_binding_mismatch' });
       // As the link does: the frame's identity is adopted before any state of the owner is applied.
+      local.owner = owner;
       options.onIdentity({ ...options.identity, epoch: owner.epoch });
       world.generation = owner.session.generation;
       for (const event of owner.session.eventsSince({ generation: owner.session.generation, seq: options.getCursor() }).events) base.track(options.onEvent(event));
@@ -521,6 +538,7 @@ async function sleepFixture(t, hooks = {}) {
       if (method === 'status') return Promise.resolve(base.snapshot(local.owner));
       if (method === 'hibernate') {
         world.hibernates.push(opId);
+        if (world.hibernateError) return Promise.reject(world.hibernateError);
         const epoch = local.owner.epoch;
         return local.owner.session.dispose().then(() => { world.sleeping = world.afterHibernate(); world.headSeq = local.owner.session.eventSeq; world.epoch = epoch; local.owner = null; return { ok: true, headSeq: world.headSeq, sessionId: 'remote-session', pid: 4242 }; });
       }
@@ -530,17 +548,33 @@ async function sleepFixture(t, hooks = {}) {
     local.close = async () => { local.closed = true; local.network = false; };
     return local;
   }
-  const runtimeOptions = { storePath: join(base.dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: base.build, createDurableLink: createLink, exitRetryMs: 1, ...hooks };
+  const build = args => { const spec = base.build(args); return hooks.simulateContinuation ? { ...spec, bootstrap: { ...args } } : spec; };
+  const runtimeOptions = { storePath: join(base.dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: build, createDurableLink: createLink, exitRetryMs: 1, ...hooks };
   const runtime = createAcpRuntime(runtimeOptions);
   // The fixture's launch builder reads the record it is launched for from the runtime it is given.
   base.runtime = runtime;
-  return { ...base, world, runtime };
+  return { ...base, world, runtime, async restart() { await runtime.shutdown(); return base.runtime = createAcpRuntime(runtimeOptions); } };
 }
 async function putToSleep(f, session) {
   f.world.sleeping = 'helper'; f.world.headSeq = session.eventSeq; f.world.epoch = session.remoteExecution.epoch;
   f.runtime.store.upsert({ ...f.runtime.store.get(session.id), remoteExecution: { ...session.remoteExecution, sleeping: true, sleepingEpoch: session.remoteExecution.epoch, sleepHeadSeq: session.eventSeq, sleptAt: 1 } });
   await f.runtime.detach(session.id, 'test');
 }
+
+test('closing a cold sleeping owner never wakes it, and an unproven epoch never starts one', async t => {
+  const f = await sleepFixture(t), session = await f.runtime.create(f.args);
+  await putToSleep(f, session);
+  const saved = f.runtime.store.get(session.id);
+  f.runtime.store.upsert({ ...saved, remoteExecution: { ...saved.remoteExecution, epoch: undefined } });
+  await assert.rejects(f.runtime.close(session.id, { preserveHistory: true }), { code: 'remote_close_unconfirmed' });
+  assert.equal(f.world.attaches.length, 1);
+  f.runtime.store.upsert(saved);
+  const closed = await f.runtime.close(session.id, { preserveHistory: true });
+  assert.equal(closed.closed, true);
+  assert.deepEqual(f.world.closes, ['close:' + saved.remoteExecution.id]);
+  assert.equal(f.world.attaches.some(attach => attach.wake), false);
+  await f.runtime.shutdown();
+});
 
 test('a sleeping record is woken on resume: the launcher gets the sleeping receipt, the Agent session resumes and the record forgets it slept', async t => {
   const f = await sleepFixture(t), session = await f.runtime.create(f.args), owner = f.links[0].owner;
@@ -582,6 +616,173 @@ test('an ordinary attach that finds a sleeping owner marks the record from the h
   await f.runtime.shutdown();
 });
 
+test('a wake waits before making its link, while an ordinary attach or wake:false does not need its permit', async t => {
+  const requested = deferred(), granted = deferred(), phases = [];
+  let acquisitions = 0, releases = 0;
+  const acquireWakePermit = async (selected, { signal }) => {
+    assert.equal(selected.id, profile.id); assert.equal(signal.aborted, false);
+    acquisitions++; requested.resolve(); await granted.promise;
+    return () => { releases++; };
+  };
+  const asleep = await sleepFixture(t, { acquireWakePermit, detachedIdleMs: 30, resolveDetachedIdleMs: agent => agent === 'claude' ? 0 : undefined });
+  let warmPolicyReads = 0;
+  const warm = await sleepFixture(t, { acquireWakePermit, detachedIdleMs: 30, resolveDetachedIdleMs: () => { warmPolicyReads++; } });
+  const session = await asleep.runtime.create(asleep.args), ready = await warm.runtime.create(warm.args);
+  assert.equal(warm.world.attaches.length, 1, 'new sessions use one SSH launch, with no preliminary inspection');
+  assert.equal(await warm.runtime.resume(ready.id), ready, 'a held owner is reused');
+  assert.equal(warm.world.attaches.length, 1, 'a held owner needs no extra SSH launch');
+  assert.equal(asleep.launches.at(-1).detachedIdleMs, 0, 'an explicit disabled setting is not replaced by the fallback');
+  assert.equal(warm.launches.at(-1).detachedIdleMs, 30);
+  assert.ok(!Object.hasOwn(asleep.launches.at(-1), 'acquireWakePermit') && !Object.hasOwn(asleep.launches.at(-1), 'resolveDetachedIdleMs'));
+  await putToSleep(asleep, session);
+  await warm.runtime.detach(ready.id, 'test');
+  assert.equal((await asleep.runtime.resume(session.id, { wake: false })).status, 'detached');
+  assert.equal(acquisitions, 0);
+
+  const pending = asleep.runtime.resume(session.id, {}, phase => phases.push(phase));
+  await requested.promise;
+  assert.equal(asleep.runtime.get(session.id).alive, false, 'the queued facade is not offered as a live owner');
+  assert.deepEqual(phases, ['permit-wait']);
+  assert.equal(asleep.world.attaches.filter(attach => attach.wake).length, 0);
+  assert.equal((await warm.runtime.resume(ready.id)).status, 'ready');
+  assert.equal(warm.world.attaches.length, 2, 'reopening a still-resident owner needs just one attach');
+  assert.equal(warmPolicyReads, 1, 'only creation reads the current idle policy');
+  assert.equal(warm.launches.at(-1).detachedIdleMs, undefined, 'ordinary attaches never send a startup-only policy');
+  assert.equal(acquisitions, 1, 'ordinary attaches do not queue for a wake permit');
+
+  granted.resolve();
+  assert.equal((await pending).status, 'ready');
+  assert.equal(asleep.world.attaches.filter(attach => attach.wake).length, 1, 'a known sleep receipt needs one wake launch');
+  assert.deepEqual(phases, ['permit-wait', 'permit-acquired']);
+  assert.deepEqual([acquisitions, releases], [1, 1]);
+  await Promise.all([asleep.runtime.shutdown(), warm.runtime.shutdown()]);
+});
+
+test('pilot reopening discovers and wakes on one link; exit verification never enables continuation', async t => {
+  let slots = 0;
+  const f = await sleepFixture(t, { detachedIdleMs: 60_000, simulateContinuation: true,
+    acquireWakePermit: async () => { slots++; return () => {}; } });
+  const session = await f.runtime.create(f.args);
+  assert.equal((await session.hibernate()).sleeping, true);
+  assert.equal(f.links.at(-1).options.prepareWakeOffer, undefined, 'checking exit must not wake');
+  await f.runtime.detach(session.id, 'test');
+  const record = f.runtime.store.get(session.id);
+  const {sleeping, sleepingEpoch, sleepHeadSeq, sleptAt, ...unknown} = record.remoteExecution;
+  f.runtime.store.upsert({ ...record, remoteExecution: unknown });
+  const count = f.links.length;
+  const resumed = await f.runtime.resume(session.id);
+  assert.equal(f.links.length, count + 1); assert.equal(slots, 1);
+  assert.equal(resumed.remoteExecution.epoch, f.world.continuationIntent.nextEpoch);
+  assert.equal(resumed.remoteExecution.wakeIntent, undefined); assert.equal(resumed.remoteExecution.sleeping, undefined);
+  await f.runtime.shutdown();
+});
+
+test('lost wake confirmation survives Host restart; reopen only attaches to the saved target', async t => {
+  let permits = 0;
+  const f = await sleepFixture(t, { detachedIdleMs: 60_000, acquireWakePermit: async () => { permits++; return () => {}; } });
+  const session = await f.runtime.create(f.args);
+  await session.hibernate(); await f.runtime.detach(session.id, 'test');
+  const old = f.runtime.store.get(session.id).remoteExecution;
+  let recorded; f.world.dropWakeReceipt = record => { recorded = record.remoteExecution.wakeIntent; };
+  await assert.rejects(f.runtime.resume(session.id), { code: 'remote_wake_unconfirmed' });
+  assert.equal(recorded.epoch, old.epoch); assert.equal(recorded.headSeq, old.sleepHeadSeq);
+  assert.match(recorded.nextEpoch, /^[0-9a-f-]{36}$/);
+  const restarted = await f.restart();
+  assert.deepEqual(restarted.store.get(session.id).remoteExecution.wakeIntent, recorded);
+  const summary = restarted.list().find(r => r.id === session.id).remoteExecution;
+  assert.equal(Object.hasOwn(summary, 'wakeIntent'), false);
+  assert.equal(Object.hasOwn(summary, 'sleeping'), false, 'old receipt does not prove the new owner sleeps');
+  await assert.rejects(restarted.resume(session.id, { wake: false }), { code: 'remote_wake_unconfirmed' });
+  const owner = f.owners.get(old.id), epoch = owner.epoch;
+  owner.epoch = 'other-epoch';
+  await assert.rejects(restarted.resume(session.id), { code: 'remote_wake_unconfirmed' });
+  assert.deepEqual(restarted.store.get(session.id).remoteExecution.wakeIntent, recorded);
+  owner.epoch = epoch;
+  const resumed = await restarted.resume(session.id);
+  assert.equal(resumed.remoteExecution.epoch, recorded.nextEpoch);
+  assert.equal(resumed.remoteExecution.wakeIntent, undefined);
+  assert.equal(resumed.remoteExecution.sleeping, undefined);
+  assert.equal(f.world.attaches.at(-1).epoch, recorded.nextEpoch);
+  assert.equal(f.world.attaches.at(-1).create, false);
+  assert.equal(f.world.attaches.filter(a => a.wake).length, 1);
+  assert.equal(permits, 1); assert.deepEqual(f.world.closes, []);
+  await restarted.shutdown();
+});
+
+test('a persisted target is cleared if the session can prove no wake was written', async t => {
+  let checks = 0;
+  const release = Object.assign(() => {}, { assertUsable() {
+    if (++checks === 2) throw Object.assign(new Error('expired after writing the intent'), { code: 'wake_permit_expired' });
+  } });
+  const f = await sleepFixture(t, { detachedIdleMs: 60_000, acquireWakePermit: async () => release });
+  const session = await f.runtime.create(f.args);
+  await session.hibernate(); await f.runtime.detach(session.id, 'test');
+  await assert.rejects(f.runtime.resume(session.id), { code: 'wake_permit_expired' });
+  const record = f.runtime.store.get(session.id).remoteExecution;
+  assert.equal(record.sleeping, true); assert.equal(Object.hasOwn(record, 'wakeIntent'), false);
+  assert.equal(f.world.attaches.filter(a => a.wake).length, 0);
+  const resumed = await f.runtime.resume(session.id);
+  assert.equal(resumed.status, 'ready'); assert.equal(f.world.attaches.filter(a => a.wake).length, 1);
+  await f.runtime.shutdown();
+});
+
+test('a lease lost before the link commits leaves the known sleeping receipt intact and releases the slot', async t => {
+  let releases = 0, checks = 0;
+  const release = Object.assign(() => { releases++; }, { assertUsable() {
+    checks++; throw Object.assign(new Error('expired'), { code: 'wake_permit_expired' });
+  } });
+  const f = await sleepFixture(t, { acquireWakePermit: async () => release });
+  const session = await f.runtime.create(f.args);
+  assert.equal((await session.hibernate()).sleeping, true);
+  await f.runtime.detach(session.id, 'test');
+  const saved = f.runtime.store.get(session.id).remoteExecution;
+  assert.equal(saved.sleeping, true);
+  await assert.rejects(f.runtime.resume(session.id), { code: 'wake_permit_expired' });
+  assert.equal(f.world.attaches.filter(a => a.wake).length, 0);
+  assert.deepEqual([checks, releases], [1, 1]);
+  const kept = f.runtime.store.get(session.id).remoteExecution;
+  assert.equal(kept.sleeping, true);
+  assert.equal(kept.sleepingEpoch, saved.sleepingEpoch);
+  assert.equal(kept.sleepHeadSeq, saved.sleepHeadSeq);
+  await f.runtime.shutdown();
+});
+
+for (const stop of ['interruptLocalWaits', 'dispose']) test(`${stop} while waking cancels the permit instead of launching`, async t => {
+  const requested = deferred();
+  const f = await sleepFixture(t, {
+    acquireWakePermit(_profile, { signal }) {
+      requested.resolve(signal);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  const session = await f.runtime.create(f.args);
+  await putToSleep(f, session);
+  const pending = assert.rejects(f.runtime.resume(session.id), { code: 'remote_detached' });
+  const signal = await requested.promise;
+  await f.runtime.get(session.id)[stop]();
+  await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(f.world.attaches.filter(attach => attach.wake).length, 0);
+  assert.equal(f.runtime.store.get(session.id).remoteExecution.sleeping, true);
+  await f.runtime.shutdown();
+});
+
+test('an interrupt racing with a grant returns the permit without launching', async t => {
+  const requested = deferred(), grant = deferred();
+  let releases = 0;
+  const f = await sleepFixture(t, { acquireWakePermit() { requested.resolve(); return grant.promise; } });
+  const session = await f.runtime.create(f.args);
+  await putToSleep(f, session);
+  const pending = assert.rejects(f.runtime.resume(session.id), { code: 'remote_detached' });
+  await requested.promise;
+  grant.resolve(() => { releases++; });
+  await f.runtime.get(session.id).interruptLocalWaits();
+  await pending;
+  assert.equal(releases, 1);
+  assert.equal(f.world.attaches.filter(attach => attach.wake).length, 0);
+  await f.runtime.shutdown();
+});
+
 test('a facade asked not to wake stays on the helper, where a query and an explicit close are answered', async t => {
   const f = await sleepFixture(t), session = await f.runtime.create(f.args);
   await f.runtime.detach(session.id, 'test');
@@ -618,11 +819,153 @@ test('cold list projections report a sleeping record without the sleeping receip
   await f.runtime.shutdown();
 });
 
+async function detachedReconciliationFixture(t) {
+  const f = fixture(t), published = [];
+  const runtime = f.newRuntime({ onEvent: event => published.push(event) });
+  const session = await runtime.create(f.args), owner = f.links[0].owner;
+  await runtime.detach(session.id, 'test');
+  const record = structuredClone(runtime.store.get(session.id));
+  const { id, epoch } = record.remoteExecution;
+  const evidence = { kind: 'sleeping', id, epoch, generation: record.generation, headSeq: record.eventSeq };
+  const detachment = JSON.parse(JSON.stringify(owner.session._emit({ type: 'lifecycle', status: 'detached' })));
+  return { ...f, runtime, session, owner, record, evidence, detachment, published };
+}
+
+test('detached sleep reconciliation commits aligned evidence without rewriting history or publishing events', async t => {
+  const { runtime, record: observed, evidence, published, launches } = await detachedReconciliationFixture(t);
+  const record = runtime.store.upsert({ ...observed, requests: [{ requestId: 'done', status: 'completed' }],
+    titleStatus: { outcome: 'unknown', source: 'inherited' } });
+  const before = readFileSync(runtime.store.historyPath(record.id)), eventCount = published.length;
+  assert.equal(await runtime.reconcileDetachedSleep(record, evidence), true);
+  assert.equal(await runtime.reconcileDetachedSleep(record, evidence), false, 'the observation is now stale');
+  const saved = runtime.store.get(record.id);
+  assert.deepEqual(saved.remoteExecution, { ...record.remoteExecution, taskStatus: 'detached', busy: false, pendingTurns: 0,
+    sleeping: true, sleepingEpoch: evidence.epoch, sleepHeadSeq: record.eventSeq });
+  assert.equal(saved.eventSeq, record.eventSeq);
+  assert.deepEqual(saved.requests, record.requests);
+  assert.deepEqual(saved.titleStatus, record.titleStatus);
+  assert.deepEqual(readFileSync(runtime.store.historyPath(record.id)), before);
+  assert.equal(published.length, eventCount); assert.equal(launches.length, 1);
+  await runtime.shutdown();
+});
+
+test('detached sleep reconciliation serializes with the binding and retries across a metadata failure without appending twice', async t => {
+  const { runtime, record, evidence, detachment, published, newRuntime } = await detachedReconciliationFixture(t);
+  const receipt = { ...evidence, detachment, headSeq: detachment.seq, sleptAt: detachment.ts + 1 };
+  const eventCount = published.length, append = runtime.store.appendEvents.bind(runtime.store), upsert = runtime.store.upsert.bind(runtime.store);
+  const pending = deferred(), entered = deferred();
+  runtime.store.appendEvents = async (...args) => {
+    entered.resolve(); await pending.promise; return await append(...args);
+  };
+  runtime.store.upsert = () => { throw new Error('interrupted after append'); };
+  const first = runtime.reconcileDetachedSleep(record, receipt);
+  await entered.promise;
+  let secondEntered = false;
+  const second = runtime.reconcileDetachedSleep(record, receipt).then(result => { secondEntered = true; return result; });
+  await tick(); assert.equal(secondEntered, false, 'second reconciliation waits for the binding lock');
+  pending.resolve();
+  assert.equal(await first, false); assert.equal(await second, false);
+  assert.deepEqual(runtime.store.get(record.id), record);
+  assert.equal(published.length, eventCount);
+  runtime.store.upsert = upsert;
+  await runtime.shutdown();
+  const restarted = newRuntime();
+  const stale = restarted.store.get(record.id);
+  assert.equal(stale.eventSeq, record.eventSeq);
+  assert.equal(restarted.store.readEvents(record.id, { tail: true, limit: 1 }).lastSeq, detachment.seq);
+  restarted.store.appendEvents = async () => assert.fail('already durable detachment was appended twice');
+  assert.equal(await restarted.reconcileDetachedSleep(stale, receipt), true);
+  assert.equal(restarted.store.get(record.id).remoteExecution.sleptAt, receipt.sleptAt);
+  assert.equal(restarted.store.get(record.id).remoteExecution.lastRemoteSeq, detachment.seq);
+  assert.equal(restarted.store.get(record.id).eventSeq, detachment.seq);
+  assert.deepEqual(restarted.store.readEvents(record.id, { sinceSeq: record.eventSeq }).events, [detachment]);
+  await restarted.shutdown();
+});
+
+test('detached sleep reconciliation rejects stale bindings, bad receipts, live facades and unresolved records', async t => {
+  const { runtime, record, evidence, detachment } = await detachedReconciliationFixture(t);
+  const receipt = { ...evidence, detachment, headSeq: detachment.seq };
+  for (const wrong of [{ kind: 'terminal' }, { id: 'other-owner' }, { epoch: 'other-epoch' }, { generation: 'other-history' },
+    { headSeq: evidence.headSeq + 1 }, { headSeq: evidence.headSeq - 1 }, { headSeq: -1 }, { headSeq: NaN }, { sleptAt: 'yesterday' }]) {
+    assert.equal(await runtime.reconcileDetachedSleep(record, { ...evidence, ...wrong }), false);
+  }
+  for (const wrong of [{ type: 'text' }, { status: 'ready' }, { eventVersion: 0 }, { generation: 'different-history' },
+    { seq: receipt.headSeq + 1 }, { ts: 0 }, { nativeContent: [] }, { content: 'not a lifecycle field' }, { sessionId: 'nested-agent' }]) {
+    assert.equal(await runtime.reconcileDetachedSleep(record, { ...receipt, detachment: { ...detachment, ...wrong } }), false);
+  }
+  for (const changed of [{ token: 'different-token' }, { epoch: 'new-epoch' }, { lastRemoteSeq: record.eventSeq + 1 },
+    { binding: { ...record.remoteExecution.binding, host: 'elsewhere.invalid' } }, { outcome: 'unknown' },
+    { persistenceError: 'disk' }, { taskStatus: 'closed' }, { busy: true }, { pendingTurns: 1 }]) {
+    const current = runtime.store.upsert({ ...record, remoteExecution: { ...record.remoteExecution, ...changed } });
+    assert.equal(await runtime.reconcileDetachedSleep(record, receipt), false);
+    if (changed.outcome || changed.persistenceError || changed.taskStatus || changed.busy || changed.pendingTurns) {
+      assert.equal(await runtime.reconcileDetachedSleep(current, receipt), false);
+    }
+    assert.equal(runtime.store.get(record.id), current);
+  }
+  for (const patch of [{ requests: [{ requestId: 'r', status: 'pending' }] }, { requests: [{ requestId: 'r', status: 'unknown' }] },
+    { queuedMessages: [{ requestId: 'q' }] }, { nativeAdmissions: [{ requestId: 'q', content: [] }] }, { closedAt: 1 }, { status: 'closed' }]) {
+    const current = runtime.store.upsert({ ...record, closedAt: undefined, status: undefined, ...patch });
+    assert.equal(await runtime.reconcileDetachedSleep(current, receipt), false);
+    assert.equal(runtime.store.get(record.id), current);
+  }
+  const current = runtime.store.upsert({ ...record, closedAt: undefined, status: undefined });
+  runtime.sessions.set(record.id, { alive: false });
+  assert.equal(await runtime.reconcileDetachedSleep(current, receipt), false, 'even a non-alive facade has not given up the binding');
+  runtime.sessions.delete(record.id);
+  assert.equal(runtime.store.readEvents(record.id, { tail: true, limit: 1 }).lastSeq, record.eventSeq);
+  await runtime.shutdown();
+});
+
+test('detached sleep reconciliation checks the actual journal and never replaces a different suffix', async t => {
+  const { runtime, record, evidence, detachment } = await detachedReconciliationFixture(t);
+  const { store } = runtime, receipt = { ...evidence, detachment, headSeq: detachment.seq };
+  const current = store.upsert({ ...record, eventSeq: record.eventSeq + 1, remoteExecution: { ...record.remoteExecution, lastRemoteSeq: record.eventSeq + 1 } });
+  assert.equal(await runtime.reconcileDetachedSleep(current, { ...evidence, headSeq: current.eventSeq }), false, 'metadata ahead of journal');
+  const restored = store.upsert(record), append = store.appendEvents.bind(store);
+  store.appendEvents = async () => { throw new Error('no append'); };
+  assert.equal(await runtime.reconcileDetachedSleep(restored, receipt), false);
+  assert.equal(store.get(record.id), restored);
+  assert.equal(store.readEvents(record.id, { tail: true, limit: 1 }).lastSeq, record.eventSeq);
+  store.appendEvents = append;
+  await append(record.id, [{ ...detachment, ts: detachment.ts + 1 }]);
+  assert.equal(await runtime.reconcileDetachedSleep(restored, evidence), false, 'journal ahead of aligned metadata');
+  assert.equal(await runtime.reconcileDetachedSleep(restored, receipt), false, 'same sequence does not prove the same event');
+  assert.equal(store.get(record.id), restored);
+  await runtime.shutdown();
+});
+
+test('detached sleep reconciliation cannot publish while a foreground binding operation is in progress', { timeout: 2000 }, async t => {
+  const { runtime, record, evidence, detachment, args } = await detachedReconciliationFixture(t);
+  const entered = deferred(), unblock = deferred();
+  // A replacement has the same binding key but a different ACP record id.
+  // Block its initial journal append while it holds the binding lock.
+  const append = runtime.store.appendEvents.bind(runtime.store);
+  runtime.store.appendEvents = async (id, events) => {
+    if (id === 'replacement') { entered.resolve(); await unblock.promise; }
+    return append(id, events);
+  };
+  const replacement = runtime.create({ ...args, id: 'replacement', replace: true });
+  await entered.promise;
+  let reconciled = false;
+  const result = runtime.reconcileDetachedSleep(record, { ...evidence, detachment, headSeq: detachment.seq }).then(value => { reconciled = true; return value; });
+  await tick(); assert.equal(reconciled, false);
+  assert.equal(runtime.store.get(record.id).remoteExecution.sleeping, undefined);
+  unblock.resolve();
+  assert.equal((await replacement).dshSessionId, record.dshSessionId);
+  assert.equal(await result, false, 'the binding has a live replacement facade');
+  assert.equal(runtime.store.get(record.id).remoteExecution.sleeping, undefined);
+  assert.equal(runtime.store.readEvents(record.id, { tail: true, limit: 1 }).lastSeq, record.eventSeq);
+  await runtime.shutdown();
+});
+
 test('a wake whose Agent cannot resume its session closes the empty owner and leaves the outcome unknown, for an explicit rebuild', async t => {
-  const f = await sleepFixture(t), session = await f.runtime.create(f.args);
+  let held = 0;
+  const f = await sleepFixture(t, { acquireWakePermit: async () => { held++; return () => { held--; }; } }), session = await f.runtime.create(f.args);
   await putToSleep(f, session);
   f.world.failResume = true;
   await assert.rejects(f.runtime.resume(session.id), error => /No conversation found/.test(error.message) && error.code === 'session_not_found');
+  assert.equal(held, 0, 'a failed Agent resume releases its wake permit');
   assert.deepEqual(f.world.closes, ['close:' + session.remoteExecution.id], 'the empty owner is closed under its stable identity');
   const record = f.runtime.store.get(session.id).remoteExecution;
   assert.equal(record.outcome, 'unknown'); assert.equal(record.sleeping, undefined); assert.equal(record.taskStatus, 'error');
@@ -631,6 +974,7 @@ test('a wake whose Agent cannot resume its session closes the empty owner and le
   f.world.sleeping = 'lost'; f.world.epoch = record.epoch;
   f.runtime.store.upsert({ ...f.runtime.store.get(session.id), remoteExecution: { ...record, sleeping: true, sleepingEpoch: record.epoch, sleepHeadSeq: 3 } });
   await assert.rejects(f.runtime.resume(session.id), { code: 'remote_broker_lost' });
+  assert.equal(held, 0, 'a failed remote launch releases its wake permit');
   const lost = f.runtime.store.get(session.id).remoteExecution;
   assert.equal(lost.sleeping, undefined); assert.equal(lost.outcome, 'unknown');
   await f.runtime.shutdown();
@@ -658,6 +1002,22 @@ test('hibernate asks the owner, confirms through the helper that it is gone, com
   assert.deepEqual(order, ['error:native_unavailable', 'detach']);
   assert.equal(second.remoteExecution.sleeping, undefined); assert.equal(g.runtime.store.get(second.id).remoteExecution.sleeping, undefined);
   await g.runtime.shutdown();
+});
+
+test('a definitive hibernate refusal rotates the attempt, but a dropped reply and facade detach do not', async t => {
+  const f = await sleepFixture(t), first = await f.runtime.create(f.args);
+  f.world.hibernateError = Object.assign(Error('busy'), { code: 'not_idle' });
+  await assert.rejects(first.hibernate(), { code: 'not_idle' });
+  f.world.hibernateError = Object.assign(Error('link gone'), { code: 'remote_disconnected' });
+  await assert.rejects(first.hibernate(), { code: 'remote_disconnected' });
+  await f.runtime.detach(first.id, 'fixture');
+  const second = await f.runtime.resume(first.id); f.world.hibernateError = null;
+  const sleeping = second.hibernate(); assert.equal(second.hibernate(), sleeping, 'concurrent calls share one attempt and confirmation');
+  assert.equal((await sleeping).sleeping, true);
+  assert.equal(f.world.hibernates.length, 3);
+  assert.notEqual(f.world.hibernates[0], f.world.hibernates[1]);
+  assert.equal(f.world.hibernates[1], f.world.hibernates[2]);
+  await f.runtime.shutdown();
 });
 
 test('hibernate is refused or left unconfirmed when the owner is not gone: nothing is marked and the Host is not told to let go', async t => {

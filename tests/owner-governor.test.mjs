@@ -6,15 +6,15 @@ import { ownerSleepDefaults } from '../lib/config.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
-const base = { ...ownerSleepDefaults(), idleMs: 10_000, hibernateSpacingMs: 0 };
+const base = { ...ownerSleepDefaults(), enabled: true, idleMs: 10_000, hibernateSpacingMs: 0 };
 const residentExecution = extra => ({ protocol: 'dsh-acp-broker/1', id: 'owner', token: 'secret', epoch: 'e1', taskStatus: 'ready', ...extra });
 const zero = { ok: 0, not_idle: 0, failed: 0, unsupported: 0, skipped: 0, stopped: 0, verified: 0, verify_failed: 0 };
 const unlooked = { verified: 0, verifyFailed: 0, hibernatedAfterVerify: 0 };
 
-/** A Host with records, attached facades, a movable wall clock and the timers the governor asks for. */
+/** A Host with records, attached facades, movable clocks and the timers the governor asks for. */
 function fixture(options = {}) {
   const records = new Map(), sessions = new Map(), turns = new Map(), asked = [], warnings = [], intervals = new Map(), timeouts = new Map(), placed = [], attached = [], released = [];
-  const time = { at: 1_700_000_000_000, unrefs: 0 };
+  const time = { at: 1_700_000_000_000, monotonic: 1_000, unrefs: 0 };
   const runtime = { get: id => sessions.get(String(id)) || null, store: { list: () => [...records.values()] } };
   const facade = (id, extra = {}) => { const value = { id, status: 'ready', remoteExecution: residentExecution(), idleState: () => ({ safe: true, reasons: [] }), disposed: 0, dispose: async () => { value.disposed++; }, ...extra }; sessions.set(id, value); return value; };
   // A Host that looks at its unverified owners gives how to attach one and how to let it go. The default attach
@@ -22,10 +22,12 @@ function fixture(options = {}) {
   // facade is held from then on — and the default release lets it go.
   const looking = options.looking === true || options.attach !== undefined || options.release !== undefined;
   const governor = createOwnerGovernor({
-    runtime, configuration: { snapshot: () => ({ ownerSleep: { ...base, ...options.ownerSleep } }) },
+    runtime, configuration: options.configuration ?? { snapshot: () => ({ ownerSleep: { ...base, ...options.ownerSleep } }) },
     hibernate: async (record, session) => { asked.push({ id: record.id, session }); return options.hibernate ? options.hibernate(record, session) : 'ok'; },
     countTurns: record => { if (options.countTurns) return options.countTurns(record); return turns.get(record.id) ?? 1; },
+    inspectDetached: options.inspectDetached,
     now: () => time.at,
+    monotonicNow: () => time.monotonic,
     setInterval: (callback, period) => { const handle = { callback, period, unref: () => { time.unrefs++; } }; intervals.set(handle, handle); return handle; },
     clearInterval: handle => intervals.delete(handle),
     setTimeout: (callback, ms) => { const handle = { callback, ms }; timeouts.set(handle, handle); return handle; },
@@ -67,6 +69,21 @@ test('the governor needs the runtime, how to ask an owner to sleep and how to co
   assert.deepEqual(governor.metrics(), { attached: {}, sleeping: 0, resident_unverified: 0, hibernations_total: { ok: 0, not_idle: 0, failed: 0, unsupported: 0 }, sweeps: 0, quota_rejections: 0, verifications: unlooked, wake_permits: { acquired: 0, held: 0, waiting: 0, timedOut: 0 } });
 });
 
+test('wake admission reads current owner settings without building a full snapshot', async () => {
+  let fullReads = 0, perHost = 1;
+  const { governor } = fixture({ configuration: { ownerSleep: () => ({ wakeConcurrencyGlobal: 0, wakeConcurrencyPerHost: perHost }),
+    snapshot: () => { fullReads++; return {}; } } });
+  const releaseOne = await governor.wakePermit('host');
+  const two = governor.wakePermit('host');
+  assert.equal(governor.metrics().wake_permits.waiting, 1);
+  perHost = 3;
+  const releaseThree = await governor.wakePermit('host');
+  const releaseTwo = await two;
+  assert.equal(governor.metrics().wake_permits.held, 3);
+  assert.equal(fullReads, 0);
+  releaseThree(); releaseTwo(); releaseOne();
+});
+
 test('a sweep asks idle attached owners least recently used first and passes over everything else', async () => {
   const f = fixture();
   f.record('a', { updatedAt: f.time.at - 30_000 }); f.facade('a');
@@ -79,6 +96,7 @@ test('a sweep asks idle attached owners least recently used first and passes ove
   f.record('h'); f.facade('h', { remoteForkReservation: { operationId: 'op' } });
   f.record('i'); f.facade('i', { forking: true });
   f.record('s', { remoteExecution: residentExecution({ sleeping: true }) });
+  f.record('wake-in-flight', { remoteExecution: residentExecution({ sleeping: true, wakeIntent: { nextEpoch: 'tentative' } }) });
   f.record('x', { remoteExecution: residentExecution({ taskStatus: 'closed' }) });
   f.record('y', { remoteExecution: residentExecution({ taskStatus: 'error' }) });
   f.record('z', { remoteExecution: residentExecution({ outcome: 'unknown' }) });
@@ -181,6 +199,42 @@ test('over a soft quota a new Session is admitted and a sweep is asked for; the 
   under.record('a', { profileId: 'h1' });
   assert.deepEqual(await under.governor.admit('h1'), { ok: true, host: 'h1', perHost: 1, global: 1 }, 'under the quotas nothing is asked for');
   assert.equal(under.governor.metrics().sweeps, 0);
+  const unbounded = fixture();
+  for (let i = 0; i < 9; i++) unbounded.record('u' + i, { profileId: 'h1' });
+  assert.deepEqual(await unbounded.governor.admit('h1'), { ok: true, host: 'h1', perHost: 9, global: 9 }, 'the default has no resident owner limit');
+  assert.equal(unbounded.governor.metrics().sweeps, 0, 'no quota sweep is triggered by the unlimited default');
+});
+
+test('failed verification cannot permanently starve later records on the same host', async () => {
+  const f = fixture({ ownerSleep: { sweepIntervalMs: 1000 }, attach: async () => { throw new Error('unable to attach'); } });
+  for (const id of ['a', 'b', 'c']) f.record(id, { profileId: 'same' });
+  assert.equal((await f.governor.sweep()).results.verify_failed, 2);
+  assert.equal((await f.governor.sweep()).results.verify_failed, 2);
+  assert.deepEqual(f.attached, ['a', 'b', 'c', 'a']);
+  f.records.delete('a');
+  await f.governor.sweep();
+  assert.deepEqual(f.attached.slice(-2), ['b', 'c']);
+});
+
+test('opt-in detached reconciliation never attaches or takes over cold, uncertain, or archived owners', async () => {
+  const looked = [];
+  const f = fixture({ looking: true, ownerSleep: { detachedIdleMs: 60_000, sweepIntervalMs: 1 }, inspectDetached(record) {
+    looked.push(record.id);
+    return record.id === 'archived' ? 'skipped' : record.id === 'lost' ? 'verify_failed' : 'verified';
+  } });
+  f.record('known'); f.record('archived'); f.record('lost', { remoteExecution: residentExecution({ outcome: 'unknown' }) });
+  const result = await f.governor.sweep();
+  assert.deepEqual(looked, ['known', 'archived', 'lost']);
+  assert.deepEqual(f.attached, []); assert.deepEqual(f.released, []); assert.deepEqual(f.asked, []);
+  assert.equal(result.residents, 2, 'unresolved observations do not inflate the resident quota');
+  assert.deepEqual(result.results, { ...zero, skipped: 1, verified: 1, verify_failed: 1 });
+});
+
+test('an authoritative transient refusal is not counted as a transport failure', async () => {
+  const f = fixture({ hibernate: async () => { throw Object.assign(new Error('busy at the owner'), { code: 'not_idle' }); } });
+  f.record('a'); f.facade('a');
+  assert.deepEqual((await f.governor.sweep()).results, { ...zero, not_idle: 1 });
+  assert.deepEqual(f.warnings, []);
 });
 
 test('a hard quota refuses a new Session with resident_quota_exceeded and still ends nothing', async () => {
@@ -260,6 +314,7 @@ test('a wake wait ends when its signal aborts, when the governor stops, or when 
   f.fireTimeout();
   const releaseGone = await gone;
   assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 2, held: 1, waiting: 0, timedOut: 1 }, 'a permit held past its longest hold is given up');
+  assert.throws(() => release.assertUsable(), { code: 'wake_permit_expired' });
   release();
   assert.equal(f.governor.metrics().wake_permits.held, 1, 'a release after the hold was given up changes nothing');
   releaseGone();
@@ -272,6 +327,52 @@ test('a wake wait ends when its signal aborts, when the governor stops, or when 
   assert.deepEqual(held.governor.metrics().wake_permits, { acquired: 1, held: 1, waiting: 0, timedOut: 0 });
   keep();
   assert.equal(held.governor.metrics().wake_permits.held, 0);
+});
+
+test('a wake commit checks the monotonic deadline even before its expiry timer runs', async () => {
+  const f = fixture({ maxHoldMs: 50, ownerSleep: { wakeConcurrencyPerHost: 1 } });
+  const release = await f.governor.wakePermit('a');
+  const [{ callback }] = f.timeouts.values(), queued = f.governor.wakePermit('a');
+  f.time.at += 1_000_000;
+  f.time.monotonic += 49;
+  assert.doesNotThrow(() => release.assertUsable(), 'wall clock jumps do not shorten the hold');
+  f.time.at -= 2_000_000;
+  f.time.monotonic += 1;
+  assert.throws(() => release.assertUsable(), { code: 'wake_permit_expired' }, 'the deadline is exclusive');
+  const nextRelease = await queued;
+  assert.doesNotThrow(() => nextRelease.assertUsable(), 'a queued wake has its own deadline starting at grant');
+  assert.equal(f.timeouts.size, 1, 'only the successor timer remains');
+  assert.throws(() => release.assertUsable(), { code: 'wake_permit_expired' });
+  release(); callback();
+  assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 2, held: 1, waiting: 0, timedOut: 1 }, 'nothing can expire the same permit twice');
+  nextRelease();
+  assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 2, held: 0, waiting: 0, timedOut: 1 });
+});
+
+test('a wake commit rejects an already released, aborted or stopped permit synchronously', async () => {
+  const f = fixture();
+  const released = await f.governor.wakePermit('a');
+  const [{ callback }] = f.timeouts.values();
+  assert.doesNotThrow(() => released.assertUsable());
+  released(); released(); callback();
+  assert.throws(() => released.assertUsable(), { code: 'wake_permit_released' });
+  assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 1, held: 0, waiting: 0, timedOut: 0 });
+
+  const controller = new AbortController(), reason = new Error('Session closed');
+  const granted = f.governor.wakePermit('a', { signal: controller.signal });
+  controller.abort(reason);
+  const aborted = await granted;
+  assert.throws(() => aborted.assertUsable(), failure => failure === reason);
+  assert.equal(f.governor.metrics().wake_permits.held, 1, 'abort does not release a granted permit behind its holder');
+  aborted();
+
+  const stopped = await f.governor.wakePermit('a');
+  const stopping = f.governor.stop();
+  assert.throws(() => stopped.assertUsable(), { code: 'owner_governor_stopped' });
+  await stopping;
+  assert.equal(f.governor.metrics().wake_permits.held, 1, 'stop leaves the granted permit with its holder');
+  stopped();
+  assert.deepEqual(f.governor.metrics().wake_permits, { acquired: 3, held: 0, waiting: 0, timedOut: 0 });
 });
 
 test('retry delays are spread around their base by the configured jitter, and the sweep period by a fifth', async () => {
@@ -330,7 +431,7 @@ test('stop() ends the timer, lets the ask in flight finish, asks nothing more an
   assert.equal(f.governor.stop(), f.governor.stop(), 'stopping once is stopping');
 });
 
-test('the defaults apply without a configuration, and an unreadable one stops neither a wake nor a sweep', async () => {
+test('the resident default applies without a configuration, and an unreadable one stops neither a wake nor a disabled sweep', async () => {
   const bare = createOwnerGovernor({ runtime: { get: () => null, store: { list: () => [] } }, hibernate: async () => 'ok', countTurns: () => 1 });
   const release = await bare.wakePermit('a');
   assert.equal(bare.metrics().wake_permits.held, 1); release();
@@ -344,7 +445,7 @@ test('the defaults apply without a configuration, and an unreadable one stops ne
   (await waiting)();
   assert.equal(unreadable.metrics().wake_permits.held, 0);
   f.record('a', { updatedAt: f.time.at - 60_000 }); f.facade('a', { status: undefined });
-  assert.deepEqual(await unreadable.sweep(), { residents: 1, candidates: 0, verifying: 0, hibernated: [], results: { ...zero } }, 'by default an owner is idle only after half an hour, and this one was used a minute ago');
+  assert.deepEqual(await unreadable.sweep(), { residents: 0, candidates: 0, verifying: 0, hibernated: [], results: { ...zero }, disabled: true }, 'automatic sleep is off by default; an unreadable configuration does not enable it');
   assert.deepEqual(unreadable.metrics().attached, { unknown: 1 });
   await unreadable.stop();
 });

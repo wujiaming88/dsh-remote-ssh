@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
+import { inflateRawSync } from 'node:zlib';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -30,10 +31,14 @@ test('an attach runs the remembered node directly and keeps the shell command as
   const shell = spec(), direct = spec({ nodePath: NODE });
   assert.match(shell.remoteCommand, /^exec \/bin\/bash -ic '/);
   assert.equal(shell.fallbackArgs, undefined, 'with nothing remembered there is nothing to go back to');
-  assert.ok(direct.remoteCommand.startsWith(`exec '${NODE}' -e '(`), direct.remoteCommand.slice(0, 80));
-  assert.ok(direct.remoteCommand.endsWith(")'"), 'the whole helper is still the command');
-  assert.doesNotMatch(direct.remoteCommand, /bash/, 'no shell is started on the way to a remembered node');
-  assert.ok(direct.remoteCommand.includes('remote_broker_unavailable'), 'the helper itself is serialized into the command');
+  assert.equal(direct.remoteCommand.split(' -e ', 1)[0], `exec '${NODE}'`, 'no shell is started on the way to a remembered node');
+  const data = /Buffer\.from\("([A-Za-z0-9+/=]+)","base64"\),\{maxOutputLength:(\d+)\}/.exec(direct.remoteCommand);
+  assert.ok(data, 'the helper uses a bounded inline encoding');
+  const source = inflateRawSync(Buffer.from(data[1], 'base64'), { maxOutputLength: Number(data[2]) });
+  assert.equal(String(source), '(' + durableRemoteHelper.toString() + ')()');
+  assert.equal(Number(data[2]), source.length);
+  assert.ok(Buffer.byteLength(direct.remoteCommand) < 25_000, 'the inline command stays below the transport budget');
+  assert.ok(!direct.remoteCommand.includes(identity.token), 'credentials still arrive only on stdin');
   assert.equal(direct.args.at(-1), direct.remoteCommand);
   assert.equal(direct.fallbackArgs.at(-1), shell.remoteCommand, 'the way back is the command every attach used to run');
   assert.deepEqual(direct.fallbackArgs.slice(0, -1), shell.args.slice(0, -1), 'over the same ssh options');
@@ -53,6 +58,17 @@ test('only a launch that starts no owner skips the shell', () => {
   assert.equal(attach.bootstrap.create, false);
 });
 
+test('an attach-only launch never loads or sends the replacement worker', () => {
+  const options = { profile, agent: 'claude', remotePath: '/remote/work', identity, create: false, nodePath: NODE };
+  Object.defineProperty(options, 'workerSource', { get: () => assert.fail('worker file is not needed for an attach') });
+  const attach = buildDurableLaunchSpec(options);
+  assert.equal(Object.hasOwn(attach.bootstrap, 'workerSource'), false);
+  assert.equal(Object.hasOwn(attach.bootstrap, 'workerHash'), false);
+  const launch = spec({ create: true, workerSource: 'fixture-worker' });
+  assert.equal(launch.bootstrap.workerSource, 'fixture-worker');
+  assert.match(launch.bootstrap.workerHash, /^[0-9a-f]{64}$/);
+});
+
 test('only a plain absolute path is run in place of the shell\'s own lookup', () => {
   const shell = spec().remoteCommand;
   for (const nodePath of [undefined, null, 22, '', 'node', 'usr/bin/node', './node', '/usr/bin/node\n', '/usr/bin/node\r', '/usr/\0bin/node']) {
@@ -69,7 +85,7 @@ test('the shell names the node it resolved before it is replaced by it', () => {
   assert.match(remoteCommand, /printf '\\''\[dsh-acp-launcher\] %s\\n'\\'' "\$\(command -v node\)" >&2; exec node -e /);
   // After the answer a host without node has always given, never instead of it.
   const named="exit 127; }; printf '\\''[dsh-acp-launcher] %s\\n'\\'' \"$(command -v node)\" >&2; exec node -e ";
-  assert.ok(remoteCommand.indexOf(named) > remoteCommand.indexOf('remote_node_missing') && remoteCommand.indexOf(named) < remoteCommand.indexOf('durableRemoteHelper'), remoteCommand.slice(0, 420));
+  assert.ok(remoteCommand.indexOf(named) > remoteCommand.indexOf('remote_node_missing') && remoteCommand.indexOf(named) < remoteCommand.indexOf('inflateRawSync'), remoteCommand.slice(0, 420));
 for (const command of [remoteCommand, spec({ nodePath: NODE }).remoteCommand]) assert.equal(spawnSync('/bin/bash', ['-n', '-c', command]).status, 0, 'parses as a shell command');
 });
 
@@ -245,7 +261,7 @@ test('the owner\'s record keeps the node its shell named, and the next attach ru
   assert.equal('nodePath' in first.list()[0].remoteExecution, false);
   await first.shutdown();
   const second = f.runtime(), resumed = await second.resume(created.id);
-  assert.ok(lastCommand(f.spawned.at(-1)).startsWith(`exec '${NODE}' -e '(`), lastCommand(f.spawned.at(-1)).slice(0, 70));
+  assert.ok(lastCommand(f.spawned.at(-1)).startsWith(`exec '${NODE}' -e '`), lastCommand(f.spawned.at(-1)).slice(0, 70));
   assert.equal(resumed.transportState, 'connected');
   assert.equal(second.store.get(created.id).remoteExecution.epoch, 'owner-epoch', 'the attach still adopted the owner\'s epoch');
 });
@@ -342,4 +358,3 @@ test('a fork that the owner\'s Agent refused is that refusal, with its code and 
   // An owner that started well but answered no session of its own: that is what is reported, as before.
   await assert.rejects((await attach({ status: 'ready', sessionId: 'local-source', generation: 'g' }, [])).session.start(), { code: 'fork_invalid_response' });
 });
-

@@ -4,9 +4,10 @@ import { Config, createConfiguration, normalizeOwnerSleep, ownerSleepDefaults, O
 
 const GIB = 1024 ** 3;
 
-test('owner sleep settings default to automatic sleeping for the five probed Agents, one completed turn and half an hour idle', () => {
-  assert.deepEqual(ownerSleepDefaults(), { enabled: true, autoAgents: ['claude', 'codex', 'pi', 'traecli', 'hermes'], minPromptedTurns: 1, idleMs: 1_800_000,
-    residentOwnersPerHost: 8, residentOwnersGlobal: 32, memoryHighWaterBytes: 4 * GIB, hardQuota: false, sweepIntervalMs: 60_000, hibernateSpacingMs: 5000,
+test('owner sleep settings default to keeping resident; automatic sleeping is opt-in', () => {
+  assert.deepEqual(ownerSleepDefaults(), { enabled: false, autoAgents: ['claude', 'codex', 'pi', 'traecli', 'hermes'], minPromptedTurns: 1, idleMs: 1_800_000,
+    detachedIdleMs: 0,
+    residentOwnersPerHost: 0, residentOwnersGlobal: 0, memoryHighWaterBytes: 4 * GIB, hardQuota: false, sweepIntervalMs: 60_000, hibernateSpacingMs: 5000,
     wakeConcurrencyPerHost: 2, wakeConcurrencyGlobal: 2, wakeRetryJitter: 0.25, verifyPerSweepPerHost: 2 });
   assert.deepEqual(Object.keys(ownerSleepDefaults()), [...OWNER_SLEEP_KEYS]);
   assert.deepEqual(normalizeOwnerSleep(undefined), ownerSleepDefaults());
@@ -14,9 +15,10 @@ test('owner sleep settings default to automatic sleeping for the five probed Age
   const value = ownerSleepDefaults();
   value.autoAgents.push('other');
   assert.deepEqual(ownerSleepDefaults().autoAgents, ['claude', 'codex', 'pi', 'traecli', 'hermes'], 'the default allow-list is a fresh array every time');
-  assert.deepEqual(normalizeOwnerSleep({ enabled: false, autoAgents: ['pi'], minPromptedTurns: 0, idleMs: 5, residentOwnersPerHost: 0, residentOwnersGlobal: 1, memoryHighWaterBytes: 0,
+  assert.deepEqual(normalizeOwnerSleep({ enabled: true, autoAgents: ['pi'], minPromptedTurns: 0, idleMs: 5, residentOwnersPerHost: 0, residentOwnersGlobal: 1, memoryHighWaterBytes: 0,
     hardQuota: true, sweepIntervalMs: 0, hibernateSpacingMs: 1, wakeConcurrencyPerHost: 3, wakeConcurrencyGlobal: 0, wakeRetryJitter: 0, verifyPerSweepPerHost: 0 }),
-    { enabled: false, autoAgents: ['pi'], minPromptedTurns: 0, idleMs: 5, residentOwnersPerHost: 0, residentOwnersGlobal: 1, memoryHighWaterBytes: 0,
+    { enabled: true, autoAgents: ['pi'], minPromptedTurns: 0, idleMs: 5, residentOwnersPerHost: 0, residentOwnersGlobal: 1, memoryHighWaterBytes: 0,
+      detachedIdleMs: 0,
       hardQuota: true, sweepIntervalMs: 0, hibernateSpacingMs: 1, wakeConcurrencyPerHost: 3, wakeConcurrencyGlobal: 0, wakeRetryJitter: 0, verifyPerSweepPerHost: 0 });
   assert.deepEqual(normalizeOwnerSleep({ autoAgents: ['claude', 'codex', 'pi', 'traecli', 'hermes', 'another-agent'] }).autoAgents.length, 6, 'an Agent not built into the plugin is kept on the list; it simply never matches');
   const listed = normalizeOwnerSleep({ autoAgents: ['pi'] });
@@ -25,6 +27,8 @@ test('owner sleep settings default to automatic sleeping for the five probed Age
 });
 
 test('owner sleep settings refuse unknown keys, wrong types, duplicates and negative numbers', () => {
+  assert.equal(normalizeOwnerSleep({ detachedIdleMs: 60_000 }).detachedIdleMs, 60_000);
+  for (const detachedIdleMs of [59_999, 86_400_001]) assert.throws(() => normalizeOwnerSleep({ detachedIdleMs }), { code: 'invalid_owner_sleep' });
   for (const bad of ['x', [], 0, true,
     { unknown: true }, { enabled: 'yes' }, { hardQuota: 1 }, { autoAgents: 'claude' }, { autoAgents: [1] }, { autoAgents: [''] }, { autoAgents: ['a b'] }, { autoAgents: ['a\nb'] },
     { autoAgents: ['claude', 'claude'] }, { autoAgents: new Array(33).fill('a').map((name, index) => 'a' + index) }, { autoAgents: ['x'.repeat(65)] },
@@ -41,7 +45,7 @@ test('the configuration schema fills ownerSleep and connectionReuse with their d
   const value = Config({});
   assert.deepEqual(value.ownerSleep.get(), ownerSleepDefaults());
   assert.equal(value.connectionReuse.get(), true);
-  assert.deepEqual(Config({ ownerSleep: { enabled: false } }).ownerSleep.get(), { ...ownerSleepDefaults(), enabled: false });
+  assert.deepEqual(Config({ ownerSleep: { enabled: true } }).ownerSleep.get(), { ...ownerSleepDefaults(), enabled: true });
   assert.deepEqual(Config({ ownerSleep: { autoAgents: ['pi'], hardQuota: true, wakeConcurrencyGlobal: 4 } }).ownerSleep.get(), { ...ownerSleepDefaults(), autoAgents: ['pi'], hardQuota: true, wakeConcurrencyGlobal: 4 });
   assert.equal(Config({ connectionReuse: false }).connectionReuse.get(), false);
   assert.deepEqual(Config({}).remoteSubagents.get(), remoteSubagentDefaults(), 'the remote subagent defaults are unchanged');
@@ -78,4 +82,18 @@ test('an older configuration without the fields gets the defaults; a change is v
   // A field that is not a volatile reference, as in an older Host, still yields the default.
   const bare = createConfiguration(ctx, { schemaVersion: config.schemaVersion, profiles: config.profiles, workspacesV3: config.workspacesV3 });
   assert.equal(bare.snapshot().connectionReuse, true); assert.deepEqual(bare.snapshot().ownerSleep, ownerSleepDefaults());
+});
+
+test('the launch policy reads only live owner settings, without cloning workspaces or profiles', () => {
+  let schemaVersion = 3, policy;
+  const unused = () => assert.fail('owner startup does not need the full configuration snapshot');
+  const configuration = createConfiguration({}, { schemaVersion: { get: () => schemaVersion }, profiles: { get: unused },
+    workspacesV3: { get: unused }, remoteSubagents: { get: unused }, ownerSleep: { get: () => policy } });
+  assert.deepEqual(configuration.ownerSleep(), ownerSleepDefaults());
+  policy = { enabled: true, autoAgents: ['codex'], detachedIdleMs: 60_000 };
+  configuration.ownerSleep().autoAgents.push('other');
+  assert.deepEqual(configuration.ownerSleep().autoAgents, ['codex']);
+  assert.equal(configuration.ownerSleep().detachedIdleMs, 60_000);
+  schemaVersion = 99;
+  assert.throws(() => configuration.ownerSleep(), { code: 'configuration_schema_unsupported' });
 });

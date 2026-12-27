@@ -93,6 +93,8 @@
     "docs/SESSION_CONTEXT_COPY.md",
     "docs/KERBEROS.md",
     "docs/REMOTE_SUBAGENT.md",
+    "docs/OWNER_LIFECYCLE.md",
+    "docs/OWNER_RETIREMENT_RUNBOOK.md",
     "CHANGELOG.md"
   ],
   "publishConfig": {

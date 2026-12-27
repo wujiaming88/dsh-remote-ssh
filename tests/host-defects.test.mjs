@@ -12,6 +12,7 @@ import fs, { mkdtempSync, mkdirSync, realpathSync, chmodSync, rmSync, readFileSy
 import { tmpdir } from 'node:os';
 import path, { join, dirname } from 'node:path';
 import zlib from 'node:zlib';
+import { isDeepStrictEqual } from 'node:util';
 import crypto, { createHash } from 'node:crypto';
 import { PassThrough, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -67,8 +68,8 @@ function closedOwner(t, { snapshot }) {
   // Every connection to the owner socket is refused: the owner is gone, so its journal is served instead.
   const net = { createConnection() { const socket = new PassThrough(); setImmediate(() => socket.emit('error', Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))); return socket; } };
   const modules = { 'node:fs': fs, 'node:path': path, 'node:os': { homedir: () => root, hostname: () => 'remote-host' },
-    'node:net': net, 'node:crypto': crypto, 'node:zlib': zlib, 'node:child_process': { spawn() { throw new Error('an attach never starts a worker'); } } };
-  const context = vm.createContext({ require: name => { if (!(name in modules)) throw new Error('unexpected module ' + name); return modules[name]; }, process: shell, Buffer, setTimeout, clearTimeout, Date, console });
+    'node:net': net, 'node:crypto': crypto, 'node:zlib': zlib, 'node:util': { isDeepStrictEqual }, 'node:perf_hooks': { performance }, 'node:child_process': { spawn() { throw new Error('an attach never starts a worker'); } } };
+  const context = vm.createContext({ require: name => { if (!(name in modules)) throw new Error('unexpected module ' + name); return modules[name]; }, process: shell, Buffer, setImmediate, setTimeout, clearTimeout, Date, console });
   HELPER_SCRIPT.runInContext(context);
   const messages = () => written.map(line => JSON.parse(line));
   return {

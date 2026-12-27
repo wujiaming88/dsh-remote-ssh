@@ -256,6 +256,42 @@ if (!installed || !uiDeps) {
   const selected = () => options().findIndex(node => node.getAttribute('aria-selected') === 'true');
   const fileRows = () => all(document, '.ra-acp-cmd-row');
   const sendButton = page => one(page.view(), '.rssh-native-composer-primary:not([aria-label="停止"])') || buttonLabelled(page.view(), '发送');
+
+  test('a slow wake does not hide history and pending metrics never gate sending', async t => {
+    const resume = deferred(), metrics = deferred();
+    const cursor = { generation: 'g1', seq: 2 };
+    const sleeping = agent({ status: 'detached', transportState: 'detached', remoteExecution: { sleeping: true }, cursor });
+    const awake = agent({ cursor });
+    const history = [event(1, { type: 'user_message', text: 'historical user marker' }),
+      event(2, { type: 'text', messageId: 'm-old', text: 'historical agent marker' })];
+    const page = await open(t, { backend: session({ binding: sleeping }), snapshot: awake, answered: {
+      acpResume: () => resume.promise, acpSessionMetrics: () => metrics.promise,
+      acpEvents: { ok: true, events: history, cursor, oldestSeq: 1, session: sleeping },
+    } });
+    try {
+      await settle();
+      assert.equal(page.the.sent('acpResume').length, 1);
+      assert.ok(page.the.sent('acpSessionMetrics').length > 0);
+      assert.match(text(page.view()), /historical user marker/);
+      assert.match(text(page.view()), /historical agent marker/);
+      assert.equal(connected(page), false);
+      assert.equal(page.the.sent('acpAttach').length, 0);
+
+      resume.resolve({ ok: true, session: awake });
+      await settle();
+      await typeInto(page.editor(), 'new draft after wake');
+      assert.equal(page.the.sent('acpAttach').length, 1);
+      assert.equal(connected(page), false);
+      assert.equal(sendButton(page).disabled, true);
+      assert.equal(page.the.sent('acpPrompt').length, 0);
+
+      await beat(page);
+      assert.equal(sendButton(page).disabled, false);
+      await clickOn(sendButton(page)); await settle();
+      assert.equal(page.the.sent('acpPrompt').length, 1);
+      assert.equal(page.the.sent('acpPrompt')[0].text, 'new draft after wake');
+    } finally { await page.unmount(); metrics.resolve({ ok: true, state: 'pending' }); }
+  });
   // The file a person drops on the composer, or pastes into it.
   const dropped = async (page, files, more = {}) => {
     const card = one(page.container, '.rssh-native-composer-card');
