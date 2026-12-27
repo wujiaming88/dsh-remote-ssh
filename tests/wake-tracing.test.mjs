@@ -45,6 +45,23 @@ test('the two sinks are independent; a thrown resume failure keeps its identity,
   assert.deepEqual(phases(logs.slice(-2)), ['received', 'completed']);
 });
 
+test('wake tracer retains only bounded remote durations on the two worker phases', async () => {
+  const lines = [];
+  const handler = createResumeHandler(async (_args, { observe }) => {
+    observe('wake-helper-enter', 3);
+    observe('wake-worker-setup', 14);
+    observe('wake-agent-start', 1023);
+    observe('wake-agent-start', 600001);
+    observe('wake-agent-start', 'private content');
+    return { state: 'ready' };
+  }, null, line => lines.push(line));
+  await handler({ wakeTraceId: randomUUID() });
+  const entries = lines.map(line => JSON.parse(line.slice(prefix.length)));
+  assert.deepEqual(entries.filter(e => Object.hasOwn(e, 'remoteMs')).map(e => [e.phase, e.remoteMs]),
+    [['wake-worker-setup', 14], ['wake-agent-start', 1023]]);
+  assert.ok(!lines.some(line => line.includes('private')));
+});
+
 function childProcessFixture() {
   const child = new EventEmitter();
   for (const name of ['stdin','stdout','stderr']) child[name] = new PassThrough();
@@ -52,20 +69,28 @@ function childProcessFixture() {
   return child;
 }
 
-test('a real runtime wake observes only its own spawn, marker and accepted attached frame; its concurrent reuser sees none', async t => {
+for (const knownSleep of [true, false]) test(`a ${knownSleep ? 'known' : 'discovered'} wake logs its own permit and launch, but not on its concurrent reuser`, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-wake-trace-'));
   const wire = [], firstId = randomUUID(), secondId = randomUUID(), logs = [], files = [];
-  let child;
+  let permits = 0, releases = 0;
   const runtime = createAcpRuntime({ storePath: join(dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile,
+    async acquireWakePermit(selectedProfile, { signal }) {
+      assert.equal(selectedProfile.id, profile.id); assert.equal(signal.aborted, false);
+      assert.equal(wire.filter(frame => frame.type === 'attach').length, knownSleep ? 0 : 1);
+      permits++; return () => { releases++; };
+    },
     spawn() {
-      child = childProcessFixture(); let bootstrap;
+      const child = childProcessFixture(); let bootstrap;
       child.stdin.on('data', chunk => {
         for (const line of String(chunk).trim().split('\n')) {
           const frame = JSON.parse(line); wire.push(frame);
           if (frame.type === 'bootstrap') bootstrap = frame;
           if (frame.type === 'attach') queueMicrotask(() => {
             child.emit('spawn'); child.stderr.write('noise\n[dsh-acp-'); child.stderr.write('launcher] /private/node\n');
-            child.stdout.write(JSON.stringify({ type: 'attached', id: frame.id, binding: bootstrap.identity.binding, epoch: 'new-epoch', headSeq: 0, fence: 1, state: { status: 'ready' } }) + '\n');
+            const asleep = !bootstrap.wake;
+            assert.equal(permits - releases, asleep ? 0 : 1);
+            child.stdout.write(JSON.stringify({ type: 'attached', id: frame.id, binding: bootstrap.identity.binding, epoch: asleep ? 'old-epoch' : 'new-epoch', headSeq: 0, fence: 1,
+              ...(asleep ? { sleeping: true, terminal: false, ownerAlive: false } : {}), state: { status: asleep ? 'detached' : 'ready' } }) + '\n');
           });
         }
       });
@@ -77,16 +102,20 @@ test('a real runtime wake observes only its own spawn, marker and accepted attac
   const id = 'private-session';
   runtime.store.upsert({ id, recordVersion: 3, profileId: 'fixture', workspaceId: '', agent: 'claude', cwd: dir, remotePath: '/private', configuredRemotePath: '/private',
     remoteRuntimeDir: '/runtime', agentPath: '', sessionId: 'private-agent-id', dshSessionId: 'private-dsh-id', permission: 'plan', requestedPermission: 'plan', generation: 'g',
-    eventSeq: 0, createdAt: 1, updatedAt: 1, config: {}, commands: [], requests: [], remoteExecution: { ...identity, protocol: DURABLE_PROTOCOL, epoch: 'old-epoch', sleeping: true, sleepingEpoch: 'old-epoch', sleepHeadSeq: 0 } });
+    eventSeq: 0, createdAt: 1, updatedAt: 1, config: {}, commands: [], requests: [], remoteExecution: { ...identity, protocol: DURABLE_PROTOCOL, epoch: 'old-epoch',
+      ...(knownSleep ? { sleeping: true, sleepingEpoch: 'old-epoch', sleepHeadSeq: 0 } : {}) } });
   const handle = createResumeHandler(async ({ id }, { observe }) => ({ state: (await runtime.resume(id, {}, observe)).state() }),
     { info: line => logs.push(line) }, line => files.push(line));
   const results = await Promise.all([handle({ id, wakeTraceId: firstId }), handle({ id, wakeTraceId: secondId })]);
   assert.ok(results.every(r => r.ok && r.session.status === 'ready'));
-  assert.deepEqual(phases(logs.filter(l => l.includes(firstId))), ['received', 'ssh-spawn', 'launcher', 'attached', 'completed']);
+  const attachPhases = ['ssh-spawn', 'launcher', 'attached'];
+  assert.deepEqual(phases(logs.filter(l => l.includes(firstId))), ['received', ...(!knownSleep ? attachPhases : []), 'permit-wait', 'permit-acquired', ...attachPhases, 'completed']);
   assert.deepEqual(phases(logs.filter(l => l.includes(secondId))), ['received', 'completed']);
+  assert.deepEqual([permits, releases], [1, 1]);
   assert.deepEqual(logs, files); assert.ok(logs.every(line => !line.includes('private') && !line.includes('sensitive') && !line.includes(profile.host)));
-  assert.equal(wire[0].wake.epoch, 'old-epoch'); assert.equal(wire[0].sessionOptions.resumeSessionId, 'private-agent-id');
-  for (const secret of ['wakeTraceId', firstId, secondId]) assert.ok(!JSON.stringify(wire).includes(secret));
+  const wakes = wire.filter(frame => frame.type === 'bootstrap' && frame.wake);
+  assert.equal(wakes.length, 1); assert.equal(wakes[0].wake.epoch, 'old-epoch'); assert.equal(wakes[0].sessionOptions.resumeSessionId, 'private-agent-id');
+  for (const secret of ['wakeTraceId', 'acquireWakePermit', firstId, secondId]) assert.ok(!JSON.stringify(wire).includes(secret));
 });
 
 test('absent signals are not synthesized: a rejected attached frame and synchronous spawn failure produce no milestone', async t => {

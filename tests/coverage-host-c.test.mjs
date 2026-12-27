@@ -8,9 +8,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import vm from 'node:vm';
+import { isDeepStrictEqual } from 'node:util';
 import fs, { mkdtempSync, realpathSync, chmodSync, rmSync, readFileSync, writeFileSync, mkdirSync, symlinkSync, truncateSync, existsSync, statSync, readdirSync, fstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve, basename } from 'node:path';
+import { join, dirname, resolve, basename, isAbsolute } from 'node:path';
 import { randomBytes, randomUUID, createHash, createHmac } from 'node:crypto';
 import zlib from 'node:zlib';
 import { PassThrough, Writable } from 'node:stream';
@@ -576,7 +577,7 @@ test('the durable launch spec carries the helper, the bootstrap input and the wo
   assert.equal(spec.bootstrap.workerSource, readFileSync(new URL('../lib/durable-worker-bundle.js', import.meta.url), 'utf8'));
   assert.ok(spec.remoteCommand.startsWith("exec /bin/bash -ic 'exec 1>&3 3>&-; command -v node >/dev/null 2>&1 || { printf "), spec.remoteCommand.slice(0, 90));
   assert.ok(spec.remoteCommand.includes('remote_node_missing'), 'a host without Node.js answers with a fatal frame instead of a shell error');
-  assert.ok(spec.remoteCommand.includes('remote_broker_unavailable'), 'the helper itself is serialized into the command');
+  assert.ok(spec.remoteCommand.includes('inflateRawSync'), 'the helper itself is serialized into the command');
   assert.equal(spec.args.at(-1), spec.remoteCommand);
   assert.equal(spec.args.length, buildDurableLaunchSpec({ profile: { id: 'p', host: 'h', user: 'u' }, agent: 'claude', remotePath: '/w' }).args.length);
   const custom = buildDurableLaunchSpec({ profile: { id: 'p', host: 'h', user: 'u' }, agent: 'claude', remotePath: '/w', identity, recover: { seq: 3, turnId: 't', requestId: 'r', code: -32603, closeOpId: 'c' }, recreate: true, workerSource: '// custom worker\n' });
@@ -617,9 +618,10 @@ const operationDigest = (method, args) => createHmac('sha256', createHmac('sha25
 function remoteShell(t, { node = '22.1.0', homedir } = {}) {
   const root = inTemp(t, 'dsh-remote-');
   chmodSync(root, 0o700);
-  // The helper makes its private socket directory under /tmp itself; remove the ones this shell caused.
-  const socketsBefore = new Set(readdirSync(realpathSync('/tmp')).filter(name => name.startsWith('dsh-acp-')));
-  t.after(() => { for (const name of readdirSync(realpathSync('/tmp')).filter(name => name.startsWith('dsh-acp-'))) if (!socketsBefore.has(name)) rmSync(join(realpathSync('/tmp'), name), { recursive: true, force: true }); });
+  // Remove only the exact private socket directories allocated by this fake helper.
+  const socketDirs = [];
+  const remoteFs = { ...fs, mkdtempSync(path) { const dir = mkdtempSync(path); socketDirs.push(dir); return dir; } };
+  t.after(() => { for (const dir of socketDirs) { assert.equal(dirname(dir), realpathSync('/tmp')); rmSync(dir, { recursive: true, force: true }); } });
   // `socket`: 'connect' answers every connection attempt (the attach), 'refuse' fails it (the owner is gone,
   // its journal is served instead), 'listening' connects only the liveness probe of an owner still starting.
   const observed = { lines: [], spawned: [], sockets: [], kills: [], exitCode: undefined, socket: 'connect', workerWritesReady: true, clockStep: 0 };
@@ -663,8 +665,8 @@ function remoteShell(t, { node = '22.1.0', homedir } = {}) {
       return child;
     },
   };
-  const modules = { 'node:fs': fs, 'node:path': { join, dirname, basename, resolve }, 'node:os': { homedir: () => homedir || root, hostname: () => 'remote-host' }, 'node:net': net, 'node:crypto': { createHash, createHmac, randomUUID, timingSafeEqual: (a, b) => a.length === b.length && a.equals(b) }, 'node:zlib': zlib, 'node:child_process': childProcess };
-  const context = vm.createContext({ require: name => { if (!(name in modules)) throw new Error('unexpected module ' + name); return modules[name]; }, process: shell, Buffer, setTimeout, clearTimeout, Date: Clock, console });
+  const modules = { 'node:fs': remoteFs, 'node:path': { join, dirname, basename, resolve, isAbsolute }, 'node:os': { homedir: () => homedir || root, hostname: () => 'remote-host' }, 'node:net': net, 'node:crypto': { createHash, createHmac, randomUUID, timingSafeEqual: (a, b) => a.length === b.length && a.equals(b) }, 'node:zlib': zlib, 'node:util': { isDeepStrictEqual }, 'node:perf_hooks': { performance }, 'node:child_process': childProcess };
+  const context = vm.createContext({ require: name => { if (!(name in modules)) throw new Error('unexpected module ' + name); return modules[name]; }, process: shell, Buffer, setImmediate, setTimeout, clearTimeout, Date: Clock, console });
   HELPER_SCRIPT.runInContext(context);
   const runs = join(root, 'durable-runs');
   const directory = join(runs, IDENTITY.id);
@@ -879,7 +881,8 @@ test('a recreate archives the directory of an owner that is gone, and refuses on
   const other = remoteShell(t);
   other.installPackages();
   mkdirSync(other.directory, { recursive: true, mode: 0o700 });
-  other.writePrivate(join(other.directory, 'broker-owner.json'), { id: 'owner-ffffffffffffffff', pid: process.pid });
+  other.owner();
+  other.writePrivate(join(other.directory, 'broker-owner.json'), { v: 1, id: 'owner-ffffffffffffffff', epoch: IDENTITY.epoch, binding: IDENTITY.binding, pid: process.pid });
   await other.feed(other.bootstrapInput({ create: false, recreate: true }));
   assert.equal(await other.settle(), 2);
   assert.equal(other.fatal().error.code, 'remote_binding_mismatch');
@@ -887,7 +890,8 @@ test('a recreate archives the directory of an owner that is gone, and refuses on
   const alive = remoteShell(t);
   alive.installPackages();
   mkdirSync(alive.directory, { recursive: true, mode: 0o700 });
-  alive.writePrivate(join(alive.directory, 'broker-owner.json'), { id: IDENTITY.id, pid: process.pid });
+  alive.owner();
+  alive.writePrivate(join(alive.directory, 'broker-owner.json'), { v: 1, id: IDENTITY.id, epoch: IDENTITY.epoch, binding: IDENTITY.binding, pid: process.pid });
   // A leaving owner is waited for only as long as the spec says (lib/durable-launch.js exited): this one is not leaving.
   await alive.feed(alive.bootstrapInput({ create: false, recreate: true, exitWaitMs: 0 }));
   assert.equal(await alive.settle(), 2);
@@ -899,7 +903,8 @@ test('a recreate archives the directory of an owner that is gone, and refuses on
   const dead = remoteShell(t);
   dead.installPackages();
   mkdirSync(dead.directory, { recursive: true, mode: 0o700 });
-  dead.writePrivate(join(dead.directory, 'broker-owner.json'), { id: IDENTITY.id, pid: 0x7fffffff, createdAt: 1 });
+  dead.owner();
+  dead.writePrivate(join(dead.directory, 'broker-owner.json'), { v: 1, id: IDENTITY.id, epoch: IDENTITY.epoch, binding: IDENTITY.binding, pid: 0x7fffffff, createdAt: 1 });
   await dead.feed(dead.bootstrapInput({ create: false, recreate: true }), '');
   (await dead.attached()).emit('close');
   assert.equal(await dead.settle(), 0);
@@ -935,7 +940,7 @@ test('terminal recovery verifies the receipt of the closed owner, keeps a backup
   const prepare = (shell, { events: journal = events, operations = [close], terminal: snapshot = terminal(), metadata } = {}) => {
     shell.installPackages();
     mkdirSync(shell.directory, { recursive: true, mode: 0o700 });
-    shell.writePrivate(join(shell.directory, 'broker-owner.json'), { id: IDENTITY.id, pid: 0x7fffffff });
+    shell.writePrivate(join(shell.directory, 'broker-owner.json'), { v: 1, id: IDENTITY.id, epoch: IDENTITY.epoch, binding: IDENTITY.binding, pid: 0x7fffffff });
     shell.writePrivate(join(shell.directory, 'terminal.json'), snapshot);
     shell.writePrivate(join(shell.directory, 'broker-events.ndjson'), journal.map(event => JSON.stringify(event) + '\n').join(''));
     shell.writePrivate(join(shell.directory, 'broker-operations.ndjson'), operations.map(operation => JSON.stringify(operation) + '\n').join(''));
@@ -988,12 +993,45 @@ test('terminal recovery verifies the receipt of the closed owner, keeps a backup
   const [restored] = fs.readdirSync(archived.runs).filter(name => name.startsWith(IDENTITY.id + '.recovery-') && existsSync(join(archived.runs, name, 'terminal.json')));
   assert.ok(restored, 'the archived terminal owner is kept again as the backup of the recovered directory');
   assert.equal(existsSync(candidate), false, 'the archive itself was moved, not copied');
+  // Full launch authentication and preflight precede moving an archive back into service.
+  for (const [archiveMetadata, inputPatch, expected] of [
+    [{ tokenHash: sha256('not the token') }, {}, 'remote_broker_lost'],
+    [{}, { workerHash: sha256('not the worker') }, 'remote_worker_invalid'],
+  ]) {
+    const invalid = remoteShell(t);
+    prepare(invalid);
+    const archived = invalid.directory + '.recovery-' + randomUUID();
+    fs.renameSync(invalid.directory, archived);
+    const launch = join(archived, 'launch.json');
+    invalid.writePrivate(launch, { ...JSON.parse(readFileSync(launch, 'utf8')), ...archiveMetadata });
+    await invalid.feed(input(invalid, inputPatch));
+    await refused(invalid, expected);
+    assert.equal(existsSync(invalid.directory), false, 'no candidate is made current');
+    assert.equal(existsSync(join(archived, 'terminal.json')), true, 'the archive is left untouched');
+  }
+  const published = remoteShell(t);
+  prepare(published);
+  const priorArchive = published.directory + '.recovery-' + randomUUID();
+  fs.renameSync(published.directory, priorArchive);
+  // An owner may spawn after launch.json but before broker-owner.json. Without
+  // liveness evidence that directory cannot be replaced by a terminal archive.
+  published.owner();
+  await published.feed(input(published));
+  await refused(published, 'remote_recovery_not_terminal');
+  assert.equal(existsSync(join(published.directory, 'launch.json')), true);
+  assert.equal(existsSync(join(priorArchive, 'terminal.json')), true);
+  const noProcess = remoteShell(t);
+  prepare(noProcess);
+  rmSync(join(noProcess.directory, 'broker-owner.json'));
+  await noProcess.feed(input(noProcess));
+  await refused(noProcess, 'remote_recovery_not_terminal', /no process record/);
+  assert.equal(existsSync(join(noProcess.directory, 'terminal.json')), true);
   const lost = remoteShell(t);
   prepare(lost);
   rmSync(join(lost.directory, 'broker-owner.json'));
   rmSync(join(lost.directory, 'terminal.json'), { force: true });
   await lost.feed(input(lost));
-  await refused(lost, 'remote_broker_lost');
+  await refused(lost, 'remote_recovery_not_terminal');
   assert.equal(existsSync(join(lost.directory, 'broker-events.ndjson')), true, 'nothing is archived or replaced without a receipt');
   // An owner that is still there must have reached its terminal state.
   const waiting = remoteShell(t);
@@ -1318,10 +1356,12 @@ test('when the owner socket is unreachable, the helper serves the closed journal
   prepare(wideRecord, { journal: journalOf(events.slice(0, 2)) + '{"eventVersion":1,"generation":"g","seq":3,"type":"text","text":"' + 'x'.repeat(16 * 1024 * 1024) + '"}\n' });
   assert.equal(await run(wideRecord, attach()), 2);
   assert.equal(wideRecord.fatal().error.code, 'remote_frame_too_large');
-  // The first read carries the bootstrap and is bounded as a whole; later frames are bounded one by one.
+  // The bootstrap line has its own bound; later frames are bounded separately even when coalesced.
   const bulky = remoteShell(t);
   prepare(bulky);
-  assert.equal(await run(bulky, attach() + Buffer.alloc(16 * 1024 * 1024, 0x20).toString()), 2);
+  await bulky.feed(bulky.bootstrapInput({ create: false, padding: 'x'.repeat(4 * 1024 * 1024) }), attach());
+  bulky.stdin.end();
+  assert.equal(await bulky.settle(), 2);
   assert.equal(bulky.fatal().error.code, 'remote_frame_too_large');
   assert.deepEqual(bulky.messages().map(message => message.type), ['fatal'], 'nothing is served when the bootstrap frame itself is too large');
   assert.match(bulky.fatal().error.message, /Bootstrap frame exceeds limit/);

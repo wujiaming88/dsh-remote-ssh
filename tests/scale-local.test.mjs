@@ -135,7 +135,7 @@ if (!installed) {
     const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: 'claude', permission: 'plan' } }],
       // Two looks at one host's old owners stand the default 5 s apart — a timer, not work. With it, a sweep that looks at two
       // cannot end under 2 s by design, so the sweep is timed with the spacing short; everything else is the default.
-      ownerSleep: { hibernateSpacingMs: 100 } };
+      ownerSleep: { enabled: true, hibernateSpacingMs: 100 } };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });

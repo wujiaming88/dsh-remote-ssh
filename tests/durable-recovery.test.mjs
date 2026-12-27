@@ -421,6 +421,10 @@ test('an idle owner hibernates on request, publishes sleep.json and exits; a rep
   const before = readJson(f.locatorPath).cursor;
   // The owner judges itself idle, releases its Agent session and answers with its receipt.
   const hibernated = await first.request({ action: 'call', correlation: 'hibernate', opId: 'hibernate-1', method: 'hibernate', args: {} });
+  if (!hibernated.value) {
+    const diagnosis = await first.next(m => m.type === 'state' && m.persistenceFailure);
+    assert.fail(JSON.stringify({ reply: hibernated.error?.code, persisted: diagnosis.persistenceFailure }));
+  }
   assert.deepEqual(Object.keys(hibernated.value).sort(), ['headSeq', 'ok', 'pid', 'sessionId']);
   assert.equal(hibernated.value.ok, true); assert.equal(hibernated.value.pid, ownerPid); assert.equal(hibernated.value.sessionId, 'same-remote-session');
   assert.equal(hibernated.value.headSeq, before + 1, 'one lifecycle event');

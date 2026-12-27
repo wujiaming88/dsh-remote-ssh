@@ -3,6 +3,7 @@ import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs'
 stopUnlessElectron('latency-budgets-real-host.test.mjs');
 
 import test from 'node:test';
+import { durableRealHostFixture, scopedDurableRuntimeFactory, fixtureCloseTargets } from './helpers/durable-real-host-fixture.mjs';
 import { realHostTest, realHostKeys, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
 
 // The test itself works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs); the wrapper
@@ -12,7 +13,7 @@ const hostTest = realHostTest(test, { keys: realHostKeys(process.env.DSH_REAL_AG
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -32,13 +33,13 @@ import { randomUUID } from 'node:crypto';
 // measured numbers are printed and written next to the other evidence.
 // DSH_REAL_RUNTIME_DIR=1 installs the Agent's dependencies into a directory of
 // the test's own on the host instead of the host's prepared runtime, and
-// removes it afterwards: for a host whose runtime is behind what is pinned.
+// removes it afterwards: for a host whose runtime is behind what is pinned. Otherwise the test copies the prepared adapters, never the durable state.
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 const agent = process.env.DSH_REAL_AGENT || 'traecli';
 // A permission each Agent can honour: its own policy where it has one, `default` where that is a mode of its
 // own (Hermes asks before an edit), and plan otherwise.
 const permission = agent === 'traecli' || agent === 'pi' || agent === 'hermes' ? 'default' : 'plan';
-const ownRuntime = process.env.DSH_REAL_RUNTIME_DIR === '1' ? `/tmp/dsh-real-host-runtime-${process.pid}-${Date.now()}` : '';
+const installRuntime = process.env.DSH_REAL_RUNTIME_DIR === '1';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (installed) registerHooks({ resolve(specifier, context, next) {
   return next(specifier, specifier.startsWith('@deepseek-ai/') || specifier === 'zod' ? { ...context, parentURL: pathToFileURL(process.env.DSH_INSTALL_DIR + '/package.json').href } : context);
@@ -61,11 +62,11 @@ if (!installed && target) {
   });
 } else if (installed && target) {
   const onHost = (script) => {
-    const result = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', `${target.user}@${target.host}`, script], { encoding: 'utf8', timeout: 60000 });
-    if (result.status !== 0) throw new Error('ssh to the host failed: ' + (result.stderr || result.stdout));
+    const result = spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-p', String(target.port || 22), '--', `${target.user}@${target.host}`, 'sh -s'], { encoding: 'utf8', timeout: 60000, input: script });
+    if (result.status !== 0) throw new Error('ssh to the host failed: ' + (result.error?.message || result.stderr || result.stdout));
     return result.stdout;
   };
-  async function startWorld(directory) {
+  async function startWorld(directory, fixture) {
     const mirror = join(directory, 'mirror'); mkdirSync(mirror, { recursive: true });
     const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
     await root.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).PersistedSessionDataService); await root.plugin(projectionModule.SessionProjectionRegistry);
@@ -77,10 +78,10 @@ if (!installed && target) {
       logger: root.logger }, 5, 100);
     await list.initialize();
     await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-    const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: target.remotePath || '~' };
+    const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot: fixture.workspace };
     const registry = await mountNativeWorkspaces(root, directory);
     const shell = await registry.create(mirror, 'remote');
-    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: target.remotePath || '~', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: agent, permission, ...(ownRuntime ? { remoteRuntimeDir: ownRuntime } : {}) } }] };
+    const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: fixture.workspace, mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: agent, permission, remoteRuntimeDir: fixture.runtime } }] };
     const config = configModule.Config(raw);
     root.provide('profileContext', { dir: directory });
     root.provide('attachments', { admitPromptContent: async parts => parts });
@@ -104,24 +105,32 @@ if (!installed && target) {
   const percentile = (list, fraction) => { const sorted = [...list].sort((a, b) => a - b), position = (sorted.length - 1) * fraction; return sorted[Math.floor(position)] + (sorted[Math.ceil(position)] - sorted[Math.floor(position)]) * (position - Math.floor(position)); };
 
   hostTest('on a real host: the five waits are measured — open, send, steer, read, wake', { timeout: 900000 }, async t => {
-    const directory = mkdtempSync0(join(tmpdir(), 'latency-budgets-')); t.after(() => rmSync(directory, { recursive: true, force: true }));
-    const world = await startWorld(directory);
+    const directory = mkdtempSync0(join(tmpdir(), 'latency-budgets-'));
+    const fixture = durableRealHostFixture({ onHost, localDirectory: directory, copyDependencies: !installRuntime });
+    const nativeIds = []; let host;
+    t.after(async () => {
+      const cleanup = await fixture.cleanup({ close: () => fixtureCloseTargets(host, nativeIds, fixture), dispose: () => host?.dispose() });
+      t.diagnostic('durable fixture cleanup: ' + JSON.stringify(cleanup));
+      if (!cleanup.removed) t.diagnostic('preserved local fixture: ' + directory);
+      assert.deepEqual(cleanup.failures, [], 'durable fixture cleanup completed without errors');
+      if (cleanup.removed) rmSync(directory, { recursive: true, force: true });
+    });
+    await fixture.setup();
+    const world = await startWorld(directory, fixture);
     const pluginContext = world.root.extend({ fiber: Object.assign(Object.create(world.root.fiber), { entry: { id: 'real-host-entry' } }) });
-    const host = await hostModule.createHost(pluginContext, world.config, {
+    host = await fixture.run(() => hostModule.createHost(pluginContext, world.config, {
+      runtimeFactory: scopedDurableRuntimeFactory(fixture),
       sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
       kerberosManagerFactory: () => ({ state: () => ({ enabled: true, managed: false, supported: true, phase: 'ready', credential: 'external' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }),
-    });
-    let execution = null;
-    t.after(async () => {
-      await host.dispose().catch(() => {});
-      // What this test created on the host: the owner's directory and the file it read.
-      if (execution) spawnSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', `${target.user}@${target.host}`, `rm -rf "$HOME/.local/share/dsh-remote-acp/v1/durable-runs/${execution}"* "$HOME/latency-1mib.txt"`], { encoding: 'utf8', timeout: 60000 });
-    });
+    }));
     const native = await createNativeSession(world.root, 'latency-budgets', { workspace: world.shell, meta: { cwd: world.mirror } });
+    nativeIds.push(native.id);
     await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
-    const started = await timed('start.cold', () => host.api.acpStart({ dshSessionId: native.id }));
-    const id = started.session.id; execution = started.session.remoteExecution.id;
+    if (installRuntime) await fixture.run(() => host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true }));
+    const started = await timed('start.cold', () => fixture.run(() => host.api.acpStart({ dshSessionId: native.id })));
+    const id = started.session.id;
     assert.equal(started.session.status, 'ready');
+    assert.equal((await fixture.scan()).filter(p => p.worker).length, 1, 'one isolated worker is visible before testing latency');
 
     // The stream route the page uses for a message: time to its first event of the turn, then to the end of the stream.
     const send = async (text, requestId) => {
@@ -142,7 +151,7 @@ if (!installed && target) {
     // Opening a conversation whose owner is awake and whose facade the Host does not hold: an attach.
     for (let round = 1; round <= 3; round++) {
       await host.runtime.detach(id, 'latency-measure');
-      const again = await timed('open.attach', () => host.api.acpResume({ id, dshSessionId: native.id }));
+      const again = await timed('open.attach', () => fixture.run(() => host.api.acpResume({ id, dshSessionId: native.id })));
       assert.equal(again.session.status, 'ready');
     }
     // A steering message while a turn runs: until the Agent has taken it.
@@ -159,7 +168,7 @@ if (!installed && target) {
     }
     // A 1 MiB file of the workspace over the raw read path every displayed image takes (lib/file-stream.js): a text
     // file, because the files API hands binary back only as a flag, while the bytes travel the same way.
-    onHost('head -c 1048576 /dev/zero | tr "\\0" a > "$HOME/latency-1mib.txt"');
+    onHost(`head -c 1048576 /dev/zero | tr '\\0' a > '${fixture.workspace}/latency-1mib.txt'`);
     for (let round = 1; round <= 3; round++) {
       const read = await timed('file.read.1MiB', () => host.api.sessionFiles({ sessionId: native.id, action: 'read', path: 'latency-1mib.txt' }));
       assert.equal(read.content.length, 1048576, 'the whole file came back');
@@ -172,7 +181,7 @@ if (!installed && target) {
       await waitFor(() => host.store?.get?.(id)?.remoteExecution?.sleeping === true || host.runtime.store.get(id)?.remoteExecution?.sleeping === true, 'the record saying asleep', 30000);
       t.diagnostic('asleep: ' + JSON.stringify({ reconnect: host.latency.snapshot()['link.reconnect'] || null, transport: host.runtime.store.get(id)?.transportState }));
       const wakeTraceId = randomUUID();
-      const woken = await timed('open.wake', () => host.api.acpResume({ id, dshSessionId: native.id, wakeTraceId }));
+      const woken = await timed('open.wake', () => fixture.run(() => host.api.acpResume({ id, dshSessionId: native.id, wakeTraceId })));
       assert.equal(woken.session.status, 'ready');
       // Read the actual asynchronous Host log, not an in-memory list of what the tracer meant to write.
       let stages;

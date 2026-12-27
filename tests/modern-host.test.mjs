@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtemp, readFile, writeFile, mkdir, realpath } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, realpath, chmod } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -42,10 +43,10 @@ async function nativeProjections(root) {
 const local = async () => mkdtemp(join(tmpdir(), 'modern-remote-host-'));
 const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
 
-function runtimeFixture() {
+function runtimeFixture({ storeList = false } = {}) {
   const live = new Map(), saved = new Map(); const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0 };
   const runtime = {
-    store: { get: id => saved.get(id), upsert: value => saved.set(value.id, structuredClone(value)), readEvents: () => ({ events: [] }) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
+    store: { get: id => saved.get(id), upsert: value => saved.set(value.id, structuredClone(value)), readEvents: () => ({ events: [] }), ...(storeList ? { list: () => [...saved.values()] } : {}) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
     detach: async id => { const session=live.get(id); if(session)await session.dispose(); live.delete(id); },
     list: args => { calls.list++; return [...saved.values()].filter(s => !args?.dshSessionId || s.dshSessionId === args.dshSessionId); },
     preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.9.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
@@ -74,19 +75,19 @@ function runtimeFixture() {
     shutdownSession: async id => { await live.get(id)?.dispose(); live.delete(id); }, shutdown: async () => { calls.shutdown++; for (const session of live.values()) await session.dispose(); live.clear(); },
     events: () => ({ events: [], cursor: { generation: 'g', seq: 0 }, reset: false, hasMore: false })
   };
-  return { runtime, calls };
+  return { runtime, calls, saved };
 }
-async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory, subagents } = {}) {
+async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory, subagents, ownerSleep } = {}) {
   const directory = await local(); const mirror = join(directory, 'mirror'); await mkdir(mirror);
   const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
   const list = await nativeProjections(root);
   await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
   const registry = await mountNativeWorkspaces(root, directory);
   const shell = await registry.create(mirror, 'remote');
-  const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: workspaceBackend, permission: 'plan' } }] };
+  const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: workspaceBackend, permission: 'plan' } }], ...(ownerSleep ? { ownerSleep } : {}) };
   const config = configModule.Config(raw);
   let writes = 0;
-  const { runtime, calls } = runtimeFixture();
+  const { runtime, calls, saved } = runtimeFixture({ storeList: !!ownerSleep });
   root.provide('profileContext', { dir: directory });
   if (subagents) root.provide('subagents', subagents);
   root.provide('attachments', { admitPromptContent: async parts => parts });
@@ -104,8 +105,9 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
     update: async value => { kerberosCalls.push(value); kerberosState = { ...kerberosState, ...value, phase: value.enabled ? 'idle' : 'disabled' }; },
     beforeSsh: async () => kerberosState, dispose: () => kerberosCalls.push('disposed')
   });
-  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: runtimeFactory || (() => runtime), sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
-  return { shell, directory, mirror, root, list, raw, config, host, runtime, calls, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
+  let runtimeOptions;
+  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: options => { runtimeOptions = options; return runtimeFactory ? runtimeFactory(options) : runtime; }, sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
+  return { shell, directory, mirror, root, list, raw, config, host, runtime, calls, saved, runtimeOptions, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
 }
 
 if (!installed) {
@@ -126,6 +128,66 @@ test('Host activation and disposal expose current bounded-lifecycle timings', as
     const timings = f.host.performanceTimings;
     for (const key of ['stopActionsMs', 'shutdownRuntimeMs', 'flushRecorderMs', 'disposeMs']) assert.ok(Number.isFinite(timings[key]), key);
     await f.host.dispose();
+  } finally { await f.close(); }
+});
+test('detached idle policy is off by default and follows the saved Agent allow-list', { skip: !installed }, async () => {
+  const off = await fixture();
+  try { assert.equal(off.runtimeOptions.resolveDetachedIdleMs('claude'), 0); } finally { await off.close(); }
+  const on = await fixture({ ownerSleep: { enabled: true, autoAgents: ['claude'], detachedIdleMs: 60_000, idleMs: 0, sweepIntervalMs: 0, hibernateSpacingMs: 0, minPromptedTurns: 0, verifyPerSweepPerHost: 1 } });
+  try {
+    assert.equal(on.runtimeOptions.resolveDetachedIdleMs('claude'), 60_000);
+    assert.equal(on.runtimeOptions.resolveDetachedIdleMs('codex'), 0);
+  } finally { await on.close(); }
+});
+test('detached owner inspection reconciles a sleeping receipt and reports an unverifiable helper', { skip: !installed }, async t => {
+  const f = await fixture({ ownerSleep: { enabled: true, autoAgents: ['claude'], detachedIdleMs: 60_000, idleMs: 0, sweepIntervalMs: 0, hibernateSpacingMs: 0, minPromptedTurns: 0, verifyPerSweepPerHost: 1 } });
+  const bin = join(f.directory, 'bin'); await mkdir(bin);
+  const ssh = join(bin, 'ssh');
+  await writeFile(ssh, [
+    '#!/usr/bin/env node',
+    'let text = "";',
+    'process.stdin.setEncoding("utf8");',
+    'process.stdin.on("data", chunk => {',
+    '  text += chunk;',
+    '  const lines = text.split("\\n");',
+    '  if (lines.length < 3) return;',
+    '  if (process.env.FAKE_SSH_FAIL === "1") {',
+    '    process.stdout.write(JSON.stringify({ v: 1, type: "fatal", error: { code: "fixture_error" } }) + "\\n");',
+    '    return;',
+    '  }',
+    '  const bootstrap = JSON.parse(lines[0]); const attach = JSON.parse(lines[1]);',
+    '  const binding = bootstrap.identity.binding;',
+    '  process.stdout.write(JSON.stringify({ v: 1, type: "attached", id: attach.id, epoch: attach.epoch,',
+    '    generation: binding.generation, binding, headSeq: attach.afterSeq, sleeping: true,',
+    '    terminal: false, ownerAlive: false, state: { status: "detached" }, sleptAt: 123 }) + "\\n");',
+    '});',
+  ].join('\n'), { mode: 0o755 });
+  await chmod(ssh, 0o755);
+  const originalPath = process.env.PATH;
+  process.env.PATH = bin + ':' + originalPath;
+  t.after(() => { process.env.PATH = originalPath; delete process.env.FAKE_SSH_FAIL; });
+  const record = () => {
+    const id = randomUUID();
+    return { id, dshSessionId: 'session-' + randomUUID(), profileId: profile.id, agent: 'claude', status: 'ready', updatedAt: 0,
+      remoteExecution: { protocol: 'dsh-acp-broker/1', id, epoch: randomUUID(), token: 'a'.repeat(64), lastRemoteSeq: 0,
+        binding: { profileId: profile.id, host: profile.host, user: profile.user, port: 22, proxyJump: '', generation: randomUUID(), agent: 'claude', remotePath: '/remote/repo', remoteRuntimeDir: '~/.local/share/dsh-remote-acp/v1' } } };
+  };
+  try {
+    const first = record(); f.runtime.store.upsert(first);
+    const reconciled = [];
+    f.runtime.reconcileDetachedSleep = async (seen, evidence) => { reconciled.push({ seen, evidence }); return true; };
+    const observed = await f.host.ownerGovernor.sweep();
+    assert.equal(observed.results.verified, 1, JSON.stringify(observed));
+    assert.equal(reconciled.length, 1);
+    assert.equal(reconciled[0].seen.id, first.id);
+    assert.equal(reconciled[0].evidence.kind, 'sleeping');
+    assert.equal(reconciled[0].evidence.id, first.remoteExecution.id);
+    f.saved.delete(first.id);
+    process.env.FAKE_SSH_FAIL = '1';
+    f.runtime.store.upsert(record());
+    const failed = await f.host.ownerGovernor.sweep();
+    assert.equal(failed.results.verify_failed, 1);
+    assert.equal(f.host.ownerGovernor.metrics().verifications.verifyFailed, 1);
   } finally { await f.close(); }
 });
 test('explicit close requires original identity and confirmation, retains history, and reopens without remote execution', async () => {

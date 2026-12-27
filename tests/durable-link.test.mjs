@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {createHmac,randomBytes,randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createDurableLink} from '../lib/durable-link.js';
 const gate=()=>{let resolve;const promise=new Promise(yes=>resolve=yes);return {promise,resolve};};
 // The owner's digest of an operation, as the link computes it: a keyed hash of the canonical arguments.
@@ -72,6 +73,136 @@ test('closing durable link during credential maintenance cancels without spawnin
     beforeSsh:async(_profile,signal)=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(Error('cancelled'),{code:'ssh_cancelled'})),{once:true}))});
   const starting=link.start();await new Promise(resolve=>setImmediate(resolve));await link.close();
   await assert.rejects(starting,{code:'remote_detached'});assert.equal(children.length,0);
+});
+
+const wakeSpec=()=>({command:'fake',args:[],bootstrap:{v:1,type:'bootstrap',wake:{epoch:'asleep',headSeq:0},workerSource:'fixture',workerHash:'digest',detachedIdleMs:60000}});
+const expired=()=>Object.assign(Error('wake permit expired'),{code:'wake_permit_expired'});
+
+test('wake stderr markers are bounded, split-safe and never report raw text',async t=>{
+  const observed=[];
+  const h=harness(t,{launchSpec:wakeSpec(),onFrame(frame,child){
+    if(frame.type==='attach'){
+      child.stderr.write('private noise\n[dsh-acp-wake-stage] wake-agent');
+      child.stderr.write('-start 1345\n[dsh-acp-wake-stage] wake-agent-start 735\n');
+      child.stderr.write('[dsh-acp-wake-stage] wake-worker-setup 700000\n');
+      child.stderr.write('[dsh-acp-wake-stage] wake-helper-ready 0\n');
+    }
+  }});
+  await h.link.start((...p)=>observed.push(p));
+  assert.deepEqual(observed.filter(([p])=>p.startsWith('wake-')),[['wake-agent-start',1345],['wake-helper-ready',0]]);
+});
+
+test('an expired wake cannot spawn after awaited credentials or write after an interrupted local setup',async t=>{
+  const credentials=gate();let usable=true,written=0;
+  const beforeSpawn=harness(t,{launchSpec:wakeSpec(),profile:{authMethod:'kerberos'},beforeSsh:()=>credentials.promise,
+    beforeWakeCommit(){if(!usable)throw expired();}});
+  const waiting=beforeSpawn.link.start();await tick();usable=false;credentials.resolve();
+  await assert.rejects(waiting,{code:'wake_permit_expired'});assert.equal(beforeSpawn.children.length,0);
+  usable=true;
+  const afterSpawn=harness(t,{launchSpec:wakeSpec(),onSpawn(){usable=false;},onFrame(){written++;},
+    beforeWakeCommit(){if(!usable)throw expired();}});
+  await assert.rejects(afterSpawn.link.start(),{code:'wake_permit_expired'});
+  assert.equal(afterSpawn.children[0].killed,true);assert.equal(written,0);
+});
+
+test('a disconnected unconfirmed wake is never submitted a second time',async t=>{
+  const frames=[];
+  const {link,children}=harness(t,{launchSpec:wakeSpec(),onFrame(frame,child){frames.push(frame.type);
+    if(frame.type==='attach'){queueMicrotask(()=>child.stdout.emit('error',Error('lost after write')));return false;}}});
+  await assert.rejects(link.start(),{code:'remote_wake_unconfirmed'});
+  await delay(25);assert.deepEqual(frames,['bootstrap','attach']);assert.equal(children.length,1);
+});
+
+const continuationSpec=()=>({command:'fake',args:[],bootstrap:{v:1,type:'bootstrap',wakeContinuation:1}});
+const offer=(id,headSeq=0)=>({v:1,type:'wake_offer',id:id.id,epoch:id.epoch,binding:id.binding,generation:'g',headSeq,nonce:'nonce-abcdefghijk'});
+
+test('one link waits for old journal and permit before committing a continuation',async t=>{
+  const journal=gate(),allowed=gate(),asking=gate(),sent=[];let selected,persisted=false;
+  const nextEpoch=randomUUID();
+  const {link,children}=harness(t,{launchSpec:continuationSpec(),onEvent:()=>journal.promise,
+    async prepareWakeOffer(message){selected=message;asking.resolve();await allowed.promise;return {
+      bootstrap:{wake:{epoch:message.epoch,headSeq:message.headSeq,nextEpoch}},persist(){persisted=true;}};},
+    onFrame(frame,child,_index,id){sent.push(frame.type);
+      if(frame.type==='attach'){child.send({type:'event',event:{generation:'g',seq:1}});child.send(offer(id,1));return false;}
+      if(frame.type==='wake_commit'){assert.equal(persisted,true);assert.equal(frame.nonce,selected.nonce);
+        child.send({type:'attached',id:id.id,epoch:nextEpoch,binding:id.binding,headSeq:1,fence:1});}
+      if(frame.type==='ack')assert.equal(frame.epoch,nextEpoch);
+    }});
+  const opening=link.start();await tick();assert.equal(selected,undefined);assert.deepEqual(sent,['bootstrap','attach']);
+  journal.resolve();await asking.promise;assert.deepEqual(sent,['bootstrap','attach']);
+  allowed.resolve();assert.equal((await opening).epoch,nextEpoch);
+  assert.equal(children.length,1);assert.deepEqual(sent.slice(0,4),['bootstrap','attach','wake_commit','ack']);
+});
+
+test('closing a continuation cancels permit admission without committing',async t=>{
+  const asking=gate(),decline=gate(),sent=[];
+  const {link,children}=harness(t,{launchSpec:continuationSpec(),
+    async prepareWakeOffer(_message,{signal}){signal.addEventListener('abort',()=>decline.resolve(),{once:true});asking.resolve();await decline.promise;},
+    onFrame(frame,child,_index,id){sent.push(frame.type);if(frame.type==='attach'){child.send(offer(id));return false;}}});
+  const opening=link.start();await asking.promise;await link.close();await decline.promise;
+  await assert.rejects(opening,{code:'remote_detached'});assert.deepEqual(sent,['bootstrap','attach']);assert.equal(children.length,1);
+});
+
+test('an unmatched continuation cursor never reaches permit or persistence',async t=>{
+  let asked=0;
+  const {link,children}=harness(t,{launchSpec:continuationSpec(),prepareWakeOffer(){asked++;},
+    onFrame(frame,child,_index,id){if(frame.type==='attach'){child.send(offer(id,1));return false;}}});
+  await assert.rejects(link.start(),{code:'remote_wake_invalid'});assert.equal(asked,0);assert.equal(children.length,1);
+});
+
+test('a lost continuation commit is never resent on a second link',async t=>{
+  const sent=[];let durable=false;
+  const {link,children}=harness(t,{launchSpec:continuationSpec(),prepareWakeOffer(message){return {
+    bootstrap:{wake:{epoch:message.epoch,headSeq:message.headSeq,nextEpoch:randomUUID()}},persist(){durable=true;}};},
+    onFrame(frame,child,_index,id){sent.push(frame.type);
+      if(frame.type==='attach'){child.send(offer(id));return false;}
+      if(frame.type==='wake_commit'){assert.equal(durable,true);queueMicrotask(()=>child.stdout.emit('error',Error('lost after commit')));}
+    }});
+  await assert.rejects(link.start(),{code:'remote_wake_unconfirmed'});await delay(25);
+  assert.deepEqual(sent,['bootstrap','attach','wake_commit']);assert.equal(children.length,1);
+});
+
+test('expiry during durable write rolls back the unsent intent',async t=>{
+  let elapsed=false,rollbacks=0,frames=0;
+  const {link}=harness(t,{launchSpec:wakeSpec(),onFrame(){frames++;},
+    beforeWakeCommit(){if(elapsed)throw expired();},persistWakeCommit(){elapsed=true;return ()=>{rollbacks++;};}});
+  await assert.rejects(link.start(),{code:'wake_permit_expired'});
+  assert.deepEqual([rollbacks,frames],[1,0]);
+});
+
+test('failure to persist the target never writes the wake bootstrap',async t=>{
+  let frames=0;
+  const {link,children}=harness(t,{launchSpec:wakeSpec(),onFrame(){frames++;},
+    persistWakeCommit(){throw Object.assign(Error('storage unavailable'),{code:'store_unavailable'});}});
+  await assert.rejects(link.start(),{code:'store_unavailable'});
+  assert.equal(children[0].killed,true);assert.equal(frames,0);
+});
+
+test('a different new epoch cannot confirm a pinned wake',async t=>{
+  const launchSpec=wakeSpec();launchSpec.bootstrap.wake.nextEpoch=randomUUID();
+  let persisted=0;const {link}=harness(t,{launchSpec,onIdentity(){persisted++;}});
+  await assert.rejects(link.start(),{code:'remote_binding_mismatch'});
+  assert.equal(persisted,0);
+});
+
+test('the old sleeping epoch cannot confirm a replacement',async t=>{
+  let persisted=0;
+  const {link,children}=harness(t,{launchSpec:wakeSpec(),onIdentity(){persisted++;},onFrame(frame,child,_index,id){
+    if(frame.type!=='attach')return;
+    child.send({type:'attached',id:id.id,epoch:'asleep',binding:id.binding,headSeq:0,fence:1});return false;
+  }});
+  await assert.rejects(link.start(),{code:'remote_binding_mismatch'});
+  assert.equal(persisted,0);assert.equal(children.length,1);
+});
+
+test('a confirmed wake reconnects to the authenticated epoch without replaying the mutation or checking the old permit',async t=>{
+  const boot=[],resumed=gate();let usable=true;
+  const {link,children,identity}=harness(t,{launchSpec:wakeSpec(),beforeWakeCommit(){if(!usable)throw expired();},
+    onFrame(frame,_child,index){if(frame.type==='bootstrap')boot.push(frame);if(index===1&&frame.type==='ack')resumed.resolve();}});
+  await link.start();usable=false;children[0].stdout.emit('error',Error('lost after confirmation'));
+  await Promise.race([resumed.promise,delay(1000).then(()=>assert.fail('expected attach-only reconnect'))]);
+  assert.equal(boot.length,2);assert.equal(boot[0].wake.epoch,'asleep');assert.equal(boot[1].identity.epoch,identity.epoch);
+  for(const key of ['wake','workerSource','workerHash','detachedIdleMs'])assert.equal(Object.hasOwn(boot[1],key),false);
 });
 
 test('operation input is immutable and a result for another payload never settles it as success',async t=>{
@@ -208,4 +339,3 @@ test('a spawn that fails ends the link with that failure and starts nothing', { 
   assert.equal(children.length, 0);
   await assert.rejects(link.call('prompt', { text: 'late', requestId: 'late' }, { opId: 'late' }), { code: 'remote_detached' });
 });
-

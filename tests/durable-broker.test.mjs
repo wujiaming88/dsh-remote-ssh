@@ -663,6 +663,70 @@ async function hibernateFixture(t, options = {}) {
   return { ...f, a };
 }
 
+async function leavePeer(f) {
+  const left = once(f.a.socket, 'close'); f.a.socket.destroy(); await left;
+  for (let i = 0; i < 100 && f.broker.clients; i++) await tick();
+  assert.equal(f.broker.clients, 0, 'the server has processed disconnect');
+}
+
+test('a detached owner reuses the hibernation fence only after a continuous idle window', async t => {
+  let now = 0, prove;
+  const released = new Promise(resolve => { prove = resolve; });
+  const f = await hibernateFixture(t, { detachedIdleMs: 100, monotonicNow: () => now, waitForAdapterExit: () => released });
+  assert.equal(await f.broker.pollDetachedSleep(), false);
+  now = 1000; assert.equal(await f.broker.pollDetachedSleep(), false, 'an open client prevents autonomous sleep');
+  await leavePeer(f);
+  assert.equal(await f.broker.pollDetachedSleep(), false, 'start the window once the peer leaves');
+  now = 1099; assert.equal(await f.broker.pollDetachedSleep(), false);
+  f.session.event('text', { text: 'late Agent output' });
+  now = 1100; assert.equal(await f.broker.pollDetachedSleep(), false);
+  now = 1200; const sleeping = f.broker.pollDetachedSleep();
+  assert.equal(f.broker.sleepingSnapshot, null, 'disposing does not prove the process exited');
+  const other = await client(t, f);
+  other.call('late', 'prompt', { text: 'must not be admitted during drain' });
+  assert.equal((await other.next(m => m.opId === 'late' && m.type !== 'accepted')).error.code, 'owner_hibernating');
+  prove(); assert.equal(await sleeping, true);
+  assert.ok(f.broker.sleepingSnapshot); assert.equal(f.session.disposed, 1);
+});
+
+test('a failed adapter release cannot publish an autonomous sleeping receipt', async t => {
+  // Strict release failures retain the remote execution as unknown.
+  let now = 0;
+  const f = await hibernateFixture(t, { detachedIdleMs: 1, monotonicNow: () => now, waitForAdapterExit() { throw Object.assign(Error('adapter exit could not be established'), { code: 'adapter_release_timeout' }); } });
+  await leavePeer(f);
+  assert.equal(await f.broker.pollDetachedSleep(), false); now++;
+  await assert.rejects(f.broker.pollDetachedSleep(), { code: 'adapter_release_timeout' });
+  assert.equal(f.broker.sleepingSnapshot, null); assert.equal(f.broker.terminalSnapshot, null);
+  assert.equal(await f.broker.pollDetachedSleep(), false);
+});
+
+test('an expired peer lease disconnects transport, never a wait for human input', async t => {
+  let now = 0;
+  const f = await fixture(t, { detachedIdleMs: 100, monotonicNow: () => now });
+  const a = await client(t, f);
+  now = 179_000;
+  a.send({ type: 'query', opIds: [] });
+  await a.next(message => message.type === 'operations');
+  now = 181_000; assert.equal(await f.broker.pollDetachedSleep(), false);
+  assert.equal(f.broker.clients, 1);
+  const closed = once(a.socket, 'close');
+  now = 360_000; assert.equal(await f.broker.pollDetachedSleep(), false); await closed;
+  for (let i = 0; i < 100 && f.broker.clients; i++) await tick();
+  now += 200_000; assert.equal(await f.broker.pollDetachedSleep(), false);
+  assert.equal(f.session.disposed, 0); assert.equal(f.session.permissions.length, 1);
+});
+
+test('a read-only observation does not postpone the idle deadline', async t => {
+  let now = 0;
+  const f = await hibernateFixture(t, { detachedIdleMs: 100, monotonicNow: () => now });
+  await leavePeer(f); assert.equal(await f.broker.pollDetachedSleep(), false);
+  now = 90; const observer = await client(t, f, { mode: 'observe' });
+  assert.equal(await f.broker.pollDetachedSleep(), false);
+  await leavePeer({ ...f, a: observer });
+  now = 100; assert.equal(await f.broker.pollDetachedSleep(), true);
+  assert.equal(f.session.disposed, 1);
+});
+
 test('an idle owner hibernates: the fence rejects new work without admitting it, the session is disposed once, and sleeping is ready only after the durable receipt', async t => {
   const f = await fixture(t), a = await client(t, f);
   assert.equal(a.attached.sleeping, undefined, 'an awake owner does not say it is sleeping'); assert.equal(f.broker.sleepingSnapshot, null);

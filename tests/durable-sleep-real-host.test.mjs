@@ -24,12 +24,12 @@ import { createSshExecutor } from '../lib/ssh.js';
 import { withTimeout } from '../lib/acp-core.js';
 import { ACP_AGENTS, AcpStore, createAcpRuntime } from '../lib/acp.js';
 import { createDurableSession } from '../lib/durable-session.js';
-import { buildDurableLaunchSpec } from '../lib/durable-launch.js';
-import { REMOTE_ACP_RUNTIME_DIR } from '../lib/acp-transport.js';
-import { profileFor, permissionFor, remoteScript, parseProcesses, parseLeft, listing, said, describe, allowEveryPermission } from './helpers/real-host-agents.mjs';
+import { closeFixtureExecution, durableRealHostFixture } from './helpers/durable-real-host-fixture.mjs';
+import { profileFor, permissionFor, said, describe, allowEveryPermission } from './helpers/real-host-agents.mjs';
 
 const target = process.env.DSH_REAL_HOST ? JSON.parse(process.env.DSH_REAL_HOST) : null;
 const agentName = (process.env.DSH_REAL_AGENT || '').trim();
+const autonomous = process.env.DSH_TEST_AUTONOMOUS_SLEEP === '1';
 const START_LIMIT_MS = 300000, PROMPT_LIMIT_MS = 600000;
 const nonce = () => randomBytes(4).toString('hex').toUpperCase();
 const evidenceDirectory = () => mkdtempSync(join(tmpdir(), 'dsh-sleep-real-host-'));
@@ -53,26 +53,28 @@ if (!target) {
       if (!result.ok) throw Object.assign(new Error('the command on the host failed: ' + (result.stderr || result.error || ('exit ' + result.exitCode)) + (out.trim() ? '\n' + out.trim() : '')), { stdout: out });
       return out;
     };
+    const fixture = durableRealHostFixture({ onHost, localDirectory: evidence });
+    const id = 'sleep-' + agentName;
     const runtime = createAcpRuntime({ store: new AcpStore({ storePath: join(evidence, 'sessions.json') }), getProfile: async () => profile, createSession: createDurableSession, startTimeoutMs: START_LIMIT_MS,
+      ...(autonomous ? { resolveDetachedIdleMs: () => 2500 } : {}),
       // What the Host does around a hibernation (lib/index.js): the native record is completed first, then the
       // facade is let go. There is no native recorder here, so the first is a no-op.
       settleRecording: async () => {}, onHibernated: session => runtime.detach(session.id, 'hibernated') });
     const events = [];
-    let session = null, directory = '', marker = '', word = nonce();
+    let session = null; const word = nonce();
     const list = async file => {
-      const out = await onHost(remoteScript({ marker, directory, directoryPattern: /^\/[^\s']+\/dsh-sleep-[A-Za-z0-9]+$/ }), 90000);
-      if (file) writeFileSync(join(evidence, file), out);
-      return { processes: parseProcesses(out), raw: out };
+      const processes = await fixture.scan();
+      writeFileSync(join(evidence, file), JSON.stringify(processes, null, 2));
+      return processes;
     };
     try {
-      directory = (await onHost('d=$(mktemp -d ~/dsh-sleep-XXXXXX) && cd "$d" && pwd -P')).trim();
-      assert.match(directory, /^\/[^\s']+\/dsh-sleep-[A-Za-z0-9]+$/, 'the directory the test made on the host: ' + directory);
-      session = await withTimeout(runtime.create({ id: 'sleep-' + agentName, profile, agent: agentName, remotePath: directory, permission }), START_LIMIT_MS, 'starting the Session');
+      await fixture.setup();
+      const createAt = performance.now();
+      session = await fixture.run(() => runtime.create({ id, profile, agent: agentName, remotePath: fixture.workspace, remoteRuntimeDir: fixture.runtime, permission }));
+      const createMs = Math.round(performance.now() - createAt);
       session.subscribe(event => events.push(event), { replay: true });
       allowEveryPermission(session);
-      // The processes of this test are those whose command line carries the launch the facade sent.
-      marker = Buffer.from(JSON.stringify(buildDurableLaunchSpec({ profile, agent: agentName, remotePath: directory, remoteRuntimeDir: session.remoteRuntimeDir, agentPath: session.agentPath }).payload)).toString('base64');
-      record.steps.start = { sessionId: session.sessionId, permission: session.permissionMode, epoch: session.remoteExecution.epoch };
+      record.steps.start = { ms: createMs, sessionId: session.sessionId, permission: session.permissionMode, epoch: session.remoteExecution.epoch };
       const first = await withTimeout(session.prompt(`Remember the word ${word}. Reply with only OK.`), PROMPT_LIMIT_MS, 'the first prompt');
       assert.equal(first.stopReason, 'end_turn', 'the first prompt ended as ' + first.stopReason);
       const firstEvents = events.slice();
@@ -80,19 +82,37 @@ if (!target) {
       record.steps.firstPrompt = { text: said(firstEvents).slice(0, 1000), toolCalls: firstEvents.filter(event => event.type === 'tool_call').map(event => event.toolCallId) };
       await settle(() => session.status === 'ready' && !session.busy, 'the Session becoming idle');
       const before = await list('processes-before-hibernate.txt');
-      record.steps.before = { processes: before.processes.map(process => process.command.slice(0, 160)) };
+      record.steps.before = { processes: before, memory: await fixture.measureMemory() };
       // Hibernation: the owner's own act, confirmed through the helper before the record says so.
       const hibernatedAt = Date.now();
-      const hibernated = await withTimeout(session.hibernate(), 120000, 'hibernate');
+      let hibernated;
+      if (autonomous) {
+        const ownerId = session.remoteExecution.id;
+        assert.match(ownerId, /^[a-f0-9-]{36}$/);
+        const ownerDir = `${fixture.runtime}/durable-runs/${ownerId}`;
+        // In this path the last Host is detached and sends no hibernate RPC.
+        await runtime.detach(id, 'fixture-disconnect');
+        assert.equal(runtime.store.get(id).remoteExecution.sleeping, undefined);
+        let observedExit = false;
+        for (const deadline = Date.now() + 45_000; Date.now() < deadline;) {
+          const gotReceipt = (await onHost(`test -f "${ownerDir}/sleep.json" && echo yes || echo no`)).trim() === 'yes';
+          if (gotReceipt && !(await fixture.scan()).some(process => process.worker)) { observedExit = true; break; }
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        assert.equal(observedExit, true, 'the Linux owner retires with no Host hibernate call');
+        const discover = await runtime.resume(id, { wake: false });
+        assert.equal(discover.remoteExecution.sleeping, true);
+        hibernated = { ok: true, sleeping: true, headSeq: discover.eventSeq };
+        await runtime.detach(id, 'observed-autonomous-sleep');
+      } else hibernated = await withTimeout(fixture.run(() => session.hibernate()), 120000, 'hibernate');
       record.steps.hibernate = { ...hibernated, ms: Date.now() - hibernatedAt };
       assert.equal(hibernated.ok, true); assert.equal(hibernated.sleeping, true, 'the Host confirmed the owner is gone before it wrote sleeping');
       const sleeping = runtime.store.get(session.id).remoteExecution;
       assert.equal(sleeping.sleeping, true); assert.equal(sleeping.sleepHeadSeq, hibernated.headSeq);
       assert.equal(runtime.get(session.id), null, 'the Host holds no live facade of it any more');
-      assert.equal(runtime.store.get(session.id).detachedReason, 'hibernated', 'the record says why the Host let go');
+      assert.equal(runtime.store.get(session.id).detachedReason, autonomous ? 'observed-autonomous-sleep' : 'hibernated', 'the record says why the Host let go');
       // The owner's directory is under the remote runtime directory the launch named (lib/durable-launch.js).
-      // The shell does not expand a tilde inside quotes: $HOME stands in for it.
-      const runtimeDir = (session.remoteRuntimeDir || REMOTE_ACP_RUNTIME_DIR).replace(/^~\//, '$HOME/');
+      const runtimeDir = fixture.runtime;
       const sleep = JSON.parse(await onHost(`f="${runtimeDir}/durable-runs/${sleeping.id}/sleep.json"; test -f "$f" && cat "$f"`));
       record.steps.sleep = sleep;
       assert.equal(sleep.v, 1); assert.equal(sleep.id, sleeping.id); assert.equal(sleep.epoch, sleeping.sleepingEpoch); assert.equal(sleep.headSeq, sleeping.sleepHeadSeq);
@@ -101,10 +121,14 @@ if (!target) {
       assert.ok(Number.isSafeInteger(sleep.pidStart) && sleep.pidStart > 0, 'the record names when the owner process started, as a Linux host tells it');
       assert.equal((await onHost(`kill -0 ${sleep.pid} 2>/dev/null && echo alive || echo gone`)).trim(), 'gone', 'the owner process is gone');
       const after = await list('processes-after-hibernate.txt');
-      record.steps.after = { processes: after.processes.map(process => process.command.slice(0, 160)) };
+      record.steps.after = { processes: after, memory: await fixture.measureMemory() };
+      if (autonomous) {
+        assert.ok(record.steps.before.memory.pssKiB > 0, 'the isolated tree had measurable resident memory');
+        assert.deepEqual(record.steps.after.memory, { pssKiB: 0, unavailable: 0, processes: 0 });
+      }
       // The Agent's own process tree is released with the owner. A service an Agent keeps for itself beyond one
       // Session (Hermes' gateway, which exits on its own idle timer) is recorded here, not asserted.
-      record.steps.after.left = listing(after.processes);
+      assert.ok(after.every(process => !process.worker), 'the old worker is gone');
       // A facade asked not to wake finds the sleeping owner through the helper and does not start anything.
       const quiet = await runtime.resume(session.id, { wake: false });
       assert.equal(quiet.remoteExecution.sleeping, true); assert.equal(quiet.status, 'detached');
@@ -113,7 +137,7 @@ if (!target) {
       // The wake: a new owner, a new epoch, the same Agent session. Its journal is the Host's, replayed: nothing
       // of the first turn may be in it a second time, and no turn may be open before the person writes again.
       const wokenAt = Date.now();
-      const woken = await withTimeout(runtime.resume(session.id), START_LIMIT_MS, 'wake');
+      const woken = await withTimeout(fixture.run(() => runtime.resume(id)), START_LIMIT_MS, 'wake');
       // The facade's own journal, complete when the attach has replayed everything up to the Host's cursor.
       const wokenEvents = [];
       woken.subscribe(event => wokenEvents.push(event));
@@ -151,11 +175,17 @@ if (!target) {
         if (again.length < before.length) assert.deepEqual(again, before.slice(before.length - again.length), 'the replay is the tail of the first turn, in order');
       }
       assert.ok(count(replayed, 'text') <= count(firstEvents, 'text'), 'and no answer beyond those of the first turn');
-      const second = await withTimeout(woken.prompt('What word did I ask you to remember? Reply with only the word.'), PROMPT_LIMIT_MS, 'the second prompt');
+      const beforeSubmit = performance.now(); let firstTextMs = null;
+      const unwatch = woken.subscribe(event => {
+        if (firstTextMs === null && event.type === 'text' && typeof event.text === 'string' && event.text.trim()) firstTextMs = Math.round(performance.now() - beforeSubmit);
+      });
+      let second;
+      try { second = await withTimeout(woken.prompt('What word did I ask you to remember? Reply with only the word.'), PROMPT_LIMIT_MS, 'the second prompt'); }
+      finally { unwatch(); }
       assert.equal(second.stopReason, 'end_turn', 'the second prompt ended as ' + second.stopReason);
       const fresh = wokenEvents.slice(replayed.length);
       const answer = said(fresh);
-      record.steps.secondPrompt = { text: answer.slice(-1500), remembered: answer.toLowerCase().includes(word.toLowerCase()) };
+      record.steps.secondPrompt = { firstTextMs, text: answer.slice(-1500), remembered: answer.toLowerCase().includes(word.toLowerCase()) };
       assert.equal(record.steps.secondPrompt.remembered, true, 'the woken Agent did not remember the word: ' + answer.slice(-600));
       assert.equal(count(fresh, 'user_message'), 1, 'exactly the question of this turn');
       writeFileSync(join(evidence, 'woken-owner-events.ndjson'), wokenEvents.map(event => JSON.stringify(event)).join('\n') + '\n');
@@ -168,16 +198,14 @@ if (!target) {
       throw error;
     } finally {
       save();
-      try { await runtime.shutdown(); } catch {}
-      if (marker) {
-        const ended = await onHost(remoteScript({ marker, directory, directoryPattern: /^\/[^\s']+\/dsh-sleep-[A-Za-z0-9]+$/, kill: true }), 90000);
-        writeFileSync(join(evidence, 'processes-at-end.txt'), ended);
-        record.steps.end = { left: parseLeft(ended) };
-      }
-      if (directory) { await onHost(`rm -rf -- '${directory}'`).catch(() => {}); record.steps.directoryRemoved = (await onHost(`test -d '${directory}' && echo present || echo gone`).catch(() => 'unknown')).trim(); }
+      record.steps.cleanup = await fixture.cleanup({
+        close: () => !runtime.store.get(id) && !runtime.get(id) ? [] : [{ label: id, close: () => closeFixtureExecution(runtime, id, fixture) }],
+        dispose: () => runtime.shutdown(),
+      });
       ssh.shutdown();
       save();
       t.diagnostic('evidence: ' + evidence + ' outcome: ' + record.outcome);
+      assert.deepEqual(record.steps.cleanup.failures, [], 'durable fixture cleanup completed without errors');
     }
   });
 }

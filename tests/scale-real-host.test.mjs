@@ -3,6 +3,7 @@ import { markRenderChild, stopUnlessElectron } from './helpers/render-child.mjs'
 stopUnlessElectron('scale-real-host.test.mjs');
 
 import test from 'node:test';
+import { durableRealHostFixture, scopedDurableRuntimeFactory, fixtureCloseTargets } from './helpers/durable-real-host-fixture.mjs';
 import { realHostTest, REAL_HOST_LOCK_WAIT_MS } from './helpers/real-host-lock.mjs';
 
 // The test itself works on the real host and holds it while it runs (tests/helpers/real-host-lock.mjs); the wrapper
@@ -17,7 +18,6 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createNativeSession } from './helpers/native-session.mjs';
-import { REMOTE_ACP_RUNTIME_DIR } from '../lib/acp-transport.js';
 
 // Three remote conversations on one host — claude, codex and pi — with nothing faked: the real Host, runtime, SSH,
 // remote bootstrap, durable owners and Agents. Opt in by naming the host; the Agents are named here, not by
@@ -75,84 +75,22 @@ if (!installed && target) {
   // connection: a fresh connection to this host takes 2.4–8 s to set up, and that is not what is measured. What is
   // measured goes through the Host's own SSH, which the test does not touch.
   const controlPath = join(tmpdir(), 'scale-real-host-mux-' + process.pid);
-  const sshArgs = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=300', '-o', 'ControlPath=' + controlPath, `${target.user}@${target.host}`];
+  const sshArgs = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ControlMaster=auto', '-o', 'ControlPersist=300', '-o', 'ControlPath=' + controlPath, '-p', String(target.port || 22)];
   // A script run on the host, given through its stdin: no shell here or there reads it as a word.
   const onHost = (script, { timeoutMs = 60000 } = {}) => {
-    const result = spawnSync('ssh', [...sshArgs, 'sh -s'], { encoding: 'utf8', timeout: timeoutMs, input: script });
-    if (result.status !== 0) throw new Error('ssh to the host failed: ' + (result.stderr || result.stdout));
+    const result = spawnSync('ssh', [...sshArgs, '--', `${target.user}@${target.host}`, 'sh -s'], { encoding: 'utf8', timeout: timeoutMs, input: script });
+    if (result.status !== 0) throw new Error('ssh to the host failed: ' + (result.error?.message || result.stderr || result.stdout));
     return result.stdout;
   };
-  const closeConnection = () => { spawnSync('ssh', [...sshArgs, '-O', 'exit'], { encoding: 'utf8', timeout: 15000 }); rmSync(controlPath, { force: true }); };
-  const shellWord = value => "'" + value.replace(/'/g, "'\\''") + "'";
-  const ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/, FILE_NAME_PATTERN = /^[A-Za-z0-9._-]{1,120}$/;
-  // The processes of these executions on the host: a process holding a file in an execution's directory under
-  // `durable-runs` (the owner keeps its worker.log open for its whole life) or naming that directory on its command
-  // line, and every process descended from it (the Agent adapter and the Agent's own processes). Each line is
-  // `pid`, the execution id and the command line, apart by tabs. The command lines are read from /proc directly, and
-  // the open files are one pass of `find` by the link's target: a `readlink` per open file of every process — this
-  // host has hundreds of processes with thousands of files — took six seconds a scan, and a scan is made at every
-  // check that the owners have ended. (No command line is searched with `grep`, whose own command line would name
-  // the directory it was looking for.)
-  const processesScript = (ids) => {
-    ids.forEach(id => assert.match(id, ID_PATTERN));
-    return [
-      'ids=' + shellWord(ids.join(' ')),
-      'roots=""',
-      'for id in $ids; do',
-      '  for p in $(find /proc/[0-9]*/fd -lname "*/durable-runs/$id*" 2>/dev/null); do',
-      '    p=${p#/proc/}; pid=${p%%/*}',
-      '    case " $roots " in *" $pid:"*) continue;; esac',
-      '    roots="$roots $pid:$id"',
-      '  done',
-      'done',
-      'for d in /proc/[0-9]*; do',
-      '  pid=${d#/proc/}; case " $roots " in *" $pid:"*) continue;; esac',
-      '  c=""; IFS= read -r c 2>/dev/null < "$d/cmdline"',
-      '  for id in $ids; do case "$c" in *"/durable-runs/$id"*) roots="$roots $pid:$id"; break;; esac; done',
-      'done',
-      'all=""; for e in $roots; do all="$all ${e%%:*}"; done',
-      'front="$roots"',
-      'while [ -n "$front" ]; do',
-      '  next=""',
-      '  for e in $front; do',
-      '    printf "%s\t%s\t" "${e%%:*}" "${e##*:}"; c=""; IFS= read -r c 2>/dev/null < "/proc/${e%%:*}/cmdline"; printf "%s\n" "$c"',
-      '  done',
-      '  for d in /proc/[0-9]*; do',
-      '    cid=${d#/proc/}; case " $all " in *" $cid "*) continue;; esac',
-      '    state=""; st=""; IFS= read -r st 2>/dev/null < "$d/stat"; rest=${st##*) }; state=${rest%% *}; rest=${rest#* }; ppid=${rest%% *}',
-      '    [ "$state" = Z ] && continue',
-      '    for e in $front; do if [ "${e%%:*}" = "$ppid" ]; then next="$next $cid:${e##*:}"; all="$all $cid"; break; fi; done',
-      '  done',
-      '  front="$next"',
-      'done',
-      'echo scan-done',
-    ].join('\n') + '\n';
-  };
-  // What this test created on the host: everything named after the three executions under `durable-runs` — the
-  // directory itself and every copy a wake, a recreate or a recovery sets aside beside it (`.slept-*`, `.recreated-*`,
-  // `.recovery-*`, `.interrupted-*`, the locks; lib/durable-launch.js) — and the file it read. Says what it left, if
-  // anything. An execution id is a UUID, so nothing of anyone else's begins with it.
-  const cleanupScript = (ids, fileName) => {
-    ids.forEach(id => assert.match(id, ID_PATTERN)); assert.match(fileName, FILE_NAME_PATTERN);
-    return [
-      'runs=' + shellWord(REMOTE_ACP_RUNTIME_DIR.replace(/^~\//, '$HOME/') + '/durable-runs'),
-      ...ids.map(id => 'rm -rf -- "$runs/' + id + '"*'),
-      'rm -f -- "$HOME/' + fileName + '"',
-      ...ids.map(id => 'for left in "$runs/' + id + '"*; do [ -e "$left" ] && echo "left $left"; done'),
-      '[ -e "$HOME/' + fileName + '" ] && echo "left-file ' + fileName + '"',
-      'echo cleanup-done',
-    ].join('\n') + '\n';
-  };
-  // Ends what is left of these executions, by the pids the scan attributed to them, when asking the Host to end
-  // the conversations did not (an owner still awake after a failed round). Nothing else is named.
-  const killScript = (pids, signal) => { pids.forEach(pid => assert.ok(Number.isSafeInteger(pid) && pid > 1, 'a pid of this test\'s executions')); return 'kill -' + signal + ' ' + pids.join(' ') + ' 2>/dev/null; echo kill-sent\n'; };
+  const closeConnection = () => { spawnSync('ssh', [...sshArgs, '-O', 'exit', '--', `${target.user}@${target.host}`], { encoding: 'utf8', timeout: 15000 }); rmSync(controlPath, { force: true }); };
   const percentile = (list, fraction) => { const sorted = [...list].sort((a, b) => a - b), position = (sorted.length - 1) * fraction; return sorted[Math.floor(position)] + (sorted[Math.ceil(position)] - sorted[Math.floor(position)]) * (position - Math.floor(position)); };
   const describe = (list) => list.length ? list.join(', ') + ' ms (p50 ' + Math.round(percentile(list, 0.5)) + ', p95 ' + Math.round(percentile(list, 0.95)) + ', max ' + Math.max(...list) + ')' : 'no sample';
 
   hostTest(NAME, { timeout: TEST_LIMIT_MS }, async t => {
     const beganAt = Date.now();
     const directory = mkdtempSync(join(tmpdir(), 'scale-real-host-'));
-    const fileName = 'dsh-scale-1mib-' + process.pid + '-' + beganAt + '.txt';
+    const fileName = 'scale-1mib.txt';
+    const fixture = durableRealHostFixture({ onHost, localDirectory: directory });
     const samples = {}, steps = {}, loads = {}, logs = [];
     const record = (name, ms) => { (samples[name] ||= []).push(Math.round(ms)); return ms; };
     // When each phase began and ended, in ms since the test began: what says where the time of the whole file went.
@@ -171,51 +109,26 @@ if (!installed && target) {
     // what is measured; recorded under `name` and answered as `{ value, ms }`.
     const measure = async (name, work, from = Date.now()) => { const value = await work(); const ms = Date.now() - from; record(name, ms); return { value, ms }; };
     const waitFor = async (read, what, limitMs, everyMs = 500) => { const deadline = Date.now() + limitMs; while (!read() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, everyMs)); assert.ok(read(), what + ' in time'); };
-    // Each round trip to the host is timed too: it is a fresh SSH connection (no multiplexed socket), and there is one per
-    // load, scan and check.
+    // Fixture load and scan round trips use the separate multiplexed connection.
     const timedHost = (name, script, options) => { const from = Date.now(); const out = onHost(script, options); record(name, Date.now() - from); return out; };
     const load = async name => { const [one, five, fifteen] = timedHost('ssh.load', 'cat /proc/loadavg\n').trim().split(/\s+/); loads[name] = { one: +one, five: +five, fifteen: +fifteen }; };
-    const executionIds = []; const conversations = [];
-    // The processes of these executions on the host now; none are looked for before the first owner exists.
-    const scan = () => executionIds.length ? timedHost('scan', processesScript(executionIds), { timeoutMs: 90000 }).split('\n').filter(line => line && line !== 'scan-done').map(line => { const [pid, id, ...cmd] = line.split('\t'); return { pid: Number(pid), id, cmd: cmd.join('\t').slice(0, 160) }; }) : [];
-    let host = null, cleaned = false;
-    // Everything this test created, in the order that leaves nothing behind: the owners are asked to end, the Host is
-    // let go, then the host's directories and file go, then the local directory. Safe to run twice.
-    const cleanup = async () => {
-      if (cleaned) return; cleaned = true;
+    const conversations = [], nativeIds = [];
+    const scan = () => measure('scan', () => fixture.scan()).then(({ value }) => value);
+    let host = null, cleanupTask;
+    const cleanup = () => cleanupTask ||= (async () => {
       const cleanupBegan = Date.now();
-      for (const c of conversations) {
-        const stored = host ? host.runtime.store.get(c.id) : null;
-        const from = Date.now();
-        // A sleeping owner's process is gone by the time its record says so (lib/durable-session.js hibernate): there is
-        // nothing to ask, and asking the Host to close it is a path this test found failing (see the note it writes).
-        const sleeping = stored?.remoteExecution?.sleeping === true && !host.runtime.get(c.id);
-        if (host && sleeping) { (steps.closeFailures ||= []).push(c.agent + ' was asleep: its owner process is gone, nothing was asked of the Host'); continue; }
-        try { if (host && (host.runtime.get(c.id) || stored && stored.status !== 'closed' && stored.remoteExecution?.taskStatus !== 'closed')) { await host.api.acpClose({ confirm: true, id: c.id, dshSessionId: c.dshSessionId }); record('cleanup.close.' + c.agent, Date.now() - from); } }
-        catch (failure) { (steps.closeFailures ||= []).push(c.agent + ' after ' + (Date.now() - from) + ' ms: ' + (failure?.code || '') + ' ' + (failure?.message || failure)); }
-      }
-      if (host) await host.dispose().catch(() => {});
-      // What the Host did not end: asked to end, then made to, and what remained is written down.
-      if (executionIds.length) {
-        try {
-          let left = scan();
-          if (left.length) {
-            onHost(killScript(left.map(p => p.pid), 'TERM'));
-            await waitFor(() => (left = scan().length) === 0, 'the remaining processes ending', 10_000, 1000).catch(() => {});
-            if (left.length) { onHost(killScript(scan().map(p => p.pid), 'KILL')); await new Promise(resolve => setTimeout(resolve, 2000)); }
-            steps.leftAfterKill = scan();
-          }
-        } catch (failure) { steps.leftAfterKill = ['failed: ' + (failure?.message || failure)]; }
-      }
-      if (executionIds.length) {
-        try { steps.cleanup = onHost(cleanupScript(executionIds, fileName)).trim().split('\n'); } catch (failure) { steps.cleanup = ['failed: ' + (failure?.message || failure)]; }
-      }
-      rmSync(directory, { recursive: true, force: true });
-      closeConnection();
-      steps.cleanupMs = Date.now() - cleanupBegan;
-    };
-    t.after(() => cleanup());
+      try {
+        steps.cleanup = await fixture.cleanup({ close: () => fixtureCloseTargets(host, nativeIds, fixture), dispose: () => host?.dispose() });
+        t.diagnostic('durable fixture cleanup: ' + JSON.stringify(steps.cleanup));
+        if (!steps.cleanup.removed) t.diagnostic('preserved local fixture: ' + directory);
+        assert.deepEqual(steps.cleanup.failures, [], 'durable fixture cleanup completed without errors');
+        assert.equal(steps.cleanup.removed, true, 'the isolated fixture was removed');
+        rmSync(directory, { recursive: true, force: true });
+      } finally { closeConnection(); steps.cleanupMs = Date.now() - cleanupBegan; }
+    })();
+    t.after(async () => { if (!cleanupTask) await cleanup(); });
     try {
+      await fixture.setup();
       await load('before');
       const cpus = Number(timedHost('ssh.nproc', 'nproc\n').trim());
       mark('hostSetupBegan');
@@ -230,11 +143,11 @@ if (!installed && target) {
         logger: root.logger }, 5, 100);
       await list.initialize();
       await root.plugin(fsModule.LocalFileSystem, { cwd: directory });
-      const remoteRoot = target.remoteRoot || target.remotePath || '~';
+      const remoteRoot = fixture.workspace;
       const profile = { id: 'real', name: target.name || target.host, host: target.host, user: target.user, port: target.port || 22, authMethod: target.authMethod || 'kerberos', keyPath: '', proxyJump: '', remoteRoot };
       const registry = await mountNativeWorkspaces(root, directory);
       const shell = await registry.create(mirror, 'remote');
-      const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: remoteRoot, mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: CONVERSATIONS[0].agent, permission: CONVERSATIONS[0].permission } }] };
+      const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'real', title: 'real host', remotePath: remoteRoot, mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: CONVERSATIONS[0].agent, permission: CONVERSATIONS[0].permission, remoteRuntimeDir: fixture.runtime } }] };
       const buildConfig = () => configModule.Config(raw);
       root.provide('profileContext', { dir: directory });
       // Host preferences are saved through the profile config editor, as the settings page does: here into the same configuration.
@@ -248,23 +161,24 @@ if (!installed && target) {
       const pluginContext = root.extend({ fiber: Object.assign(Object.create(root.fiber), { entry: { id: 'scale-real-host-entry' } }), logger: recorder });
       steps.loggerKept = pluginContext.logger === recorder;
       const startHost = () => measure('start.host', () => hostModule.createHost(pluginContext, buildConfig(), {
+        runtimeFactory: scopedDurableRuntimeFactory(fixture),
         sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
         kerberosManagerFactory: () => ({ state: () => ({ enabled: true, managed: false, supported: true, phase: 'ready', credential: 'external' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }),
       }));
       // This Host is built with one wake permit per host, the setting before 3.0.0-rc.163, to measure both against each other.
       raw.ownerSleep = { ...(raw.ownerSleep || {}), wakeConcurrencyPerHost: 1 };
-      host = (await startHost()).value;
+      host = (await fixture.run(startHost)).value;
       mark('hostReady');
       assert.equal(host.configuration.snapshot().ownerSleep.wakeConcurrencyPerHost, 1, 'the Host starts with one wake permit per host');
 
       // Three conversations, one Agent each, started one after the other: a cold start is not what is measured here.
       for (const [index, c] of CONVERSATIONS.entries()) {
         const { value: native } = await measure('start.native.' + c.agent, () => createNativeSession(root, 'scale-real-host-' + c.agent, { workspace: shell, meta: { cwd: mirror } }));
+        nativeIds.push(native.id);
         await measure('start.backend.' + c.agent, () => host.api.selectSessionBackend({ sessionId: native.id, backend: { type: c.agent, permission: c.permission } }));
-        const { value: started } = await measure('start.cold.' + c.agent, () => host.api.acpStart({ dshSessionId: native.id }));
+        const { value: started } = await measure('start.cold.' + c.agent, () => fixture.run(() => host.api.acpStart({ dshSessionId: native.id })));
         assert.equal(started.session.status, 'ready', c.agent + ' started');
         assert.ok(started.session.remoteExecution?.id, c.agent + ' names its execution');
-        executionIds.push(started.session.remoteExecution.id);
         conversations.push({ ...c, dshSessionId: native.id, id: started.session.id, execution: started.session.remoteExecution.id, index });
       }
       mark('conversationsStarted');
@@ -285,13 +199,13 @@ if (!installed && target) {
       mark('turnsDone');
       // The processes of these three executions, as the end of the test looks for them: each owner is found by its
       // execution directory, which is what makes finding none of them later mean something.
-      steps.processesWhileRunning = scan();
-      for (const c of conversations) assert.ok(steps.processesWhileRunning.some(p => p.id === c.execution), 'the processes of ' + c.agent + ' are found by its execution directory while it runs');
+      steps.processesWhileRunning = await scan();
+      assert.equal(steps.processesWhileRunning.filter(p => p.worker).length, conversations.length, 'one worker for each of these conversations');
       mark('scanned');
 
       // A 1 MiB text file of the workspace, read over the raw read path every displayed image takes (lib/file-stream.js):
       // a text file, because the files API hands binary back only as a flag, while the bytes travel the same way.
-      timedHost('ssh.file', 'head -c 1048576 /dev/zero | tr "\\0" a > "$HOME/' + fileName + '"\n');
+      timedHost('ssh.file', `head -c 1048576 /dev/zero | tr '\\0' a > '${fixture.workspace}/${fileName}'`);
       const readFile = (name, from) => measure(name, async () => {
         const read = await host.api.sessionFiles({ sessionId: conversations[0].dshSessionId, action: 'read', path: fileName });
         assert.equal(read.content?.length, 1048576, 'the whole file came back');
@@ -311,7 +225,7 @@ if (!installed && target) {
         for (const c of conversations) await measure('detach.attachRound', () => host.runtime.detach(c.id, 'scale-measure'));
         assert.ok(conversations.every(c => host.runtime.get(c.id) === null), 'the Host holds no facade of the three');
         const begun = Date.now(); const order = [];
-        const attaches = conversations.map(c => measure('open.attach', () => host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId }), begun).then(result => { order.push(c.agent); return result; }));
+        const attaches = conversations.map(c => measure('open.attach', () => fixture.run(() => host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId })), begun).then(result => { order.push(c.agent); return result; }));
         const read = readDuring('file.read.1MiB.duringAttach', begun);
         const [results, readResult] = await Promise.all([Promise.all(attaches), read]);
         results.forEach((result, i) => assert.equal(result.value.session?.status, 'ready', conversations[i].agent + ' attached again'));
@@ -349,7 +263,7 @@ if (!installed && target) {
         let results, readResult;
         try {
           const begun = Date.now(); const order = [];
-          const wakes = conversations.map(c => measure('open.wake' + label, () => host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId }), begun).then(result => { order.push(c.agent); ((steps['wakeTimes' + label] ||= {})[c.agent] = result.ms); return result; }));
+          const wakes = conversations.map(c => measure('open.wake' + label, () => fixture.run(() => host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId })), begun).then(result => { order.push(c.agent); ((steps['wakeTimes' + label] ||= {})[c.agent] = result.ms); return result; }));
           const read = readDuring('file.read.1MiB.duringWake' + label, begun);
           [results, readResult] = await Promise.all([Promise.all(wakes), read]);
           steps['wake' + label] = { perHost, order, eachMs: Object.fromEntries(conversations.map((c, i) => [c.agent, results[i].ms])), totalMs: Date.now() - begun, readMs: readResult.ms, ...(readResult.failed ? { readFailed: true } : {}) };
@@ -371,18 +285,25 @@ if (!installed && target) {
       steps.firstReported = (await firstHost.api.hostMetrics({ sessionId: conversations[0].dshSessionId })).latency;
       await measure('close.host', () => firstHost.dispose());
       raw.ownerSleep = { ...(raw.ownerSleep || {}), wakeConcurrencyPerHost: 2 };
-      host = (await startHost()).value;
+      host = (await fixture.run(startHost)).value;
       assert.equal(host.configuration.snapshot().ownerSleep.wakeConcurrencyPerHost, 2, 'the Host started again with two wake permits per host');
       // The conversations are attached again as a page opening them would: that wakes them, and gives the Host their facades.
-      for (const c of conversations) { const attached = await host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId }); assert.equal(attached.ok, true, c.agent + ' attached again'); }
+      for (const c of conversations) { const attached = await fixture.run(() => host.api.acpResume({ id: c.id, dshSessionId: c.dshSessionId })); assert.equal(attached.ok, true, c.agent + ' attached again'); }
       for (let round = 1; round <= WAKE_ROUNDS_AT_TWO; round++) await wakeRound('.perHost2', 2);
       t.diagnostic('second Host: ' + JSON.stringify({ setting: host.configuration.snapshot().ownerSleep.wakeConcurrencyPerHost, permits: host.ownerGovernor.metrics().wake_permits, openWake: (await host.api.hostMetrics({ sessionId: conversations[0].dshSessionId })).latency['open.wake'] }));
 
       // The end of the three conversations: each owner is asked to end, and nothing of theirs is left on the host.
-      for (const c of conversations) await measure('close.' + c.agent, () => host.api.acpClose({ confirm: true, id: c.id, dshSessionId: c.dshSessionId }));
+      for (const target of fixtureCloseTargets(host, nativeIds, fixture)) {
+        const agentName = conversations.find(c => c.id === target.label)?.agent || target.label;
+        const closed = await measure('close.' + agentName, () => fixture.run(target.close));
+        assert.equal(closed.value?.closed, true, agentName + ' closed');
+      }
       mark('closed');
-      const exitedAt = Date.now(); let left = scan().length;
-      await waitFor(() => (left = scan().length) === 0, 'the three owners ending', EXIT_LIMIT_MS, 2000);
+      const exitedAt = Date.now(); let left;
+      do {
+        left = (await scan()).length;
+        if (left) await new Promise(resolve => setTimeout(resolve, 2000));
+      } while (left && Date.now() - exitedAt < EXIT_LIMIT_MS);
       steps.exit = { ms: Date.now() - exitedAt };
       mark('ownersGone');
       assert.equal(left, 0, 'no process of the three executions is left on the host');
@@ -409,7 +330,7 @@ if (!installed && target) {
         for (const [name, list] of Object.entries(samples)) t.diagnostic(name + ': ' + describe(list));
         for (const [name, value] of Object.entries(loads)) t.diagnostic('host load (' + name + '), 1/5/15 min: ' + value.one + ' ' + value.five + ' ' + value.fifteen);
         for (const [name, step] of Object.entries(steps)) if (name !== 'processesWhileRunning') t.diagnostic('step ' + name + ': ' + JSON.stringify(step));
-        t.diagnostic('processes of the three executions, found by execution directory while they ran: ' + (steps.processesWhileRunning || []).map(p => p.id.slice(0, 8) + ' ' + p.cmd.slice(-60)).join(' ; '));
+        t.diagnostic('processes of the three executions, found by execution directory while they ran: ' + JSON.stringify(steps.processesWhileRunning || []));
         t.diagnostic('Host log lines at warn/error: ' + logs.length + (logs.length ? ' — ' + [...new Set(logs.map(line => line.level + ' ' + line.text.slice(0, 200)))].join(' | ') : ''));
         t.diagnostic('evidence: ' + evidence);
       }
@@ -422,6 +343,6 @@ if (!installed && target) {
     const wakes = Object.keys(samples).filter(name => name.startsWith('open.wake')).flatMap(name => samples[name]);
     assert.ok(wakes.length === conversations.length * (WAKE_ROUNDS + WAKE_ROUNDS_AT_TWO) && percentile(wakes, 0.5) < 60_000, 'every wake is timed and waking stays well under a minute: ' + describe(wakes));
     for (const name of ['file.read.1MiB.quiet', 'file.read.1MiB.duringAttach', 'file.read.1MiB.duringWake']) assert.ok(samples[name]?.length && samples[name].every(ms => ms < READ_LIMIT_MS), name + ' stays well under half a minute: ' + describe(samples[name] || []) + (steps.readFailures?.[name] ? ' — ' + JSON.stringify(steps.readFailures[name]) : ''));
-    assert.deepEqual(steps.cleanup.filter(line => line !== 'cleanup-done'), [], 'nothing of this test is left on the host');
+    assert.equal(steps.cleanup.removed, true, 'the isolated fixture was removed');
   });
 }
