@@ -261,7 +261,7 @@ if (installed && uiDeps) {
   const { act } = await import('react');
   const { locale } = await import('../src/client/shared.js');
   const { messages: furnaceMessages } = await import('../src/client/furnace-messages.js');
-  const { installFurnace, FurnaceIcon, withAlpha } = await import('../src/client/furnace.js');
+  const { installFurnace, FurnaceIcon, withAlpha, placeChartTooltip } = await import('../src/client/furnace.js');
   const { default: baseMessages } = await import('../src/client/zh.js');
   const table = { ...baseMessages, ...furnaceMessages.zh };
   locale.t = (key, params) => { const template = table[key] ?? key; return params ? template.replace(/\{(\w+)\}/g, (match, name) => name in params ? String(params[name]) : match) : template; };
@@ -458,6 +458,14 @@ if (installed && uiDeps) {
     assert.equal(tokenChart.options.scales.y1.ticks.callback(900), '900');
     assert.equal(tokenChart.options.plugins.tooltip.callbacks.title([{ dataIndex: 6 }]), '今天');
     assert.equal(tokenChart.options.plugins.tooltip.callbacks.label({ dataset: { label: '输入 Token' }, raw: 800 }), '输入 Token · 800');
+    for (const chart of [activity, sessions, daily, tokenChart]) {
+      assert.equal(chart.options.plugins.tooltip.enabled, false, 'Chart.js does not paint its own canvas tooltip');
+      assert.equal(typeof chart.options.plugins.tooltip.external, 'function', 'the page raises its own DOM tooltip');
+    }
+    assert.match(furnaceCss, /\.rssh-fx-tooltip \{[^}]*position: fixed/, 'the chart tooltip is positioned against the viewport');
+    assert.match(furnaceCss, /\.rssh-fx-tooltip \{[^}]*background: var\(--dsw-alias-bg-layer-2\)/, 'the chart tooltip uses the theme surface, not a fixed dark box');
+    assert.match(furnaceCss, /\.rssh-fx-tooltip \{[^}]*max-width: min\(320px, calc\(100vw - 24px\)\)/, 'long titles stay inside the viewport');
+    assert.match(furnaceCss, /\.rssh-fx-tooltip-row \{[^}]*grid-template-columns: 8px minmax\(0, 1fr\) auto/, 'rows align swatch, label and value');
     assert.equal($('.rssh-fx-token-chart').getAttribute('aria-label'), 'Token 消耗 · 7 天');
     activity.resize(1100, 48); daily.resize(1100, 232); tokenChart.resize(1100, 232); // Chart.js needs a size to run its draw pass and canvas-label plugins
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.textContent), ['claude', 'codex']);
@@ -872,6 +880,82 @@ if (installed && uiDeps) {
     assert.notEqual(after, before, 'the theme event rebuilds the chart so new theme colours are read');
     assert.equal(after?.config.type, 'matrix');
     assert.deepEqual(after.data.datasets[0].data.map(hour => hour.v), [0, 0, 0, 0, 0, 5, 7]);
+  });
+
+  test('chart tooltip placement stays above the plot, flips below when needed and stays in the viewport', () => {
+    const base = { width: 160, height: 80, viewportWidth: 1000, viewportHeight: 700 };
+    assert.deepEqual(placeChartTooltip({ ...base, x: 400, plotTop: 200, plotBottom: 400 }), { left: 320, top: 110, placement: 'top', arrowX: 80 });
+    assert.deepEqual(placeChartTooltip({ ...base, x: 10, plotTop: 200, plotBottom: 400 }), { left: 8, top: 110, placement: 'top', arrowX: 12 });
+    assert.deepEqual(placeChartTooltip({ ...base, x: 990, plotTop: 200, plotBottom: 400 }), { left: 832, top: 110, placement: 'top', arrowX: 148 });
+    assert.deepEqual(placeChartTooltip({ ...base, x: 400, plotTop: 50, plotBottom: 250 }), { left: 320, top: 260, placement: 'bottom', arrowX: 80 });
+    assert.deepEqual(placeChartTooltip({ ...base, viewportHeight: 150, x: 400, plotTop: 40, plotBottom: 120 }), { left: 320, top: 8, placement: 'top', arrowX: 80 });
+  });
+
+  test('chart tooltips are theme cards above the chart, with aligned rows and a colour swatch', async t => {
+    const app = harness({ answers: { overviewSnapshot: snapshot(), overviewHostMetrics: { ok: true, reason: 'busy', metrics: null } } });
+    app.panelInfo.set({ activePanelId: PANEL_ID });
+    const page = await mount(React.createElement(app.Page));
+    t.after(() => page.unmount());
+    await settle(); await settle(); await settle();
+    const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
+    const sessions = chartOf('.rssh-fx-donut', tile('sessions'));
+    sessions.canvas.getBoundingClientRect = () => ({ left: 100, top: 200, width: 52, height: 52, right: 152, bottom: 252 });
+    await act(async () => {
+      sessions.options.plugins.tooltip.external({ chart: sessions, tooltip: {
+        opacity: 1, title: ['codex'], body: [{ lines: ['1 · 25%'], colors: [{ backgroundColor: '#16a34a' }] }], caretX: 26, caretY: 26 } });
+    });
+    await settle(); await settle();
+    const ringTip = $('.rssh-fx-tooltip');
+    assert.ok(ringTip, 'the ring raises a DOM tooltip');
+    assert.equal(ringTip.getAttribute('role'), 'tooltip');
+    assert.equal(ringTip.getAttribute('popover'), 'manual', 'the tooltip can be raised into the top layer');
+    assert.equal(ringTip.dataset.placement, 'top', 'the ring tooltip sits above the ring, not over it');
+    assert.equal(text('.rssh-fx-tooltip-title', ringTip), 'codex');
+    assert.deepEqual($$('.rssh-fx-tooltip-row', ringTip).map(row => [text('.rssh-fx-tooltip-label', row), text('.rssh-fx-tooltip-value', row)]), [['1', '25%']]);
+    assert.notEqual($('.rssh-fx-tooltip-swatch', ringTip).style.background, '', 'the Agent colour is carried by the row');
+    await act(async () => {
+      sessions.options.plugins.tooltip.external({ chart: sessions, tooltip: { opacity: 0, title: [], body: [] } });
+    });
+    await settle();
+    assert.equal($('.rssh-fx-tooltip'), null, 'leaving the ring puts the tooltip away');
+
+    const token = chartOf('.rssh-fx-token-chart');
+    token.canvas.getBoundingClientRect = () => ({ left: 80, top: 400, width: 800, height: 232, right: 880, bottom: 632 });
+    token.chartArea = { left: 40, right: 780, top: 10, bottom: 200 };
+    await act(async () => {
+      token.options.plugins.tooltip.external({ chart: token, tooltip: {
+        opacity: 1, title: ['12/23'], caretX: 300, caretY: 100,
+        body: [
+          { lines: ['输入 Token · 2.6M'], colors: [{ backgroundColor: '#2f66f5' }] },
+          { lines: ['输出 Token · 736.9K'], colors: [{ backgroundColor: '#2fa86a' }] },
+          { lines: ['缓存读取（右轴） · 191.1M'], colors: [{ backgroundColor: '#f0a020' }] }
+        ] } });
+    });
+    await settle(); await settle();
+    const tokenTip = $('.rssh-fx-tooltip');
+    assert.ok(tokenTip, 'the Token chart raises a DOM tooltip');
+    assert.equal(tokenTip.dataset.placement, 'top', 'the chart tooltip sits above the plot, not over the bars');
+    assert.equal(text('.rssh-fx-tooltip-title', tokenTip), '12/23');
+    assert.deepEqual($$('.rssh-fx-tooltip-row', tokenTip).map(row => [text('.rssh-fx-tooltip-label', row), text('.rssh-fx-tooltip-value', row)]),
+      [['输入 Token', '2.6M'], ['输出 Token', '736.9K'], ['缓存读取（右轴）', '191.1M']]);
+    assert.equal($$('.rssh-fx-tooltip-swatch', tokenTip).length, 3);
+    await act(async () => {
+      token.options.plugins.tooltip.external({ chart: token, tooltip: { opacity: 0, title: [], body: [] } });
+    });
+    await settle();
+    await act(async () => {
+      token.resize(1100, 232);
+      token.tooltip.setActiveElements([{ datasetIndex: 0, index: 6 }, { datasetIndex: 1, index: 6 }, { datasetIndex: 2, index: 6 }], { x: 0, y: 0 });
+    });
+    await settle(); await settle();
+    const liveTip = $('.rssh-fx-tooltip');
+    assert.ok(liveTip, 'a real Chart.js active element raises the page tooltip');
+    assert.equal(text('.rssh-fx-tooltip-title', liveTip), '今天');
+    assert.deepEqual($$('.rssh-fx-tooltip-row', liveTip).map(row => [text('.rssh-fx-tooltip-label', row), text('.rssh-fx-tooltip-value', row)]),
+      [['输入 Token', '800'], ['输出 Token', '200'], ['缓存读取（右轴）', '900']]);
+    await act(async () => { window.dispatchEvent(new window.Event('scroll')); });
+    await settle();
+    assert.equal($('.rssh-fx-tooltip'), null, 'scrolling withdraws the tooltip before its anchor moves');
   });
 
   test('last activity reads in minutes below an hour and in days once 24 hours pass', async t => {
