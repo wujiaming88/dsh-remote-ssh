@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.216 — Treat a failed steering result as queued, and steer by default on Codex
+
+**Symptom.** On a Codex review turn (Codex marks `review` and `compact` turns as not steerable), 「立即发送」 returned the adapter's `{outcome:"failed"}`. The plugin treated every result other than `injected`/`promptRequired` as unknown, set `steeringUncertain`, froze the session, and showed “上次立即发送的结果未知，消息仍在队列中”. The message stayed queued, but the person could not retry, send new messages or let the queue drain. Separately, Codex sessions defaulted to queueing on Enter while Codex CLI steers by default.
+
+**What changed.** `AcpSession._steer` now recognizes the adapter's explicit `failed` result as a definite non-injection: it returns `{outcome:"failed", steering:false}` without setting `steeringUncertain`; the message remains queued, the running turn continues, and the queue drains after that turn. Truly unknown results (thrown errors, timeouts, lost ACKs or unrecognized outcomes) still freeze admission/drain as before. On the client, `failed` maps to `steering_failed`: 「立即发送」 on a queued message now says “无法立即发送，消息仍在队列中。”, and a direct steer keeps the draft and says “无法立即发送，消息已保留。”. For Codex sessions with steering support, plain Enter now steers and Cmd/Ctrl+Enter queues, matching Codex CLI's steer-by-default; other Agents keep the DSH `busyEnter` preference. `GUIDE.md` and `docs/MESSAGE_DELIVERY.md` were updated.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, all five Agent loop keys, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2768 tests: 2768 passed, 0 failed, 0 skipped**. Focused queue/steering, runtime-regression, client and Host tests passed; all added or changed source lines were covered in the focused coverage run. The reported Codex owner (`2088e166-bbb1-4ee9-87fd-f5884c93d5ac`) was still running its original turn with `steeringUncertain: true`; this release does not clear that already-frozen owner, so that conversation still needs to be ended and rebuilt (or reopened as a new conversation).
+
 ## 3.0.0-rc.215 — Name the session connection in reconnect notices, not the host's SSH connection
 
 **Symptom.** While a remote conversation was reconnecting, the header still showed live host readings (CPU, memory, disk and latency), while the notice below said “连接已断开，正在重连” and “正在建立到开发机的 SSH 连接”. That read as one contradictory connection. The header readings are actually taken over an independent SSH connection; the notice was about the durable session owner link, but called it the SSH connection to the host.
