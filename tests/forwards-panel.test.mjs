@@ -858,10 +858,10 @@ if (!installed || !uiDeps) {
       assert.equal(detail('1 个子 Agent'), '运行中：review the cache');
       assert.equal(detail('1 个后台任务'), '运行中：tidy the docs');
       // Each part of the host carries its own amounts; a part carries nothing of another's.
-      assert.equal(detail('CPU 7%'), 'CPU 7%\n8 核\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。');
-      assert.equal(detail('内存 38%'), '内存 38%\n内存已用 6.1 GB / 16 GB\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。');
-      assert.equal(detail('磁盘 61%'), '磁盘 61%\n磁盘已用 305 GB / 500 GB\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。');
-      assert.match(detail('延迟'), /^远端主机往返延迟：\d+ ms（通过 SSH 执行一次空命令测得）\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。$/);
+      assert.equal(detail('CPU 7%'), 'CPU 7%\n8 核\n远端主机状态与延迟，独立 SSH 连接每 10 秒读取。');
+      assert.equal(detail('内存 38%'), '内存 38%\n内存已用 6.1 GB / 16 GB\n远端主机状态与延迟，独立 SSH 连接每 10 秒读取。');
+      assert.equal(detail('磁盘 61%'), '磁盘 61%\n磁盘已用 305 GB / 500 GB\n远端主机状态与延迟，独立 SSH 连接每 10 秒读取。');
+      assert.match(detail('延迟'), /^远端主机往返延迟：\d+ ms\n远端主机状态与延迟，独立 SSH 连接每 10 秒读取。$/);
       const time = facts().find(fact => isTime(fact.getAttribute('aria-label') || ''));
       assert.match(time.textContent, /^5 分钟前$/, 'the header says how long ago; not also when it was created');
       assert.equal(time.getAttribute('aria-label'), '最近活动 5 分钟前', 'said in full to what cannot see the clock');
