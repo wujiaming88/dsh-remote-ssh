@@ -145,3 +145,25 @@ test('an Agent-reported user message outside any turn is kept as before on a fre
   controller.prompts.length = 0;
   await session.dispose();
 });
+
+test('TRAE message ids are per turn: a reused msg_0 after a new prompt is new work, not replay', async t => {
+  const f = fixture(t), base = { ...f.base, agent: 'traecli' };
+  const first = f.create(), original = new AcpSession({ ...base, connectImpl: () => first });
+  await original.start();
+  original._emitUpdate(chunk('old answer', 'msg_0'), { sessionId: 'remote-1' });
+  const history = { events: original.events.slice(), lastSeq: original.eventSeq };
+  await original.dispose();
+  const replay = f.create(true), resumed = new AcpSession({ ...base, resumeSessionId: 'remote-1', history, connectImpl: () => replay });
+  const starting = resumed.start();
+  const before = resumed.events.length;
+  resumed._emitUpdate(chunk('old answer', 'msg_0'), { sessionId: 'remote-1' });
+  await tick(); replay.readyGate.resolve(READY); await starting;
+  assert.equal(resumed.events.slice(before).filter(event => event.type === 'text').length, 0, 'the answer replayed during resume is not written');
+  const prompt = resumed.prompt('What was the codeword?', { requestId: 'request-2' }); prompt.catch(() => {});
+  await tick();
+  resumed._emitUpdate(chunk('new answer', 'msg_0'), { sessionId: 'remote-1' });
+  await tick();
+  assert.equal(resumed.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join(''), 'new answer',
+    'new content under the reused per-turn id is kept');
+  replay.prompts[0].gate.resolve({ stopReason: 'end_turn' }); await prompt;
+});

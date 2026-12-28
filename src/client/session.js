@@ -192,11 +192,11 @@ export class SessionClient {
     this.retryBlocked=false;
     return this.startOpening(recreate);
   }
-  startOpening(recreate) {
-    const opening = this.startConnection({recreate}).finally(() => { if(this.connecting===opening)this.connecting=null; });
+  startOpening(recreate, resumeSession = false) {
+    const opening = this.startConnection({recreate, resumeSession}).finally(() => { if(this.connecting===opening)this.connecting=null; });
     return this.connecting=opening;
   }
-  async startConnection({recreate=false}={}) {
+  async startConnection({recreate=false, resumeSession=false}={}) {
     const epoch=this.epoch;this.ready=false;
     // Each attempt has a number. A page of history is asked for on behalf of one,
     // and is applied by that one only: a later attempt — a retry, a recreate —
@@ -231,7 +231,7 @@ export class SessionClient {
     try {
       trace?.mark('resume_request');
       const result = !id ? await this.request('acpStart', { dshSessionId: this.backend.sessionId })
-        : recreate ? await this.request('acpRecreate', { id, dshSessionId: this.backend.sessionId, confirm: true })
+        : recreate ? await this.request('acpRecreate', { id, dshSessionId: this.backend.sessionId, confirm: true, ...(resumeSession ? {resumeSession: true} : {}) })
         : await this.request('acpResume', { id, dshSessionId: this.backend.sessionId, ...(trace && {wakeTraceId:trace.wakeTraceId}) });
       trace?.mark('resume_response');
       if(!current())return;
@@ -260,7 +260,7 @@ export class SessionClient {
       this.ready=true;this.publish({resuming:false});this.attach();
     } catch (error) {
       trace?.mark(error?.code==='cancelled'||error?.name==='AbortError'?'cancelled':resumeAnswered?'open_failed':'resume_failed');
-      if (current() && !recreate && ownerSocketGone(error)) return this.startOpening(true);
+      if (current() && !recreate && ownerSocketGone(error)) return this.startOpening(true, true);
       if (current()) this.publish({ loading: false, resuming:false, waking:false, error: error.message, failure: error.result || { code: error.code } });
     } finally {
       if(current())this.publish({connecting:false});
@@ -381,7 +381,7 @@ export class SessionClient {
         // and its original watchdog instead of manufacturing a visible retry.
         if(probing&&!ownsController)return;
         if(ownerSocketGone(error)){
-          if(!this.connecting&&!this.retryBlocked)this.startOpening(true);
+          if(!this.connecting&&!this.retryBlocked)this.startOpening(true, true);
           return;
         }
         if(TERMINAL_ATTACH.has(error.code)){

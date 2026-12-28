@@ -607,6 +607,14 @@ test('a resume refused because the original owner is gone is recorded, and only 
     let rebuilt;f.runtime.resume=async(id,args)=>{rebuilt=args;return session;};
     const result=await f.host.api.acpRecreate({id:started.session.id,dshSessionId:native.id,confirm:true});
     assert.equal(result.recreated,true);assert.equal(rebuilt.recreate,true);
+    assert.equal(rebuilt.resumeSession,undefined,'an explicit rebuild without the reboot intent starts fresh');
+    // The automatic recovery of a rebooted host asks for the old Agent session; a persistence
+    // failure never does, because the failure says nothing about whether that session is intact.
+    await f.host.api.acpRecreate({id:started.session.id,dshSessionId:native.id,confirm:true,resumeSession:true});
+    assert.equal(rebuilt.resumeSession,true);
+    f.runtime.store.upsert({...stored(),remoteExecution:{...stored().remoteExecution,persistenceError:'disk_full'}});
+    await f.host.api.acpRecreate({id:started.session.id,dshSessionId:native.id,confirm:true,resumeSession:true});
+    assert.equal(rebuilt.resumeSession,undefined,'a persistence failure keeps the explicit fresh rebuild');
     // Another refusal leaves no live facade behind and changes nothing else in the record.
     assert.equal(stored().remoteExecution.id,'owner');assert.equal(stored().remoteExecution.epoch,'epoch');
   }finally{await f.close();}

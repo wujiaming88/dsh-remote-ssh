@@ -388,7 +388,7 @@ test('a response that is not a page of this Session is not merged into it, and i
 test('an owner that is gone without a record is not retried forever: the reader can rebuild it explicitly',async t=>{
   // No persistence failure here. The Host refused to attach because the
   // original owner left no record of how it ended, and refuses every retry alike.
-  const {client,hold,methods,answers}=opened(t,{binding:recorded});
+  const {client,hold,methods,answers,calls}=opened(t,{binding:recorded});
   const refused={ok:false,code:'remote_broker_lost',error:'The original remote owner is unavailable; its outcome is unknown and no prompt was resent'};
   const first=hold('acpResume');const opening=client.connect();await tick();
   first.resolve(refused);await opening;
@@ -400,6 +400,7 @@ test('an owner that is gone without a record is not retried forever: the reader 
   assert.equal(methods().filter(method=>method==='acpRecreate').length,1);
   rebuilt.resolve({ok:true,session:{...live,id:'acp-rebuilt'},recreated:true});await second;
   assert.deepEqual(methods(),['acpEvents','acpResume','acpRecreate','acpEvents','acpAttach']);
+  assert.equal(calls.find(call=>call.method==='acpRecreate').args.resumeSession,undefined,'an explicit rebuild keeps its fresh-Agent meaning');
 });
 
 test('a host-rebooted socket loss rebuilds the remote owner once without a click',async t=>{
@@ -409,7 +410,7 @@ test('a host-rebooted socket loss rebuilds the remote owner once without a click
   const first=hold('acpResume');const opening=client.connect();await tick();
   first.resolve(refused);await opening;
   assert.deepEqual(methods(),['acpEvents','acpResume','acpRecreate','acpEvents','acpAttach']);
-  assert.deepEqual(calls.find(call=>call.method==='acpRecreate').args,{id:'acp',dshSessionId:'dsh',confirm:true});
+  assert.deepEqual(calls.find(call=>call.method==='acpRecreate').args,{id:'acp',dshSessionId:'dsh',confirm:true,resumeSession:true});
   assert.equal(client.ready,true);assert.equal(client.state.connecting,false);assert.equal(client.state.failure,null);
   assert.deepEqual(failures,[],'the reader never sees the lost-owner failure card');
 });
@@ -430,7 +431,7 @@ test('a subscription that finds the rebooted host socket gone rebuilds the remot
   rejectFirst(error);
   for(let i=0;i<20&&(client.connecting||!methods().includes('acpRecreate'));i++)await tick();
   assert.equal(methods().filter(method=>method==='acpRecreate').length,1);
-  assert.deepEqual(calls.find(call=>call.method==='acpRecreate').args,{id:'acp',dshSessionId:'dsh',confirm:true});
+  assert.deepEqual(calls.find(call=>call.method==='acpRecreate').args,{id:'acp',dshSessionId:'dsh',confirm:true,resumeSession:true});
   assert.equal(client.state.failure,null);assert.equal(client.ready,true);
 });
 

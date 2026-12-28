@@ -203,6 +203,8 @@ test('the recreate flag reaches the launcher only when explicitly requested', ()
   assert.equal(Object.hasOwn(buildDurableLaunchSpec(baseSpec).bootstrap, 'recreate'), false, 'an ordinary resume never recreates');
   assert.equal(buildDurableLaunchSpec({ ...baseSpec, recreate: false }).bootstrap.recreate, undefined, 'a falsy flag is not forwarded');
   assert.equal(buildDurableLaunchSpec({ ...baseSpec, recreate: true }).bootstrap.recreate, true, 'an explicit recreate reaches the launcher');
+  assert.equal(buildDurableLaunchSpec({ ...baseSpec, recreate: true, resumeFallback: true }).bootstrap.resumeFallback, true, 'a reboot rebuild lets the worker fall back to a fresh Agent session');
+  assert.equal(buildDurableLaunchSpec({ ...baseSpec, resumeFallback: true }).bootstrap.resumeFallback, undefined, 'the fallback flag never travels without a recreate');
 });
 
 // ---- Wake of a hibernated owner (sleeping protocol) ----
