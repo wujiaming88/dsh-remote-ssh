@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.211 — Move chart tooltips into theme cards above the plot
+
+**Symptom.** On the statistics page, Chart.js painted its default tooltip on the chart canvas. The 52px session/turn donuts drew a fixed dark box over the ring and legend and clipped its text (“codex 12 · 5…”); the 7-day Token chart placed its dark box over the bars and cache line. Long chart titles could not fit, and the tooltip ignored the page theme.
+
+**What changed.** The activity heatmap, all share donuts, the daily turns chart and the Token timeline now disable Chart.js's canvas tooltip and use one external DOM card. It is placed above the plot (flipping below when there is no room), clamped inside the viewport, with an arrow that follows the hovered x, and it withdraws on leave, scroll or resize. The card uses the page's theme surface, border and shadow instead of Chart.js's fixed dark box. Each row has a colour swatch, label and right-aligned tabular value; donut rows split the count and percentage, and long titles wrap within 320px. The placement math is a pure exported function and the page tests cover both it and a real Chart.js hover event.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, all five Agent loop keys, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2762 tests: 2761 passed, 1 failed, 0 skipped**. The single failure was the repository's known intermittent `side-chat-real-host` `ERR_STREAM_WRITE_AFTER_END` with Claude; the standalone rerun passed with Pi. The focused statistics page tests passed **29/29**, including the new placement and tooltip-card tests and a real Chart.js hover event; the statistics model tests passed **15/15**. The client bundle was rebuilt. A visual check in the running DSH was not possible because the desktop session was locked; DOM rendering and placement were verified in the Electron/jsdom page tests.
+
 ## 3.0.0-rc.210 — Resume the previous Agent session after a host restart
 
 **Symptom.** After a devbox restart, rc.209 rebuilt the lost remote owner automatically, but started a fresh Agent session and showed “A new Agent session … It does not remember what came before; the conversation above is the record kept here.” The Agent's own session logs live in its home directory (Claude, Codex, Pi, TRAE and Hermes), not in the `/tmp` socket directory the restart clears, so the old context was still on disk.
