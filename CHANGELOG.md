@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.209 — Recover automatically when a host restart removes the remote socket
+
+**Symptom.** After a devbox restart, opening a durable remote conversation could show “无法连接到远端 / 请检查网络或 SSH 配置后重试” with `ENOENT: no such file or directory, lstat '/tmp/dsh-acp-…'`. A normal reboot clears `/tmp`; the helper still had persistent `launch.json`/`ready.json` pointing at the old socket directory and let the raw ENOENT escape as a transport failure. The page asked to check the network and retry, although the owner was gone and retry could never attach.
+
+**What changed.** `lib/durable-launch.js` now treats a missing socket directory as a lost owner, not a transport error. The lost-owner error carries `socketGone`; sleeping or closed receipts in the durable directory are still served, so hibernated sessions can still be woken and closed sessions remain readable. On the client, `acpResume` or a subscription attach that returns this marked lost-owner error automatically sends one `acpRecreate` with confirmation instead of showing the failure card or requiring a click. It does not retry the dead owner, does not resend a prompt, and the Host's recreate fence still refuses to replace an owner whose process is alive. Other lost-owner cases keep the explicit rebuild path.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, all five Agent loop keys, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2754 tests: 2752 passed, 2 failed, 0 skipped**. `tests/durable-recovery.test.mjs` failed once on a timing-sensitive adapter-owner read and passed on its standalone rerun. `tests/side-chat-real-host.test.mjs` with Claude reproduced the repository's known pre-existing `ERR_STREAM_WRITE_AFTER_END` failure recorded for rc.205/206; it passed with its default Pi Agent on rerun. The focused helper/client set (`durable-recreate`, `client-session-open`, `client-chat-connection-wiring`, `client-status`) passed **79/79**, and `durable-recreate` reported **100% line coverage** for `durable-launch.js`. The client bundle was rebuilt.
+
 ## 3.0.0-rc.208 — Add a verifiable remote owner idle lifecycle and make resident quotas unlimited by default
 
 **Symptom.** Durable remote owners for Claude, Codex, Pi, TRAE CLI and Hermes could stay resident after a conversation became idle, keeping Node, adapter and Agent process trees in memory until the Session was ended explicitly. Terminating them by age, process name or quota would risk admitted work, pending permissions, forms or tools, and replayed prompts.

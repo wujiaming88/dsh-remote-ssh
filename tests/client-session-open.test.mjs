@@ -393,12 +393,45 @@ test('an owner that is gone without a record is not retried forever: the reader 
   const first=hold('acpResume');const opening=client.connect();await tick();
   first.resolve(refused);await opening;
   assert.equal(client.state.failure.code,'remote_broker_lost');
+  assert.equal(methods().includes('acpRecreate'),false,'a lost owner without the reboot marker still waits for the reader');
   // The reader gives up on that owner: the rebuild is sent with its confirmation.
   answers.acpEvents={...pageOf(),session:{...recorded,id:'acp-rebuilt'}};
   const rebuilt=hold('acpRecreate');const second=client.connect('recreate');await tick();
   assert.equal(methods().filter(method=>method==='acpRecreate').length,1);
   rebuilt.resolve({ok:true,session:{...live,id:'acp-rebuilt'},recreated:true});await second;
   assert.deepEqual(methods(),['acpEvents','acpResume','acpRecreate','acpEvents','acpAttach']);
+});
+
+test('a host-rebooted socket loss rebuilds the remote owner once without a click',async t=>{
+  const {client,hold,methods,calls}=opened(t,{binding:recorded});
+  const failures=[]; client.subscribe(()=>{if(client.state.failure)failures.push(client.state.failure.code);});
+  const refused={ok:false,code:'remote_broker_lost',socketGone:true,error:'The original remote owner is unavailable; its outcome is unknown and no prompt was resent'};
+  const first=hold('acpResume');const opening=client.connect();await tick();
+  first.resolve(refused);await opening;
+  assert.deepEqual(methods(),['acpEvents','acpResume','acpRecreate','acpEvents','acpAttach']);
+  assert.deepEqual(calls.find(call=>call.method==='acpRecreate').args,{id:'acp',dshSessionId:'dsh',confirm:true});
+  assert.equal(client.ready,true);assert.equal(client.state.connecting,false);assert.equal(client.state.failure,null);
+  assert.deepEqual(failures,[],'the reader never sees the lost-owner failure card');
+});
+test('a subscription that finds the rebooted host socket gone rebuilds the remote owner once',async t=>{
+  let rejectFirst, attachCalls=0;
+  const {client,methods,calls}=opened(t,{binding:recorded,subscribe:(args,signal)=>{
+    attachCalls++;
+    return new Promise((resolve,reject)=>{
+      if(attachCalls===1)rejectFirst=reject;
+      signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'})),{once:true});
+    });
+  }});
+  await client.connect();
+  assert.equal(attachCalls,1);assert.equal(client.ready,true);
+  const error=Object.assign(new Error('The original remote owner is unavailable; its outcome is unknown and no prompt was resent'),{
+    code:'remote_broker_lost',result:{ok:false,code:'remote_broker_lost',error:{code:'remote_broker_lost',message:'The original remote owner is unavailable; its outcome is unknown and no prompt was resent',socketGone:true}},
+  });
+  rejectFirst(error);
+  for(let i=0;i<20&&(client.connecting||!methods().includes('acpRecreate'));i++)await tick();
+  assert.equal(methods().filter(method=>method==='acpRecreate').length,1);
+  assert.deepEqual(calls.find(call=>call.method==='acpRecreate').args,{id:'acp',dshSessionId:'dsh',confirm:true});
+  assert.equal(client.state.failure,null);assert.equal(client.ready,true);
 });
 
 test('another failure is not rebuilt by that action: it is an ordinary resume',async t=>{
