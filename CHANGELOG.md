@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.213 — Tighten the host card by moving resource refresh into its header
+
+**Symptom.** On 运行看板 each machine card ended in a separate full-width footer row holding “刚刚读取” and a refresh icon. The row repeated a divider and vertical padding for two small controls, making the card feel taller than its resource bars needed.
+
+**What changed.** The refresh control now sits in the card header beside the online state. The read status (“刚刚读取”, “3 分钟前读取”, “有会话在运行，未读取”, connection errors) is a compact caption directly under the resource bars instead of its own divided row. Card gaps and padding were tightened slightly. Behavior is unchanged: the same refresh action, the same read-time and busy/unreachable wording, and the same one-button-per-card structure.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, Claude + Codex, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2727 tests: 2726 passed, 1 failed, 0 skipped**. The one failure was `tests/durable-recovery.test.mjs` failing with `ENOENT` while reading `adapter-owner.json` before it was written; its standalone rerun passed **8/8**. Focused furnace tests passed: the Electron/jsdom page suite **29/29**, and the model suite **22/22** under plain node (its Electron-rendered page case is part of the 29). The client bundle was rebuilt. A visual check in the running DSH showed the refresh control beside the host state and the read note as a compact caption under the bars, with the separate footer row gone.
+
 ## 3.0.0-rc.212 — Match saved models against the Agent's current catalog and fall back to its default
 
 **Symptom.** After a host restart rebuilt a TRAE conversation, the page showed “远端 Agent 已停止 / 重试连接” with the detail “Config value not advertised”. The failed owner's archived state recorded model `glm-5.4` and an advertised list containing `glm-5.4`; the rebuilt owner advertised `GLM-5.4` (the same model, different casing) and a default of `Doubao-Seed-2.2-turbo`. Startup passed the old string to `setConfig`, which compares advertised values exactly and rejected it with `bad_option`, so the new owner stopped before the conversation could be used. The saved value was valid; this was not dirty data.
