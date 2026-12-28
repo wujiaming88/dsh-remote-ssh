@@ -611,6 +611,26 @@ if (!installed || !uiDeps) {
       assert.deepEqual(other.the.sent('acpSteer').map(args => args.text), ['a'], 'Enter steers');
       assert.deepEqual(other.the.sent('acpQueue').map(args => args.text), ['b'], 'and the accelerated Enter queues');
     } finally { await other.unmount(); }
+    // Codex follows Codex CLI's default: Enter steers the running turn, accelerated Enter queues.
+    const injectedCodex = args => ({ ok: true, outcome: 'injected', requestId: args.requestId, session: agent({ busy: true, agent: 'codex', capabilities: steering }) });
+    const codex = await up(t, { snapshot: agent({ busy: true, agent: 'codex', capabilities: steering }), props: { busyEnter: 'queue' } });
+    try {
+      codex.the.answer('acpSteer', injectedCodex);
+      codex.the.answer('acpQueue', args => ({ ok: true, accepted: true, outcome: 'queued', requestId: args.requestId, session: agent({ busy: true, agent: 'codex', capabilities: steering }) }));
+      await typeInto(codex.editor(), 'a'); await keyOn(codex.editor(), 'Enter'); await settle();
+      await typeInto(codex.editor(), 'b'); await keyOn(codex.editor(), 'Enter', { metaKey: true }); await settle();
+      assert.deepEqual(codex.the.sent('acpSteer').map(args => args.text), ['a'], 'Codex steers on Enter by default');
+      assert.deepEqual(codex.the.sent('acpQueue').map(args => args.text), ['b'], 'and the accelerated Enter queues');
+    } finally { await codex.unmount(); }
+    // A definitive failed steer keeps the draft and says so, without freezing the conversation.
+    const refused = await up(t, { snapshot: agent({ busy: true, capabilities: steering }), props: { busyEnter: 'steer' } });
+    try {
+      refused.the.answer('acpSteer', args => ({ ok: true, outcome: 'failed', requestId: args.requestId }));
+      await typeInto(refused.editor(), 'cannot steer'); await keyOn(refused.editor(), 'Enter'); await settle(); await settle();
+      assert.equal(refused.editor().value, 'cannot steer', 'a definite failed steer keeps the draft');
+      assert.equal(refused.said().at(-1), '无法立即发送，消息已保留。');
+      assert.equal(refused.the.sent('acpSteer').length, 1);
+    } finally { await refused.unmount(); }
     // An Agent that does not support steering is not steered: that is said, and the message is kept.
     const plain = await up(t, { snapshot: agent({ busy: true, capabilities: { steering: { supported: false } } }), props: { busyEnter: 'steer' } });
     try {
@@ -675,6 +695,13 @@ if (!installed || !uiDeps) {
       assert.match(page.said().at(-1), /消息会在下一轮发送/, 'and what becomes of the message');
       assert.equal(one(dock(), '[role="alert"]'), null, 'said briefly, not as a standing row');
       assert.deepEqual(rows().map(text), ['second, reworded'], 'as it is');
+      // A definitive adapter failure is not an unknown outcome: it stays queued, and the session remains usable.
+      promoted = 'failed';
+      await clickOn(buttonLabelled(rows()[0], '立即发送')); await settle();
+      assert.equal(page.the.sent('acpPromoteQueued').length, 3);
+      assert.match(page.said().at(-1), /无法立即发送，消息仍在队列中/, 'a failed promotion says it did not send, not that the outcome is unknown');
+      assert.equal(one(dock(), '[role="alert"]'), null, 'said briefly, not as a standing row');
+      assert.deepEqual(rows().map(text), ['second, reworded'], 'and the message stays queued');
     } finally { await page.unmount(); }
   });
 

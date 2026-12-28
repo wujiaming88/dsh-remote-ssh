@@ -86,6 +86,24 @@ test('unknown steering freezes new turns without clearing current permission or 
   assert.equal(calls.cancelled, 0); assert.equal(calls.disposed, 0);
 });
 
+test('a failed steering result keeps the queue and the session usable; the queued message starts after the current turn', async t => {
+  const { session, prompts, steers } = fixture(t);
+  await session.queue('active', { requestId: 'active' });
+  await session.queue('queued', { requestId: 'queued' });
+  const promoting = session.promoteQueued({ targetRequestId: 'queued' });
+  steers[0].resolve({ outcome: 'failed' });
+  const result = await promoting;
+  assert.equal(result.outcome, 'failed');
+  assert.equal(session.steeringUncertain, false);
+  assert.equal(session.status, 'prompting');
+  assert.deepEqual(session.state().queuedMessages.map(item => item.requestId), ['queued']);
+  await assert.doesNotReject(session.queue('new', { requestId: 'new' }));
+  assert.equal(session.steeringUncertain, false);
+  prompts[0].resolve({ stopReason: 'end_turn' }); await tick();
+  assert.equal(prompts.length, 2);
+  assert.equal(session.activeTurn?.requestId, 'queued');
+});
+
 test('cancel and close settle pending steering promptly and never release a new turn into uncertain transport', async t => {
   for (const action of ['cancel', 'close']) {
     const { session, steers, prompts } = fixture(t); session.opts.steerTimeoutMs = 60000;

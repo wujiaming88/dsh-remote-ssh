@@ -134,7 +134,7 @@ export class ComposerSession {
     // the immutable request identity and require an explicit same-mode retry.
     // A conversation the Host refused — one it could not read, one too long, or a message it would not steer with one — was refused before anything
     // reached the Agent (lib/session-reference.js, lib/acp.js): the message was not consumed.
-    const unconsumed=['steering_not_injected','steering_unsupported','steer_content_unsupported','no_active_turn','queue_full','bad_attachment','bad_prompt','attachment_unsupported',
+    const unconsumed=['steering_not_injected','steering_failed','steering_unsupported','steer_content_unsupported','no_active_turn','queue_full','bad_attachment','bad_prompt','attachment_unsupported',
       'session_reference_self_reference','session_reference_invalid','session_reference_too_many','session_reference_budget_exceeded','session_reference_unreadable',
       'reference_not_steered'].includes(error?.code);
     // A retry's local validation failure says nothing about the earlier attempt

@@ -1,8 +1,10 @@
 // ADAPT: DSH 0.2.2-rc.5 submission-policy.ts:30–38. Capability refusals
 // remain explicit in the remote client; never disguise unsupported Steer as Queue.
-export function resolveDeliveryMode(preferred, running, gesture = 'enter') {
+export function resolveDeliveryMode(preferred, running, gesture = 'enter', { codex = false } = {}) {
   if (!running) return 'queue';
-  const mode = preferred === 'steer' ? 'steer' : 'queue';
+  // Codex CLI steers on Enter by default while a turn is running; queue is its explicit alternative.
+  // Remote Codex sessions follow that default whenever the Agent advertises steering.
+  const mode = preferred === 'steer' || codex ? 'steer' : 'queue';
   return gesture === 'accelerated' ? (mode === 'queue' ? 'steer' : 'queue') : mode;
 }
 

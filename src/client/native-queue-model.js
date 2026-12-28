@@ -31,6 +31,7 @@ export function queueSendNowFailureKey(value) {
   if (['queue_awaiting_turn', 'promptRequired', 'steering_not_injected', 'queue_not_injected', 'no_active_turn'].includes(code)) return 'acp.queueSendNowNoTurn';
   if (code === 'queue_already_started') return 'acp.queueSendNowAlreadyStarted';
   if (code === 'steering_unknown') return 'acp.queueSendNowUnknown';
+  if (code === 'steering_failed') return 'acp.queueSendNowFailed';
   if (code === 'queue_promotion_in_progress') return 'acp.queueSendNowBusy';
   if (code === 'steer_content_unsupported') return 'acp.queueSendNowContentUnsupported';
   // A message that refers to conversations is never injected into the running turn; it stays queued and is sent after the turn.
