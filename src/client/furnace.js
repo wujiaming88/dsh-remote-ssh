@@ -138,7 +138,7 @@ function ActivityHeatmap({ activity, days = [], since, t }) {
         h('span', null, t('furnace.activity.less')),
         [0, 1, 2, 3, 4].map(level => h('span', { key: level, className: 'rssh-fx-activity-swatch', 'data-level': level })),
         h('span', null, t('furnace.activity.more'))),
-      h(ChartCanvas, { className: 'rssh-fx-activity-plot', label: spoken ? summary + ' · ' + spoken : summary, chartKey, make: canvas => {
+      h(ChartCanvas, { className: 'rssh-fx-activity-plot', label: spoken ? summary + ' · ' + spoken : summary, chartKey, make: (canvas, onTooltip) => {
         const palette = chartPalette(canvas);
         const cellColors = [palette.zero, withAlpha(palette.primary, .16), withAlpha(palette.primary, .34), withAlpha(palette.primary, .58), palette.primary];
         const heatCounts = {
@@ -167,7 +167,7 @@ function ActivityHeatmap({ activity, days = [], since, t }) {
             height: ({ chart }) => Math.max(2, chart.chartArea.height - 6), borderRadius: 8 }] },
           options: { responsive: true, maintainAspectRatio: false, animation: false, layout: { padding: 0 }, font: { family: palette.font },
             scales: { x: { type: 'linear', min: -0.5, max: histogram.length - 0.5, offset: false, display: false }, y: { type: 'linear', min: -0.5, max: 0.5, display: false } },
-            plugins: { legend: { display: false }, tooltip: { callbacks: {
+            plugins: { legend: { display: false }, tooltip: { enabled: false, external: onTooltip, callbacks: {
               title: items => labels[items[0].dataIndex],
               label: context => t('furnace.chart.turns', { n: context.raw.v })
             } } } },
@@ -297,23 +297,92 @@ function chartPalette(node) {
   };
 }
 
-/** One Chart.js canvas for the page's current theme; it is rebuilt when its data or label changes. */
+/** Where a fixed chart tooltip sits: above the plot, or below it when there is no room above, clamped to the viewport.
+ * The arrow stays near the hovered x while the box itself never leaves the viewport. */
+export function placeChartTooltip({ x, plotTop, plotBottom, width, height, viewportWidth, viewportHeight, gap = 10, margin = 8 }) {
+  const boxWidth = Math.max(0, Number(width) || 0), boxHeight = Math.max(0, Number(height) || 0);
+  const viewWidth = Math.max(0, Number(viewportWidth) || 0), viewHeight = Math.max(0, Number(viewportHeight) || 0);
+  const left = Math.min(Math.max(x - boxWidth / 2, margin), Math.max(margin, viewWidth - boxWidth - margin));
+  const above = plotTop - boxHeight - gap, below = plotBottom + gap;
+  let placement = 'top', top = above;
+  if (above < margin) {
+    if (below + boxHeight <= viewHeight - margin) { placement = 'bottom'; top = below; }
+    else top = Math.min(Math.max(above, margin), Math.max(margin, viewHeight - boxHeight - margin));
+  }
+  const arrowX = Math.min(Math.max(x - left, 12), Math.max(12, boxWidth - 12));
+  return { left: Math.round(left), top: Math.round(top), placement, arrowX: Math.round(arrowX) };
+}
+
+/** One Chart.js canvas for the page's current theme; it is rebuilt when its data or label changes. Chart.js paints
+ * no tooltip on the canvas: an external handler raises a DOM card above the plot, so it is readable outside a tiny
+ * ring, never clipped by the card, and uses the page's own theme instead of Chart.js's fixed dark box. */
 function ChartCanvas({ label, chartKey, make, className }) {
-  const canvasRef = React.useRef(null);
+  const canvasRef = React.useRef(null), tipRef = React.useRef(null);
+  const [tip, setTip] = React.useState(null);
   const theme = React.useContext(ThemeContext);
   React.useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
-    const chart = new Chart(canvas, make(canvas));
+    setTip(null);
+    const onTooltip = ({ chart, tooltip }) => {
+      if (!tooltip || tooltip.opacity === 0 || !Array.isArray(tooltip.body) || !tooltip.body.length) { setTip(null); return; }
+      const rect = chart.canvas.getBoundingClientRect();
+      const area = chart.chartArea || { left: 0, right: rect.width, top: 0, bottom: rect.height };
+      const donut = chart.config.type === 'doughnut';
+      const x = donut ? rect.left + rect.width / 2 : rect.left + (Number.isFinite(tooltip.caretX) ? tooltip.caretX : (area.left + area.right) / 2);
+      const plotTop = rect.top + (donut ? 0 : (Number.isFinite(area.top) ? area.top : 0));
+      const plotBottom = rect.top + (donut ? rect.height : (Number.isFinite(area.bottom) ? area.bottom : rect.height));
+      const title = Array.isArray(tooltip.title) ? tooltip.title.join(' ') : '';
+      const rows = tooltip.body.map(body => {
+        const text = (body.lines || []).join(' '), at = text.lastIndexOf(' · ');
+        const raw = body.colors?.[0]?.backgroundColor, color = Array.isArray(raw) ? raw[0] : raw;
+        return { label: at > 0 ? text.slice(0, at) : text, value: at > 0 ? text.slice(at + 3) : '',
+          color: typeof color === 'string' && color && color !== 'transparent' ? color : null };
+      }).filter(row => row.label || row.value);
+      if (!title && !rows.length) { setTip(null); return; }
+      setTip({ title, rows, x, plotTop, plotBottom });
+    };
+    const chart = new Chart(canvas, make(canvas, onTooltip));
     return () => chart.destroy();
   }, [chartKey, theme, label]);
-  return h('div', { className, role: 'img', 'aria-label': label }, h('canvas', { ref: canvasRef, 'aria-hidden': 'true' }));
+  // A tooltip is anchored to a point on the page; scrolling or resizing makes that point stale, so withdraw it.
+  React.useEffect(() => {
+    if (!tip) return undefined;
+    const hide = () => setTip(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => { window.removeEventListener('scroll', hide, true); window.removeEventListener('resize', hide); };
+  }, [tip]);
+  React.useLayoutEffect(() => {
+    const el = tipRef.current;
+    if (!tip || !el) return undefined;
+    let raised = false;
+    if (typeof el.showPopover === 'function') { try { el.showPopover(); raised = true; } catch {} }
+    const box = el.getBoundingClientRect();
+    const placed = placeChartTooltip({ x: tip.x, plotTop: tip.plotTop, plotBottom: tip.plotBottom,
+      width: box.width, height: box.height, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight });
+    el.style.left = placed.left + 'px'; el.style.top = placed.top + 'px';
+    el.style.setProperty('--fx-tip-arrow-x', placed.arrowX + 'px');
+    el.dataset.placement = placed.placement;
+    el.style.visibility = 'visible';
+    return () => { if (raised) { try { el.hidePopover(); } catch {} } };
+  }, [tip]);
+  return h('div', { className, role: 'img', 'aria-label': label },
+    h('canvas', { ref: canvasRef, 'aria-hidden': 'true' }),
+    tip ? h('div', { ref: tipRef, className: 'rssh-fx-tooltip', popover: 'manual', role: 'tooltip', style: { visibility: 'hidden' } },
+      tip.title ? h('div', { className: 'rssh-fx-tooltip-title' }, tip.title) : null,
+      tip.rows.length ? h('div', { className: 'rssh-fx-tooltip-rows' }, tip.rows.map((row, index) =>
+        h('div', { key: index, className: 'rssh-fx-tooltip-row' },
+          h('span', { className: row.color ? 'rssh-fx-tooltip-swatch' : 'rssh-fx-tooltip-swatch rssh-fx-tooltip-swatch-empty',
+            'aria-hidden': 'true', style: row.color ? { background: row.color } : undefined }),
+          h('span', { className: 'rssh-fx-tooltip-label' }, row.label),
+          row.value ? h('span', { className: 'rssh-fx-tooltip-value' }, row.value) : null))) : null) : null);
 }
 
 /** A part-to-whole doughnut: Chart.js draws the slices, while its legend stays readable DOM text beside it. */
 function Donut({ parts, label }) {
   const chartKey = JSON.stringify(parts.map(part => [part.key, part.value, part.display, part.name, part.index ?? null, part.tone ?? null]));
-  return h(ChartCanvas, { className: 'rssh-fx-donut', label, chartKey, make: canvas => {
+  return h(ChartCanvas, { className: 'rssh-fx-donut', label, chartKey, make: (canvas, onTooltip) => {
     const palette = chartPalette(canvas);
     const total = parts.reduce((sum, part) => sum + part.value, 0);
     const colors = parts.map(part => part.tone === 'primary' ? palette.primary : part.tone === 'success' ? palette.success : palette.agent(part.index));
@@ -322,7 +391,7 @@ function Donut({ parts, label }) {
       data: { labels: parts.map(part => part.name), datasets: [{ data: parts.map(part => part.value), backgroundColor: colors, borderWidth: 0, borderRadius: 2,
         spacing: parts.length > 1 ? 2 : 0, hoverOffset: 2 }] },
       options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '70%', font: { family: palette.font },
-        plugins: { legend: { display: false }, tooltip: { callbacks: {
+        plugins: { legend: { display: false }, tooltip: { enabled: false, external: onTooltip, callbacks: {
           title: items => parts[items[0].dataIndex].name,
           label: context => { const part = parts[context.dataIndex]; return part.display + ' · ' + Math.round(part.value / total * 100) + '%'; }
         } } } }
@@ -416,7 +485,7 @@ function DailyChart({ chart, t, range }) {
       h('h3', { className: 'rssh-fx-subtitle' }, t('furnace.chart.title')),
       h('div', { className: 'rssh-fx-legend', role: 'list' }, chart.agents.map(entry => h('span', { key: entry.agent, className: 'rssh-fx-legend-item', role: 'listitem', style: agentStyle(entry.index) },
         h('span', { className: 'rssh-fx-agent-dot' }), entry.agent)))),
-    h(ChartCanvas, { className: 'rssh-fx-chart', label: chartLabel, chartKey, make: canvas => {
+    h(ChartCanvas, { className: 'rssh-fx-chart', label: chartLabel, chartKey, make: (canvas, onTooltip) => {
       const palette = chartPalette(canvas);
       const totals = chart.days.map(day => day.turns);
       const totalLabels = {
@@ -440,7 +509,7 @@ function DailyChart({ chart, t, range }) {
           interaction: { mode: 'index', intersect: false },
           scales: { x: { stacked: true, grid: { display: false }, border: { display: false }, ticks: { color: palette.muted, font: { size: 11 } } },
             y: { stacked: true, beginAtZero: true, grace: '12%', border: { display: false }, grid: { color: palette.border }, ticks: { color: palette.muted, precision: 0, font: { size: 11 } } } },
-          plugins: { legend: { display: false }, tooltip: { callbacks: {
+          plugins: { legend: { display: false }, tooltip: { enabled: false, external: onTooltip, callbacks: {
             title: items => { const index = items[0].dataIndex; return labels[index] + ' · ' + t('furnace.chart.turns', { n: chart.days[index].turns }) + ' · ' + t('furnace.chart.toolCalls', { n: chart.days[index].toolCalls }); },
             label: context => context.dataset.label + ' · ' + t('furnace.chart.turns', { n: context.raw })
           } } }
@@ -475,7 +544,7 @@ function TokenTimeline({ activity, days = [], since, t }) {
       h('div', { className: 'rssh-fx-legend rssh-fx-token-legend', role: 'list' }, legend.map(item => h('span', { key: item.field,
         className: 'rssh-fx-token-legend-item', role: 'listitem' },
         h('span', { className: 'rssh-fx-token-mark', 'data-kind': item.kind, style: item.kind === 'line' ? { color: item.color } : { background: item.color } }), item.text)))),
-    h(ChartCanvas, { className: 'rssh-fx-chart rssh-fx-token-chart', label: chartLabel, chartKey, make: canvas => {
+    h(ChartCanvas, { className: 'rssh-fx-chart rssh-fx-token-chart', label: chartLabel, chartKey, make: (canvas, onTooltip) => {
       const palette = chartPalette(canvas), colors = { input: palette.primary, output: palette.success, cachedRead: palette.warn };
       const datasets = ['input', 'output'].filter(field => shows[field]).map(field => ({ type: 'bar', label: t('furnace.stats.' + field + 'Tokens'),
         data: buckets.map(bucket => bucket[field]), backgroundColor: colors[field], borderWidth: 0, borderRadius: 3, borderSkipped: false,
@@ -491,7 +560,7 @@ function TokenTimeline({ activity, days = [], since, t }) {
               ticks: { color: palette.muted, font: { size: 11 }, callback: value => formatCompactTokens(value) } },
             ...(shows.cachedRead ? { y1: { position: 'right', beginAtZero: true, grace: '12%', border: { display: false }, grid: { display: false },
               ticks: { color: palette.muted, font: { size: 11 }, maxTicksLimit: 4, callback: value => formatCompactTokens(value) } } } : {}) },
-          plugins: { legend: { display: false }, tooltip: { callbacks: {
+          plugins: { legend: { display: false }, tooltip: { enabled: false, external: onTooltip, callbacks: {
             title: items => labels[items[0].dataIndex],
             label: context => context.dataset.label + ' · ' + formatCompactTokens(context.raw) } } } } };
     } })
