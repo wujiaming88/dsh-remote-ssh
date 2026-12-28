@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { flattenSelectOptions, findConfigOption, normalizeSessionConfig, mergeConfigOptions, resolvePermissionMode, emptyConfig, PERMISSION_MODES } from '../lib/acp-config.js';
+import { flattenSelectOptions, findConfigOption, normalizeSessionConfig, mergeConfigOptions, resolvePermissionMode, resolveAdvertisedModel, emptyConfig, PERMISSION_MODES } from '../lib/acp-config.js';
 import { summarizeRaw, summarizeContentBlock, mapToolCall, mapAvailableCommands, mapSessionUpdate, mapPermissionRequest, parseTaskNotification } from '../lib/acp-events.js';
 import { PermissionBroker, pickAutoPermissionOption, selectedOutcome, cancelledOutcome, elicitationSchemaSupport, validateElicitationContent } from '../lib/acp-requests.js';
 import { nativeContentConverter } from '../lib/native-content.js';
@@ -123,6 +123,19 @@ test('resolvePermissionMode maps Host permissions onto advertised agent mode ids
   assert.equal(resolvePermissionMode('custom', modes(['custom'])), 'custom');
   assert.equal(resolvePermissionMode('bypass', modes(['plan'])), null);
   assert.equal(resolvePermissionMode('bypass', null), null);
+});
+
+test('resolveAdvertisedModel matches saved model ids by value or name and reports a current-model match', () => {
+  const models = options => ({ currentValue: 'm1', options });
+  assert.deepEqual(resolveAdvertisedModel('m2', models([{ value: 'm1' }, { value: 'm2' }])), { value: 'm2', set: true });
+  assert.deepEqual(resolveAdvertisedModel('GLM-5.4', models([{ value: 'glm-5.4' }])), { value: 'glm-5.4', set: true }, 'a case-only change in the advertised id keeps the saved model');
+  assert.deepEqual(resolveAdvertisedModel('glm-5.4', models([{ value: 'GLM-5.4' }])), { value: 'GLM-5.4', set: true }, 'the saved lowercase id resolves to the advertised uppercase id');
+  assert.deepEqual(resolveAdvertisedModel('Model Two', models([{ value: 'v2', name: 'Model Two' }])), { value: 'v2', set: true }, 'a unique name resolves to the advertised value');
+  assert.deepEqual(resolveAdvertisedModel('GLM-5.4', { currentValue: 'glm-5.4', options: [] }), { value: 'glm-5.4', set: false }, 'an Agent already on that model needs no set call');
+  assert.equal(resolveAdvertisedModel('m9', models([{ value: 'm1' }, { value: 'm2' }])), null);
+  assert.equal(resolveAdvertisedModel('Glm-5.4', models([{ value: 'GLM-5.4' }, { value: 'glm-5.4' }])), null, 'an ambiguous case match is not guessed');
+  assert.equal(resolveAdvertisedModel('', models([{ value: 'm1' }])), null);
+  assert.equal(resolveAdvertisedModel('m1', null), null);
 });
 
 /* ------------------------------------------------------------------ *
