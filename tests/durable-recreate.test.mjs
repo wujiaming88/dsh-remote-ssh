@@ -685,6 +685,27 @@ test('the standalone helper reports an owner that left neither a sleeping nor a 
   assert.deepEqual([out[0].type, out[0].error.code], ['fatal', 'remote_broker_lost'], 'nothing is served and nothing is started');
 });
 
+test('a missing socket directory after a host restart is a lost owner, not a raw ENOENT transport error', { timeout: 20000 }, async t => {
+  const owner = await sleepingOwner(t, { record: false });
+  rmSync(join(owner.root, 'sockets'), { recursive: true, force: true });
+  for (const ready of [true, false]) {
+    if (!ready) rmSync(join(owner.directory, 'ready.json'));
+    const { out, code } = await serve(owner, [], { spec: { readyWaitMs: 50 } });
+    assert.equal(code, 2);
+    assert.deepEqual([out[0].type, out[0].error.code], ['fatal', 'remote_broker_lost'], 'ready=' + ready);
+    assert.match(out[0].error.message, /outcome is unknown/i);
+    assert.doesNotMatch(out[0].error.message, /ENOENT|lstat/);
+  }
+});
+
+test('a sleeping receipt survives a missing /tmp socket directory after a host restart', { timeout: 20000 }, async t => {
+  const owner = await sleepingOwner(t);
+  rmSync(join(owner.root, 'sockets'), { recursive: true, force: true });
+  const { out } = await serve(owner, [attachSleeping(owner)]);
+  assert.deepEqual(out.map(frame => frame.type), ['attached']);
+  assert.deepEqual([out[0].sleeping, out[0].terminal, out[0].ownerAlive], [true, false, false]);
+});
+
 // ---- A pid the host gave to another process since the owner left ----
 
 // A stat line whose 22nd field (the start time) is `start`: the comm may hold parentheses, so the helper counts from its end.
