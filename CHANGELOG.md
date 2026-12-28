@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.212 — Match saved models against the Agent's current catalog and fall back to its default
+
+**Symptom.** After a host restart rebuilt a TRAE conversation, the page showed “远端 Agent 已停止 / 重试连接” with the detail “Config value not advertised”. The failed owner's archived state recorded model `glm-5.4` and an advertised list containing `glm-5.4`; the rebuilt owner advertised `GLM-5.4` (the same model, different casing) and a default of `Doubao-Seed-2.2-turbo`. Startup passed the old string to `setConfig`, which compares advertised values exactly and rejected it with `bad_option`, so the new owner stopped before the conversation could be used. The saved value was valid; this was not dirty data.
+
+**What changed.** `lib/acp-config.js` now resolves a saved model against the Agent's current options: an exact value first, then a unique case-insensitive value or display name, then an Agent already on that model. `AcpSession.start` applies the advertised value when found, so a case-only catalog change no longer fails. When the model is genuinely gone (or the Agent no longer advertises model selection), startup keeps the Agent's current default and appends a warning notice naming the requested and actual models instead of stopping the session. Direct `acpSetConfig` and fork confirmation remain strict: an unadvertised value is still refused.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, all five Agent loop keys, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2763 tests: 2762 passed, 1 failed, 0 skipped**. The single failure was the repository's known intermittent `side-chat-real-host` `ERR_STREAM_WRITE_AFTER_END` with Claude; the standalone rerun passed with Pi. Focused host/config/durable/side-chat tests passed **213/213**, with every added or changed source line covered. The report's failed TRAE owner (owner `eb540912-ca06-4d6f-9372-8669082b057d`, PID 205537) was still alive in its error state when checked; it was started by rc.210 and cannot be repaired in place. It was not terminated, and no conversation data was modified. A new owner started with rc.212 will resolve `glm-5.4` to the advertised `GLM-5.4`; if a model is truly gone, the session starts on the Agent default with a notice.
+
 ## 3.0.0-rc.211 — Move chart tooltips into theme cards above the plot
 
 **Symptom.** On the statistics page, Chart.js painted its default tooltip on the chart canvas. The 52px session/turn donuts drew a fixed dark box over the ring and legend and clipped its text (“codex 12 · 5…”); the 7-day Token chart placed its dark box over the bars and cache line. Long chart titles could not fit, and the tooltip ignored the page theme.
