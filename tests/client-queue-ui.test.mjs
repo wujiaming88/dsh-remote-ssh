@@ -17,6 +17,13 @@ test('busy Enter and Send use the shared Host preference; accelerated Enter comp
     assert.equal(resolveDeliveryMode(preferred,false,'accelerated'),'queue');
   }
 });
+test('Codex sessions default to steering on Enter, with the accelerated chord queueing',()=>{
+  for(const preferred of [undefined,'queue','steer']) {
+    assert.equal(resolveDeliveryMode(preferred,true,'enter',{codex:true}),'steer');
+    assert.equal(resolveDeliveryMode(preferred,true,'accelerated',{codex:true}),'queue');
+    assert.equal(resolveDeliveryMode(preferred,false,'enter',{codex:true}),'queue');
+  }
+});
 test('only exact Enter or one accelerator submits; IME and unsupported chords stay untouched',()=>{
   const key=patch=>({key:'Enter',...patch});
   assert.equal(composerEnterGesture(key()),'enter');
@@ -87,6 +94,7 @@ test('queue Edit and Send now are exact-target, pessimistic and never cancel the
   assert.equal(queueSendNowFailureKey({code:'promptRequired'}),'acp.queueSendNowNoTurn');
   assert.equal(queueSendNowFailureKey({code:'queue_already_started'}),'acp.queueSendNowAlreadyStarted');
   assert.equal(queueSendNowFailureKey({code:'steering_unknown'}),'acp.queueSendNowUnknown');
+  assert.equal(queueSendNowFailureKey({code:'steering_failed'}),'acp.queueSendNowFailed');
   assert.equal(queueSendNowFailureKey({code:'queue_promotion_in_progress'}),'acp.queueSendNowBusy');
   assert.equal(queueSendNowFailureKey({code:'steer_content_unsupported'}),'acp.queueSendNowContentUnsupported');
   assert.equal(queueSendNowFailureKey({code:'steering_unsupported'}),'acp.queueSendNowUnsupported');

@@ -519,6 +519,7 @@ export class SessionClient {
     if (submissionKind==='steer'||submissionKind==='queue') {
       const result = await this.action(submissionKind==='steer'?'acpSteer':'acpQueue', payload);
       if(submissionKind==='steer'&&result.requestId===requestId&&result.outcome==='promptRequired')throw Object.assign(new Error('The running turn ended before injection. Your draft was kept; send again or choose queue.'),{code:'steering_not_injected'});
+      if(submissionKind==='steer'&&result.requestId===requestId&&result.outcome==='failed')throw Object.assign(new Error('Could not send now; the message was kept.'),{code:'steering_failed'});
       const accepted=result.requestId===requestId&&(submissionKind==='steer'?result.outcome==='injected':result.accepted===true&&['queued','started'].includes(result.outcome));
       if(!accepted)throw Object.assign(new Error('Message acknowledgment is unknown. Retry the original request; it was not resent.'),{code:'acknowledgment_unknown'});
       this.acknowledge(requestId);

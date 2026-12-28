@@ -32,6 +32,7 @@ export default {
   'acp.queueSendNowContentUnsupported': '消息包含当前 Adapter 不支持注入的附件或格式；消息仍在队列中，可撤回后改用正常排队发送。',
   'acp.queueImageMetadata': '图片已排队，此处仅显示附件信息。',
   'acp.retrySubmission': '按原方式重试提交',
+  'acp.steerFailed': '无法立即发送，消息已保留。',
   // 输入框上方的一行只说发生了什么；完整说明（…Hint）是这一行的悬停提示。
   'acp.pendingSubmissionNotice': '上次提交结果尚未确认',
   'acp.pendingSubmissionHint': '发送按钮或 Enter 将按原方式重试同一条消息，不会重复创建提交。',

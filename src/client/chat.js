@@ -93,7 +93,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const inputUnavailable=remoteStatus.offline||remoteStatus.closed||!state.connected;
   // While only a turn of the Agent's own runs, what the person sends is a prompt, as when nothing runs (events.js).
   const personRunning=personTurnRunning(state);
-  const primaryMode=resolveDeliveryMode(busyEnter,personRunning);
+  const codexDefault=(state.binding?.agent||state.agent||backend?.backend?.type)==='codex'&&state.capabilities?.steering?.supported===true;
+  const primaryMode=resolveDeliveryMode(busyEnter,personRunning,'enter',{codex:codexDefault});
   const draftRef=React.useRef(draft);draftRef.current=draft;
   const editorRef=React.useRef(null);
   const sectionRef=React.useRef(null);
@@ -282,7 +283,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }
   async function send(gesture='enter') {
     if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length && !references.length)) return;
-    const mode=resolveDeliveryMode(busyEnter,personRunning,gesture);
+    const mode=resolveDeliveryMode(busyEnter,personRunning,gesture,{codex:codexDefault});
     // A message that refers to conversations is not steered into a running turn. It is not sent now: the draft keeps it, and the person is told.
     if(mode==='steer'&&references.length){say(t('acp.referenceNoSteer'));return;}
     if(pendingKind&&gesture==='accelerated'&&deliveryConflicts(pendingKind,mode,personRunning)) {
@@ -303,6 +304,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         composer.publish({ error: t('acp.attachmentUnsupported') });
         return;
       }
+      if (failure?.code === 'steering_failed') { composer.publish({ error: t('acp.steerFailed') }); return; }
       const said = referenceFailure(failure, t);
       if (!said) return;
       composer.publish({ error: said.sentence });
@@ -519,7 +521,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         notify,
         imageContext: attachmentContext,
         onSendNow: async targetRequestId=>{const result=await client.action('acpPromoteQueued',{targetRequestId});
-          if(result?.outcome!=='injected')throw Object.assign(new Error('Queued message was not injected; it remains queued'),{code:result?.outcome==='promptRequired'?'queue_awaiting_turn':'queue_not_injected'});
+          if(result?.outcome!=='injected')throw Object.assign(new Error('Queued message was not injected; it remains queued'),{code:result?.outcome==='promptRequired'?'queue_awaiting_turn':result?.outcome==='failed'?'steering_failed':'queue_not_injected'});
           showNativeRecordingWarning(result);
           return result;},t}),
       h(NativeComposerView, {

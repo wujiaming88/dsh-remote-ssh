@@ -106,14 +106,27 @@ test('ambiguous steering result/error never resends and request ids deduplicate 
   f.controller.steer=async()=>{throw Error('connection lost')}
   await assert.rejects(f.session.steer('maybe injected',{requestId:'steer'}),{code:'steering_unknown'})
   await assert.rejects(f.session.steer('maybe injected',{requestId:'steer'}),{code:'request_outcome_unknown'})
-  f.controller.steer=async()=>({outcome:'failed'})
-  await assert.rejects(f.session.steer('unknown'),{code:'steering_unknown'})
   assert.equal(f.session.pendingTurns,1); assert.deepEqual(f.calls,['active'])
   await f.session.cancel(); assert.equal((await a).turnId,(await duplicate).turnId)
   assert.equal((await f.session.prompt('active',{requestId:'one'})).stopReason,'cancelled')
   const ack=f.session.bufferedEvents().filter(e=>e.type==='request_ack').at(-1)
   assert.equal(ack.requestId,'one');assert.equal(ack.delivery,'accepted');assert.equal(ack.deduplicated,true)
   assert.deepEqual(f.calls,['active'])
+})
+
+test('a definitive failed steering result keeps the message queued and the session usable', async t => {
+  const f=fixture(t); await f.session.start()
+  const active=f.session.prompt('active',{requestId:'active'}), queued=f.session.prompt('second',{requestId:'queued'}); await tick()
+  f.controller.steer=async()=>({outcome:'failed'})
+  const result=await f.session.steer('failed',{requestId:'steer-failed'})
+  assert.equal(result.outcome,'failed'); assert.equal(result.steering,false)
+  assert.equal(f.session.steeringUncertain,false)
+  assert.equal(f.session.pendingTurns,2)
+  assert.deepEqual(f.session.state().queuedMessages.map(item=>item.requestId),['queued'])
+  f.prompts[0].resolve({stopReason:'end_turn'}); await tick()
+  assert.deepEqual(f.calls,['active','second'],'the queued turn starts after the current one, not through the failed steer')
+  f.prompts[1].resolve({stopReason:'end_turn'}); await queued
+  assert.equal((await active).stopReason,'end_turn')
 })
 
 test('failed turn blocks queued execution with terminal error and stop for each turn', async t => {
@@ -301,4 +314,3 @@ test('public SDK transport handles child notifications and dispose never sends s
   assert.deepEqual(rpc.find(r=>r.method==='session/prompt').params.prompt,[{type:'text',text:'hello'}])
   await s.dispose();assert.equal(rpc.some(r=>r.method==='session/close'),false)
 })
-

@@ -3,12 +3,12 @@
 ## 使用方式
 
 - 空闲时，发送建立普通 ACP turn。
-- 运行中，Enter 和主发送按钮读取 DSH 原生 General Settings 的 `ui-conversation.busyEnter`，默认 **排队**；Ctrl/Cmd+Enter 使用另一种模式。Shift+Enter 换行，IME、Alt/AltGraph、Ctrl+Cmd 不触发提交。
+- 运行中，Enter 和主发送按钮：Codex 会话默认 **插队**（对齐 Codex CLI 的 steer 默认），Ctrl/Cmd+Enter **排队**；其他 Agent 读取 DSH 原生 General Settings 的 `ui-conversation.busyEnter`（默认排队），Ctrl/Cmd+Enter 使用另一种模式。Shift+Enter 换行，IME、Alt/AltGraph、Ctrl+Cmd 不触发提交。
 - **排队**：远端 owner 接纳后立即返回 receipt，tool 执行期间保持可编辑/删除；Claude 在最后一个前台 tool 结束后以原生 `later` steering 注入同一 turn，其他情况在当前 turn 完成后按 FIFO 执行。排队不等于已经交给模型。
 - **队列编辑**：原地修改尚未开始的文本，保持 requestId、turn 身份、FIFO 位置和附件；仅预览的超长内容禁止编辑，避免截断覆盖。
 - **立即发送**：对已声明 steering 的 adapter 使用显式 `now` 优先级注入当前 turn，并从队列原子移除；Claude Code 的 `now` 语义可能抢占当前生成，和原生 `Ctrl+Enter` 一致。
 - **插队**：通过当前 adapter 的原生 steering 注入正在运行的 turn，不调用 cancel，也不新建独立 turn。`injected` 只表示原生输入机制已接收，不保证模型已经读取或已完成。
-- 当前轮恰好结束、adapter 返回 `promptRequired` 时保留草稿，不暗中改为排队；用户可以再次发送。能力未声明、内容不支持时明确拒绝。
+- 当前轮恰好结束、adapter 返回 `promptRequired` 时保留草稿，不暗中改为排队；用户可以再次发送。能力未声明、内容不支持时明确拒绝。adapter 明确返回 `failed`（例如 Codex 的 review/compact 轮次不可插队）时按确定的立即发送失败处理：提示“无法立即发送，消息仍在队列中”，消息留在队列，本轮结束后继续，不冻结会话。
 - 同一内容的提交结果未知时，按钮显示 **重试**，复用原 requestId 和冻结的模式。不能以切换模式制造第二次提交。编辑草稿代表新意图；原未知请求仍可能已经被接收。
 
 ## 原生 UI 的复用范围
@@ -72,7 +72,7 @@ queue、prompt、steer 共用 Host 授权、远端引用校验和 native admissi
 - `queuedMessages` 快照与 `queue_snapshot` 事件只包含未开始项。容量为 **32 条 / 96 MiB**（容纳一条 50 MiB 图片经 base64 编码后的 66.7M 字符及消息外壳），每条预览最多 **4096 字符**，有明确截断标志；实际执行内容不截断。浏览器忽略比最新队列状态更旧的 HTTP 快照。
 - 为保持幂等，queue 和 steer 各最多保留 **512** 个请求身份；达到限制明确拒绝，不淘汰后重新执行。
 - 发送 steer 前捕获原 turn；即使 prompt 先完成，也等待已发 steer 的有限时 ACK 再记 stop/启动下一轮，避免把输入挂到下一轮。
-- steer 结果未知时不重发、不自动排队，不取消仍运行的模型或待审批请求；冻结后续 admission/drain。当前 prompt 真正结束后才进入明确错误状态并撤销未提交队列。
+- steer 结果未知（抛错、超时、ACK 丢失或 adapter 返回无法识别的结果）时不重发、不自动排队，不取消仍运行的模型或待审批请求；冻结后续 admission/drain。当前 prompt 真正结束后才进入明确错误状态并撤销未提交队列。adapter 明确返回 `failed` 属于确定的非注入，不进入该冻结路径。
 - 日志持久化失败立即同步冻结 owner admission/drain，再关闭 owner；不会在异步关闭前抢跑下一条 queue。
 - **远端 owner 进程崩溃、机器重启或被系统清理，不会自动恢复执行排队内容。**不能从旧目录启动新 owner 盲重放，具体边界见[持久执行说明](<DURABLE_EXECUTION.md>)。
 

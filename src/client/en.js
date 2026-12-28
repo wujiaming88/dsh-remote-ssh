@@ -32,6 +32,7 @@ export default {
   'acp.queueSendNowContentUnsupported': 'This message contains an attachment or format the adapter cannot inject. It remains queued; remove it and send normally instead.',
   'acp.queueImageMetadata': 'Image queued; only attachment metadata is available here.',
   'acp.retrySubmission': 'Retry original submission',
+  'acp.steerFailed': 'Could not send now; the message was kept.',
   // The line above the composer says only what happened; the full explanation (…Hint) is that line's hover text.
   'acp.pendingSubmissionNotice': 'The previous submission is not yet confirmed',
   'acp.pendingSubmissionHint': 'Send or Enter retries the same message with its original delivery mode, without creating another submission.',

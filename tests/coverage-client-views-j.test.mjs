@@ -794,7 +794,7 @@ if (!installed || !uiDeps) {
       await page.rerender(NativeQueueView, props({})); await settle();
       // Each way sending into the turn now can fail is said as that failure is.
       const ways = [['queue_awaiting_turn', 'acp.queueSendNowNoTurn'], ['steering_not_injected', 'acp.queueSendNowNoTurn'], ['queue_already_started', 'acp.queueSendNowAlreadyStarted'],
-        ['steering_unknown', 'acp.queueSendNowUnknown'], ['queue_promotion_in_progress', 'acp.queueSendNowBusy'], ['steer_content_unsupported', 'acp.queueSendNowContentUnsupported'], ['steering_unsupported', 'acp.queueSendNowUnsupported']];
+        ['steering_unknown', 'acp.queueSendNowUnknown'], ['steering_failed', 'acp.queueSendNowFailed'], ['queue_promotion_in_progress', 'acp.queueSendNowBusy'], ['steer_content_unsupported', 'acp.queueSendNowContentUnsupported'], ['steering_unsupported', 'acp.queueSendNowUnsupported']];
       for (const [code, words] of ways) {
         refuse = Object.assign(new Error('failed'), { code });
         await clickOn(buttonLabelled(page.rows()[0], '立即发送')); await settle();
