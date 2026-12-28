@@ -57,7 +57,7 @@ test('what the header states is handed to it by functions that leave out whateve
   assert.match(header,/status \? h\('span', \{ className: 'rssh-header-status', role: 'img', 'aria-label': statusLabel, title: statusLabel \},\s*status\.dot \? h\(ui\.StateDot, \{ state: status\.dot \}\) : h\(NativeIcon, \{ name: status\.icon, size: 14 \}\)/);
   assert.match(header,/running\.subagents\.length \? h\(Fact,/);
   assert.match(header,/running\.background\.length \? h\(Fact,/);
-  assert.match(header,/host\.map\(item => h\(Fact, \{ key: item\.key, item: item\.key, icon: item\.icon, title: item\.detail \}, item\.label\)\)/);
+  assert.match(header,/host\.map\(item => h\(Fact, \{ key: item\.key, item: item\.key, icon: item\.icon, title: item\.detail \},\s*h\('span', \{ className: 'rssh-header-fact-name' \}, item\.name\), ' ', h\('span', \{ className: 'rssh-header-fact-value' \}, item\.value\)\)\)/,'each host reading is its name and its value, apart for emphasis');
   assert.match(header,/active \? h\('div', \{ className: 'rssh-header-group', 'data-group': 'time'/);
   // The groups are in one order, each named, and nothing else lies between the title and the actions.
   assert.deepEqual([...header.matchAll(/'data-group': '(state|host|time)'/g)].map(match=>match[1]),['state','host','time']);
@@ -73,7 +73,10 @@ test('the header is laid out on the app’s own measures — one spacing scale, 
   assert.match(rule('.rssh-header-fact'), /[\s;]gap: 4px;/);
   // One separator, a hairline before each group but the first, and no other: no divider among the controls.
   assert.deepEqual(css.match(/::before \{[^}]*\}/g), ["::before { content: ''; flex: none; width: 1px; height: 12px; margin: 0 8px; background: var(--dsw-alias-border-l2); }"]);
-  assert.match(css, /\.rssh-header-group \+ \.rssh-header-group::before/);
+  assert.match(css, /\.rssh-header-group \+ \.rssh-header-group:not\(\[data-group='host'\]\)::before/, 'the host capsule is parted by its own surface, the time group by the hairline');
+  assert.match(rule(".rssh-header-group[data-group='host']"), /padding: 2px 9px; border-radius: 7px; background: var\(--dsw-alias-interactive-bg-hover\);/,'the host readings sit in one soft capsule');
+  assert.match(rule('.rssh-header-fact-name'), /color: var\(--dsw-alias-label-secondary\);/);
+  assert.match(rule('.rssh-header-fact-value'), /color: var\(--dsw-alias-label-primary\); font-weight: 500;/,'the value is the stronger part of the pair');
   assert.doesNotMatch(css, /rssh-header-divider/);
   // The app's title style (14px/20px, medium, primary): as wide as the title is up to a maximum, then an ellipsis; never a column of a fixed width.
   const title = rule('.rssh-conversation-title');
@@ -98,13 +101,13 @@ test('when the header is too narrow the time is left out first, then the host’
     px: Number(line.match(/\(max-width: (\d+)px\)/)[1]), running: line.includes(':has('),
     leaves: [...new Set([...line.matchAll(/data-(?:group|item)='(\w+)'\](?=, | \{ display: none)/g)].map(match => match[1]))],
   }));
-  // In the order of the file: four for a Session with nothing running, four with something running (marked by what they look for), and two for what is left then.
-  const [plain, running, rest] = [steps.slice(0, 4), steps.slice(4, 8), steps.slice(8)];
-  assert.deepEqual(steps.map(step => step.running), [false, false, false, false, true, true, true, true, false, false]);
-  // Without anything running: the time, the disk, the memory, and with it the rest of the host — each left out below the room what is shown needs.
-  assert.deepEqual(plain.map(step => [step.px, ...step.leaves]), [[429, 'time'], [320, 'disk'], [235, 'memory'], [129, 'host']]);
+  // In the order of the file: five for a Session with nothing running, five with something running (marked by what they look for), and two for what is left then.
+  const [plain, running, rest] = [steps.slice(0, 5), steps.slice(5, 10), steps.slice(10)];
+  assert.deepEqual(steps.map(step => step.running), [false, false, false, false, false, true, true, true, true, true, false, false]);
+  // Without anything running: the time, the disk, the memory, the latency, and with it the rest of the host — each left out below the room what is shown needs.
+  assert.deepEqual(plain.map(step => [step.px, ...step.leaves]), [[575, 'time'], [465, 'disk'], [380, 'memory'], [275, 'latency'], [150, 'host']]);
   // With something running, which takes room of its own and is kept the longest: the same, further out.
-  assert.deepEqual(running.map(step => [step.px, ...step.leaves]), [[690, 'time'], [575, 'disk'], [490, 'memory'], [380, 'host']]);
+  assert.deepEqual(running.map(step => [step.px, ...step.leaves]), [[835, 'time'], [720, 'disk'], [635, 'memory'], [525, 'latency'], [400, 'host']]);
   // And once the host is gone, what is running leaves from the right too; the state's mark is never left out.
   assert.deepEqual(rest.map(step => [step.px, ...step.leaves]), [[270, 'background'], [128, 'subagents', 'background']]);
   assert.equal(steps.some(step => step.leaves.includes('state') || step.px < 128), false);

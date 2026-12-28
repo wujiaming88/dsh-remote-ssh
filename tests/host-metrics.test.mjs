@@ -11,10 +11,19 @@ const LINUX = ['cpu_percent=7', 'cpu_cores=8', 'memory_percent=38', 'memory_tota
 const HOST = { id: 'p1', name: 'box', host: '10.0.0.5', user: 'me', authMethod: 'kerberos' };
 // What `sessionBackend` answers for a remote Session: `cwd` is the directory's mirror on this machine, `remoteCwd` its path on the host.
 const MIRROR = '/Users/me/.dsh/workspaces/w1';
-function fixture({ stdout = LINUX, fail = null, warn, session = { remote: true, workspace: { profileId: 'p1' }, cwd: MIRROR, remoteCwd: '/remote/proj' } } = {}) {
+function fixture({ stdout = LINUX, fail = null, warn, latencyMs = 17, latencyFail = false, session = { remote: true, workspace: { profileId: 'p1' }, cwd: MIRROR, remoteCwd: '/remote/proj' } } = {}) {
   const runs = [];
   let now = 0;
-  const ssh = { async run(profile, command, options) { runs.push({ profile, command, options }); if (fail) return fail; return { ok: true, exitCode: 0, stdout }; } };
+  const ssh = { async run(profile, command, options) {
+    runs.push({ profile, command, options });
+    if (fail) return fail;
+    if (command === ':') {
+      if (latencyFail) return { ok: false, exitCode: 255, stdout: '', stderr: 'probe refused', code: 'ssh_connection_failed', error: 'probe refused' };
+      now += latencyMs;
+      return { ok: true, exitCode: 0, stdout: '' };
+    }
+    return { ok: true, exitCode: 0, stdout };
+  } };
   const metrics = createHostMetrics({ ssh, profiles: () => [HOST], resolveSession: async () => session, now: () => now, cacheMs: 4000, warn });
   return { metrics, runs, setNow: value => { now = value; } };
 }
@@ -47,16 +56,19 @@ test('a reading is taken once for a host and stands for every Session on it for 
   const f = fixture();
   const first = await f.metrics.read('s1');
   assert.deepEqual(first, { cpu: { percent: 7, cores: 8 }, memory: { percent: 38, usedBytes: 6528350208, totalBytes: 17179869184 },
-    disk: { percent: 61, usedBytes: 327491297280, totalBytes: 536870912000, availBytes: 209379614720 }, at: 0 });
+    disk: { percent: 61, usedBytes: 327491297280, totalBytes: 536870912000, availBytes: 209379614720 }, at: 0, latencyMs: 17 }, 'the header reading carries the round trip of its no-op probe');
+  assert.equal(f.runs.length, 2, 'one command for the host parts and one no-op probe for the round trip');
+  assert.equal(f.runs[1].command, ':', 'the probe sends nothing but a shell no-op');
+  assert.ok(f.runs[1].options.timeoutMs <= 5000 && f.runs[1].options.maxBytes <= 1024, 'the probe is bounded tightly');
   await f.metrics.read('s2');
-  assert.equal(f.runs.length, 1, 'a Session on the same host, a moment later: the same reading');
+  assert.equal(f.runs.length, 2, 'a Session on the same host, a moment later: the same reading and the same probe');
   f.setNow(4000);
   await f.metrics.read('s1');
-  assert.equal(f.runs.length, 2, 'once the reading is older than the cache allows, another is taken');
+  assert.equal(f.runs.length, 4, 'once the reading is older than the cache allows, both are taken again');
   f.setNow(8000);
   const together = await Promise.all([f.metrics.read('s1'), f.metrics.read('s2'), f.metrics.read('s3')]);
   assert.equal(new Set(together.map(value => value.at)).size, 1, 'asked for by three at once: one reading answers all');
-  assert.equal(f.runs.length, 3);
+  assert.equal(f.runs.length, 6, 'and one probe answers all three too');
   assert.equal(f.runs[0].profile, HOST, 'it is read over the connection of the workspace');
   assert.ok(f.runs[0].command.startsWith("P='/remote/proj'"), 'in the directory of the Session — on the host, not in its mirror on this machine');
   assert.ok(f.runs[0].options.timeoutMs > 1000 && f.runs[0].options.maxBytes <= 64 * 1024, 'bounded in time and in what it may print');
@@ -93,12 +105,28 @@ test('what df said when it could not name the disk comes with the reading — th
   const said = [];
   const f = fixture({ stdout: 'cpu_percent=0\nmemory_percent=6\ndisk_error=df: /Users/me/.dsh/workspaces/w1: No such file or directory\n', warn: message => said.push(message) });
   const reading = await f.metrics.read('s1');
-  assert.deepEqual(reading, { cpu: { percent: 0 }, memory: { percent: 6 }, disk: null, diskError: 'df: /Users/me/.dsh/workspaces/w1: No such file or directory', at: 0 });
+  assert.deepEqual(reading, { cpu: { percent: 0 }, memory: { percent: 6 }, disk: null, diskError: 'df: /Users/me/.dsh/workspaces/w1: No such file or directory', at: 0, latencyMs: 17 });
   f.setNow(8000);
   await f.metrics.read('s1');
   assert.deepEqual(said, ['The disk of box could not be read: df: /Users/me/.dsh/workspaces/w1: No such file or directory'], 'said of the host, once for this reason');
   // A reading whose disk was read says nothing of a disk.
   assert.equal('diskError' in await fixture().metrics.read('s1'), false);
+});
+
+test('a failed round-trip probe leaves the host reading intact without a latency, and the overview page keeps its single command', async () => {
+  const failed = fixture({ latencyFail: true });
+  const reading = await failed.metrics.read('s1');
+  assert.equal(reading.cpu.percent, 7, 'the host parts are still reported');
+  assert.equal('latencyMs' in reading, false, 'a probe that did not answer is not a zero latency');
+  assert.equal(failed.runs.length, 2, 'the probe was asked once');
+
+  const overview = fixture();
+  const profile = await overview.metrics.readProfile(HOST, '/remote/proj');
+  assert.equal(overview.runs.length, 1, 'readProfile, which the overview page uses, stays one command');
+  assert.equal('latencyMs' in profile, false, 'and measures no latency there');
+  const header = await overview.metrics.read('s1');
+  assert.equal(header.latencyMs, 17, 'the header reading on the same host measures it separately');
+  assert.equal(overview.runs.length, 2, 'over the reading it already held, without asking for the host parts again');
 });
 
 const wrapped = ['Filesystem     1024-blocks      Used Available Capacity Mounted on', '/dev/mapper/vg_data-lv_data', '               1055551200 863411212 138100952      87% /data'].join('\n');

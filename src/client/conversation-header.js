@@ -7,7 +7,7 @@
  * Agent and its host report, in three groups parted by one thin rule: the
  * Session's state as the app's own mark for it when it has one — a Session at
  * rest has none, as in the app's own header — with what it has running; the
- * use of its host, one item for each part that was read; and how long ago it
+ * use of its host and its round-trip latency, one item for each part that was read; and how long ago it
  * was last active. Then what can be done, as the app's own header does it:
  * icon controls of one size and one kind, in one order — a terminal, the files,
  * a new conversation in the same place, and last the menu the app gives a Session.
@@ -150,7 +150,8 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
         running.subagents.length ? h(Fact, { key: 'subagents', item: 'subagents', icon: 'users-outline', title: names(running.subagents) }, count(running.subagents, 'header.subagentsOne', 'header.subagents')) : null,
         running.background.length ? h(Fact, { key: 'background', item: 'background', icon: 'queue-outline', title: names(running.background) }, count(running.background, 'header.backgroundTasksOne', 'header.backgroundTasks')) : null) : null,
       host ? h('div', { className: 'rssh-header-group', 'data-group': 'host', key: 'host' },
-        host.map(item => h(Fact, { key: item.key, item: item.key, icon: item.icon, title: item.detail }, item.label))) : null,
+        host.map(item => h(Fact, { key: item.key, item: item.key, icon: item.icon, title: item.detail },
+          h('span', { className: 'rssh-header-fact-name' }, item.name), ' ', h('span', { className: 'rssh-header-fact-value' }, item.value)))) : null,
       // How long ago the conversation was last active — said in full to what cannot see the clock beside it; when it was created is said on hover.
       active ? h('div', { className: 'rssh-header-group', 'data-group': 'time', key: 'time' },
         h(Fact, { icon: 'clock-outline', label: t('header.updatedAt', { ago: active }), title: [t('header.updatedAtFull', { time: moment(updatedAt, now) }), Number.isFinite(created) ? t('header.createdAtFull', { time: moment(created, now) }) : ''].filter(Boolean).join('\n') }, active)) : null),

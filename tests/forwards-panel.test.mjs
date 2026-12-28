@@ -832,6 +832,7 @@ if (!installed || !uiDeps) {
       const facts = () => [...container.querySelectorAll('.rssh-header-fact, .rssh-header-status')];
       // What each thing states: the name of a mark, or the words of an item.
       const stated = () => facts().map(fact => fact.getAttribute('aria-label') || fact.textContent);
+      const normalize = list => list.map(fact => /^延迟 \d+ ms$/.test(fact) ? '延迟 N ms' : fact);
       const buttons = () => [...container.querySelectorAll('.rssh-header-actions button')];
       const names = () => buttons().map(button => button.getAttribute('aria-label') || button.textContent.trim());
       const tell = () => act(async () => { for (const notify of listeners) notify(); });
@@ -843,9 +844,10 @@ if (!installed || !uiDeps) {
       // Before the host has answered, everything it did not report is left out.
       assert.deepEqual(stated(), ['运行中', '1 个子 Agent', '1 个后台任务', '最近活动 5 分钟前']);
       await until(stated, list => list.some(fact => fact.includes('CPU 7%')), 'the reading of the host to be stated', 8000);
-      assert.deepEqual(stated(), ['运行中', '1 个子 Agent', '1 个后台任务', 'CPU 7%', '内存 38%', '磁盘 61%', '最近活动 5 分钟前']);
-      assert.equal(readings.length, 1, 'asked of the host once');
+      assert.deepEqual(normalize(stated()), ['运行中', '1 个子 Agent', '1 个后台任务', 'CPU 7%', '内存 38%', '磁盘 61%', '延迟 N ms', '最近活动 5 分钟前']);
+      assert.equal(readings.length, 2, 'asked of the host once, then one no-op probe for its round trip');
       assert.ok(readings[0].startsWith('P='), 'for the directory of the Session: ' + readings[0]);
+      assert.equal(readings[1], ':', 'the round trip is measured by one empty command');
       // Three groups in one order — the state, the host, the time — and one rule before each group that follows another: two rules, no other.
       assert.deepEqual(groups(), ['state', 'host', 'time']);
       assert.equal(container.querySelectorAll('.rssh-header-group + .rssh-header-group').length, 2, 'a rule before each group but the first');
@@ -856,9 +858,10 @@ if (!installed || !uiDeps) {
       assert.equal(detail('1 个子 Agent'), '运行中：review the cache');
       assert.equal(detail('1 个后台任务'), '运行中：tidy the docs');
       // Each part of the host carries its own amounts; a part carries nothing of another's.
-      assert.equal(detail('CPU 7%'), 'CPU 7%\n8 核\n远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。');
-      assert.equal(detail('内存 38%'), '内存 38%\n内存已用 6.1 GB / 16 GB\n远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。');
-      assert.equal(detail('磁盘 61%'), '磁盘 61%\n磁盘已用 305 GB / 500 GB\n远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。');
+      assert.equal(detail('CPU 7%'), 'CPU 7%\n8 核\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。');
+      assert.equal(detail('内存 38%'), '内存 38%\n内存已用 6.1 GB / 16 GB\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。');
+      assert.equal(detail('磁盘 61%'), '磁盘 61%\n磁盘已用 305 GB / 500 GB\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。');
+      assert.match(detail('延迟'), /^远端主机往返延迟：\d+ ms（通过 SSH 执行一次空命令测得）\n远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。$/);
       const time = facts().find(fact => isTime(fact.getAttribute('aria-label') || ''));
       assert.match(time.textContent, /^5 分钟前$/, 'the header says how long ago; not also when it was created');
       assert.equal(time.getAttribute('aria-label'), '最近活动 5 分钟前', 'said in full to what cannot see the clock');
@@ -899,7 +902,7 @@ if (!installed || !uiDeps) {
 
       // What the Agent reports changes: a sub-agent that is done is no longer running, and nothing running is nothing shown.
       reported = { ...reported, items: [...reported.items, subagentItem('review the cache', 'completed'), subagentItem('tidy the docs', 'completed')] }; await tell();
-      assert.deepEqual(stated(), ['运行中', 'CPU 7%', '内存 38%', '磁盘 61%', '最近活动 5 分钟前'], 'with nothing running, neither kind is shown: ' + stated().join('|'));
+      assert.deepEqual(normalize(stated()), ['运行中', 'CPU 7%', '内存 38%', '磁盘 61%', '延迟 N ms', '最近活动 5 分钟前'], 'with nothing running, neither kind is shown: ' + stated().join('|'));
       // What the app reports: the state is the app's own mark with its word as the mark's name — never the word on the screen.
       const status = () => container.querySelector('.rssh-header-status');
       assert.equal(status().getAttribute('role'), 'img'); assert.equal(status().getAttribute('aria-label'), '运行中'); assert.equal(status().getAttribute('title'), '运行中');
@@ -921,7 +924,7 @@ if (!installed || !uiDeps) {
         assert.equal(status().textContent, '', state + ': not written out');
       }
       statuses = { byId: {} }; sessions = { byId: {} }; await render();
-      assert.deepEqual(stated(), ['CPU 7%', '内存 38%', '磁盘 61%'], 'a state and a moment nothing is reported of are not shown: ' + stated().join('|'));
+      assert.deepEqual(normalize(stated()), ['CPU 7%', '内存 38%', '磁盘 61%', '延迟 N ms'], 'a state and a moment nothing is reported of are not shown: ' + stated().join('|'));
       assert.deepEqual(groups(), ['host'], 'with them, their group and its rule: ' + groups().join('|'));
       assert.equal(container.querySelector('.rssh-header-group + .rssh-header-group'), null, 'no rule is left behind');
 
@@ -938,7 +941,7 @@ if (!installed || !uiDeps) {
       // It answers again: the reading comes back.
       unreachable = false;
       await until(stated, list => list.some(fact => fact.includes('CPU 7%')), 'the reading to come back', 8000);
-      assert.deepEqual(stated(), ['CPU 7%', '内存 38%', '磁盘 61%']);
+      assert.deepEqual(normalize(stated()), ['CPU 7%', '内存 38%', '磁盘 61%', '延迟 N ms']);
       await snapshot(process.env.DSH_PANEL_SNAPSHOT ? join(dirname(process.env.DSH_PANEL_SNAPSHOT), 'header-host-only.html') : join(tmpdir(), 'rssh-header-host-only.html'));
 
       // A conversation that is not on screen does not keep asking its host, and shows nothing it is not looking at.
@@ -949,7 +952,7 @@ if (!installed || !uiDeps) {
       assert.equal(readings.length, asked, 'the host is not asked');
       // Looked at again: what its host said last is there at once, while it is fresh, and the host is not asked again before the interval has passed.
       await render({ active: true, timing: { delay: () => 60000, maxAge: 45000 } });
-      assert.deepEqual(stated(), ['CPU 7%', '内存 38%', '磁盘 61%'], 'the last reading, shown at once');
+      assert.deepEqual(normalize(stated()), ['CPU 7%', '内存 38%', '磁盘 61%', '延迟 N ms'], 'the last reading, shown at once');
       await new Promise(resolve => setTimeout(resolve, 250));
       assert.equal(readings.length, asked, 'the reading is younger than the interval: the host is not asked again');
       // And with nothing at all reported, the header is the title and what can be done.
