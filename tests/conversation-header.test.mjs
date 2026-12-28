@@ -116,7 +116,7 @@ test('a reading of the host is one item for each part that was read — its icon
   // The remote round trip, when it was measured: whole milliseconds, split into its label and value like the host parts.
   const timed = metricsItems({ ...reading, latencyMs: 23.6 }, t, now);
   assert.deepEqual(labels(timed), ['CPU 7%', '内存 38%', '磁盘 61%', '延迟 24 ms'], 'a measured latency is rounded to whole milliseconds');
-  assert.deepEqual(timed.at(-1), { key: 'latency', icon: 'link', name: '延迟', value: '24 ms', label: '延迟 24 ms', detail: '远端主机往返延迟：24 ms（通过 SSH 执行一次空命令测得）\n' + HINT });
+  assert.deepEqual(timed.at(-1), { key: 'latency', icon: 'link', name: '延迟', value: '24 ms', label: '延迟 24 ms', detail: '远端主机往返延迟：24 ms\n' + HINT });
   assert.deepEqual(labels(metricsItems({ at: now, latencyMs: 0 }, t, now)), ['延迟 0 ms'], 'zero is a measurement, not a missing value');
   assert.deepEqual(labels(metricsItems({ at: now, latencyMs: 12.4, cpu: { percent: 1 } }, t, now)), ['CPU 1%', '延迟 12 ms']);
   for (const bad of [undefined, null, NaN, Infinity, -1, '23']) assert.deepEqual(labels(metricsItems({ at: now, cpu: { percent: 1 }, latencyMs: bad }, t, now)), ['CPU 1%'], 'a latency that is not a measured number is left out: ' + String(bad));
@@ -131,6 +131,11 @@ test('when a reading leaves the screen is the moment it is as old as the maximum
   assert.equal(readingIsFresh({}, at), false);
   assert.equal(readingExpiresAt({ at }), at + METRICS_MAX_AGE_MS);
   assert.equal(readingExpiresAt(null), null);
+});
+
+test('the host readings say they come over a separate SSH connection from the session link', () => {
+  assert.equal(words['header.metricsHint'], '远端主机状态与延迟，独立 SSH 连接每 10 秒读取。');
+  assert.equal(headerMessages.en['header.metricsHint'], 'Remote host status and latency, read over a separate SSH connection every 10 seconds.');
 });
 
 // A clock a test moves by hand: the timers set on it fire in order as it advances.

@@ -1004,9 +1004,9 @@ if (!installed || !uiDeps) {
       await down.the.live(event(1, { type: 'session', session: { transportState: 'disconnected', remoteExecution: { id: 'owner-1', taskStatus: 'ready' }, lastTransportError: 'ssh: connect to host devbox port 22: timed out' } }));
       const bar = one(down.view(), '.rssh-connection-bar');
       assert.equal(bar.dataset.kind, 'failed', 'a transport that is down is a failure, not a pause');
-      assert.match(text(bar), /无法连接到远端/, 'named as such');
+      assert.match(text(bar), /无法连接到远端会话/, 'named as such');
       assert.match(text(bar), /远端任务可能仍在运行。请检查网络或 SSH 配置后重试。/, 'with what to do, and the promise that the work goes on');
-      assert.match(text(bar), /到开发机的 SSH 连接已断开/, 'and the cause');
+      assert.match(text(bar), /会话连接已断开/, 'and the cause');
       assert.match(text(bar), /ssh: connect to host devbox port 22: timed out/, 'and the Host\'s own words for it');
       const retry = buttonNamed(bar, '重试连接');
       await act(async () => { retry.focus(); });

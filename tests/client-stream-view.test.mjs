@@ -298,8 +298,11 @@ test('a reconnect after a real connection still says "Connection lost"',()=>{
 test('both titles exist in both locales',()=>{
   const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
   for(const key of ['flow.connectingTitle','flow.reconnectingTitle'])assert.equal(source.split(`'${key}':`).length-1,2,key);
-  assert.match(source,/'flow\.connectingTitle':'正在连接'/);
-  assert.match(source,/'flow\.connectingTitle':'Connecting'/);
+  assert.match(source,/'flow\.connectingTitle':'正在连接远端会话'/);
+  assert.match(source,/'flow\.connectingTitle':'Connecting to the remote session'/);
+  assert.match(source,/'flow\.transportReasonConnecting':'正在建立会话连接'/,'the bar names the session link, not the host\'s SSH connection');
+  assert.match(source,/'flow\.transportReasonReconnecting':'正在重新建立会话连接'/);
+  assert.doesNotMatch(source,/'flow\.transportReasonConnecting':'[^']*SSH/,'host metrics can stay live over a separate SSH connection while the session link reconnects');
 });
 
 // Switching back to a Session re-attaches its subscription. The transcript is
