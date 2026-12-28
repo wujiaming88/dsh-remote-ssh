@@ -35,6 +35,7 @@ const agent = process.env.DSH_REAL_AGENT || 'traecli';
 // A permission each Agent can honour: its own policy where it has one, `default` where that is a mode of its
 // own (Hermes asks before an edit), and plan otherwise.
 const permission = agent === 'traecli' || agent === 'pi' || agent === 'hermes' ? 'default' : 'plan';
+const WORD = 'OTTER';
 const installRuntime = process.env.DSH_REAL_RUNTIME_DIR === '1';
 const installed = !!process.versions.electron && !!process.env.DSH_INSTALL_DIR;
 if (installed) registerHooks({ resolve(specifier, context, next) {
@@ -116,6 +117,7 @@ if (!installed && target) {
     const started = await step('starting the Session', () => fixture.run(() => host.api.acpStart({ dshSessionId: native.id })));
     const id = started.session.id;
     const execution = started.session.remoteExecution.id;
+    const oldSessionId = started.session.sessionId;
     assert.match(execution, /^[a-f0-9-]{36}$/);
     const runs = fixture.runtime + '/durable-runs';
     assert.equal(started.session.status, 'ready');
@@ -131,7 +133,7 @@ if (!installed && target) {
     assert.equal(reattached.session.remoteExecution.epoch, firstEpoch, 'attached to the owner that kept running');
     assert.equal((await fixture.scan()).filter(p => p.worker).length, 1, 'one owner, not two');
     let talking = host.runtime.get(id), from = talking.events.length;
-    await step('the Agent answering PING', () => ending(talking.prompt('Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }), talking, 'the Agent answering PING'));
+    await step('the Agent answering PING', () => ending(talking.prompt('The codeword is ' + WORD + '. Reply with exactly the word PING and nothing else.', { requestId: 'real-host-attach-1' }), talking, 'the Agent answering PING'));
     assert.match(talking.events.slice(from).filter(event => event.type === 'text').map(event => event.text).join(''), /PING/);
     t.diagnostic('after the restart the Agent answered through the same owner');
     if (agent === 'hermes') {
@@ -168,7 +170,7 @@ if (!installed && target) {
     await step('the resume that is refused', () => assert.rejects(host.api.acpResume({ id, dshSessionId: native.id }), { code: 'remote_broker_lost' }));
     // The explicit rebuild is allowed for that, and only with its confirmation.
     await step('the rebuild without its confirmation', () => assert.rejects(host.api.acpRecreate({ id, dshSessionId: native.id }), { code: 'confirmation_required' }));
-    const rebuilt = await step('the rebuild', () => fixture.run(() => host.api.acpRecreate({ id, dshSessionId: native.id, confirm: true })));
+    const rebuilt = await step('the reboot rebuild', () => fixture.run(() => host.api.acpRecreate({ id, dshSessionId: native.id, confirm: true, resumeSession: true })));
     assert.equal(rebuilt.recreated, true);
     if (rebuilt.session.status !== 'ready') {
       const events = onHost(`for d in "${runs}/${execution}"*; do echo "== $d"; tail -n 6 "$d/broker-events.ndjson" 2>/dev/null | cut -c1-400; tail -n 12 "$d/worker.log" 2>/dev/null | cut -c1-300; done`);
@@ -176,21 +178,84 @@ if (!installed && target) {
     }
     assert.equal(rebuilt.session.status, 'ready');
     assert.notEqual(rebuilt.session.remoteExecution.epoch, started.session.remoteExecution.epoch, 'a new owner has an epoch of its own');
+    assert.equal(rebuilt.session.sessionId, oldSessionId, 'the rebuilt owner resumed the old Agent session');
 
-    // The Agent answers through the rebuilt owner.
+    // The Agent answers through the rebuilt owner and remembers what was said before the host lost it.
     const session = host.runtime.get(id);
+    assert.equal(session.events.filter(event => event.type === 'notice' && event.title === 'A new Agent session').length, 0,
+      'a successful resume does not warn that the Agent forgot');
     const before = session.events.length;
-    await step('the Agent answering PONG', () => ending(session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-1' }), session, 'the Agent answering PONG'));
+    await step('the Agent answering PONG', () => ending(session.prompt('In my previous message I gave a codeword. What was it? Reply with that word and PONG.', { requestId: 'real-host-rebuild-1' }), session, 'the Agent answering PONG'));
     const text = session.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join('');
     if (!/PONG/.test(text)) t.diagnostic('the rebuilt Session: ' + JSON.stringify((({ status, busy, pendingTurns, activeTurn, remoteTaskStatus }) => ({ status, busy, pendingTurns, activeTurn, remoteTaskStatus }))(session.state())) + ' queued: ' + session.state().queuedMessages?.length);
     if (!/PONG/.test(text)) t.diagnostic('the rebuilt turn ended without that text: ' + JSON.stringify({ status: session.status, lastError: session.lastError,
       events: session.events.slice(before).map(event => event.type + (event.subtype ? ':' + event.subtype : '') + (event.stopReason ? ':' + event.stopReason : '')) }));
     assert.match(text, /PONG/);
+    assert.match(text, new RegExp(WORD, 'i'), 'the resumed Agent session remembers the earlier word');
     t.diagnostic(`the Agent answered: ${JSON.stringify(text.trim().slice(0, 60))}`);
 
     // Closed through the normal path, the owner ends with a record.
     assert.equal((await step('closing the Session', () => fixture.run(() => host.api.acpClose({ id, dshSessionId: native.id, confirm: true })))).closed, true);
     assert.equal(onHost(`ls "${runs}/${execution}"*/terminal.json 2>/dev/null | wc -l`).trim(), '1');
+  });
+
+  hostTest('on a real host: a rebuild whose old Agent session cannot be resumed starts fresh and warns', { timeout: 240000 }, async t => {
+    const directory = mkdtempSync(join(tmpdir(), 'real-host-rebuild-'));
+    const fixture = durableRealHostFixture({ onHost, localDirectory: directory, copyDependencies: !installRuntime });
+    const nativeIds = []; let host;
+    t.after(async () => {
+      const cleanup = await fixture.cleanup({ close: () => fixtureCloseTargets(host, nativeIds, fixture), dispose: () => host?.dispose() });
+      t.diagnostic('durable fixture cleanup: ' + JSON.stringify(cleanup));
+      if (!cleanup.removed) t.diagnostic('preserved local fixture: ' + directory);
+      assert.deepEqual(cleanup.failures, [], 'durable fixture cleanup completed without errors');
+      if (cleanup.removed) rmSync(directory, { recursive: true, force: true });
+    });
+    await fixture.setup();
+    const world = await startWorld(directory, fixture);
+    const step = async (what, work) => { const began = Date.now(); const timer = setTimeout(() => t.diagnostic('still waiting: ' + what), 45000); try { return await work(); } finally { clearTimeout(timer); t.diagnostic(what + ': ' + ((Date.now() - began) / 1000).toFixed(1) + ' s'); } };
+    const pluginContext = world.root.extend({ fiber: Object.assign(Object.create(world.root.fiber), { entry: { id: 'real-host-entry' } }) });
+    const startHost = () => hostModule.createHost(pluginContext, world.config, {
+      runtimeFactory: scopedDurableRuntimeFactory(fixture),
+      sleepInhibitorFactory: () => ({ update() {}, dispose() {}, get active() { return false; } }),
+      kerberosManagerFactory: () => ({ state: () => ({ enabled: true, managed: false, supported: true, phase: 'ready', credential: 'external' }), update: async () => {}, beforeSsh: async () => ({}), dispose() {} }),
+    });
+    host = await fixture.run(startHost);
+    const native = await createNativeSession(world.root, 'real-host-rebuild-fallback', { workspace: world.shell, meta: { cwd: world.mirror } });
+    nativeIds.push(native.id);
+    await host.api.selectSessionBackend({ sessionId: native.id, backend: { type: agent, permission } });
+    if (installRuntime) await step('installing the dependencies', () => fixture.run(() => host.api.acpPrepareRuntime({ sessionId: native.id, confirm: true })));
+    const started = await step('starting the Session', () => fixture.run(() => host.api.acpStart({ dshSessionId: native.id })));
+    const id = started.session.id, execution = started.session.remoteExecution.id, firstEpoch = started.session.remoteExecution.epoch;
+    const oldSessionId = started.session.sessionId;
+    assert.equal(started.session.status, 'ready');
+    // End the owner and wait for the Host to learn it is gone without a record.
+    const ended = await step('ending the owner', () => fixture.fault(execution, firstEpoch));
+    assert.ok(ended.ended > 1, 'the verified owner was ended');
+    const deadline = Date.now() + 90000; let held = host.runtime.get(id);
+    while (held?.remoteExecution?.outcome !== 'unknown' && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 500)); held = host.runtime.get(id); }
+    assert.equal(held?.remoteExecution?.outcome, 'unknown', 'the Host learned the owner was lost without a record');
+    // A new Host sees the stored record. Point its remembered Agent session at an id that cannot be resumed.
+    await step('the Host letting go', () => host.dispose());
+    host = await fixture.run(startHost);
+    const record = host.runtime.store.get(id);
+    const bogus = '00000000-0000-4000-8000-000000000000';
+    assert.notEqual(record.sessionId, bogus);
+    host.runtime.store.upsert({ ...record, sessionId: bogus, remoteExecution: { ...record.remoteExecution, outcome: 'unknown' } });
+    const rebuilt = await step('the rebuild with an unresumable old session', () => fixture.run(() => host.api.acpRecreate({ id, dshSessionId: native.id, confirm: true, resumeSession: true })));
+    assert.equal(rebuilt.recreated, true);
+    assert.equal(rebuilt.session.status, 'ready');
+    assert.notEqual(rebuilt.session.sessionId, bogus, 'the bogus session was not reported as resumed');
+    assert.notEqual(rebuilt.session.sessionId, oldSessionId, 'a fresh Agent session was started');
+    assert.notEqual(rebuilt.session.remoteExecution.epoch, firstEpoch, 'a new owner has an epoch of its own');
+    const session = host.runtime.get(id);
+    const notices = session.events.filter(event => event.type === 'notice' && event.title === 'A new Agent session');
+    assert.equal(notices.length, 1, 'the reader is told the previous context was not restored');
+    assert.match(notices[0].description, /could not resume its previous session/);
+    assert.match(notices[0].description, /does not remember what came before/);
+    const before = session.events.length;
+    await step('the Agent answering after the fresh fallback', () => ending(session.prompt('Reply with exactly the word PONG and nothing else.', { requestId: 'real-host-rebuild-fallback-1' }), session, 'the Agent answering after the fresh fallback'));
+    assert.match(session.events.slice(before).filter(event => event.type === 'text').map(event => event.text).join(''), /PONG/);
+    assert.equal((await step('closing the Session', () => fixture.run(() => host.api.acpClose({ id, dshSessionId: native.id, confirm: true })))).closed, true);
   });
 } else {
   test('on a real host: skipped — name the host with DSH_REAL_HOST (and DSH_REAL_AGENT) to run it', { skip: true }, () => {});

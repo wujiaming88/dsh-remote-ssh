@@ -15,6 +15,8 @@ function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-durable-facade-'));
   t.after(() => { assert.equal(dirname(resolve(dir)), resolve(tmpdir())); rmSync(dir, { recursive: true, force: true }); });
   const owners = new Map(), links = [], launches = [], dispatched = [], writes = [];
+  const resumeControl = { fail: false, errorStart: false, fresh: 0 };
+  let ownerCount = 0;
   // The journal answers each event with a promise that settles once the event is on disk; the
   // cursor moves only then, so a test waits for the writes it caused before it reads the facade.
   const track = written => { if (written && typeof written.then === 'function') writes.push(Promise.resolve(written)); };
@@ -45,12 +47,15 @@ function fixture(t) {
     }
     local.start = async () => {
       let owner = owners.get(options.identity.id);
+      const recreate = options.launchSpec?.options?.recreate === true;
       if (!owner) {
-        if (!options.create) throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' });
-        owner = { epoch: 'epoch-' + options.identity.id, operations: new Map(), prompts: [], starts: 0, cancelled: 0, closed: 0 };
+        if (!options.create && !recreate) throw Object.assign(new Error('Owner lost'), { code: 'remote_broker_lost' });
+        owner = { epoch: 'epoch-' + options.identity.id + '-' + (++ownerCount), operations: new Map(), prompts: [], starts: 0, cancelled: 0, closed: 0 };
         const source = options.launchSpec.options.sessionOptions;
+        const resumedId = recreate && source.resumeSessionId && !resumeControl.fail ? source.resumeSessionId : '';
+        const sessionId = resumedId || (recreate ? 'remote-' + source.id + '-fresh-' + (++resumeControl.fresh) : 'remote-' + source.id);
         const controller = {
-          ready: Promise.resolve({ sessionId: 'remote-' + source.id, protocolCwd: '/remote/repo', capabilities: { agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { fork: {} } }, steering: { supported: false } },
+          ready: Promise.resolve({ sessionId, protocolCwd: '/remote/repo', capabilities: { agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { fork: {} } }, steering: { supported: false } },
             sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] } } }),
           async setMode() { return {}; },
           prompt(value) { const gate = deferred(); owner.prompts.push({ value, ...gate }); return gate.promise; },
@@ -61,6 +66,7 @@ function fixture(t) {
         owner.session = new AcpSession({ ...source, profile, connectImpl: () => { owner.starts++; return controller; }, onEvent: event => broadcast(owner, event) });
         owners.set(options.identity.id, owner);
         await owner.session.start();
+        if (resumeControl.errorStart) { owner.session.status = 'error'; owner.session.lastError = 'fresh start failed'; owner.session.lastErrorCode = 'fresh_failed'; }
       }
       local.owner = owner;
       await local.reconnect();
@@ -110,7 +116,7 @@ function fixture(t) {
   const runtimeOptions = { storePath: join(dir, 'sessions.json'), createSession: createDurableSession, getProfile: () => profile, buildDurableLaunchSpec: build, createDurableLink: createLink };
   function newRuntime(options) { runtime = createAcpRuntime({ ...runtimeOptions, ...options }); return runtime; }
   const args = { id: 'host-session', profile, workspaceId: 'workspace', dshSessionId: 'native-session', cwd: dir, remotePath: '/remote/repo', agent: 'claude', permission: 'plan' };
-  return { dir, args, owners, links, launches, dispatched, newRuntime, settled, build, track, broadcast, snapshot, get runtime() { return runtime; }, set runtime(value) { runtime = value; } };
+  return { dir, args, owners, links, launches, dispatched, resumeControl, newRuntime, settled, build, track, broadcast, snapshot, get runtime() { return runtime; }, set runtime(value) { runtime = value; } };
 }
 
 test('SSH loss preserves active prompt and pending permissions; replay never reinitializes or resubmits', async t => {
@@ -426,16 +432,82 @@ test('a Session whose owner the remote host reports gone keeps that through the 
   // A new owner has not failed: the rebuild clears it, and a persistence failure too.
   // Neither may travel with the owner's identity and come back on its first frame.
   new AcpStore({ storePath: join(f.dir, 'sessions.json') }).upsert({ ...kept, remoteExecution: { ...kept.remoteExecution, persistenceError: 'disk full' } });
+  f.owners.delete(kept.remoteExecution.id);
   const again = f.newRuntime(), rebuilt = await again.resume(session.id, { recreate: true });
   assert.equal(rebuilt.remoteExecution.outcome, undefined); assert.equal(rebuilt.remoteExecution.persistenceError, undefined);
   assert.ok(rebuilt.remoteExecution.epoch, 'the new owner has an epoch of its own');
-  // The Agent is started afresh, because nothing can say whether its earlier
+  // An explicit rebuild without the reboot-recovery intent still starts the Agent afresh.
   await f.settled();
-  // session survived the owner; the reader is told what that means.
   assert.equal(f.launches.at(-1).sessionOptions.resumeSessionId, '');
+  assert.equal(f.launches.at(-1).resumeFallback, undefined);
   const notices = rebuilt.events.filter(event => event.type === 'notice');
   assert.equal(notices.length, 1); assert.equal(notices[0].severity, 'warning'); assert.match(notices[0].description, /does not remember what came before/);
+  assert.doesNotMatch(notices[0].description, /could not resume its previous session/);
   await again.shutdown();
+});
+
+test('a reboot rebuild tries the lost Agent session first and keeps it when the resume succeeds', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args);
+  const oldSessionId = session.sessionId, execution = session.remoteExecution.id;
+  assert.equal(oldSessionId, 'remote-host-session');
+  await runtime.shutdown();
+  f.owners.delete(execution);
+  const store = new AcpStore({ storePath: join(f.dir, 'sessions.json') }), kept = store.get(session.id);
+  store.upsert({ ...kept, remoteExecution: { ...kept.remoteExecution, outcome: 'unknown' } });
+  const again = f.newRuntime(), rebuilt = await again.resume(session.id, { recreate: true, resumeSession: true });
+  const launch = f.launches.at(-1);
+  assert.equal(launch.recreate, true);
+  assert.equal(launch.resumeFallback, true, 'the worker may start fresh if the resume fails');
+  assert.equal(launch.sessionOptions.resumeSessionId, oldSessionId);
+  assert.deepEqual(launch.sessionOptions.replayedIds, { toolCalls: [], messages: [] });
+  assert.equal(rebuilt.sessionId, oldSessionId, 'the Agent session was resumed, not replaced');
+  assert.equal(rebuilt.remoteExecution.outcome, undefined);
+  assert.equal(rebuilt.events.filter(event => event.type === 'notice').length, 0, 'no new-session warning when the context was kept');
+  await again.shutdown();
+});
+
+test('a reboot rebuild whose Agent resume fails starts fresh and says the context was not restored', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args);
+  const oldSessionId = session.sessionId, execution = session.remoteExecution.id;
+  await runtime.shutdown();
+  f.owners.delete(execution);
+  f.resumeControl.fail = true;
+  const store = new AcpStore({ storePath: join(f.dir, 'sessions.json') }), kept = store.get(session.id);
+  store.upsert({ ...kept, remoteExecution: { ...kept.remoteExecution, outcome: 'unknown' } });
+  const again = f.newRuntime(), rebuilt = await again.resume(session.id, { recreate: true, resumeSession: true });
+  const launch = f.launches.at(-1);
+  assert.equal(launch.sessionOptions.resumeSessionId, oldSessionId, 'the lost session id was tried first');
+  assert.equal(launch.resumeFallback, true);
+  assert.notEqual(rebuilt.sessionId, oldSessionId);
+  assert.match(rebuilt.sessionId, /^remote-host-session-fresh-/);
+  const notices = rebuilt.events.filter(event => event.type === 'notice');
+  assert.equal(notices.length, 1); assert.equal(notices[0].severity, 'warning');
+  assert.match(notices[0].description, /could not resume its previous session/);
+  assert.match(notices[0].description, /does not remember what came before/);
+  await again.shutdown();
+});
+
+test('a reboot rebuild whose fresh Agent also fails reports the Agent error instead of an error owner', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args);
+  const execution = session.remoteExecution.id;
+  await runtime.shutdown();
+  f.owners.delete(execution);
+  f.resumeControl.fail = true; f.resumeControl.errorStart = true;
+  const store = new AcpStore({ storePath: join(f.dir, 'sessions.json') }), kept = store.get(session.id);
+  store.upsert({ ...kept, remoteExecution: { ...kept.remoteExecution, outcome: 'unknown' } });
+  const again = f.newRuntime();
+  await assert.rejects(again.resume(session.id, { recreate: true, resumeSession: true }),
+    error => error.code === 'fresh_failed' && /fresh start failed/.test(error.message));
+  await again.shutdown();
+});
+
+test('an empty sessionId in a failed start snapshot never erases the Agent session the Host remembers', async t => {
+  const f = fixture(t), runtime = f.newRuntime(), session = await runtime.create(f.args), link = f.links[0], owner = link.owner;
+  const oldSessionId = session.sessionId;
+  const state = { ...owner.session.state(), sessionId: '', status: 'error' };
+  link.options.onState({ epoch: owner.epoch, headSeq: session.eventSeq, state });
+  assert.equal(session.sessionId, oldSessionId);
+  await runtime.shutdown();
 });
 
 test('a turn the Agent began reaches the Host facade as a running Session, is stopped through the link like any turn, and outlives a Host restart', async t => {

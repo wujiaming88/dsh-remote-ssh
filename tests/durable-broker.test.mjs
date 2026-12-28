@@ -534,6 +534,74 @@ test('a zero-event durable terminal keeps an empty readable journal', async t =>
   assert.equal(observer.messages.filter(message => message.type === 'event').length, 0);
 });
 
+async function resumeBroker(t, { fallbackOnResumeFailure, failFresh = false, base = 5, waitForAdapterExit }) {
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-resume-')); chmodSync(directory, 0o700);
+  const identity = { id: randomUUID(), epoch: randomUUID(), token: randomBytes(32).toString('hex'), binding: { remotePath: '/remote/work', agent: 'claude' } };
+  const sessions = [];
+  let calls = 0;
+  const broker = createDurableBroker({ directory, identity, fallbackOnResumeFailure, waitForAdapterExit, createSession: hooks => {
+    const call = ++calls, session = new FakeSession(hooks, base);
+    session.resumeSessionId = call === 1 ? 'old-agent-session' : '';
+    session.opts = { onEvent: hooks.onEvent, persistMetadata: hooks.persistMetadata, resumeSessionId: session.resumeSessionId };
+    session.replayedToolCalls = new Set(['old-tool']); session.replayedMessages = new Set(['old-message']);
+    const state = session.state.bind(session);
+    session.state = () => ({ ...state(), sessionId: session.sessionId });
+    session.start = async function () {
+      this.starts++;
+      if (call === 1) { this.event('error', { message: 'resume failed', fatal: true }); this.status = 'error'; throw Object.assign(new Error('resume failed'), { code: -32002 }); }
+      if (failFresh) { this.event('error', { message: 'fresh start failed', fatal: true }); this.status = 'error'; throw Object.assign(new Error('fresh start failed'), { code: 'fresh_failed' }); }
+      this.sessionId = 'fresh-agent-session'; this.status = 'ready'; this.event('session');
+    };
+    sessions.push(session); return session;
+  } });
+  const socketPath = join(directory, 's');
+  await broker.listen(socketPath); const startError = await broker.start().catch(error => error);
+  t.after(async () => { await broker.dispose(); rmSync(directory, { recursive: true, force: true }); });
+  return { broker, directory, identity, socketPath, sessions, startError };
+}
+
+test('a failed resume is discarded and a fresh Agent session starts in the same owner', async t => {
+  const waits = [];
+  const f = await resumeBroker(t, { fallbackOnResumeFailure: true, waitForAdapterExit: async session => { waits.push(session); } });
+  assert.equal(f.sessions.length, 2);
+  assert.equal(f.sessions[0].starts, 1); assert.equal(f.sessions[0].disposed, 1);
+  assert.equal(f.sessions[0].opts.onEvent, undefined, 'a failed trial cannot write into the fresh owner');
+  assert.deepEqual(waits, [f.sessions[0]], 'the trial Agent exits before the fresh one starts');
+  assert.equal(f.sessions[1].resumeSessionId, '');
+  assert.equal(f.sessions[1].opts.resumeSessionId, '');
+  assert.deepEqual([...f.sessions[1].replayedToolCalls], []); assert.deepEqual([...f.sessions[1].replayedMessages], []);
+  assert.equal(f.sessions[1].starts, 1); assert.equal(f.sessions[1].status, 'ready');
+  assert.equal(f.broker.headSeq, 6);
+  f.sessions[1].hooks.persistMetadata();
+  assert.match(readFileSync(join(f.directory, 'broker-state.json'), 'utf8'), /fresh-agent-session/, 'the fresh session can persist its state after startup');
+  const events = readFileSync(join(f.directory, 'broker-events.ndjson'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(events.length, 1, 'the failed resume left no error event in the journal');
+  assert.equal(events[0].seq, 6); assert.equal(events[0].type, 'session');
+  const a = await client(t, f, { afterSeq: 5 });
+  assert.equal(a.attached.state.status, 'ready'); assert.equal(a.attached.state.sessionId, 'fresh-agent-session');
+  assert.equal(a.messages.filter(message => message.type === 'event').length, 1);
+});
+
+test('a failed resume without the reboot intent is reported and not silently replaced', async t => {
+  const f = await resumeBroker(t, { fallbackOnResumeFailure: false });
+  assert.equal(f.sessions.length, 1);
+  assert.equal(f.sessions[0].status, 'error'); assert.equal(f.sessions[0].disposed, 0);
+  assert.equal(f.startError?.code, -32002);
+  const events = readFileSync(join(f.directory, 'broker-events.ndjson'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(events.length, 1); assert.equal(events[0].type, 'error');
+});
+
+test('a failed fresh fallback is reported without the failed resume error in its journal', async t => {
+  const f = await resumeBroker(t, { fallbackOnResumeFailure: true, failFresh: true });
+  assert.equal(f.sessions.length, 2);
+  assert.equal(f.sessions[1].status, 'error');
+  assert.equal(f.startError?.code, 'fresh_failed');
+  const events = readFileSync(join(f.directory, 'broker-events.ndjson'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(events.length, 1); assert.equal(events[0].type, 'error');
+  assert.equal(events[0].message, 'fresh start failed');
+  assert.equal(events[0].seq, 6);
+});
+
 test('rejects unsafe directories and accepts separate private socket directory', async t => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-safe-')); chmodSync(root, 0o700);
   t.after(() => { assert.equal(dirname(root), realpathSync(tmpdir())); rmSync(root, { recursive: true, force: true }); });

@@ -723,6 +723,7 @@ test('a first start validates the remote runtime, installs the worker, starts th
   assert.deepEqual(spawned.config.bootstrapSpec.packages, PACKAGES);
   assert.equal(spawned.config.adapterBootstrapSource, '// adapter\n');
   assert.equal('eventBlockBytes' in spawned.config, false);
+  assert.equal('resumeFallback' in spawned.config, false, 'an ordinary start carries no resume fallback');
   assert.equal(statSync(join(shell.root, 'durable-workers', sha256(WORKER) + '.mjs')).mode & 0o777, 0o600);
   assert.equal(statSync(shell.directory).mode & 0o777, 0o700);
   const launch = JSON.parse(readFileSync(join(shell.directory, 'launch.json'), 'utf8'));
@@ -905,7 +906,7 @@ test('a recreate archives the directory of an owner that is gone, and refuses on
   mkdirSync(dead.directory, { recursive: true, mode: 0o700 });
   dead.owner();
   dead.writePrivate(join(dead.directory, 'broker-owner.json'), { v: 1, id: IDENTITY.id, epoch: IDENTITY.epoch, binding: IDENTITY.binding, pid: 0x7fffffff, createdAt: 1 });
-  await dead.feed(dead.bootstrapInput({ create: false, recreate: true }), '');
+  await dead.feed(dead.bootstrapInput({ create: false, recreate: true, resumeFallback: true }), '');
   (await dead.attached()).emit('close');
   assert.equal(await dead.settle(), 0);
   assert.equal(dead.observed.spawned.length, 1);
@@ -914,6 +915,7 @@ test('a recreate archives the directory of an owner that is gone, and refuses on
   assert.equal(existsSync(join(dead.runs, archived, 'broker-owner.json')), true, 'the evidence of the old owner is kept');
   assert.equal(existsSync(join(dead.directory, 'broker-owner.json')), false);
   assert.equal(existsSync(join(dead.directory, 'launch.json')), true);
+  assert.equal(dead.observed.spawned[0].config.resumeFallback, true, 'the helper forwards the resume fallback to the worker');
   // The worker artifact of the first start is reused by the second.
   const again = remoteShell(t);
   again.installPackages();

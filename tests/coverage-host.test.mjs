@@ -1643,6 +1643,15 @@ test('connectAcp negotiates resume, fork and metadata-only title connections exa
   assert.deepEqual(resumed.requests[1], ['session/resume', { sessionId: 'remote-9', cwd: '/remote/repo', mcpServers: [] }]);
   await resumed.controller.close();
   assert.deepEqual(resumed.requests.at(-1), ['session/close', { sessionId: 'remote-9' }]);
+  // A resume that answers with another id is not a restore, even though the old code rewrote
+  // the response to the requested id. The Host must be told so it can start a fresh session.
+  for (const response of [{ sessionId: 'remote-other' }, { sessionId: 'remote-9', _meta: { pi: { sessionId: 'remote-other' } } },
+    { sessionId: 'remote-9', _meta: { hermes: { sessionProvenance: { acpSessionId: 'remote-other' } } } }]) {
+    const mismatch = await connected({ connect: { resumeSessionId: 'remote-9' }, sdk: { respond: { 'session/resume': response } } });
+    await assert.rejects(mismatch.controller.ready, code('resume_identity_mismatch'));
+  }
+  const piMeta = await connected({ connect: { resumeSessionId: 'remote-9' }, sdk: { respond: { 'session/resume': { _meta: { pi: { sessionId: 'remote-9' } } } } } });
+  assert.equal((await piMeta.controller.ready).sessionId, 'remote-9');
   const marks = {};
   const forked = await connected({ connect: { forkSessionId: 'remote-1', onForkSubmitted: () => { marks.submitted = true; }, onForkResponse: () => { marks.responded = true; } }, sdk: { respond: { 'session/fork': { sessionId: 'remote-2' } } } });
   assert.equal((await forked.controller.ready).sessionId, 'remote-2');

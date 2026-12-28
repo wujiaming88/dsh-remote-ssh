@@ -50,7 +50,7 @@ test('ChatPane renders exactly one connection notice and no legacy retry control
   // it carries the explicit confirmation the Host requires.
   const sessionSource=readFileSync(new URL('../src/client/session.js',import.meta.url),'utf8');
   assert.match(sessionSource,/recreate=mode==='recreate'&&!!\(this\.state\.binding\?\.remoteExecution\?\.persistenceError\|\|this\.state\.failure\?\.code==='remote_broker_lost'\)/);
-  assert.match(sessionSource,/this\.request\('acpRecreate',\s*\{\s*id,\s*dshSessionId:\s*this\.backend\.sessionId,\s*confirm:\s*true\s*\}\)/);
+  assert.match(sessionSource,/this\.request\('acpRecreate',\s*\{\s*id,\s*dshSessionId:\s*this\.backend\.sessionId,\s*confirm:\s*true,\s*\.\.\.\(resumeSession \? \{resumeSession: true\} : \{\}\)\s*\}\)/);
   assert.match(body,/onReturnFocus:\(\)=>editorRef\.current\?\.focus\(\{preventScroll:true\}\)/,'focus returns to the editor when the bar unmounts');
 });
 
