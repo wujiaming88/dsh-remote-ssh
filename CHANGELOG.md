@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.215 — Name the session connection in reconnect notices, not the host's SSH connection
+
+**Symptom.** While a remote conversation was reconnecting, the header still showed live host readings (CPU, memory, disk and latency), while the notice below said “连接已断开，正在重连” and “正在建立到开发机的 SSH 连接”. That read as one contradictory connection. The header readings are actually taken over an independent SSH connection; the notice was about the durable session owner link, but called it the SSH connection to the host.
+
+**What changed.** The connection notice and the related status labels now name the **session connection** instead of an SSH connection to the host: “会话连接已断开，正在重连”, “正在建立会话连接”, “正在重新建立会话连接”, “会话连接已断开”, “正在连接远端会话” and “无法连接到远端会话” (with matching English). The same wording is used in the transcript status labels. The host metric tooltip was shortened to “远端主机状态与延迟，独立 SSH 连接每 10 秒读取。”, and the latency tooltip to “远端主机往返延迟：{ms} ms”. No reconnect logic or metric polling changed. Host readings stay visible during a session reconnect because they are genuinely independent; the fix is accurate wording, not hiding data.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, Claude + Codex, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2729 tests: 2728 passed, 1 failed, 0 skipped**. The single failure was the repository's known intermittent `side-chat-real-host` `ERR_STREAM_WRITE_AFTER_END` with Hermes; the standalone rerun with Pi passed **1/1**. The focused connection, header and page suites passed (the only skip was the port-forward real-host case without `DSH_REAL_HOSTS`), and all 22 added or changed source lines were covered. This is a text-only change; the new wording is covered by the page tests, and no live screenshot was taken for it.
+
 ## 3.0.0-rc.214 — Add host round-trip latency to the conversation header and group its readings
 
 **Symptom.** A remote conversation header showed CPU, memory, disk and last activity as one run of same-weight text. There was no latency reading, and adding a fourth host item to the old strip would have made it harder to scan.
