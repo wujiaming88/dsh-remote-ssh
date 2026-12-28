@@ -693,6 +693,7 @@ test('a missing socket directory after a host restart is a lost owner, not a raw
     const { out, code } = await serve(owner, [], { spec: { readyWaitMs: 50 } });
     assert.equal(code, 2);
     assert.deepEqual([out[0].type, out[0].error.code], ['fatal', 'remote_broker_lost'], 'ready=' + ready);
+    assert.equal(out[0].error.details?.socketGone, true, 'the client may recover a rebooted host automatically');
     assert.match(out[0].error.message, /outcome is unknown/i);
     assert.doesNotMatch(out[0].error.message, /ENOENT|lstat/);
   }

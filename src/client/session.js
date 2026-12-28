@@ -12,6 +12,10 @@ export const HISTORY_MIN_TURNS=3;
 export const HISTORY_PAGE_LIMIT=2000;
 const ACCESS_DENIED=new Set(['unauthenticated','request_forbidden','remote_access_denied','http_401','http_403']);
 const TERMINAL_ATTACH=new Set(['acp_not_found','acp_not_running','binding_mismatch','session_archived','session_not_found']);
+// A host reboot clears /tmp. The Host's helper reports that missing socket as a
+// lost owner with this marker; unlike other lost-owner cases it is safe to try
+// one automatic rebuild, because the old process is gone and no prompt is resent.
+const ownerSocketGone=error=>error?.code==='remote_broker_lost'&&(error.result?.socketGone===true||error.result?.error?.socketGone===true||error.socketGone===true);
 // Diagnostics are bounded protocol identifiers, never remote error text or payloads.
 const subscriptionFailureCode=error=>ACCESS_DENIED.has(error.code)||TERMINAL_ATTACH.has(error.code)||
   ['network_error','cancelled'].includes(error.code)||/^http_[1-5]\d{2}$/.test(error.code||'')?error.code:'stream_error';
@@ -186,6 +190,9 @@ export class SessionClient {
     const recreate=mode==='recreate'&&!!(this.state.binding?.remoteExecution?.persistenceError||this.state.failure?.code==='remote_broker_lost');
     if(this.ready&&!this.state.failure&&this.state.binding?.status!=='error'&&!['error','disconnected','detached'].includes(this.state.binding?.transportState)){this.attach();return Promise.resolve();}
     this.retryBlocked=false;
+    return this.startOpening(recreate);
+  }
+  startOpening(recreate) {
     const opening = this.startConnection({recreate}).finally(() => { if(this.connecting===opening)this.connecting=null; });
     return this.connecting=opening;
   }
@@ -253,6 +260,7 @@ export class SessionClient {
       this.ready=true;this.publish({resuming:false});this.attach();
     } catch (error) {
       trace?.mark(error?.code==='cancelled'||error?.name==='AbortError'?'cancelled':resumeAnswered?'open_failed':'resume_failed');
+      if (current() && !recreate && ownerSocketGone(error)) return this.startOpening(true);
       if (current()) this.publish({ loading: false, resuming:false, waking:false, error: error.message, failure: error.result || { code: error.code } });
     } finally {
       if(current())this.publish({connecting:false});
@@ -372,6 +380,10 @@ export class SessionClient {
         // A failed probe is not a primary failure. Keep the still-owned stream
         // and its original watchdog instead of manufacturing a visible retry.
         if(probing&&!ownsController)return;
+        if(ownerSocketGone(error)){
+          if(!this.connecting&&!this.retryBlocked)this.startOpening(true);
+          return;
+        }
         if(TERMINAL_ATTACH.has(error.code)){
           this.retryBlocked=true;this.ready=false;
           this.publish({loading:false,failure:error.result||{code:error.code},error:error.message});
