@@ -366,8 +366,10 @@ if (installed && uiDeps) {
     assert.deepEqual($$('.rssh-fx-activity-swatch').map(node => node.dataset.level), ['0', '1', '2', '3', '4'], 'the less-to-more legend has all five steps');
     assert.equal($('.rssh-fx-activity-legend').textContent, '少多', 'the legend equates the scale from less to more');
     assert.equal(text('.rssh-furnace-host .rssh-furnace-host-resources-note'), '有会话在运行，未读取');
-    assert.equal($('.rssh-furnace-host-foot').firstElementChild.className, 'rssh-furnace-host-resources-note', 'the read note leads the footer at the left');
-    assert.equal($('.rssh-furnace-host-actions .rssh-furnace-host-resources-note'), null, 'the note is no longer grouped with the refresh control at the right');
+    assert.equal($('.rssh-furnace-host-foot'), null, 'the separate footer row is gone');
+    assert.equal($('.rssh-furnace-host-head-actions button') !== null, true, 'the refresh control lives in the card header');
+    assert.equal($('.rssh-furnace-host-head-actions .rssh-furnace-host-state') !== null, true, 'beside the host state');
+    assert.equal($('.rssh-furnace-host .rssh-fx-resources').lastElementChild.className, 'rssh-furnace-host-resources-note', 'the read note is a compact caption under the resource bars');
     assert.deepEqual($$('.rssh-fx-chip', $('.rssh-furnace-host')).map(node => node.textContent), ['运行 1', '空闲 2', '休眠 1'], 'its Sessions as chips, the running ones marked');
     assert.deepEqual($$('.rssh-fx-session-seg', $('.rssh-furnace-host')).map(node => [node.dataset.state, node.style.flexGrow]), [['running', '1'], ['idle', '2'], ['sleeping', '1']], 'the same counts as a proportion track');
     assert.equal($('.rssh-fx-session-track', $('.rssh-furnace-host')).getAttribute('aria-label'), '运行 1 · 空闲 2 · 休眠 1');
@@ -424,8 +426,10 @@ if (installed && uiDeps) {
     assert.match(furnaceCss, /\.rssh-furnace-tile \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the twelve metrics are light cards in the design system');
     assert.match(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*font-size: 12px/, 'the metric label is plain text, not an icon chip');
     assert.doesNotMatch(furnaceCss, /\.rssh-furnace-tile-label \{[^}]*width: 30px/, 'the icon chip styling is gone');
-    assert.match(furnaceCss, /\.rssh-furnace-host-foot \{[^}]*justify-content: space-between/, 'the host footer puts its note left and its refresh control right');
-    assert.match(furnaceCss, /\.rssh-furnace-host-resources-note \{[^}]*text-align: left/, 'the read time starts at the left edge, not at the right');
+    assert.match(furnaceCss, /\.rssh-furnace-host-head-actions \{[^}]*align-items: center/, 'the refresh control sits in the header beside the state');
+    assert.match(furnaceCss, /\.rssh-furnace-host-head-actions \.rssh-native-button \{[^}]*width: 24px/, 'the refresh control is a compact icon button');
+    assert.match(furnaceCss, /\.rssh-furnace-host-resources-note \{[^}]*font-size: 11px/, 'the read note is a compact caption under the bars');
+    assert.doesNotMatch(furnaceCss, /\.rssh-furnace-host-foot \{/, 'no separate footer row remains');
     assert.match(furnaceCss, /\.rssh-fx-activity \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/, 'the range activity is a card');
     const daily = chartOf('.rssh-fx-chart');
     assert.equal(daily?.config.type, 'bar', 'the daily turns are a Chart.js bar chart');
