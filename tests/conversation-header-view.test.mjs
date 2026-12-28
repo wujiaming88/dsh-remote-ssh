@@ -25,7 +25,7 @@ if (uiDeps) registerHooks({ resolve(specifier, context, next) {
 const needs = uiDeps ? {} : { skip: 'needs DSH_UI_DEPS (a directory with react, react-dom and jsdom); see the note at the top of this file' };
 
 const ROUND_TRIP_MS = 1030, TIMEOUT_MS = 8000, STEP_MS = 100, TICK_MS = 10;
-const OWNER_HOST = ['CPU 1%', '内存 9%', '磁盘 10%'];
+const OWNER_HOST = ['CPU 1%', '内存 9%', '磁盘 10%', '延迟 23 ms'];
 
 /** The page, with its clock. `advance` moves the clock and runs whatever falls due on the way, then lets the page draw. */
 async function open(t) {
@@ -55,7 +55,7 @@ async function open(t) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         const at = Date.now(); if (reached) answered.push(at);
-        const json = async () => reached ? { ok: true, metrics: { at, cpu: { percent: 1 }, memory: { percent: 9, usedBytes: 24326993920, totalBytes: 270190366720 },
+        const json = async () => reached ? { ok: true, metrics: { at, latencyMs: 23, cpu: { percent: 1 }, memory: { percent: 9, usedBytes: 24326993920, totalBytes: 270190366720 },
           disk: { percent: 10, usedBytes: 52729557811, totalBytes: 527295578112, availBytes: 474566020301 } } }
           : { ok: false, error: { code: 'ssh_timeout', message: 'SSH operation timed out' } };
         resolve({ ok: true, status: 200, headers: { get: () => 'application/json' }, json });

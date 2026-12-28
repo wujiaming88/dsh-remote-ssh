@@ -96,12 +96,13 @@ test('a reading of the host is one item for each part that was read — its icon
   assert.deepEqual(labels(full), ['CPU 7%', '内存 38%', '磁盘 61%']);
   assert.deepEqual(full.map(item => item.key), ['cpu', 'memory', 'disk']);
   assert.deepEqual(full.map(item => item.icon), ['host-cpu', 'host-memory', 'host-disk']);
+  assert.deepEqual(full.map(item => [item.name, item.value]), [['CPU', '7%'], ['内存', '38%'], ['磁盘', '61%']], 'the label is split for its own emphasis, without changing the words');
   // The amounts behind each percentage are on that item, and nothing else is.
   assert.equal(full[0].detail, 'CPU 7%\n8 核\n' + HINT);
   assert.equal(full[1].detail, '内存 38%\n内存已用 6.1 GB / 16 GB\n' + HINT);
   assert.equal(full[2].detail, '磁盘 61%\n磁盘已用 305 GB / 500 GB\n' + HINT);
   // A host without procfs reports the disk alone: one item, with no separator left behind and nothing to explain.
-  assert.deepEqual(metricsItems({ at: now, disk: { percent: 28 } }, t, now), [{ key: 'disk', icon: 'host-disk', label: '磁盘 28%', detail: '磁盘 28%\n' + HINT }]);
+  assert.deepEqual(metricsItems({ at: now, disk: { percent: 28 } }, t, now), [{ key: 'disk', icon: 'host-disk', name: '磁盘', value: '28%', label: '磁盘 28%', detail: '磁盘 28%\n' + HINT }]);
   // What the host of the owner's screenshot reported: the processor and the memory, and no disk.
   assert.deepEqual(labels(metricsItems({ at: now, cpu: { percent: 0 }, memory: { percent: 6, usedBytes: 15892017152, totalBytes: 270190366720 } }, t, now)), ['CPU 0%', '内存 6%']);
   assert.equal(metricsItems({ at: now, cpu: { percent: 1 } }, t, now)[0].detail, 'CPU 1%\n' + HINT, 'no count of cores reported: none is said');
@@ -112,6 +113,13 @@ test('a reading of the host is one item for each part that was read — its icon
   assert.equal(metricsItems({ at: now, cpu: null, memory: null, disk: null }, t, now), null);
   assert.equal(metricsItems(null, t, now), null);
   assert.equal(metricsItems({ at: now, memory: { percent: 4, usedBytes: -1 } }, t, now)[0].detail, '内存 4%\n' + HINT, 'a size that is not one is not said');
+  // The remote round trip, when it was measured: whole milliseconds, split into its label and value like the host parts.
+  const timed = metricsItems({ ...reading, latencyMs: 23.6 }, t, now);
+  assert.deepEqual(labels(timed), ['CPU 7%', '内存 38%', '磁盘 61%', '延迟 24 ms'], 'a measured latency is rounded to whole milliseconds');
+  assert.deepEqual(timed.at(-1), { key: 'latency', icon: 'link', name: '延迟', value: '24 ms', label: '延迟 24 ms', detail: '远端主机往返延迟：24 ms（通过 SSH 执行一次空命令测得）\n' + HINT });
+  assert.deepEqual(labels(metricsItems({ at: now, latencyMs: 0 }, t, now)), ['延迟 0 ms'], 'zero is a measurement, not a missing value');
+  assert.deepEqual(labels(metricsItems({ at: now, latencyMs: 12.4, cpu: { percent: 1 } }, t, now)), ['CPU 1%', '延迟 12 ms']);
+  for (const bad of [undefined, null, NaN, Infinity, -1, '23']) assert.deepEqual(labels(metricsItems({ at: now, cpu: { percent: 1 }, latencyMs: bad }, t, now)), ['CPU 1%'], 'a latency that is not a measured number is left out: ' + String(bad));
 });
 
 test('when a reading leaves the screen is the moment it is as old as the maximum, and not before', () => {

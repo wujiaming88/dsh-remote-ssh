@@ -140,8 +140,12 @@ export function formatBytes(bytes) {
 export function metricsItems(metrics, t, now = Date.now(), maxAge = METRICS_MAX_AGE_MS) {
   if (!readingIsFresh(metrics, now, maxAge)) return null;
   const sized = part => formatBytes(part?.usedBytes) && formatBytes(part?.totalBytes);
-  const item = (key, icon, name, part, amounts) => !part || !Number.isInteger(part.percent) ? null
-    : { key, icon, label: t(name) + ' ' + part.percent + '%', detail: [t(name) + ' ' + part.percent + '%', ...amounts.filter(Boolean), t('header.metricsHint')].join('\n') };
+  const item = (key, icon, name, part, amounts) => {
+    if (!part || !Number.isInteger(part.percent)) return null;
+    const label = t(name) + ' ' + part.percent + '%';
+    return { key, icon, name: t(name), value: part.percent + '%', label, detail: [label, ...amounts.filter(Boolean), t('header.metricsHint')].join('\n') };
+  };
+  const latencyMs = Number.isFinite(metrics.latencyMs) && metrics.latencyMs >= 0 ? Math.round(metrics.latencyMs) : null;
   const items = [
     item('cpu', 'host-cpu', 'header.cpu', metrics.cpu,
       [Number.isInteger(metrics.cpu?.cores) && metrics.cpu.cores > 0 ? t('header.cores', { count: metrics.cpu.cores }) : null]),
@@ -149,6 +153,11 @@ export function metricsItems(metrics, t, now = Date.now(), maxAge = METRICS_MAX_
       [sized(metrics.memory) ? t('header.memoryDetail', { used: formatBytes(metrics.memory.usedBytes), total: formatBytes(metrics.memory.totalBytes) }) : null]),
     item('disk', 'host-disk', 'header.disk', metrics.disk,
       [sized(metrics.disk) ? t('header.diskDetail', { used: formatBytes(metrics.disk.usedBytes), total: formatBytes(metrics.disk.totalBytes) }) : null]),
+    latencyMs === null ? null : {
+      key: 'latency', icon: 'link', name: t('header.latency'), value: latencyMs + ' ms',
+      label: t('header.latency') + ' ' + latencyMs + ' ms',
+      detail: [t('header.latencyDetail', { ms: latencyMs }), t('header.metricsHint')].join('\n'),
+    },
   ].filter(Boolean);
   return items.length ? items : null;
 }
@@ -291,7 +300,8 @@ export const headerMessages = {
     'header.runningList': '运行中：{names}', 'header.nameSeparator': '、',
     'header.cpu': 'CPU', 'header.memory': '内存', 'header.disk': '磁盘', 'header.cores': '{count} 核',
     'header.memoryDetail': '内存已用 {used} / {total}', 'header.diskDetail': '磁盘已用 {used} / {total}',
-    'header.metricsHint': '远端主机当前的使用情况。只在查看这个会话时读取，每 10 秒一次。',
+    'header.latency': '延迟', 'header.latencyDetail': '远端主机往返延迟：{ms} ms（通过 SSH 执行一次空命令测得）',
+    'header.metricsHint': '远端主机当前的使用情况和往返延迟。只在查看这个会话时读取，每 10 秒一次。',
     'header.updatedAt': '最近活动 {ago}', 'header.createdAtFull': '创建于 {time}', 'header.updatedAtFull': '最近一次活动：{time}',
     'header.justNow': '刚刚', 'header.minutesAgo': '{count} 分钟前', 'header.hoursAgo': '{count} 小时前', 'header.daysAgo': '{count} 天前',
     'header.terminal': '打开远端终端', 'header.files': '文件', 'header.more': '更多操作',
@@ -304,7 +314,8 @@ export const headerMessages = {
     'header.runningList': 'Running: {names}', 'header.nameSeparator': ', ',
     'header.cpu': 'CPU', 'header.memory': 'Memory', 'header.disk': 'Disk', 'header.cores': '{count} cores',
     'header.memoryDetail': 'Memory {used} of {total} in use', 'header.diskDetail': 'Disk {used} of {total} in use',
-    'header.metricsHint': 'What the remote host is using now. Read only while this conversation is looked at, every 10 seconds.',
+    'header.latency': 'Latency', 'header.latencyDetail': 'Remote host round-trip latency: {ms} ms (measured with one no-op SSH command)',
+    'header.metricsHint': 'What the remote host is using now and its round-trip latency. Read only while this conversation is looked at, every 10 seconds.',
     'header.updatedAt': 'active {ago}', 'header.createdAtFull': 'Created {time}', 'header.updatedAtFull': 'Last activity {time}',
     'header.justNow': 'just now', 'header.minutesAgo': '{count} min ago', 'header.hoursAgo': '{count} h ago', 'header.daysAgo': '{count} days ago',
     'header.terminal': 'Open a remote terminal', 'header.files': 'Files', 'header.more': 'More actions',

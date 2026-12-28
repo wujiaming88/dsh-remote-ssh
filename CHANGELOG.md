@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.214 — Add host round-trip latency to the conversation header and group its readings
+
+**Symptom.** A remote conversation header showed CPU, memory, disk and last activity as one run of same-weight text. There was no latency reading, and adding a fourth host item to the old strip would have made it harder to scan.
+
+**What changed.** `lib/host-metrics.js` now measures the remote host round trip for the header by timing one no-op SSH command (`:`) over the same connection after the host reading. The result is cached with the reading, concurrent probes are shared, and a failed probe leaves the reading without a latency instead of failing it. The overview page's `readProfile` path is unchanged and still uses one command. The header now draws CPU, memory, disk and latency inside one soft capsule, with labels in secondary text and values in primary text; latency is rounded to whole milliseconds and reads `延迟 23 ms` / `Latency 23 ms`, with a tooltip explaining how it was measured. A hairline separates only the time group from the host capsule. When narrow, the header now drops time, disk, memory, latency and the host group in that order, keeping the Session state throughout. `GUIDE.md` describes the new item and layout.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, Claude + Codex, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2728 tests: 2726 passed, 2 failed, 0 skipped**. One failure was `tests/forwards-panel.test.mjs`, whose header integration expectation still listed the old three host items; the expectation was updated for the measured latency item and the test passed on rerun (outer 1/1, inner 8/8, with its real-host case skipped for lack of `DSH_REAL_HOSTS`). The other was the repository's known intermittent `side-chat-real-host` `ERR_STREAM_WRITE_AFTER_END` with Hermes; the standalone rerun with Pi passed 1/1. Focused header and host-metric tests passed **44/44**, and every added or changed source line was covered (43 lines across `host-metrics.js`, `conversation-header-model.js` and `conversation-header.js`). On devbox the probe measured 89, 96 and 92 ms over the reused SSH connection. The new header was rendered in the Electron/jsdom page test and in a static preview using the real stylesheet; a live screenshot in the running DSH was not taken because the window was showing another plugin's remote-config page.
+
 ## 3.0.0-rc.213 — Tighten the host card by moving resource refresh into its header
 
 **Symptom.** On 运行看板 each machine card ended in a separate full-width footer row holding “刚刚读取” and a refresh icon. The row repeated a divider and vertical padding for two small controls, making the card feel taller than its resource bars needed.
