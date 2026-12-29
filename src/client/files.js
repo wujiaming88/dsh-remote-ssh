@@ -17,6 +17,7 @@ export const messages = {
   zh: { 'files.root': '工作区', 'files.location': '当前位置', 'files.empty': '空目录', 'files.failed': '无法读取远端文件',
     'files.retry': '重试读取', 'files.folderRetry': '重试', 'files.modified': '未保存', 'files.saved': '已保存', 'files.closeFile': '关闭文件',
     'files.treeTruncated': '条目太多，只显示了一部分。', 'files.imageFailed': '图片预览加载失败，可尝试刷新或下载。', 'files.edit': '编辑源码', 'files.preview': '预览', 'files.views': '工作区视图', 'files.view.files': '文件', 'files.view.search': '搜索', 'files.view.git': 'Git 改动',
+    'files.splitLabel': '调整文件列表与预览区高度', 'files.splitHint': '拖动调整上下区域高度，双击恢复默认',
     'files.terminalUnavailable': '远端终端此时不可用：这个 DSH 没有提供终端面板。', 'files.terminalNotOffered': '远端终端没有打开：DSH 的终端服务没有列出远端 shell。',
     'files.terminalBackendFailed': '远端终端此时不可用：插件的后端没有给出终端的状态。', 'files.terminalNotRegistered': '远端终端此时不可用：远端 shell 还没有登记到 DSH 的终端服务里，请重新打开这个页面。',
     'files.terminalServiceFailed': '远端终端没有打开：DSH 的终端服务没有给出可用的 shell。', 'files.terminalTabFailed': '远端终端没有打开：DSH 没有能打开终端标签页的位置。',
@@ -32,6 +33,7 @@ export const messages = {
   en: { 'files.root': 'Workspace', 'files.location': 'Current location', 'files.empty': 'Empty directory', 'files.failed': 'Could not read remote files',
     'files.retry': 'Retry loading', 'files.folderRetry': 'Retry', 'files.modified': 'Unsaved', 'files.saved': 'Saved', 'files.closeFile': 'Close file',
     'files.treeTruncated': 'Too many entries, showing only some of them.', 'files.imageFailed': 'Image preview could not load. Try refreshing or downloading.', 'files.edit': 'Edit source', 'files.preview': 'Preview', 'files.views': 'Workspace views', 'files.view.files': 'Files', 'files.view.search': 'Search', 'files.view.git': 'Git changes',
+    'files.splitLabel': 'Resize the file list and preview', 'files.splitHint': 'Drag to resize the list and preview; double-click to reset',
     'files.terminalUnavailable': 'The remote terminal is not available here: this DSH has no terminal panel.', 'files.terminalNotOffered': 'The remote terminal did not open: the terminal service of DSH does not list the remote shell.',
     'files.terminalBackendFailed': 'The remote terminal is not available here: the plugin\'s own backend gave no terminal status.', 'files.terminalNotRegistered': 'The remote terminal is not available here: the remote shell is not registered with the terminal service of DSH; reopen this page.',
     'files.terminalServiceFailed': 'The remote terminal did not open: the terminal service of DSH gave no usable shell.', 'files.terminalTabFailed': 'The remote terminal did not open: DSH has no place to open a terminal tab.',
@@ -73,6 +75,26 @@ export function assertFileCloseAllowed(sessionId, tab) {
 export function remoteFileUrl(sessionId, path, inline) {
   return HTTP_BASE + "/session-download?sessionId=" + encodeURIComponent(sessionId) +
     "&path=" + encodeURIComponent(path) + (inline ? "&inline=1" : "");
+}
+
+// The file list and the open file share the body's height. Their ratio is kept for later visits, two to three until
+// the person drags the bar between them. The same bounds apply to the pointer, the keyboard and a stored value.
+const FILES_SPLIT_KEY = 'remote-acp.filesSplit.v1';
+const FILES_SPLIT_DEFAULT = 0.4, FILES_SPLIT_MIN = 0.2, FILES_SPLIT_MAX = 0.8, FILES_SPLIT_STEP = 0.05;
+function clampFilesSplit(value) {
+  return Math.min(FILES_SPLIT_MAX, Math.max(FILES_SPLIT_MIN, value));
+}
+function readFilesSplit() {
+  try {
+    var raw = typeof window === 'undefined' || !window.localStorage ? null : window.localStorage.getItem(FILES_SPLIT_KEY);
+    var value = raw == null ? NaN : Number(raw);
+    return Number.isFinite(value) ? clampFilesSplit(value) : FILES_SPLIT_DEFAULT;
+  } catch (error) { return FILES_SPLIT_DEFAULT; }
+}
+function writeFilesSplit(value) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) window.localStorage.setItem(FILES_SPLIT_KEY, String(value));
+  } catch (error) {}
 }
 
 /*
@@ -161,6 +183,10 @@ export function RemoteFilesSidebar(props) {
   var transferRef = React.useRef(null);
   // A word about the page itself, such as that a transfer was stopped: its own line, not a failed directory listing.
   var [notice, setNotice] = React.useState('');
+  // How the tree and the open file share the body's height; a file being open is what gives the bar a place.
+  var [split, setSplit] = React.useState(readFilesSplit());
+  var [dragging, setDragging] = React.useState(false);
+  var dragRef = React.useRef(null), splitRef = React.useRef(FILES_SPLIT_DEFAULT);
   // The view on the page — the search, or the Git changes — is given here its way to read again, for the app's own refresh.
   var viewHandle = React.useRef(null);
   // The page has three views of one workspace: its files, a search in it, and what Git says has changed. What each keeps while the
@@ -541,6 +567,51 @@ export function RemoteFilesSidebar(props) {
       h('span', { className: 'rssh-files-name' }, item.name),
       unsaved.includes(item.path) ? h('span', { className: 'rssh-files-dirty' }, t('files.modified')) : null,
       h(GitMarks, { changes: gitFileChanges(views.git.read?.report, item.path, t) })));
+  var splitNow = split == null ? FILES_SPLIT_DEFAULT : split;
+  var splitOther = Math.round((1 - splitNow) * 1000) / 1000;
+  splitRef.current = splitNow;
+  function updateSplit(value, persist) {
+    var next = clampFilesSplit(Math.round(value * 1000) / 1000);
+    splitRef.current = next;
+    setSplit(next);
+    if (persist) writeFilesSplit(next);
+  }
+  function splitPointerDown(event) {
+    if (event.button !== undefined && event.button !== 0) return;
+    if (event.preventDefault) event.preventDefault();
+    dragRef.current = { pointerId: event.pointerId };
+    setDragging(true);
+    var target = event.currentTarget;
+    if (target && event.pointerId !== undefined && typeof target.setPointerCapture === 'function') target.setPointerCapture(event.pointerId);
+  }
+  function splitPointerMove(event) {
+    if (!dragRef.current) return;
+    if (event.pointerId !== undefined && dragRef.current.pointerId !== undefined && event.pointerId !== dragRef.current.pointerId) return;
+    var body = event.currentTarget && event.currentTarget.parentElement;
+    var rect = body && body.getBoundingClientRect ? body.getBoundingClientRect() : null;
+    if (!rect || !(rect.height > 0)) return;
+    var next = Math.round((event.clientY - rect.top) / rect.height * 1000) / 1000;
+    if (next !== splitNow) updateSplit(next, false);
+  }
+  function splitPointerEnd(event) {
+    if (!dragRef.current) return;
+    if (event && event.pointerId !== undefined && dragRef.current.pointerId !== undefined && event.pointerId !== dragRef.current.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    writeFilesSplit(splitRef.current);
+    var target = event && event.currentTarget;
+    if (target && event.pointerId !== undefined && typeof target.releasePointerCapture === 'function') target.releasePointerCapture(event.pointerId);
+  }
+  function splitKeyDown(event) {
+    var next = event.key === 'ArrowUp' ? splitNow - FILES_SPLIT_STEP
+      : event.key === 'ArrowDown' ? splitNow + FILES_SPLIT_STEP
+      : event.key === 'Home' ? FILES_SPLIT_MIN
+      : event.key === 'End' ? FILES_SPLIT_MAX : null;
+    if (next === null) return;
+    event.preventDefault();
+    updateSplit(next, true);
+  }
+  function splitReset() { updateSplit(FILES_SPLIT_DEFAULT, true); }
   return h("section", { ref: pageRef, className: "rssh-session-files", "aria-label": t("agents.filesTitle"), 'aria-busy':busy },
     h('div',{className:'rssh-ws-bar rssh-ws-switch', role:'tablist', 'aria-label':t('files.views')},
       viewButton('files', t('files.view.files')), viewButton('search', t('files.view.search')), viewButton('git', t('files.view.git'))),
@@ -566,11 +637,17 @@ export function RemoteFilesSidebar(props) {
     failure ? h('div',{role:'alert',className:'rssh-files-feedback'},h('span',null,failure),
       !dirty ? h(ui.Button,{size:'sm',variant:'ghost',disabled:busy,onClick:()=>error?load(lastRequest.current.path,lastRequest.current.read):readFolder(ROOT)},t('files.retry')) : null) : null,
     // The tree of the workspace, and below it the file open in the view; each has its own share of the height and scrolls by itself.
-    h('div',{className:'rssh-files-body',...(preview?{'data-document':''}:{})},
+    h('div',{className:'rssh-files-body',...(preview?{'data-document':'', style:{'--rssh-files-list-grow':String(splitNow),'--rssh-files-document-grow':String(splitOther)}}:{})},
       view==='loading' ? empty(t('agents.loading'))
       : view==='error' ? empty(t('files.failed'))
       : view==='empty' ? empty(t('files.empty'))
       : h('ul',{className:'rssh-files-list rssh-files-tree','aria-label':t('agents.filesTitle')},treeRows(tree).map(row)),
+      preview ? h('div',{className:'rssh-files-splitter', role:'separator', tabIndex:0,
+        'aria-orientation':'horizontal', 'aria-label':t('files.splitLabel'), 'aria-valuemin':Math.round(FILES_SPLIT_MIN*100),
+        'aria-valuemax':Math.round(FILES_SPLIT_MAX*100), 'aria-valuenow':Math.round(splitNow*100), title:t('files.splitHint'),
+        'data-dragging':dragging?'true':undefined, onPointerDown:splitPointerDown, onPointerMove:splitPointerMove,
+        onPointerUp:splitPointerEnd, onPointerCancel:splitPointerEnd, onLostPointerCapture:splitPointerEnd,
+        onKeyDown:splitKeyDown, onDoubleClick:splitReset}) : null,
       preview ? h('div',{className:'rssh-file-document'},
         h('div',{className:'rssh-files-document-bar'},
           // Which file this is, by its path in the workspace, with where the Host said it is.

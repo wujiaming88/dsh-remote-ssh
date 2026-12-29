@@ -57,8 +57,9 @@
   padding: 8px 0 8px 8px;
   margin-right: 2px;
 }
-/* With a file open below it, the tree takes two parts of the body's height to the file's three. */
-.rssh-files-body[data-document] > .rssh-files-list { flex: 2 1 0; }
+/* With a file open below it, the tree and the file share the body's height by the ratio chosen at the bar between them;
+   two parts of the tree to three of the file until someone drags it. */
+.rssh-files-body[data-document] > .rssh-files-list { flex: var(--rssh-files-list-grow, 2) 1 0; }
 .rssh-files-tree { margin: 0; list-style: none; }
 .rssh-files-item { margin: 0; padding: 0; }
 /* COPY: sidebar-files FileTree.module.css row/action. The remote tree uses one
@@ -131,8 +132,13 @@
   color: var(--dsw-alias-label-secondary);
 }
 .rssh-files-empty p { margin: 0; }
-/* The file open in the view, under the tree: the larger share of the body's height, never more and never less. */
-.rssh-file-document { display: flex; flex-direction: column; flex: 3 1 0; min-height: 0; min-width: 0; overflow: hidden; border-top: .5px solid var(--dsw-alias-border-l3); }
+/* The bar between the tree and the open file: a hairline to see, a taller grip to catch, and a row-resize cursor. */
+.rssh-files-splitter { flex: none; position: relative; height: 9px; cursor: row-resize; touch-action: none; user-select: none; background: transparent; }
+.rssh-files-splitter::before { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--dsw-alias-border-l3); transition: top .12s ease, height .12s ease, background-color .12s ease; }
+.rssh-files-splitter:hover::before, .rssh-files-splitter[data-dragging]::before, .rssh-files-splitter:focus-visible::before { top: 3px; height: 3px; border-radius: 999px; background: var(--dsw-alias-state-business-primary); }
+.rssh-files-splitter:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; border-radius: 3px; }
+/* The file open in the view, under the tree: its share of the height follows the bar above it. */
+.rssh-file-document { display: flex; flex-direction: column; flex: var(--rssh-files-document-grow, 3) 1 0; min-height: 0; min-width: 0; overflow: hidden; }
 .rssh-files-document-bar {
   display: flex;
   flex: none;
