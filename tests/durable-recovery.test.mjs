@@ -93,10 +93,10 @@ async function fixture(t) {
   writeFileSync(join(workspace, 'fixture-marker'), marker, { mode: 0o600 });
   const packages = join(runtime, 'node_modules', '@agentclientprotocol'); mkdirSync(packages, { recursive: true, mode: 0o700 });
   const sdk = resolve(dirname(require.resolve('@agentclientprotocol/sdk')), '../../..');
-  assert.equal(readJson(join(sdk, 'package.json')).version, '2.9.1');
+  assert.equal(readJson(join(sdk, 'package.json')).version, '2.16.1');
   symlinkSync(sdk, join(packages, 'sdk'));
   const adapter = join(packages, 'claude-agent-acp'); mkdirSync(join(adapter, 'dist'), { recursive: true, mode: 0o700 });
-  writeFileSync(join(adapter, 'package.json'), JSON.stringify({ name: '@agentclientprotocol/claude-agent-acp', version: '0.109.1', type: 'module' }), { mode: 0o600 });
+  writeFileSync(join(adapter, 'package.json'), JSON.stringify({ name: '@agentclientprotocol/claude-agent-acp', version: '0.120.1', type: 'module' }), { mode: 0o600 });
   writeFileSync(join(adapter, 'dist', 'index.js'), readFileSync(adapterFixture), { mode: 0o600 });
   const binding = { agent: 'claude', cwd: workspace, remotePath: workspace, remoteRuntimeDir: runtime, agentPath: process.execPath, workspaceId: marker, dshSessionId: marker, generation };
   const locatorPath = join(root, 'host-locator.json');

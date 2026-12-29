@@ -49,7 +49,7 @@ function runtimeFixture({ storeList = false } = {}) {
     store: { get: id => saved.get(id), upsert: value => saved.set(value.id, structuredClone(value)), readEvents: () => ({ events: [] }), ...(storeList ? { list: () => [...saved.values()] } : {}) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
     detach: async id => { const session=live.get(id); if(session)await session.dispose(); live.delete(id); },
     list: args => { calls.list++; return [...saved.values()].filter(s => !args?.dshSessionId || s.dshSessionId === args.dshSessionId); },
-    preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.9.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
+    preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.16.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
     probeRemote: async () => { calls.probe++; return { cwd: '/remote/repo', ok: true }; },
     prepareRemote: async (_args, confirmation) => { assert.equal(confirmation.confirmed, true); calls.prepare++; return { ok: true }; },
     create: async options => {

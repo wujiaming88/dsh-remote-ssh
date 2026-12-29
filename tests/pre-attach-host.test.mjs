@@ -83,7 +83,7 @@ if (!installed) {
       detachTransports: async () => { for (const reject of waiting) reject(Object.assign(new Error('Durable session is detached'), { code: 'remote_detached' })); waiting.clear(); },
       shutdown: async () => { for (const session of live.values()) await session.dispose(); live.clear(); },
       events: () => ({ events: [], cursor: { generation: 'g', seq: 0 }, reset: false, hasMore: false }),
-      preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.9.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
+      preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.16.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
     };
     return { api, saved, live, resumed, most: () => most, created: () => created };
   }

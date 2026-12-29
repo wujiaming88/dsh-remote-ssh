@@ -22,18 +22,19 @@ test('native steering is negotiated only by a literal boolean true', () => {
   assert.equal(normalizeCapabilities({ agentCapabilities: { _meta: { claudeCode: { promptQueueing: true } } } }).steering.supported, false);
 });
 
-test('the Claude ACP priority patch is exact, idempotent and exposes later without changing defaults', () => {
+test('the Claude ACP priority patch maps the Host later/now choices onto the adapter next/now priorities', () => {
   const source = [
     'const cap = { _meta: { steering: {',
     '    supported: true,',
     '} } };',
-    'userMessage.priority =',
-    '    (session.openUserInputs?.size ?? 0) > 0 ? STEER_PRIORITY_LATER : STEER_PRIORITY_NOW;',
+    'userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);',
   ].join('\n');
   const patched = patchClaudeSteeringSource(source);
   assert.equal(patched.patched, true);
   assert.match(patched.source, /priorities: \["now", "later"\]/);
-  assert.match(patched.source, /params\._meta\?\.steering\?\.priority === "later"/);
+  assert.match(patched.source, /params\._meta\?\.steering\?\.priority === "now" \? "now"/);
+  assert.match(patched.source, /"later" \? \(\(session\.openUserInputs\?\.size \?\? 0\) > 0 \? "later" : "next"\)/);
+  assert.match(patched.source, /steeringPriority\(\(session\.openUserInputs\?\.size \?\? 0\) > 0, options\.interrupt\)/);
   assert.equal(patched.source.includes('dsh-steering-priorities'), true);
   parse(patched.source, { ecmaVersion: 'latest', sourceType: 'module' });
   const serialized = new Function(`return (${patchClaudeSteeringSource.toString()})`)();
@@ -43,6 +44,19 @@ test('the Claude ACP priority patch is exact, idempotent and exposes later witho
   assert.doesNotThrow(() => new Function(launch.bootstrapSource));
   assert.equal(patchClaudeSteeringSource(patched.source).source, patched.source);
   assert.throws(() => patchClaudeSteeringSource('const unrelated = true;'), { code: 'steering_patch_unavailable' });
+  // The patched expression follows the Host contract: later waits for the current tool (next) unless a user input
+  // is open, now preempts, and the adapter default is left alone when the Host did not choose.
+  const expression = patched.source.match(/userMessage\.priority = ([^;]+); \/\* dsh-steering-priorities \*\//)[1];
+  const priority = new Function('params', 'session', 'options', 'steeringPriority', 'const userMessage = {}; userMessage.priority = ' + expression + '; return userMessage.priority;');
+  const steeringPriority = (hasOpenRequests, interrupt = false) => hasOpenRequests ? 'later' : interrupt ? 'now' : 'next';
+  const pick = (requested, open, interrupt) => priority({ _meta: requested ? { steering: { priority: requested } } : undefined },
+    { openUserInputs: open ? new Set(['p']) : undefined }, { interrupt }, steeringPriority);
+  assert.equal(pick('now', true, false), 'now');
+  assert.equal(pick('later', true, false), 'later');
+  assert.equal(pick('later', false, false), 'next');
+  assert.equal(pick(undefined, true, false), 'later');
+  assert.equal(pick(undefined, false, true), 'now');
+  assert.equal(pick(undefined, false, false), 'next');
   assert.deepEqual(normalizeCapabilities({ _meta: { steering: { supported: true, priorities: ['later', 'later', 'bogus', 'now'] } } }).steering,
     { supported: true, protocol: '_session/steering', priorities: ['later', 'now'] });
 });

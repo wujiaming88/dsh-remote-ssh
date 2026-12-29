@@ -1119,15 +1119,16 @@ test('compaction is cancelled by removal and refuses a legacy record above the 1
 const profile = { id: 'p1', host: 'example.invalid', user: 'alice', authMethod: 'kerberos' };
 
 test('patchClaudeSteeringSource applies an exact, idempotent priority patch to the pinned adapter layout', () => {
-  const original = 'const a = 1;\nuserMessage.priority =\n  (session.openUserInputs?.size ?? 0) > 0 ? STEER_PRIORITY_LATER : STEER_PRIORITY_NOW;\nconst capabilities = {\n  steering: {\n    supported: true,\n  },\n  plan: {}\n};\n';
+  const original = 'const a = 1;\nuserMessage.priority =\n  steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);\nconst capabilities = {\n  steering: {\n    supported: true,\n  },\n  plan: {}\n};\n';
   const patched = patchClaudeSteeringSource(original);
   assert.equal(patched.patched, true);
-  assert.match(patched.source, /params\._meta\?\.steering\?\.priority === "later" \? STEER_PRIORITY_LATER/);
+  assert.match(patched.source, /params\._meta\?\.steering\?\.priority === "now" \? "now"/);
+  assert.match(patched.source, /"later" \? \(\(session\.openUserInputs\?\.size \?\? 0\) > 0 \? "later" : "next"\)/);
   assert.match(patched.source, /steering: \{ supported: true, priorities: \["now", "later"\] \} \/\* dsh-steering-priorities \*\//);
-  assert.match(patched.source, /STEER_PRIORITY_NOW\); \/\* dsh-steering-priorities \*\/\nconst capabilities/);
+  assert.match(patched.source, /steeringPriority\(\(session\.openUserInputs\?\.size \?\? 0\) > 0, options\.interrupt\); \/\* dsh-steering-priorities \*\/\nconst capabilities/);
   assert.equal(patchClaudeSteeringSource(patched.source).source, patched.source, 'a second application changes nothing');
   assert.equal(patchClaudeSteeringSource('already marked /* dsh-steering-priorities */').patched, true);
-  assert.throws(() => patchClaudeSteeringSource('userMessage.priority = (session.openUserInputs?.size ?? 0) > 0 ? STEER_PRIORITY_LATER : STEER_PRIORITY_NOW;'), code('steering_patch_unavailable'));
+  assert.throws(() => patchClaudeSteeringSource('userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);'), code('steering_patch_unavailable'));
   assert.throws(() => patchClaudeSteeringSource(''), code('steering_patch_unavailable'));
 });
 
@@ -1175,7 +1176,7 @@ test('remoteAcpPreparationPlan describes what preparation does for adapter and s
   assert.equal(plan.requiresConfirmation, true);
   assert.equal(plan.installScripts, false);
   assert.equal(plan.nodeRequirement, '>=22');
-  assert.deepEqual(plan.packages, ['@agentclientprotocol/sdk@2.9.1', '@agentclientprotocol/claude-agent-acp@0.109.1', '@agentclientprotocol/codex-acp@2.9.0', '@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.2.0']);
+  assert.deepEqual(plan.packages, ['@agentclientprotocol/sdk@2.16.1', '@agentclientprotocol/claude-agent-acp@0.120.1', '@agentclientprotocol/codex-acp@2.18.0', '@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.2.0']);
   assert.match(plan.description, /Install fixed ACP adapters in a private remote directory/);
   assert.equal(plan.action, 'prepare');
   const server = remoteAcpPreparationPlan({ profile, agent: 'traecli' });
@@ -1202,7 +1203,7 @@ function remoteActionFixture({ stdout = '', stderr = '', code: exitCode = 0, err
 }
 
 test('probeRemoteAcp and prepareRemoteAcp report the remote runtime result or its coded failure', async () => {
-  const ready = { type: 'ready', runtimeTransport: 'remote', cwd: '/remote/repo', versions: { '@agentclientprotocol/sdk': '2.9.1' }, steeringPriorities: ['now', 'later'] };
+  const ready = { type: 'ready', runtimeTransport: 'remote', cwd: '/remote/repo', versions: { '@agentclientprotocol/sdk': '2.16.1' }, steeringPriorities: ['now', 'later'] };
   const ok = remoteActionFixture({ stdout: 'bash chatter\n' + JSON.stringify({ ok: true, ...ready }) + '\n' });
   const probed = await probeRemoteAcp({ profile, agent: 'claude', spawn: ok.spawn });
   assert.deepEqual(probed, { ok: true, ...ready });
@@ -1276,19 +1277,19 @@ const bootstrapProgram = ' '.repeat(bootstrapStart) + transportSource.slice(boot
   + '\nremoteBootstrap(patchClaudeSteeringSource);';
 const MARKER = '[dsh-acp-runtime] ';
 const bootstrapSpec = (patch = {}) => ({ action: 'probe', agent: 'claude', remotePath: 'WORK', runtimeDir: 'ROOT', agentPath: '', adapterPackage: 'acp-test-adapter', adapterEntry: 'dist/index.js', envVar: 'CLAUDE_CODE_EXECUTABLE',
-  packages: { '@agentclientprotocol/sdk': '2.9.1', 'acp-test-adapter': '0.109.1' }, installSpecs: {}, ...patch });
-const piSpec = patch => bootstrapSpec({ agent: 'pi', adapterPackage: 'pi-test', adapterEntry: 'src/index.js', packages: { '@agentclientprotocol/sdk': '2.9.1', 'pi-test': '0.2.0' }, envVar: 'PI_ACP_PI_BIN', ...patch });
+  packages: { '@agentclientprotocol/sdk': '2.16.1', 'acp-test-adapter': '0.120.1' }, installSpecs: {}, ...patch });
+const piSpec = patch => bootstrapSpec({ agent: 'pi', adapterPackage: 'pi-test', adapterEntry: 'src/index.js', packages: { '@agentclientprotocol/sdk': '2.16.1', 'pi-test': '0.2.0' }, envVar: 'PI_ACP_PI_BIN', ...patch });
 const piFiles = { 'runtime/node_modules/pi-test/package.json': JSON.stringify({ version: '0.2.0' }), 'runtime/node_modules/pi-test/src/index.js': '' };
 const serverSpec = patch => bootstrapSpec({ agent: 'traecli', packages: {}, adapterPackage: undefined, adapterEntry: undefined, envVar: undefined, server: { command: 'traecli', args: ['acp', 'serve'], searchPaths: ['.local/bin'] }, ...patch });
 const cliFile = { contents: '#!/bin/sh\nexit 0\n', mode: 0o755 };
-const ADAPTER_LAYOUT = 'userMessage.priority =\n  (session.openUserInputs?.size ?? 0) > 0 ? STEER_PRIORITY_LATER : STEER_PRIORITY_NOW;\nexport const x = { steering: {\n    supported: true,\n  } };\n';
+const ADAPTER_LAYOUT = 'userMessage.priority =\n  steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);\nexport const x = { steering: {\n    supported: true,\n  } };\n';
 
 async function runBootstrap(t, spec, { env, versions = { node: '22.1.0' }, childProcess = {}, files = {}, executables = [] } = {}) {
   const dir = tempDir(t, 'acp-bootstrap-');
   const root = join(dir, 'runtime'), bin = join(dir, 'bin'), work = join(dir, 'work'), home = join(dir, 'home');
   for (const directory of [root, bin, work, home, join(root, 'node_modules', '@agentclientprotocol', 'sdk'), join(root, 'node_modules', 'acp-test-adapter', 'dist', 'v1')]) mkdirSync(directory, { recursive: true, mode: 0o700 });
-  writeFileSync(join(root, 'node_modules', '@agentclientprotocol', 'sdk', 'package.json'), JSON.stringify({ version: '2.9.1' }));
-  writeFileSync(join(root, 'node_modules', 'acp-test-adapter', 'package.json'), JSON.stringify({ version: '0.109.1' }));
+  writeFileSync(join(root, 'node_modules', '@agentclientprotocol', 'sdk', 'package.json'), JSON.stringify({ version: '2.16.1' }));
+  writeFileSync(join(root, 'node_modules', 'acp-test-adapter', 'package.json'), JSON.stringify({ version: '0.120.1' }));
   writeFileSync(join(root, 'node_modules', 'acp-test-adapter', 'dist', 'index.js'), 'globalThis.__bootstrapAdapterLoaded?.();\n');
   writeFileSync(join(root, 'node_modules', 'acp-test-adapter', 'dist', 'v1', 'acp-agent.js'), ADAPTER_LAYOUT, { mode: 0o644 });
   for (const [name, entry] of Object.entries(files)) {
@@ -1334,7 +1335,7 @@ async function runBootstrap(t, spec, { env, versions = { node: '22.1.0' }, child
 test('remote bootstrap probes a prepared runtime and reports its versions', async t => {
   const f = await runBootstrap(t, bootstrapSpec({ agentPath: '/CLI' }), { files: { CLI: cliFile } });
   assert.deepEqual(f.writes.stderr, []);
-  assert.deepEqual(JSON.parse(f.writes.stdout[0]), { ok: true, type: 'ready', runtimeTransport: 'remote', cwd: realpathSync(f.work), runtimeDir: f.root, nodeVersion: '22.1.0', versions: { '@agentclientprotocol/sdk': '2.9.1', 'acp-test-adapter': '0.109.1' },
+  assert.deepEqual(JSON.parse(f.writes.stdout[0]), { ok: true, type: 'ready', runtimeTransport: 'remote', cwd: realpathSync(f.work), runtimeDir: f.root, nodeVersion: '22.1.0', versions: { '@agentclientprotocol/sdk': '2.16.1', 'acp-test-adapter': '0.120.1' },
     agent: 'claude', adapterEntry: join(f.root, 'node_modules', 'acp-test-adapter', 'dist', 'index.js'), steeringPriorities: ['now', 'later'] });
   assert.equal(f.writes.chdir, true, 'the adapter runs in the remote workspace');
   assert.equal(f.writes.exitCode, undefined);
@@ -1346,7 +1347,7 @@ test('remote bootstrap probes a prepared runtime and reports its versions', asyn
 test('remote bootstrap refuses an unprepared or mismatched runtime with prepare-required codes', async t => {
   const sdk = 'runtime/node_modules/@agentclientprotocol/sdk/package.json';
   const cases = [
-    [{ agent: 'codex' }, { [sdk]: JSON.stringify({ version: '2.9.0' }) }, 'remote_prepare_required', /must be 2\.9\.1 \(found 2\.9\.0\)/],
+    [{ agent: 'codex' }, { [sdk]: JSON.stringify({ version: '2.15.0' }) }, 'remote_prepare_required', /must be 2\.16\.1 \(found 2\.15\.0\)/],
     [{ adapterPackage: 'missing-adapter' }, {}, 'remote_prepare_required', /Missing remote missing-adapter/],
     [{ adapterEntry: 'dist/absent.js' }, {}, 'remote_prepare_required', /adapter entry missing/],
     [{ agentPath: '/nowhere/cli' }, {}, 'remote_agent_missing', /executable not found: \/nowhere\/cli/],
@@ -1376,14 +1377,14 @@ test('remote bootstrap prepares the private runtime with pinned packages and nev
   assert.equal(f.spawns.length, 1);
   const install = f.spawns[0];
   assert.equal(install.command, join(f.bin, 'npm'));
-  assert.deepEqual(Array.from(install.args), ['install', '--prefix', f.root, '--ignore-scripts', '--include=optional', '--no-audit', '--no-fund', '--save-exact', '@agentclientprotocol/sdk@2.9.1', 'acp-test-adapter@0.109.1']);
+  assert.deepEqual(Array.from(install.args), ['install', '--prefix', f.root, '--ignore-scripts', '--include=optional', '--no-audit', '--no-fund', '--save-exact', '@agentclientprotocol/sdk@2.16.1', 'acp-test-adapter@0.120.1']);
   assert.deepEqual(Array.from(install.options.stdio), ['ignore', 2, 2]);
   assert.equal(install.options.timeout, 300000);
   assert.equal(install.options.env.PATH, f.bin);
   assert.equal(f.warnings().length, 0, 'an up-to-date adapter layout produces no warning');
   assert.equal(JSON.parse(f.writes.stdout[0]).ok, true);
   assert.equal(statSync(f.root).mode & 0o777, 0o700);
-  const failing = { packages: { x: '1.0.0', '@agentclientprotocol/sdk': '2.9.1' }, adapterPackage: '@agentclientprotocol/sdk' };
+  const failing = { packages: { x: '1.0.0', '@agentclientprotocol/sdk': '2.16.1' }, adapterPackage: '@agentclientprotocol/sdk' };
   const failed = await runBootstrap(t, bootstrapSpec({ action: 'prepare', agentPath: '/CLI', ...failing }), { childProcess: { spawnSync: () => ({ status: 1 }) }, files: { CLI: cliFile }, executables: ['npm'] });
   assert.equal(failed.failure().code, 'remote_prepare_failed');
   assert.match(failed.failure().message, /Remote npm installation failed: 1/);
@@ -1417,8 +1418,8 @@ test('remote bootstrap patches the pinned Claude adapter in place, or warns and 
   assert.equal(warning.type, 'warning');
   assert.equal(warning.code, 'steering_patch_unavailable');
   assert.deepEqual(missing.report().steeringPriorities, []);
-  const codexFiles = { CLI: cliFile, 'runtime/node_modules/@agentclientprotocol/codex-acp/package.json': JSON.stringify({ version: '2.9.0' }), 'runtime/node_modules/@agentclientprotocol/codex-acp/dist/index.js': '', 'runtime/node_modules/@openai/codex/bin/codex.js': '' };
-  const codex = await runBootstrap(t, bootstrapSpec({ agent: 'codex', agentPath: '/CLI', adapterPackage: '@agentclientprotocol/codex-acp', packages: { '@agentclientprotocol/sdk': '2.9.1', '@agentclientprotocol/codex-acp': '2.9.0' } }), { files: codexFiles });
+  const codexFiles = { CLI: cliFile, 'runtime/node_modules/@agentclientprotocol/codex-acp/package.json': JSON.stringify({ version: '2.18.0' }), 'runtime/node_modules/@agentclientprotocol/codex-acp/dist/index.js': '', 'runtime/node_modules/@openai/codex/bin/codex.js': '' };
+  const codex = await runBootstrap(t, bootstrapSpec({ agent: 'codex', agentPath: '/CLI', adapterPackage: '@agentclientprotocol/codex-acp', packages: { '@agentclientprotocol/sdk': '2.16.1', '@agentclientprotocol/codex-acp': '2.18.0' } }), { files: codexFiles });
   assert.deepEqual(codex.writes.stderr, [], 'no steering patch is attempted for other adapters');
   assert.equal(codex.proc.env.NO_BROWSER, '1');
 });
@@ -1448,8 +1449,8 @@ test('remote bootstrap resolves each agent executable from the launch request, P
   assert.equal(noPi.failure().code, 'remote_prepare_required');
   assert.match(noPi.failure().message, /Remote Pi CLI is missing/);
   // Codex needs its pinned CLI dependency next to the adapter.
-  const codexBase = { agent: 'codex', envVar: 'CODEX_PATH', adapterPackage: '@agentclientprotocol/codex-acp', packages: { '@agentclientprotocol/sdk': '2.9.1', '@agentclientprotocol/codex-acp': '2.9.0' } };
-  const codexFiles = { CLI: cliFile, 'runtime/node_modules/@agentclientprotocol/codex-acp/package.json': JSON.stringify({ version: '2.9.0' }), 'runtime/node_modules/@agentclientprotocol/codex-acp/dist/index.js': '' };
+  const codexBase = { agent: 'codex', envVar: 'CODEX_PATH', adapterPackage: '@agentclientprotocol/codex-acp', packages: { '@agentclientprotocol/sdk': '2.16.1', '@agentclientprotocol/codex-acp': '2.18.0' } };
+  const codexFiles = { CLI: cliFile, 'runtime/node_modules/@agentclientprotocol/codex-acp/package.json': JSON.stringify({ version: '2.18.0' }), 'runtime/node_modules/@agentclientprotocol/codex-acp/dist/index.js': '' };
   const noDependency = await runBootstrap(t, bootstrapSpec(codexBase), { files: codexFiles });
   assert.equal(noDependency.failure().code, 'remote_prepare_required');
   assert.match(noDependency.failure().message, /Remote Codex CLI dependency missing/);
