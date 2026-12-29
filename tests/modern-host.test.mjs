@@ -989,4 +989,44 @@ test('a side conversation is opened through its main conversation, reached by th
     assert.equal(calls.filter(call => call[0] === 'resume').length, 1, 'the next one is forked, not resumed: there is nothing left to resume');
   } finally { await f.close(); }
 });
+
+test('Agent metadata streams validate topics and admission, forward events, and release their watch when the page leaves', async () => {
+  const { createAcpControlEventStream } = hostModule;
+  const activeStreams = new Set();
+  const req = new EventEmitter();
+  const res = Object.assign(new EventEmitter(), { headersSent: false, writableEnded: false, frames: [],
+    writeHead() { this.headersSent = true; }, flushHeaders() {},
+    write(line) { this.frames.push(JSON.parse(line)); return true; }, end() { this.writableEnded = true; } });
+  let seenSignal;
+  const stream = createAcpControlEventStream({
+    resolve: async () => ({ sessionId: 'remote-1', options: { agent: 'claude' } }),
+    watch: async (args, write) => {
+      seenSignal = args.signal;
+      write({ type: 'status', supported: true, auth: { state: 'authenticated', accounts: [] } });
+      await new Promise(resolve => args.signal.addEventListener('abort', resolve, { once: true }));
+    },
+    activeStreams
+  });
+  const pending = stream(req, res, () => true, { topics: ['status'] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(res.headersSent, true);
+  assert.deepEqual(res.frames, [{ type: 'status', supported: true, auth: { state: 'authenticated', accounts: [] } }]);
+  assert.equal(activeStreams.size, 1);
+  res.emit('close');
+  assert.equal(activeStreams.size, 0);
+  assert.equal(seenSignal.aborted, true);
+  assert.equal(res.writableEnded, true);
+  await pending;
+  await assert.rejects(stream(req, res, () => true, { topics: ['bogus'] }), { code: 'bad_request' });
+  await assert.rejects(stream(req, res, () => false, { topics: ['status'] }), { code: 'remote_access_denied' });
+  const stopped = createAcpControlEventStream({ resolve: async () => ({}), watch: async () => {}, activeStreams, isDisposed: () => true });
+  await assert.rejects(stopped(req, res, () => true, { topics: ['status'] }), { code: 'host_stopped' });
+  const failed = createAcpControlEventStream({ resolve: async () => ({ sessionId: 'remote-1', options: {} }), watch: async () => { throw Object.assign(new Error('watch failed'), { code: 'watch_failed' }); }, activeStreams });
+  const req2 = new EventEmitter();
+  const res2 = Object.assign(new EventEmitter(), { headersSent: false, writableEnded: false, frames: [],
+    writeHead() { this.headersSent = true; }, flushHeaders() {}, write(line) { this.frames.push(JSON.parse(line)); return true; }, end() { this.writableEnded = true; } });
+  await failed(req2, res2, () => true, { topics: ['status'] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(res2.frames[0].type, 'error'); assert.equal(res2.frames[0].code, 'watch_failed');
+});
 }

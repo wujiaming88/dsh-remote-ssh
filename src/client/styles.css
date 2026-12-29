@@ -208,6 +208,28 @@
 .rssh-header-fact > svg { flex: none; color: var(--dsw-alias-label-tertiary); }
 .rssh-header-fact-name { color: var(--dsw-alias-label-secondary); }
 .rssh-header-fact-value { color: var(--dsw-alias-label-primary); font-weight: 500; }
+/* The background fact with details: still the header's secondary text, now a button opening the app's anchored dialog; the count without details stays the plain, non-clickable fact. */
+.rssh-header-background-trigger { padding: 2px 4px; margin: -2px -4px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.rssh-header-background-trigger[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+@media (hover: hover) { .rssh-header-background-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); } }
+.rssh-header-background-trigger:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+/* The compact background panel: the app's own menu surface, sized like the usage panels and kept inside the viewport. */
+.rssh-native-menu.rssh-header-background-panel { width: min(320px, calc(100vw - 24px)); min-width: 0; padding: 12px; border-radius: var(--dsw-radius-lg); background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter); --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); box-shadow: var(--dsw-elevation-prominent); max-height: calc(100dvh - 12px - max(12px, var(--dsh-frame-overlay-top, 12px))); overflow-x: hidden; overflow-y: auto; text-align: left; white-space: normal; }
+.rssh-header-background-panel > .rssh-native-menu-material { display: none; }
+.rssh-header-background-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rssh-header-background-title { color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; line-height: 18px; }
+.rssh-header-background-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.rssh-header-background-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rssh-header-background-row > .rssh-native-dot { flex: none; }
+.rssh-header-background-row-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.rssh-header-background-row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; }
+.rssh-header-background-row-status { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
+/* The sub-agent card lists the background tasks its state reported as small secondary lines, not a second card. */
+.rssh-flow-background-tasks { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 4px 0; padding: 0; list-style: none; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.rssh-flow-background-task { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rssh-flow-background-task > .rssh-native-dot { flex: none; }
+.rssh-flow-background-task-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rssh-flow-background-task-status { flex: none; color: var(--dsw-alias-label-tertiary); }
 /* The Session's state: the app's own mark for it when it has one (its StateDot, or an icon of its icon set where it has no dot) — a Session at rest has none — in a slot as wide as its widest mark, so that a change of state moves nothing. Its colour is the app's own idle status colour, which the two icon marks take (the dots carry their own); the word is the mark's name, on hover and for what cannot see it. */
 .rssh-header-status { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 18px; color: var(--dsw-alias-state-idle-primary); }
 .rssh-header-status > svg { flex: none; }

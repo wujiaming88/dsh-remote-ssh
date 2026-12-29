@@ -62,7 +62,34 @@ if (!installed) {
   /** The Agent's ACP connection: what it is asked and what it answers, one connection per start or resume. */
   function agent(protocolCwd) {
     const connections = [];
+    const watches = [];
     const connect = options => {
+      if (options.control?.watch === true) {
+        const watch = { options, notifications: [], closed: 0 };
+        let release;
+        const initialize = {agentCapabilities: {providers: {}, auth: {status: {}}, quota: {}, sessionCapabilities: {list: {}}},
+          _meta: {jetbrains: {air: {capabilities: ['sessionListSubscribe']}}}};
+        watch.controller = {
+          ready: Promise.resolve({protocolCwd, initialize}), initialize,
+          exited: new Promise(resolve => { release = resolve; }),
+          async request(method) {
+            if (method === 'providers/list') return {providers: [{providerId: 'main', supported: ['anthropic'], required: false, current: {apiType: 'anthropic', baseUrl: 'https://api.anthropic.com'}}]};
+            if (method === 'auth/status') return {state: 'authenticated', accounts: [{label: 'Claude subscription', active: true}]};
+            if (method === 'quota/status') return {pools: []};
+            if (method === '_session/list/subscribe') return {subscriptionId: 'sub-watch'};
+            if (method === 'session/list') return {sessions: [{sessionId: 'remote-live', cwd: protocolCwd, title: 'Live', updatedAt: '2026-01-01T00:00:00.000Z'}], nextCursor: null};
+            if (method === '_session/list/unsubscribe') return {};
+            throw new Error('unexpected watch request ' + method);
+          },
+          async close() { watch.closed++; release(); }
+        };
+        watch.notify = (method, params) => {
+          watch.notifications.push([method, params]);
+          options.onControlNotification?.(method, params);
+        };
+        watches.push(watch);
+        return watch.controller;
+      }
       const calls = { prompts: [], steers: [], modes: [], configs: [], cancels: 0, closes: 0, disposes: 0, titles: [], options };
       const gates = [];
       const current = { mode: 'plan', model: 'm1', effort: 'high' };
@@ -70,6 +97,7 @@ if (!installed) {
       const advertised = () => [select('mode', 'Permission', ['default', 'plan', 'acceptEdits', 'bypassPermissions']), select('model', 'Model', ['m1', 'm2']), select('effort', 'Reasoning', ['high', 'low'])].map(option => ({ ...option, currentValue: current[option.id] }));
       const sessionId = 'remote-' + (connections.length + 1);
       const connection = { calls, gates, current, sessionId, cancelError: null,
+        notifyControl(method, params) { options.onControlNotification?.(method, params); },
         controller: {
           adapter: { pid: 1 },
           // The directory the Agent reports it is working in is the conversation's remote path from then on.
@@ -87,7 +115,7 @@ if (!installed) {
       connections.push(connection);
       return connection.controller;
     };
-    return { connections, connect, latest: () => connections.at(-1) };
+    return { connections, connect, watches, latest: () => connections.at(-1) };
   }
 
   async function fixture(t, { remotePath = '/remote/repo', onCommand = null } = {}) {
@@ -775,6 +803,52 @@ if (!installed) {
       }
       const after = await f.post('hostMetrics', { sessionId: native.id });
       assert.equal((after.latency?.['image.read']?.count ?? 0) - before, 3, 'each read is timed by the wrapper the three routes share');
+    } finally { await f.close(); }
+  });
+
+  test('the Agent metadata route streams status, quota and list changes and releases its watch when the page leaves', async t => {
+    const f = await fixture(t);
+    try {
+      const native = await f.native('control-stream');
+      const response = await f.call('/api/acpControlEvents', { body: { sessionId: native.id, agent: 'claude', topics: ['status', 'sessions'] } });
+      const frames = () => response.writes.flatMap(chunk => String(chunk).split('\n').filter(Boolean).map(line => JSON.parse(line)));
+      await until(() => frames().some(frame => frame.type === 'status') && frames().some(frame => frame.type === 'sessions'), 'initial control frames');
+      assert.equal(frames().find(frame => frame.type === 'status').auth.state, 'authenticated');
+      assert.equal(frames().find(frame => frame.type === 'sessions').sessions[0].sessionId, 'remote-live');
+      const watch = f.agent.watches.at(-1);
+      watch.notify('auth/status_update', { state: 'unauthenticated', accounts: [] });
+      watch.notify('quota/status_update', { pools: [{ poolId: 'p', meters: [] }] });
+      watch.notify('_session/list/changes', { subscriptionId: 'sub-watch', sessions: [{ sessionId: 'remote-live', title: 'Live 2', updatedAt: '2026-01-02T00:00:00.000Z' }], removed: [] });
+      await until(() => frames().some(frame => frame.type === 'auth') && frames().some(frame => frame.type === 'quota') && frames().some(frame => frame.type === 'sessions_changed'), 'pushed control frames');
+      assert.equal(frames().find(frame => frame.type === 'auth').auth.state, 'unauthenticated');
+      assert.equal(frames().find(frame => frame.type === 'sessions_changed').sessions[0].title, 'Live 2');
+      assert.ok(watch.notifications.length >= 3);
+      response.destroy();
+      await until(() => watch.closed > 0, 'watch closed after the page left');
+    } finally { await f.close(); }
+  });
+
+  test('status metadata reuses the live Session connection and receives its auth and quota pushes', async t => {
+    const f = await fixture(t);
+    try {
+      const { native, session } = await f.start('active-control');
+      assert.equal(f.runtime.findActive(native.id), session);
+      const connection = f.agent.connections.at(-1);
+      connection.notifyControl('auth/status_update', { state: 'authenticated', accounts: [{ label: 'Claude subscription', active: true }] });
+      connection.notifyControl('quota/status_update', { pools: [{ poolId: 'p', meters: [] }] });
+      assert.equal(session.controlSnapshot().quota.pools[0].poolId, 'p');
+      const response = await f.call('/api/acpControlEvents', { body: { sessionId: native.id, agent: 'claude', topics: ['status'] } });
+      const frames = () => response.writes.flatMap(chunk => String(chunk).split('\n').filter(Boolean).map(line => JSON.parse(line)));
+      await until(() => frames().some(frame => frame.type === 'status'), 'active status snapshot');
+      const status = frames().find(frame => frame.type === 'status');
+      assert.equal(f.agent.watches.length, 0, 'no second Agent process is opened for status');
+      assert.equal(status.auth.accounts[0].label, 'Claude subscription');
+      assert.deepEqual(status.quota.pools, [{ poolId: 'p', meters: [] }]);
+      connection.notifyControl('quota/status_update', { pools: [{ poolId: 'p2', meters: [] }] });
+      await until(() => frames().some(frame => frame.type === 'quota'), 'quota push');
+      assert.equal(frames().find(frame => frame.type === 'quota').quota.pools[0].poolId, 'p2');
+      response.destroy();
+      await until(() => response.destroyed, 'stream closed');
     } finally { await f.close(); }
   });
 }

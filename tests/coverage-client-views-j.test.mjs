@@ -78,6 +78,9 @@ if (!installed || !uiDeps) {
     requests.push({ method, args, signal: init.signal });
     const answer = answers[method]; const value = typeof answer === 'function' ? await answer(args, init.signal) : answer;
     if (value instanceof Error) throw value;
+    if (value && value.ndjson === true) {
+      return { ok: true, status: 200, headers: { get: name => String(name).toLowerCase() === 'content-type' ? 'application/x-ndjson' : null }, body: value.body };
+    }
     const { status = 200 } = value && typeof value === 'object' && 'response' in value ? value.response : {};
     return { ok: status >= 200 && status < 300, status, headers: { get: () => 'application/json' }, json: async () => value && typeof value === 'object' && 'response' in value ? value.answer : value };
   };
@@ -120,6 +123,12 @@ if (!installed || !uiDeps) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   // An answer the Host has not given yet; a test gives it when the moment comes.
   const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+  // A response body the test feeds one NDJSON event at a time, as the Host's streams do.
+  function ndjsonChannel() {
+    let controller; const encoder = new TextEncoder();
+    const body = new ReadableStream({ start(value) { controller = value; } });
+    return { ndjson: true, body, push(event) { controller.enqueue(encoder.encode(JSON.stringify(event) + '\n')); }, close() { controller.close(); } };
+  }
   // Lets the page's own work run — a request answered, an event received — as a browser would between a person's actions.
   const settle = (ms = 15) => act(async () => { await sleep(ms); });
   async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
@@ -1123,6 +1132,47 @@ if (!installed || !uiDeps) {
       // What the Agent reports twice is listed once; what has no identity of its own is not listed.
       await page.rerender(NativeQueueView, { items: [{ requestId: 'q3', text: 'three' }, { requestId: 'q3', text: 'three, again' }, { text: 'no identity' }, null], t }); await settle();
       assert.deepEqual(page.rows().map(row => text(one(row, '.rssh-native-queue-preview'))), ['three'], 'listed once, by its identity');
+    } finally { await page.unmount(); }
+  });
+
+  test('sign-in, quota and remote session lists follow their live Agent streams while their panels are open', async () => {
+    const features = { systemPrompt: true, systemPromptOverride: true, additionalDirectories: true, mcp: true, list: true, resume: true, delete: true, status: true, options: true, providers: true, authStatus: true, quota: true, sessionRead: true, subagents: true, listSubscribe: true };
+    answer('acpSessionOptions', { ok: true, supported: true, features, configOptions: [], availableCommands: [] });
+    answer('acpRemoteSessions', { ok: true, supported: true, features, sessions: [{ sessionId: 'r1', cwd: '/work/app', title: 'One', updatedAt: '2026-01-01T00:00:00.000Z' }], nextCursor: null });
+    answer('acpAgentStatus', { ok: true, supported: true, features, auth: { state: 'authenticated', accounts: [{ label: 'Claude subscription', description: 'OAuth token', active: true }] },
+      providers: { providers: [{ providerId: 'main', current: { apiType: 'anthropic', baseUrl: 'https://api.anthropic.com' } }] }, quota: { pools: [] }, errors: {} });
+    const channels = [];
+    answer('acpControlEvents', args => { const channel = ndjsonChannel(); channels.push({ args, channel }); return channel; });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-live', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      await pick(page.agent(), 'claude');
+      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
+      assert.equal(channels.length, 1);
+      assert.deepEqual(channels[0].args, { sessionId: 'dsh-live', agent: 'claude', topics: ['status'] });
+      channels[0].channel.push({ type: 'auth', auth: { state: 'unauthenticated', accounts: [] } }); await settle();
+      assert.ok(text(page.section()).includes('未认证'), 'a pushed sign-in change replaces the fetched state');
+      channels[0].channel.push({ type: 'quota', quota: { pools: [{ poolId: 'p', label: 'Plan', state: 'available', meters: [{ meterId: 'm', label: '5-hour', usedPercent: 50 }] }] } }); await settle();
+      assert.ok(text(page.section()).includes('50%'), 'a pushed quota snapshot replaces the fetched quota');
+      channels[0].channel.push({ type: 'error', code: 'stream_error', error: 'offline' }); await settle();
+      assert.ok(text(page.section()).includes('实时更新已断开'), 'a broken stream says the result is the last one, not current');
+      const statusSignal = requests.find(request => request.method === 'acpControlEvents').signal;
+      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
+      assert.equal(statusSignal.aborted, true, 'closing the panel releases its watch');
+      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
+      assert.equal(channels.length, 2);
+      assert.deepEqual(channels[1].args, { sessionId: 'dsh-live', agent: 'claude', topics: ['sessions'] });
+      assert.ok(text(page.section()).includes('One'));
+      channels[1].channel.push({ type: 'sessions', supported: true, sessions: [{ sessionId: 'r2', title: 'Live', updatedAt: '2026-01-02T00:00:00.000Z' }], nextCursor: null }); await settle();
+      assert.ok(text(page.section()).includes('Live'), 'the subscribed snapshot replaces the list');
+      channels[1].channel.push({ type: 'sessions_changed', sessions: [{ sessionId: 'r2', title: 'Live 2', updatedAt: '2026-01-03T00:00:00.000Z' }], removed: [] }); await settle();
+      assert.ok(text(page.section()).includes('Live 2'), 'a pushed row change is shown in place');
+      channels[1].channel.push({ type: 'sessions', supported: false, reason: 'subscribe_unsupported' }); await settle();
+      assert.ok(text(page.section()).includes('Live 2'), 'an unsupported subscription keeps the list it already has');
+      channels[1].channel.push({ type: 'error', code: 'stream_error', error: 'offline' }); await settle();
+      assert.ok(text(page.section()).includes('实时更新已断开'), 'a broken list stream says the shown list is the last one');
+      const remoteSignal = requests.filter(request => request.method === 'acpControlEvents').at(-1).signal;
+      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
+      assert.equal(remoteSignal.aborted, true, 'closing the list releases its watch');
     } finally { await page.unmount(); }
   });
 }

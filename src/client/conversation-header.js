@@ -16,7 +16,7 @@
  */
 import React from 'react';
 import { h, api, ui, useT, NativeIcon } from './shared.js';
-import { headerStatus, runningSubagents, subagentName, metricsItems, timeAgo, moment, readingExpiresAt, createMetricsPoller, createReadingsMemory } from './conversation-header-model.js';
+import { headerStatus, runningSubagents, subagentName, backgroundTasks, metricsItems, timeAgo, moment, readingExpiresAt, createMetricsPoller, createReadingsMemory } from './conversation-header-model.js';
 export { headerMessages as messages } from './conversation-header-model.js';
 
 const NO_CLIENT = { subscribe: () => () => {}, getSnapshot: () => null };
@@ -83,6 +83,31 @@ function Fact({ icon, item, title, label, children }) {
 }
 
 /**
+ * The header's background fact when the Agent reported what is running in the
+ * background: the same compact fact, as a button that opens the app's anchored
+ * dialog (ui.Menu, role="dialog") with one row per task — the app's StateDot for
+ * its status, its title, and its status in secondary text. The dialog closes on
+ * Escape, on a click outside, and on a second press of the button, as ui.Menu
+ * provides. Without details the header keeps the read-only count (Fact).
+ */
+export function BackgroundTasksFact({ rows, label, title, t }) {
+  const [open, setOpen] = React.useState(false);
+  const onKeyDown = event => { if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); } };
+  const trigger = h('button', { type: 'button', className: 'rssh-header-fact rssh-header-background-trigger', 'data-item': 'background', title, 'aria-label': label, onKeyDown,
+    onClick: () => setOpen(value => !value) }, h(NativeIcon, { name: 'queue-outline', size: 14 }), label);
+  const list = h('ul', { className: 'rssh-header-background-list' },
+    rows.map(row => h('li', { key: row.key, className: 'rssh-header-background-row', 'data-type': row.type || undefined },
+      h(ui.StateDot, { state: row.dot }),
+      h('span', { className: 'rssh-header-background-row-text' },
+        h('span', { className: 'rssh-header-background-row-title', title: row.title }, row.title),
+        h('span', { className: 'rssh-header-background-row-status' }, row.status)))));
+  return h(ui.Menu, { open, onClose: () => setOpen(false), autoFocus: false, role: 'dialog', align: 'end', className: 'rssh-header-background-panel', 'aria-label': label, anchor: trigger },
+    h('div', { className: 'rssh-header-background-card' },
+      h('div', { className: 'rssh-header-background-title' }, t('acp.backgroundTitle')),
+      list));
+}
+
+/**
  * The header itself. Everything it is given is what was reported; anything that
  * is null is left out.
  * @param title           the Session's title
@@ -118,7 +143,8 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
   const status = headerStatus(statusEntry, sessionId);
   const running = runningSubagents(snapshot?.items);
   const agentBackground = Number.isSafeInteger(statusEntry?.background) && statusEntry.background > 0 ? statusEntry.background : 0;
-  const backgroundCount = Math.max(running.background.length, agentBackground);
+  const backgroundRows = backgroundTasks(snapshot?.items, sessionId, t);
+  const backgroundCount = Math.max(backgroundRows.length, running.background.length, agentBackground);
   const backgroundLabel = backgroundCount === 1 ? t('header.backgroundTasksOne') : t('header.backgroundTasks', { count: backgroundCount });
   const host = metricsItems(metrics, t, now, timing.maxAge);
   const active = timeAgo(updatedAt, now, t);
@@ -133,6 +159,9 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
   const count = (list, one, many) => list.length === 1 ? t(one) : t(many, { count: list.length });
   const names = list => t('header.runningList', { names: list.map(subagentName).filter(Boolean).join(t('header.nameSeparator')) || '—' });
   const backgroundTitle = running.background.length ? names(running.background) : backgroundLabel;
+  const backgroundFact = backgroundRows.length
+    ? h(BackgroundTasksFact, { key: 'background', rows: backgroundRows, label: backgroundLabel, title: backgroundTitle, t })
+    : backgroundCount ? h(Fact, { key: 'background', item: 'background', icon: 'queue-outline', title: backgroundTitle }, backgroundLabel) : null;
   const statusLabel = status ? t(status.label) : '';
   // The Session's menu, the last control of the header, as the app's own header keeps it (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/
   // skeleton/ConversationSession.tsx:218-224): the app's `contextMenu.button` over the app's `sessionHeader` menu, which the plugin registers this
@@ -152,7 +181,7 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
         status ? h('span', { className: 'rssh-header-status', role: 'img', 'aria-label': statusLabel, title: statusLabel },
           status.dot ? h(ui.StateDot, { state: status.dot }) : h(NativeIcon, { name: status.icon, size: 14 })) : null,
         running.subagents.length ? h(Fact, { key: 'subagents', item: 'subagents', icon: 'users-outline', title: names(running.subagents) }, count(running.subagents, 'header.subagentsOne', 'header.subagents')) : null,
-        backgroundCount ? h(Fact, { key: 'background', item: 'background', icon: 'queue-outline', title: backgroundTitle }, backgroundLabel) : null) : null,
+        backgroundFact) : null,
       host ? h('div', { className: 'rssh-header-group', 'data-group': 'host', key: 'host' },
         host.map(item => h(Fact, { key: item.key, item: item.key, icon: item.icon, title: item.detail },
           h('span', { className: 'rssh-header-fact-name' }, item.name), ' ', h('span', { className: 'rssh-header-fact-value' }, item.value)))) : null,

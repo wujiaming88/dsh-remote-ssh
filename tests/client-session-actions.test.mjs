@@ -13,8 +13,8 @@ const present=new Function('FORK_STEPS',source.slice(presentationDeclaration.sta
 const react={Fragment:'Fragment',useState:initial=>[typeof initial==='function'?initial():initial,()=>{}],useEffect:fn=>{const cleanup=fn();if(typeof cleanup==='function')cleanup();}};
 const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)});
 const ui={Modal:'Modal',Button:'Button',Input:'Input',Checkbox:'Checkbox',StateDot:'StateDot'};
-let apiImpl;
-globalThis.__dshClientActionsTest={react,shared:{api:(...args)=>apiImpl(...args),stream:async()=>{},h,ui,useT:()=>key=>key,formatError,NAMESPACE:'namespace'}};
+let apiImpl, streamImpl=async()=>{};
+globalThis.__dshClientActionsTest={react,shared:{api:(...args)=>apiImpl(...args),stream:(...args)=>streamImpl(...args),h,ui,useT:()=>key=>key,formatError,NAMESPACE:'namespace'}};
 registerHooks({resolve(specifier,context,next){
  if(specifier==='react')return{url:'dsh-test:react',shortCircuit:true};
  if(specifier==='./shared.js'&&context.parentURL?.includes('/src/client/session-actions.js'))return{url:'dsh-test:shared',shortCircuit:true};
@@ -171,6 +171,28 @@ test('remote session menu deletes, reads native frames and shows Agent status th
  rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
  const serialized=JSON.stringify(rendered);
  assert.ok(serialized.includes('agentStatus.authenticated'));assert.ok(serialized.includes('anthropic'));assert.ok(serialized.includes('agentStatus.noQuota'));
+});
+
+test('Agent status dialog follows its live stream, reports a broken stream, and releases the watch when dismissed',async t=>{
+ const calls=[];
+ streamImpl=async(method,args,signal,onEvent)=>{calls.push({method,args,signal,onEvent});await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));};
+ const f=fixture(t,async method=>method==='acpAgentStatus'?{ok:true,supported:true,features:{providers:true,authStatus:true,quota:true},auth:{state:'authenticated',accounts:[{label:'Claude subscription',active:true}]},providers:{providers:[]},quota:{pools:[]},errors:{}}:undefined);
+ f.metadata.canAgentStatus=true;
+ const actions=await header(f);
+ actions.find(action=>action.id==='agentStatus').run();await flush();
+ assert.equal(calls.length,1);assert.equal(calls[0].method,'acpControlEvents');assert.deepEqual(calls[0].args,{sessionId:'remote',agent:undefined,topics:['status']});
+ let rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
+ assert.ok(JSON.stringify(rendered).includes('agentStatus.authenticated'));
+ calls[0].onEvent({type:'auth',auth:{state:'unauthenticated',accounts:[]}});await flush();
+ rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
+ assert.ok(JSON.stringify(rendered).includes('agentStatus.unauthenticated'),'a pushed auth state replaces the dialog result');
+ f.props().dismissAction();await flush();
+ assert.equal(calls[0].signal.aborted,true,'closing the dialog releases its watch');
+ streamImpl=async()=>{throw Object.assign(new Error('offline'),{code:'offline'});};
+ actions.find(action=>action.id==='agentStatus').run();await flush();
+ rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
+ assert.ok(JSON.stringify(rendered).includes('session.agentStatusLiveError'),'a broken stream says the shown result is the last one');
+ f.props().dismissAction();
 });
 
 test('native remote click publishes a provisional dialog before metadata and repeated clicks reuse its identity',async t=>{

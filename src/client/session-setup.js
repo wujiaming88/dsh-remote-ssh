@@ -1,10 +1,11 @@
 import { ACP_AGENT_IDS, ACP_AGENTS } from '../../lib/acp-agents.js';
 import React from 'react';
-import { api, useT, ui, formatError, NativeIcon, Select } from './shared.js';
+import { api, stream, useT, ui, formatError, NativeIcon, Select } from './shared.js';
 import { AgentMark } from './agent-mark.js';
 import { css as formCss } from './workspaces.js';
 import { sessionBackendPayload, createSessionSelection, permissionValuesForAgent, permissionMessageKey, permissionScopeKey, sessionFormForAgent, previewChoices } from './session-setup-model.js';
 import { agentStatusMessages, agentStatusSummary } from './agent-status-model.js';
+import { mergeAgentStatus, mergeRemoteSessions } from './agent-control.js';
 
 const h = React.createElement;
 export const messages = {
@@ -54,6 +55,8 @@ export const messages = {
     'session.setup.remoteDeleteActive': '远端会话仍在运行，请先在会话菜单中结束远端会话，再删除。',
     'session.setup.remoteDelete': '删除',
     'session.setup.remoteConfirmDelete': '确认删除',
+    'session.setup.remoteLive': '列表会自动更新',
+    'session.setup.remoteLiveError': '实时更新已断开，当前显示上次读取结果。',
     'session.setup.choose': '请选择 Agent',
     'session.setup.invalid': '请选择 Agent 和有效的权限模式。',
     'session.setup.invalidDirectories': '额外工作目录必须是绝对路径，每行一个，最多 16 个。',
@@ -61,6 +64,7 @@ export const messages = {
     'session.setup.overridePrompt': '覆盖默认系统提示时，请填写系统指令。',
     'session.setup.agentStatus': '登录与配额',
     'session.setup.agentStatusLoading': '正在读取登录与配额信息…',
+    'session.setup.agentStatusLiveError': '实时更新已断开，当前显示上次读取结果。',
     'session.setup.start': '开始会话',
     'session.setup.new': '新建会话',
     'session.setup.newHint': '在同一工作区新建独立会话，重新选择 Agent；当前会话保留。',
@@ -130,6 +134,8 @@ export const messages = {
     'session.setup.remoteDeleteActive': 'The remote session is still running. End it from the session menu before deleting it.',
     'session.setup.remoteDelete': 'Delete',
     'session.setup.remoteConfirmDelete': 'Confirm delete',
+    'session.setup.remoteLive': 'Updates automatically',
+    'session.setup.remoteLiveError': 'Live updates are disconnected; showing the last result.',
     'session.setup.choose': 'Choose an Agent',
     'session.setup.invalid': 'Choose an Agent and a valid permission mode.',
     'session.setup.invalidDirectories': 'Additional directories must be absolute paths, one per line, at most 16.',
@@ -137,6 +143,7 @@ export const messages = {
     'session.setup.overridePrompt': 'Enter system instructions when overriding the default system prompt.',
     'session.setup.agentStatus': 'Sign-in & quota',
     'session.setup.agentStatusLoading': 'Loading sign-in and quota information…',
+    'session.setup.agentStatusLiveError': 'Live updates are disconnected; showing the last result.',
     'session.setup.start': 'Start session',
     'session.setup.new': 'New session',
     'session.setup.newHint': 'Create a separate session in this workspace and choose its Agent. The current session is preserved.',
@@ -211,8 +218,8 @@ const css = `
 `;
 
 const EMPTY_PREVIEW = { loading: false, supported: false, reason: 'none', model: null, reasoning: null, mode: null, features: {} };
-const EMPTY_REMOTE = { open: false, loading: false, supported: false, reason: 'none', sessions: [], nextCursor: null, error: null, pendingDelete: null };
-const EMPTY_AGENT_STATUS = { open: false, loading: false, result: null, error: null };
+const EMPTY_REMOTE = { open: false, loading: false, supported: false, reason: 'none', sessions: [], nextCursor: null, error: null, pendingDelete: null, live: false, liveReason: '', liveError: null };
+const EMPTY_AGENT_STATUS = { open: false, loading: false, result: null, error: null, liveError: null };
 
 export function SessionSetup({ backend, onSelected }) {
   const t = useT();
@@ -255,23 +262,47 @@ export function SessionSetup({ backend, onSelected }) {
     if (!remote.open || !form.type) return;
     const token = ++remoteToken.current;
     let alive = true;
+    let watch = null;
     setRemote(current => ({ ...current, loading: true, error: null }));
     api('acpRemoteSessions', { sessionId: backend.sessionId, agent: form.type }).then(result => {
       if (!alive || token !== remoteToken.current) return;
       if (!result?.ok) { setRemote(current => ({ ...current, loading: false, error: result })); return; }
       setRemote(current => ({ ...current, loading: false, supported: result.supported !== false, reason: result.reason || 'ok',
-        sessions: Array.isArray(result.sessions) ? result.sessions : [], nextCursor: result.nextCursor || null, error: null, pendingDelete: null }));
+        sessions: Array.isArray(result.sessions) ? result.sessions : [], nextCursor: result.nextCursor || null, error: null, pendingDelete: null,
+        live: false, liveReason: '', liveError: null }));
+      if (result.supported !== false && result.features?.listSubscribe === true) {
+        watch = new AbortController();
+        stream('acpControlEvents', { sessionId: backend.sessionId, agent: form.type, topics: ['sessions'] }, watch.signal, event => {
+          if (!alive || token !== remoteToken.current) return;
+          setRemote(current => mergeRemoteSessions(current, event));
+        }).catch(error => {
+          if (alive && token === remoteToken.current && error?.code !== 'cancelled') {
+            setRemote(current => ({ ...current, live: false, liveError: { code: error?.code || 'stream_error', error: String(error?.message || error) } }));
+          }
+        });
+      }
     }).catch(error => { if (alive && token === remoteToken.current) setRemote(current => ({ ...current, loading: false, error })); });
-    return () => { alive = false; };
+    return () => { alive = false; watch?.abort(); };
   }, [remote.open, form.type, backend.sessionId]);
   React.useEffect(() => {
     if (!agentStatus.open || !form.type) return;
     let alive = true;
-    setAgentStatus(current => ({ ...current, loading: true, error: null }));
+    let watch = null;
+    setAgentStatus(current => ({ ...current, loading: true, error: null, liveError: null }));
     api('acpAgentStatus', { sessionId: backend.sessionId, agent: form.type }).then(result => {
-      if (alive) setAgentStatus({ open: true, loading: false, result, error: null });
+      if (!alive) return;
+      setAgentStatus({ open: true, loading: false, result, error: null, liveError: null });
+      const features = result?.features || {};
+      if (result?.supported !== false && (features.providers || features.authStatus || features.quota)) {
+        watch = new AbortController();
+        stream('acpControlEvents', { sessionId: backend.sessionId, agent: form.type, topics: ['status'] }, watch.signal, event => {
+          if (alive) setAgentStatus(current => ({ ...current, result: mergeAgentStatus(current.result, event) }));
+        }).catch(error => {
+          if (alive && error?.code !== 'cancelled') setAgentStatus(current => ({ ...current, liveError: { code: error?.code || 'stream_error', error: String(error?.message || error) } }));
+        });
+      }
     }).catch(error => { if (alive) setAgentStatus({ open: true, loading: false, result: null, error }); });
-    return () => { alive = false; };
+    return () => { alive = false; watch?.abort(); };
   }, [agentStatus.open, form.type, backend.sessionId]);
   const disabled = status.busy || backend.archived === true;
   const clearError = () => { setError(''); setStatus(current => ({ ...current, error: null })); };
@@ -340,7 +371,7 @@ export function SessionSetup({ backend, onSelected }) {
   const toggleRemote = () => {
     remoteToken.current++;
     setRemote(current => ({ ...current, open: !current.open, error: null, pendingDelete: null, loading: false,
-      ...(current.open ? { sessions: [], supported: false, reason: 'none', nextCursor: null } : {}) }));
+      ...(current.open ? { sessions: [], supported: false, reason: 'none', nextCursor: null, live: false, liveReason: '', liveError: null } : {}) }));
   };
   async function loadMoreRemote() {
     if (remote.loading || !remote.nextCursor) return;
@@ -466,14 +497,17 @@ export function SessionSetup({ backend, onSelected }) {
                 features.delete ? h('button', { type: 'button', className: 'rssh-session-setup-remoteDelete', disabled: disabled || remote.loading, onClick: () => deleteRemote(session) },
                   remote.pendingDelete === session.sessionId ? t('session.setup.remoteConfirmDelete') : t('session.setup.remoteDelete')) : null),
               sessionStatuses[session.sessionId] ? h('span', { className: 'rssh-session-setup-remoteStatus', role: 'status' }, sessionStatusText(sessionStatuses[session.sessionId])) : null)),
+            remote.live ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLive')) : null,
+            remote.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.remoteLiveError')) : null,
             remote.nextCursor && remote.supported ? h('button', { type: 'button', className: 'rssh-session-setup-remoteMore', disabled: disabled || remote.loading, onClick: loadMoreRemote }, t('session.setup.remoteMore')) : null) : null) : null,
         (features.providers || features.authStatus || features.quota) ? h('div', { className: 'rssh-session-setup-agentStatus' },
           h('button', { type: 'button', className: 'rssh-session-setup-remoteToggle', disabled, 'aria-expanded': agentStatus.open,
-            onClick: () => setAgentStatus(current => ({ ...current, open: !current.open, result: current.open ? null : current.result, error: null })) }, t('session.setup.agentStatus')),
+            onClick: () => setAgentStatus(current => ({ ...current, open: !current.open, result: current.open ? null : current.result, error: null, liveError: null })) }, t('session.setup.agentStatus')),
           agentStatus.open ? h('div', { className: 'rssh-session-setup-agentStatusBox' },
             agentStatus.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.agentStatusLoading'))
               : agentStatus.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, formatError(agentStatus.error))
-                : agentStatus.result ? agentStatusRows(agentStatus.result) : null) : null) : null,
+                : agentStatus.result ? h(React.Fragment, null, agentStatusRows(agentStatus.result),
+                  agentStatus.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.agentStatusLiveError')) : null) : null) : null) : null,
         backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
         error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null,
         h('div', { className: 'rssh-session-setup-actions' },
