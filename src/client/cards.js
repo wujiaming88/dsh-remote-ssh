@@ -9,6 +9,7 @@ import {AcpThought} from './thought.js';
 import {thoughtIsStreaming} from './thought-model.js';
 import {toolHeaderPresentation, toolInputPath, locationLine} from './tool-header-model.js';
 import {terminalStatusText} from './native-text-controls.js';
+import {backgroundTaskRows} from './conversation-header-model.js';
 const UiButton=ui.Button, UiInput=ui.Input;
 function AcpMarkdown(props) { return h(ui.MarkdownText, {text:props.text,labels:props.labels}); }
 function payloadItem(props,type,payload) {
@@ -48,9 +49,14 @@ export function AcpSourceFallback({item,fallback,t}) {
 }
 export function AcpSubagentMeta(props) {
   var sub=props.subagent||{},t=props.t;
+  // What the sub-agent's own state reported running in the background: listed as small secondary lines, never a second card.
+  var tasks=backgroundTaskRows(sub.state&&typeof sub.state==='object'?sub.state.background:null,t);
   return h('div',{className:'rssh-flow-agent-meta'},
     sub.description?h('div',null,String(sub.description)):null,
-    sub.background?h('div',{className:'rssh-flow-source'},t('acp.subagentBackground')):null,
+    sub.background||tasks.length?h('div',{className:'rssh-flow-source'},t('acp.subagentBackground')+(tasks.length?' · '+tasks.length:'')):null,
+    tasks.length?h('ul',{className:'rssh-flow-background-tasks'},tasks.map(task=>h('li',{key:task.key,className:'rssh-flow-background-task'},
+      h(ui.StateDot,{state:task.dot}),h('span',{className:'rssh-flow-background-task-title',title:task.title},task.title),
+      h('span',{className:'rssh-flow-background-task-status'},task.status)))):null,
     sub.outputFile?h('div',null,h('code',null,String(sub.outputFile)),props.onOpenOutput?h(UiButton,{variant:'ghost',size:'sm',onClick:()=>props.onOpenOutput(String(sub.outputFile),String(sub.title||''))},t('acp.subagentOpenOutput')):null):null);
 }
 export function AcpSubagentCard(props) {

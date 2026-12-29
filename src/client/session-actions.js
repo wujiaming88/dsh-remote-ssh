@@ -3,6 +3,7 @@ import React from 'react';
 import {api,stream,h,ui,useT,formatError,NAMESPACE} from './shared.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
 import {agentStatusMessages, agentStatusSummary} from './agent-status-model.js';
+import {mergeAgentStatus} from './agent-control.js';
 
 export const messages={
   zh:{
@@ -36,6 +37,7 @@ export const messages={
     'session.readNativeLoading':'正在读取原生会话记录…','session.readNativeFailed':'读取原生会话记录失败','session.readNativeEmpty':'没有读取到记录。',
     'session.agentStatus':'登录与配额','session.agentStatusTitle':'Agent 登录与配额','session.agentStatusDescription':'只读查看 Agent 当前是否已登录、使用的模型服务/网关，以及配额情况。信息由 Agent 自身上报；未上报配额不代表没有额度。',
     'session.agentStatusLoading':'正在读取登录与配额信息…','session.agentStatusFailed':'读取登录与配额信息失败','session.agentStatusUnsupported':'该 Agent 不提供登录、模型服务或配额信息。',
+    'session.agentStatusLiveError':'实时更新已断开，当前显示上次读取结果。',
   },
   en:{
     ...agentStatusMessages.en,
@@ -68,6 +70,7 @@ export const messages={
     'session.readNativeLoading':'Loading native session record…','session.readNativeFailed':'Could not read the native session record','session.readNativeEmpty':'No frames were returned.',
     'session.agentStatus':'Sign-in & quota','session.agentStatusTitle':'Agent sign-in & quota','session.agentStatusDescription':'Read-only view of whether the Agent is signed in, which model provider/gateway it uses, and its quota. This is reported by the Agent; missing quota data does not mean there is no quota.',
     'session.agentStatusLoading':'Loading sign-in and quota information…','session.agentStatusFailed':'Could not read sign-in and quota information','session.agentStatusUnsupported':'This Agent does not provide sign-in, model-provider or quota information.',
+    'session.agentStatusLiveError':'Live updates are disconnected; showing the last result.',
   },
 };
 
@@ -114,7 +117,8 @@ function ActionsDialog(props) {
         dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,
         !dialog.loading&&!dialog.error&&agentStatusView?h(React.Fragment,null,
           ...agentStatusView.rows.map(row=>h('p',{key:row.key},h('strong',null,row.label+t('agentStatus.colon')),row.value)),
-          ...agentStatusView.warnings.map((warning,index)=>h('p',{key:'warning'+index,className:'ra-acp-error',role:'alert'},warning))):null):native?h(React.Fragment,null,
+          ...agentStatusView.warnings.map((warning,index)=>h('p',{key:'warning'+index,className:'ra-acp-error',role:'alert'},warning)),
+          dialog.liveError?h('p',{role:'alert',className:'ra-acp-error'},t('session.agentStatusLiveError')):null):null):native?h(React.Fragment,null,
         h('p',null,t('session.readNativeDescription')),
         dialog.loading?h('p',{role:'status'},t('session.readNativeLoading')):null,
         dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,
@@ -158,7 +162,7 @@ function ForkStatusButton({sessionId,useRemoteSessionForkStatuses,openForkStatus
 }
 
 export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) {
-  let current=null,disposed=false,eventController,retryTimer,retries=0;
+  let current=null,disposed=false,eventController,agentStatusWatch,retryTimer,retries=0;
   let forkStatusSnapshot={byId:{}};
   const titleSeen=new Map(),forkTasks=new Map(),activeForks=new Map();
   const listeners=new Set(),forkStatusListeners=new Set();
@@ -231,6 +235,7 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     updateFork(task);
   }
   function openDialog(kind,metadata) {
+    stopAgentStatusWatch();
     if(kind==='fork'){
       const raw=metadata.activeForkOperation||(metadata.forkOperation?.phase!=='completed'?metadata.forkOperation:null);
       let task=raw?.operationId&&forkTasks.get(raw.operationId)||activeForks.get(metadata.sessionId);
@@ -242,6 +247,7 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
       operation:null,operationId:crypto.randomUUID(),allowNew:false,busy:false,syncStatus:metadata.titleSync?.status,error:kind==='rename'?syncMessage(metadata.titleSync):''});
   }
   function openNativeRead(metadata) {
+    stopAgentStatusWatch();
     const key=crypto.randomUUID();
     publish({key,kind:'readNative',sessionId:metadata.sessionId,title:metadata.title||'',metadata,loading:true,error:'',native:null});
     api('acpReadSession',{sessionId:metadata.sessionId,remoteSessionId:metadata.remoteSessionId}).then(result=>{
@@ -251,14 +257,27 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     },error=>{if(!disposed&&current?.key===key)publish({...current,loading:false,error:t('session.readNativeFailed')+': '+String(error?.message||error)});});
   }
   function openAgentStatus(metadata) {
+    stopAgentStatusWatch();
     const key=crypto.randomUUID();
-    publish({key,kind:'agentStatus',sessionId:metadata.sessionId,title:metadata.title||'',metadata,loading:true,error:'',agentStatus:null});
+    publish({key,kind:'agentStatus',sessionId:metadata.sessionId,title:metadata.title||'',metadata,loading:true,error:'',agentStatus:null,liveError:null});
     api('acpAgentStatus',{sessionId:metadata.sessionId,agent:metadata.agent||undefined}).then(result=>{
       if(disposed||current?.key!==key)return;
       if(!result?.ok){publish({...current,loading:false,error:t('session.agentStatusFailed')+': '+formatError(result)});return;}
-      publish({...current,loading:false,error:'',agentStatus:result});
+      publish({...current,loading:false,error:'',agentStatus:result,liveError:null});
+      const features=result.features||{};
+      if(result.supported!==false&&(features.providers||features.authStatus||features.quota)){
+        const controller=new AbortController();agentStatusWatch=controller;
+        stream('acpControlEvents',{sessionId:metadata.sessionId,agent:metadata.agent||undefined,topics:['status']},controller.signal,event=>{
+          if(disposed||controller.signal.aborted||current?.key!==key)return;
+          publish({...current,agentStatus:mergeAgentStatus(current.agentStatus,event)});
+        }).catch(error=>{
+          if(disposed||controller.signal.aborted||current?.key!==key||error?.code==='cancelled')return;
+          publish({...current,liveError:{code:error?.code||'stream_error',error:String(error?.message||error)}});
+        });
+      }
     },error=>{if(!disposed&&current?.key===key)publish({...current,loading:false,error:t('session.agentStatusFailed')+': '+String(error?.message||error)});});
   }
+  function stopAgentStatusWatch(){if(agentStatusWatch){agentStatusWatch.abort();agentStatusWatch=null;}}
   function notifyForkError(task,message) {
     if(current?.kind==='fork'&&current.key===task.key)return;
     ctx.contextMenus.notify(message,false,{label:t('session.fork'),failureLabel:t('session.forkFailed'),run:()=>{if(!disposed)reopenForkStatus(task.sourceSessionId);}});
@@ -424,6 +443,7 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     }}));
   ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'remote-session.actions',locale:NAMESPACE,
     inject:()=>({hooks:{actionDialog:source},dismissAction:()=>{
+      stopAgentStatusWatch();
       if(current?.kind==='fork'){hideForkDialog(current);publish(null);}
       else if(!current?.busy)publish(null);
     },submitAction:submit,openFork:openForkResult,
@@ -526,5 +546,5 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
       for(const task of activeForks.values())if(task.sourceSessionId!==selected)task.autoOpen=false;
     });
   });
-  ctx.effect(()=>{watchActions();return()=>{disposed=true;eventController?.abort();clearTimeout(retryTimer);current=null;listeners.clear();titleSeen.clear();forkTasks.clear();activeForks.clear();forkStatusSnapshot={byId:{}};forkStatusListeners.clear();};});
+  ctx.effect(()=>{watchActions();return()=>{disposed=true;eventController?.abort();stopAgentStatusWatch();clearTimeout(retryTimer);current=null;listeners.clear();titleSeen.clear();forkTasks.clear();activeForks.clear();forkStatusSnapshot={byId:{}};forkStatusListeners.clear();};});
 }

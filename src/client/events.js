@@ -13,7 +13,7 @@ const sameOrigin = (left,right) => (left.sessionId||'')===(right.sessionId||'')&
 
 export function initialState() {
   return { cursor: { generation: '', seq: 0 }, items: [], permissions: [], elicitations: [], elicitationSchemas: {}, commands: [],
-    config: {}, capabilities: {}, usage: null, suggestions: [], binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 }, compactions: {},
+    config: {}, capabilities: {}, usage: null, suggestions: [], cursors: {}, binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 }, compactions: {},
     running: false, loading: true, resuming: false, connecting: false, connected: false, everConnected: false, transportError: '', subscriptionDiagnostic: null,
     error: '', title: '', turns: {}, hasEarlier: false, oldestSeq: null };
 }
@@ -252,13 +252,27 @@ function reduceReplayEvent(previous, event, context) {
       modes: { ...state.config.modes, currentModeId: event.currentModeId } } };
     case 'session': return { ...state, binding: { ...state.binding, ...event.session }, config: event.config || state.config,
       capabilities: event.capabilities || state.capabilities };
-    case 'session_info': return { ...state, title: event.title ?? state.title };
+    case 'session_info': return { ...state, title: event.title ?? state.title,
+      ...(event.suggestions !== undefined ? { suggestions: list(event.suggestions) } : {}) };
     case 'usage': {
       if(!rootEvent||event.inherited===true)return state;
       const usage=event.usage||event,scope=event.turnId?JSON.stringify([event.sessionId||'',event.turnId]):null;
       return {...state,usage,turns:scope?{...state.turns,[scope]:{...state.turns[scope],usage}}:state.turns};
     }
     case 'suggestions': return { ...state, suggestions: list(event.suggestions) };
+    case 'cursor': {
+      if (!event.cursorId) return state;
+      return { ...state, cursors: { ...state.cursors, [event.cursorId]: { cursorId: event.cursorId,
+        ...(event.capabilities !== undefined ? { capabilities: event.capabilities } : {}),
+        ...(event.anchor !== undefined ? { anchor: event.anchor } : {}) } } };
+    }
+    case 'session_rewound': {
+      if (!event.cursorId || !state.cursors || !Object.hasOwn(state.cursors, event.cursorId)) return state;
+      const cursors = { ...state.cursors };
+      delete cursors[event.cursorId];
+      return { ...state, cursors };
+    }
+    case 'replay_complete': case 'token_usage': return state;
     case 'stop': {
       const finished = finishThoughts(items,event);
       const updated = event.submitted === false && requestKey(event)

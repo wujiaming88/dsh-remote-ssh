@@ -22,7 +22,7 @@ export function runningSubagents(items) {
     const state = acpNativeState(item.subagent?.state ?? item.subagent?.status);
     return state.dot === 'ongoing' || state.key === 'acp.stateRequiresAction';
   });
-  const background = item => item.subagent?.background === true;
+  const background = item => item.subagent?.background === true || stateBackground(item.subagent).length > 0;
   return { subagents: running.filter(item => !background(item)), background: running.filter(background) };
 }
 
@@ -30,6 +30,159 @@ export function runningSubagents(items) {
 export function subagentName(item) {
   const sub = item?.subagent || {};
   return String(sub.title || sub.description || '').trim();
+}
+
+/** The background list of a sub-agent's reported state: `subagent.state.background`, when the Agent gave one. */
+function stateBackground(subagent) {
+  const state = subagent?.state;
+  return state && typeof state === 'object' && Array.isArray(state.background) ? state.background : [];
+}
+
+/** The words of a background task type; a type the plugin has no word for is named by the type the Agent reported. */
+const BACKGROUND_TYPE_KEYS = { subagent: 'acp.backgroundTypeSubagent', tool_call: 'acp.backgroundTypeToolCall', terminal: 'acp.backgroundTypeTerminal' };
+/** How a reported status reads, and the app's StateDot mark that stands for it: `[dot, text]`. */
+const BACKGROUND_STATUS = {
+  running: ['ongoing', 'acp.backgroundStatusRunning'], in_progress: ['ongoing', 'acp.backgroundStatusRunning'], working: ['ongoing', 'acp.backgroundStatusRunning'],
+  started: ['ongoing', 'acp.backgroundStatusRunning'], starting: ['ongoing', 'acp.backgroundStatusRunning'], stopping: ['ongoing', 'acp.backgroundStatusStopping'],
+  pending: ['warning', 'acp.backgroundStatusWaiting'], waiting: ['warning', 'acp.backgroundStatusWaiting'], requires_action: ['warning', 'acp.backgroundStatusWaiting'],
+  'requires-action': ['warning', 'acp.backgroundStatusWaiting'], queued: ['idle', 'acp.backgroundStatusQueued'],
+  completed: ['done', 'acp.backgroundStatusCompleted'], done: ['done', 'acp.backgroundStatusCompleted'], finished: ['done', 'acp.backgroundStatusCompleted'],
+  succeeded: ['done', 'acp.backgroundStatusCompleted'], success: ['done', 'acp.backgroundStatusCompleted'], failed: ['error', 'acp.backgroundStatusFailed'],
+  error: ['error', 'acp.backgroundStatusFailed'], killed: ['idle', 'acp.backgroundStatusCancelled'], cancelled: ['idle', 'acp.backgroundStatusCancelled'],
+  canceled: ['idle', 'acp.backgroundStatusCancelled'], stopped: ['idle', 'acp.backgroundStatusStopped'], aborted: ['idle', 'acp.backgroundStatusStopped'],
+};
+
+const trimmed = value => typeof value === 'string' ? value.trim() : '';
+
+/** The name of a background task nothing named: its type's own word, or the type itself when there is no word for it. */
+function backgroundTypeName(type, t) {
+  const key = BACKGROUND_TYPE_KEYS[type];
+  return key ? t(key) : type || t('acp.backgroundTitle');
+}
+
+/** What a reported status says: its word and the StateDot mark. A status the plugin has no word for is kept as the Agent wrote it. */
+function backgroundStatus(status, t) {
+  const value = trimmed(status);
+  if (!value) return { dot: 'idle', status: t('acp.stateUnknown') };
+  const known = BACKGROUND_STATUS[value.toLowerCase()];
+  return known ? { dot: known[0], status: t(known[1]) } : { dot: acpNativeState(value).dot, status: value };
+}
+
+/** A row's stable key: a tool_call by its toolCallId, a terminal by its terminalId, a sub-agent by its sessionId. */
+function backgroundEntryKey(entry, type, index) {
+  const id = type === 'tool_call' ? trimmed(entry.toolCallId)
+    : type === 'terminal' ? trimmed(entry.terminalId)
+    : type === 'subagent' ? trimmed(entry.sessionId) || trimmed(entry.toolCallId)
+    : trimmed(entry.id) || trimmed(entry.sessionId) || trimmed(entry.toolCallId) || trimmed(entry.terminalId);
+  return (type || 'background') + ':' + (id || '#' + index);
+}
+
+/** One row from an item of a reported background list. Nothing is invented: a missing title is the type's name, a missing status is the unknown state. */
+function backgroundEntryRow(entry, t, index) {
+  const type = trimmed(entry.type);
+  const status = backgroundStatus(entry.status, t);
+  return { key: backgroundEntryKey(entry, type, index), type, title: trimmed(entry.title) || backgroundTypeName(type, t), status: status.status, dot: status.dot };
+}
+
+/** What a sub-agent item is called and what its own state reported, for its row and for matching the state list's entry by sessionId. */
+function subagentBackground(item) {
+  const sub = item?.subagent && typeof item.subagent === 'object' ? item.subagent : {};
+  const state = sub.state && typeof sub.state === 'object' ? sub.state : null;
+  const sessionId = trimmed(sub.sessionId) || trimmed(item?.sessionId);
+  return {
+    sessionId,
+    identity: trimmed(item?.identity) || trimmed(sub.taskId) || trimmed(sub.toolCallId) || trimmed(sub.agentId) || sessionId,
+    status: state ? (state.state ?? state.status ?? state.type ?? sub.status) : (sub.state ?? sub.status),
+  };
+}
+
+/** The row of a sub-agent still running in the background: its reported title (else the type's name) and its own state. */
+function backgroundSubagentRow(item, t, index) {
+  const info = subagentBackground(item);
+  const status = backgroundStatus(info.status, t);
+  return { key: 'subagent:' + (info.sessionId || info.identity || '#' + index), type: 'subagent', title: subagentName(item) || t('acp.backgroundTypeSubagent'),
+    status: status.status, dot: status.dot };
+}
+
+/**
+ * Rows for the background tasks one list reports (a Session's `state.background` or a
+ * sub-agent's `state.background`): its title, its status and the StateDot mark of
+ * that status. A row is only what was reported: a task without a title is named by
+ * its type's localized name, and one without a status says its state is unknown.
+ * A repeated tool_call (same toolCallId) or terminal (same terminalId) is one row.
+ * @param entries the reported background list
+ * @param t the translator
+ * @returns the rows in the order reported; no list, no rows
+ */
+export function backgroundTaskRows(entries, t) {
+  const translate = typeof t === 'function' ? t : key => key;
+  const rows = [], seen = new Set();
+  if (!Array.isArray(entries)) return rows;
+  entries.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const row = backgroundEntryRow(entry, translate, index);
+    if (seen.has(row.key)) return;
+    seen.add(row.key);
+    rows.push(row);
+  });
+  return rows;
+}
+
+/**
+ * The background tasks a Session has running, as rows: the latest `state` item of
+ * that Session carries the Agent's `background` list, and `runningSubagents` carries
+ * the sub-agents the transcript reports still running in the background. When the
+ * state list names a sub-agent by sessionId, the sub-agent's own row is preferred
+ * (it carries the transcript's title and state); a tool_call is identified by its
+ * toolCallId and a terminal by its terminalId, so repeats collapse into one row.
+ * A Session whose Host only sent a count (`statusEntry.background`) has no rows:
+ * the header then keeps its read-only count instead of opening a panel.
+ * @param items the items of the Session's transcript
+ * @param sessionId the Session whose state item is read
+ * @param t the translator
+ * @returns rows `{ key, type, title, status, dot }`, in the order reported
+ */
+export function backgroundTasks(items, sessionId, t) {
+  const translate = typeof t === 'function' ? t : key => key;
+  const list = Array.isArray(items) ? items : [];
+  let state = null;
+  // The Host decorates every event with the DSH Session it belongs to (dshSessionId) beside the Agent's own
+  // sessionId; a report without that decoration is matched by the sessionId the caller has. A state report
+  // of a child Session names its root in rootSessionId: only the Session's own root state is its state.
+  for (const item of list) if (item?.type === 'state' && (!item.rootSessionId || item.rootSessionId === item.sessionId)
+    && (item.dshSessionId ? item.dshSessionId === sessionId : item.sessionId === sessionId)) state = item;
+  const entries = Array.isArray(state?.background) ? state.background : [];
+  const background = runningSubagents(list).background;
+  const rows = [], seen = new Set(), used = new Set(), bySession = new Map();
+  for (const item of background) {
+    const sid = subagentBackground(item).sessionId;
+    if (sid) bySession.set(sid, item);
+  }
+  entries.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const type = trimmed(entry.type);
+    if (type === 'subagent') {
+      const match = bySession.get(trimmed(entry.sessionId));
+      if (match) {
+        used.add(match);
+        const row = backgroundSubagentRow(match, translate, rows.length);
+        if (!seen.has(row.key)) { seen.add(row.key); rows.push(row); }
+        return;
+      }
+    }
+    const row = backgroundEntryRow(entry, translate, index);
+    if (seen.has(row.key)) return;
+    seen.add(row.key);
+    rows.push(row);
+  });
+  background.forEach((item, index) => {
+    if (used.has(item)) return;
+    const row = backgroundSubagentRow(item, translate, index);
+    if (seen.has(row.key)) return;
+    seen.add(row.key);
+    rows.push(row);
+  });
+  return rows;
 }
 
 /**
@@ -299,6 +452,9 @@ export const headerMessages = {
     'header.status.unknown': '状态未知',
     'header.subagents': '{count} 个子 Agent', 'header.subagentsOne': '1 个子 Agent',
     'header.backgroundTasks': '{count} 个后台任务', 'header.backgroundTasksOne': '1 个后台任务',
+    'acp.backgroundTitle': '后台任务', 'acp.backgroundTypeSubagent': '子 Agent', 'acp.backgroundTypeToolCall': '工具调用', 'acp.backgroundTypeTerminal': '终端',
+    'acp.backgroundStatusRunning': '运行中', 'acp.backgroundStatusStopping': '正在停止', 'acp.backgroundStatusWaiting': '等待中', 'acp.backgroundStatusQueued': '排队中',
+    'acp.backgroundStatusCompleted': '已完成', 'acp.backgroundStatusFailed': '已失败', 'acp.backgroundStatusCancelled': '已取消', 'acp.backgroundStatusStopped': '已停止',
     'header.runningList': '运行中：{names}', 'header.nameSeparator': '、',
     'header.cpu': 'CPU', 'header.memory': '内存', 'header.disk': '磁盘', 'header.cores': '{count} 核',
     'header.memoryDetail': '内存已用 {used} / {total}', 'header.diskDetail': '磁盘已用 {used} / {total}',
@@ -314,6 +470,9 @@ export const headerMessages = {
     'header.status.unknown': 'Status unknown',
     'header.subagents': '{count} sub-agents', 'header.subagentsOne': '1 sub-agent',
     'header.backgroundTasks': '{count} background tasks', 'header.backgroundTasksOne': '1 background task',
+    'acp.backgroundTitle': 'Background tasks', 'acp.backgroundTypeSubagent': 'Subagent', 'acp.backgroundTypeToolCall': 'Tool call', 'acp.backgroundTypeTerminal': 'Terminal',
+    'acp.backgroundStatusRunning': 'Running', 'acp.backgroundStatusStopping': 'Stopping', 'acp.backgroundStatusWaiting': 'Waiting', 'acp.backgroundStatusQueued': 'Queued',
+    'acp.backgroundStatusCompleted': 'Completed', 'acp.backgroundStatusFailed': 'Failed', 'acp.backgroundStatusCancelled': 'Cancelled', 'acp.backgroundStatusStopped': 'Stopped',
     'header.runningList': 'Running: {names}', 'header.nameSeparator': ', ',
     'header.cpu': 'CPU', 'header.memory': 'Memory', 'header.disk': 'Disk', 'header.cores': '{count} cores',
     'header.memoryDetail': 'Memory {used} of {total} in use', 'header.diskDetail': 'Disk {used} of {total} in use',
