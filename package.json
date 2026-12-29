@@ -1,6 +1,6 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.217",
+  "version": "3.0.0-rc.218",
   "description": "Run coding agents over SSH without changing your local sessions.",
   "keywords": [
     "dsh",
@@ -67,7 +67,7 @@
     "dsh": "^0.4.0-rc.1"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.9.1",
+    "@agentclientprotocol/sdk": "2.16.1",
     "@deepseek-ai/schemastery": "3.19.0",
     "zod": "4.6.7"
   },

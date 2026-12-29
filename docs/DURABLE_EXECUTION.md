@@ -108,7 +108,7 @@ SSH 控制 snapshot 不递增 journal cursor；前端另用状态 revision 防�
 
 ## 验证证据及仍需验收
 
-[真实进程恢复测试](<../tests/durable-recovery.test.mjs>) 使用真实 SDK 2.9.1、真实 detached worker、Unix socket、独立 Host/helper 进程，以及无网络模型调用的测试 adapter。覆盖断开 helper、两轮 SIGKILL Host、离线权限/form 恢复、丢失接纳/关闭回执、HMAC 去重、writer fencing、owner 丢失不重建、关闭后终态回放及 worker 真正退出。initialize/new/prompt/close 均只执行一次。
+[真实进程恢复测试](<../tests/durable-recovery.test.mjs>) 使用真实 SDK 2.16.1、真实 detached worker、Unix socket、独立 Host/helper 进程，以及无网络模型调用的测试 adapter。覆盖断开 helper、两轮 SIGKILL Host、离线权限/form 恢复、丢失接纳/关闭回执、HMAC 去重、writer fencing、owner 丢失不重建、关闭后终态回放及 worker 真正退出。initialize/new/prompt/close 均只执行一次。
 
 [broker 测试](<../tests/durable-broker.test.mjs>) 覆盖 fsync-before-invoke、慢订阅者、权限、额度与故障关闭，以及跨 gzip 块回放、回放中滚动、封存 fsync 失败和终态热尾封存；[rolling journal 测试](<../tests/rolling-ndjson.test.mjs>) 与 [Host 压缩存储测试](<../tests/acp-store-compression.test.mjs>) 覆盖逐字节往返、跨块分页、旧基段压缩、崩溃中间态、删除取消及 fork 原始段视图；[link 测试](<../tests/durable-link.test.mjs>) 覆盖背压、握手超时和 outbox；[facade 测试](<../tests/durable-session.test.mjs>) 覆盖 Host 重启及永久断线时的本地 shutdown；[浏览器状态测试](<../tests/client-durable-state.test.mjs>) 验证不跳事件游标、区分 HTTP/SSH 状态和只读历史。
 

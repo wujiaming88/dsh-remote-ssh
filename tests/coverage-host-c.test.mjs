@@ -610,7 +610,7 @@ const HELPER_SCRIPT = new vm.Script(HELPER_PROGRAM + '\ndurableRemoteHelper();\n
 const TOKEN = 'ab'.repeat(32);
 const IDENTITY = { id: 'owner-0123456789abcdef', token: TOKEN, binding: { remotePath: '/remote/work', agent: 'claude', generation: 'g' }, epoch: 'epoch-1' };
 const WORKER = '// stand-in worker artifact\n';
-const PACKAGES = { '@agentclientprotocol/sdk': '1.2.3', 'claude-agent-acp': '0.109.1' };
+const PACKAGES = { '@agentclientprotocol/sdk': '1.2.3', 'claude-agent-acp': '0.120.1' };
 const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' : value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}' : JSON.stringify(value);
 const operationDigest = (method, args) => createHmac('sha256', createHmac('sha256', TOKEN).update('dsh-acp-broker/1 operation digest').digest()).update(canonical({ method, args })).digest('hex');
 

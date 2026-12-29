@@ -25,9 +25,9 @@
 
 ## Codex 与 Claude Code 的真实原生路径
 
-[准备配置](<../lib/acp-transport.js>)固定 ACP SDK **2.9.1**、Codex adapter **2.9.0**、Claude adapter **0.109.1**，使用 **ACP v1**。实际启用仍以 initialize 顶层 `_meta.steering.supported === true` 为准，不能只凭 agent 名称推断。
+[准备配置](<../lib/acp-transport.js>)固定 ACP SDK **2.16.1**、Codex adapter **2.18.0**、Claude adapter **0.120.1**，使用 **ACP v1**。实际启用仍以 initialize 顶层 `_meta.steering.supported === true` 为准，不能只凭 agent 名称推断。
 
-Claude adapter **0.109.1** 的 steering 只接受内部 hard-coded 优先级。为复刻 Claude Code 原生队列，[启动 bootstrap](<../lib/acp-transport.js>)对 `dist/v1/acp-agent.js` 应用**精确、幂等、可校验**的最小源码补丁：新增 `steering.priorities = ["now","later"]`，并按 Host 的 `_meta.steering.priority` 选择 SDK 优先级。补丁只在固定文件布局匹配时生效；不匹配则保持原包不改、记录 warning，并回退到 turn 边界 FIFO。除这两处外不修改 adapter，也不在 Host/浏览器执行第三方代码。
+Claude adapter **0.120.1** 默认把 steer 消息放到 `next`（下一个 tool 边界），并把 `later`/`now` 留给打开的权限/提问与内部 interrupt。为复刻 Claude Code 原生队列，[启动 bootstrap](<../lib/acp-transport.js>)对 `dist/v1/acp-agent.js` 应用**精确、幂等、可校验**的最小源码补丁：新增 `steering.priorities = ["now","later"]`，并按 Host 的 `_meta.steering.priority` 选择 SDK 优先级——Host 的 `later` 映射到 `next`（有打开的权限/提问时用 `later`），`now` 映射到 `now`。补丁只在固定文件布局匹配时生效；不匹配则保持原包不改、记录 warning，并回退到 turn 边界 FIFO。除这两处外不修改 adapter，也不在 Host/浏览器执行第三方代码。
 
 ```text
 Codex:
@@ -42,16 +42,16 @@ _session/steering → promptToClaude → SDKUserMessage
 两端都发送 `_meta.steering.idleBehavior: "promptRequired"`，避免 adapter 在空闲时悄悄启动脱离 Host 管理的新 turn。
 
 - Codex steering 与普通 prompt FIFO 独立；可能在后续模型 step 生效，不承诺立刻中断当前长文本输出。
-- 补丁后的 Claude 支持 Host 选择 `now`/`later`。显式“立即发送”使用 `now`；自动队列在最后一个根 tool 完成后优先使用 `later`。没有 `priorities` 的旧 Claude adapter 仍声明 `steering.supported`，此时在同一个“runningTools=0”边界回退为 `now`，因此 tool 已完成、不会抢占前台工具，队列仍会在当前 turn 内注入。
+- 补丁后的 Claude 支持 Host 选择 `now`/`later`。显式“立即发送”使用 `now`；自动队列在最后一个根 tool 完成后优先使用 `later`，adapter 将其作为 `next`（或打开的权限/提问时的 `later`）。没有 `priorities` 的 adapter 仍声明 `steering.supported`，此时在同一个“runningTools=0”边界回退为 `now`，因此 tool 已完成、不会抢占前台工具，队列仍会在当前 turn 内注入。
 - 两端普通 `session/prompt` 都有原生 FIFO。插件仍在远端 owner 保留待提交队列，逐项进入 adapter 原生 prompt：这样可可靠撤回未提交项，并维持 ACP v1 的单活跃 turn 事件归属。
 
 固定版本源码证据：
 
-- [Codex steering wire contract](https://github.com/agentclientprotocol/codex-acp/blob/v2.9.0/src/AcpExtensions.ts)
-- [Codex steering 与普通 prompt reservation](https://github.com/agentclientprotocol/codex-acp/blob/v2.9.0/src/CodexAcpServer.ts)
-- [Codex native turn/steer](https://github.com/agentclientprotocol/codex-acp/blob/v2.9.0/src/CodexAppServerClient.ts)
-- [Claude v1 streaming input、steer 和权限保护](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.109.1/src/v1/acp-agent.ts)
-- [Claude steering contract](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.109.1/src/v1/steering.ts)
+- [Codex steering wire contract](https://github.com/agentclientprotocol/codex-acp/blob/v2.18.0/src/AcpExtensions.ts)
+- [Codex steering 与普通 prompt reservation](https://github.com/agentclientprotocol/codex-acp/blob/v2.18.0/src/CodexAcpServer.ts)
+- [Codex native turn/steer](https://github.com/agentclientprotocol/codex-acp/blob/v2.18.0/src/CodexAppServerClient.ts)
+- [Claude v1 streaming input、steer 和权限保护](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.120.1/src/v1/acp-agent.ts)
+- [Claude steering contract](https://github.com/agentclientprotocol/claude-agent-acp/blob/v0.120.1/src/v1/steering.ts)
 
 ## 附件与可信记录
 
@@ -80,4 +80,4 @@ queue、prompt、steer 共用 Host 授权、远端引用校验和 native admissi
 
 覆盖真实 ACP SDK 的内存 transport、生产 durable facade/link 与本地 Unix broker、Host store 重建、权限与 native Session 记录、ACK 晚到/丢失、并发重复请求、队列编辑/删除/立即发送竞态、tool-boundary 自动注入、adapter 补丁序列化及持久化失败屏障；adapter/model 行为仍使用有界测试替身。
 
-本地额外用 Claude Code **2.1.330** 原生交互队列和 `claude-agent-acp 0.109.1` 做了真实运行验证：原生 CLI 在 tool 完成后、同一 turn 内处理排队消息；补丁 adapter 的 `later` 不抢占 tool，并在同一 turn 内依次处理。无 `priorities` 的回退路径由单元测试覆盖，尚未对真实旧 adapter 重跑。本机默认模型是 `kimi-k3.1`，因此这验证的是 Claude Code 队列调度与 adapter 协议，不是 Anthropic 特定模型输出。本版本仍未连接实际 SSH 主机、未在真实浏览器做视觉验收；安装与 Git 发布不等于完成这些验收。
+本次升级在 devbox 真实主机上用 Claude Code **2.1.358**、Codex **0.180.0**、Pi **1.12.0** 验证：`agents-steering-real-host` 24 项子测试、`agents-resume-real-host` 3 项、`remote-subagent-real-host` 1 项全部通过。补丁后的 Claude adapter 把 Host 的 `later` 映射为 `next`（有打开的权限/提问时为 `later`），把 `now` 映射为 `now`；真实 steering 与内容探测通过。无 `priorities` 的回退路径由单测覆盖。本机默认模型是 `kimi-k3.1`，因此这验证的是 Agent 队列调度与 adapter 协议，不是 Anthropic 特定模型输出。

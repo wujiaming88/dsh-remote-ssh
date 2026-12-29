@@ -59,7 +59,7 @@ test('bootstrap resolves remote home/cwd and never probes the local mirror', asy
   assert.equal(ready.ok,true);assert.equal(ready.cwd,"/home/alice/project 'quote';$(not-a-command)")
   assert.equal(result.cwd,ready.cwd);assert.equal(result.process.env.CLAUDE_CODE_EXECUTABLE,'/remote/bin/claude')
   assert.equal(result.writes,0);assert.equal(result.installations.length,0)
-  assert.equal(ready.versions['@agentclientprotocol/claude-agent-acp'],'0.109.1')
+  assert.equal(ready.versions['@agentclientprotocol/claude-agent-acp'],'0.120.1')
 })
 
 test('bootstrap launches whole ESM adapter in target workspace, including skill and MCP filesystem', t => {
@@ -68,8 +68,8 @@ test('bootstrap launches whole ESM adapter in target workspace, including skill 
   mkdirSync(join(workspace,'.claude/skills/example'),{recursive:true})
   writeFileSync(join(workspace,'.claude/skills/example/SKILL.md'),'REMOTE SKILL')
   writeFileSync(join(workspace,'.mcp.json'),JSON.stringify({mcpServers:{remote:{command:'/remote/mcp'}}}))
-  writeFileSync(join(root,'node_modules/@agentclientprotocol/sdk/package.json'),JSON.stringify({version:'2.9.1'}))
-  writeFileSync(join(adapter,'package.json'),JSON.stringify({version:'0.109.1',type:'module'}))
+  writeFileSync(join(root,'node_modules/@agentclientprotocol/sdk/package.json'),JSON.stringify({version:'2.16.1'}))
+  writeFileSync(join(adapter,'package.json'),JSON.stringify({version:'0.120.1',type:'module'}))
   writeFileSync(join(adapter,'dist/index.js'),`import {readFileSync} from 'node:fs';process.stdout.write(JSON.stringify({cwd:process.cwd(),skill:readFileSync('.claude/skills/example/SKILL.md','utf8'),mcp:JSON.parse(readFileSync('.mcp.json','utf8')),argv:process.argv,cli:process.env.CLAUDE_CODE_EXECUTABLE})+'\\n')`)
   const launch=buildRemoteAcpLaunchSpec({profile,agent:'claude',remotePath:workspace,remoteRuntimeDir:root,agentPath:process.execPath})
   const run=spawnSync(process.execPath,['-e',launch.bootstrapSource,Buffer.from(JSON.stringify(launch.payload)).toString('base64')],{encoding:'utf8'})
@@ -95,7 +95,7 @@ test('prepare has explicit consent gate and installs fixed packages only in remo
   assert.equal(spawned,0)
   const result=await executeBootstrap({action:'prepare'})
   assert.equal(result.writes,1);assert.equal(result.installations.length,1)
-  assert.deepEqual(Array.from(result.installations[0].args),['install','--prefix','/home/alice/.local/share/dsh-remote-acp/v1','--ignore-scripts','--include=optional','--no-audit','--no-fund','--save-exact','@agentclientprotocol/sdk@2.9.1','@agentclientprotocol/claude-agent-acp@0.109.1','@agentclientprotocol/codex-acp@2.9.0','@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.2.0'])
+  assert.deepEqual(Array.from(result.installations[0].args),['install','--prefix','/home/alice/.local/share/dsh-remote-acp/v1','--ignore-scripts','--include=optional','--no-audit','--no-fund','--save-exact','@agentclientprotocol/sdk@2.16.1','@agentclientprotocol/claude-agent-acp@0.120.1','@agentclientprotocol/codex-acp@2.18.0','@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.2.0'])
   assert.equal(result.installations[0].opts.stdio[1],2)
 })
 
@@ -132,7 +132,7 @@ test('AbortSignal and runtime shutdown terminate outstanding remote preparation'
   await assert.rejects(runtime.probeRemote({profile}),{code:'runtime_shutdown'})
 })
 
-test('real SDK 2.9.1 carries remote cwd, permissions, child updates and serialized prompts over fake SSH', async t => {
+test('real SDK 2.16.1 carries remote cwd, permissions, child updates and serialized prompts over fake SSH', async t => {
   const sdk=await import('@agentclientprotocol/sdk')
   const calls=[],rpc=[],connections=[];let promptCount=0,maintenance=0
   const spawn=(command,args,opts)=>{

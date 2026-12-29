@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.218 — Upgrade the ACP SDK and the Claude and Codex adapters
+
+**Symptom.** The remote runtime was pinned to ACP SDK `2.9.1`, `claude-agent-acp` `0.109.1` and `codex-acp` `2.9.0`. Newer adapters were available (`claude-agent-acp` `0.120.1`, `codex-acp` `2.18.0`, SDK `2.16.1`), but the latest Claude adapter changed steering priority handling: the old exact source patch no longer matched and would have fallen back to FIFO queueing. A straight version bump would also have left the prepared remote runtime and tests on the old versions.
+
+**What changed.** `@agentclientprotocol/sdk` is now `2.16.1` (local dependency, remote runtime and lockfile), with `claude-agent-acp` `0.120.1` and `codex-acp` `2.18.0`; Pi stays at `0.2.0`. The Claude steering patch now targets the new `steeringPriority(...)` line: it exposes `priorities: ["now","later"]` and maps the Host's `later` to `next` (or `later` while a permission/elicitation is open) and `now` to `now`; a layout mismatch still leaves the adapter untouched and falls back to FIFO. ACP remains v1. The new adapters' v1 subagent sessions are not enabled yet because the plugin still does not advertise `subagents`. The devbox prepared runtime was updated and verified (SDK `2.16.1`, Claude `0.120.1`, Codex `2.18.0`, Pi `0.2.0`; Claude CLI `2.1.358`, Codex `0.180.0`, Pi `1.12.0`), and the steering patch matched the real 0.120.1 source and advertised `["now","later"]`. Docs and tests were updated.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, all five Agent loop keys, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2769 tests: 2768 passed, 1 failed, 0 skipped**. The single failure was `tests/coverage-client-views-i.test.mjs`'s text-selection scroll assertion, unrelated to the adapters; that file passed **33/33** on standalone rerun. All adapter, SDK, steering and Host tests passed in the full run. Focused real-host checks on devbox also passed: steering **24/24** (Claude, Codex, Pi), resume **3/3**, and one-shot remote subagents **1/1**. Not enabled or verified in this release: ACP v2 preview, native subagent sessions (`subagents` capability), and per-subagent token/background features.
+
 ## 3.0.0-rc.217 — Let the remote file list and preview be resized by dragging
 
 **Symptom.** In the 「文件」 sidebar, the file tree above and the open file preview/editor below always shared the height in a fixed 2:3 ratio. A long tree left the preview cramped, and a long file left only a few rows of the tree; there was no way to change the split.
