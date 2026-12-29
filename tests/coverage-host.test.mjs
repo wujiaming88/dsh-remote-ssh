@@ -1145,7 +1145,7 @@ test('buildRemoteAcpLaunchSpec validates the profile and emits a quoted remote c
   assert.match(launch.remoteCommand, /exit 127; \}; exec 1>&3 3>&-; exec node -e /);
   assert.match(launch.remoteCommand, /' 3>&1 1>&2$/);
   assert.deepEqual(launch.payload, { action: 'start', agent: 'claude', remotePath: "/repo/it's", runtimeDir: '/runtime', agentPath: '/bin/claude', adapterPackage: '@agentclientprotocol/claude-agent-acp', adapterEntry: 'dist/index.js', envVar: 'CLAUDE_CODE_EXECUTABLE',
-    packages: REMOTE_ACP_PACKAGES, installSpecs: { '@wujiaming88/pi-agent-acp': 'github:wujiaming88/pi-agent-acp#v0.3.0' } });
+    packages: REMOTE_ACP_PACKAGES, installSpecs: { '@wujiaming88/pi-agent-acp': 'github:wujiaming88/pi-agent-acp#v0.4.1' } });
   assert.match(launch.bootstrapSource, /^const patchClaudeSteeringSource=\(function patchClaudeSteeringSource\(source\) \{/);
   assert.match(launch.bootstrapSource, /function remoteBootstrap\(patchClaudeSteeringSource\) \{[\s\S]*\}\)\(patchClaudeSteeringSource\)$/);
   const key = buildRemoteAcpLaunchSpec({ profile: { ...profile, authMethod: 'key', keyPath: "/keys/bob's", proxyJump: 'jump@bastion', port: 2222 }, agent: 'codex', sshPath: '/usr/local/bin/ssh', action: 'probe', remotePath: '~/work', remoteRuntimeDir: '~' });
@@ -1176,7 +1176,7 @@ test('remoteAcpPreparationPlan describes what preparation does for adapter and s
   assert.equal(plan.requiresConfirmation, true);
   assert.equal(plan.installScripts, false);
   assert.equal(plan.nodeRequirement, '>=22');
-  assert.deepEqual(plan.packages, ['@agentclientprotocol/sdk@2.16.1', '@agentclientprotocol/claude-agent-acp@0.120.1', '@agentclientprotocol/codex-acp@2.18.0', '@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.3.0']);
+  assert.deepEqual(plan.packages, ['@agentclientprotocol/sdk@2.16.1', '@agentclientprotocol/claude-agent-acp@0.120.1', '@agentclientprotocol/codex-acp@2.18.0', '@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.4.1']);
   assert.match(plan.description, /Install fixed ACP adapters in a private remote directory/);
   assert.equal(plan.action, 'prepare');
   const server = remoteAcpPreparationPlan({ profile, agent: 'traecli' });
@@ -1278,8 +1278,8 @@ const bootstrapProgram = ' '.repeat(bootstrapStart) + transportSource.slice(boot
 const MARKER = '[dsh-acp-runtime] ';
 const bootstrapSpec = (patch = {}) => ({ action: 'probe', agent: 'claude', remotePath: 'WORK', runtimeDir: 'ROOT', agentPath: '', adapterPackage: 'acp-test-adapter', adapterEntry: 'dist/index.js', envVar: 'CLAUDE_CODE_EXECUTABLE',
   packages: { '@agentclientprotocol/sdk': '2.16.1', 'acp-test-adapter': '0.120.1' }, installSpecs: {}, ...patch });
-const piSpec = patch => bootstrapSpec({ agent: 'pi', adapterPackage: 'pi-test', adapterEntry: 'src/index.js', packages: { '@agentclientprotocol/sdk': '2.16.1', 'pi-test': '0.3.0' }, envVar: 'PI_ACP_PI_BIN', ...patch });
-const piFiles = { 'runtime/node_modules/pi-test/package.json': JSON.stringify({ version: '0.3.0' }), 'runtime/node_modules/pi-test/src/index.js': '' };
+const piSpec = patch => bootstrapSpec({ agent: 'pi', adapterPackage: 'pi-test', adapterEntry: 'src/index.js', packages: { '@agentclientprotocol/sdk': '2.16.1', 'pi-test': '0.4.1' }, envVar: 'PI_ACP_PI_BIN', ...patch });
+const piFiles = { 'runtime/node_modules/pi-test/package.json': JSON.stringify({ version: '0.4.1' }), 'runtime/node_modules/pi-test/src/index.js': '' };
 const serverSpec = patch => bootstrapSpec({ agent: 'traecli', packages: {}, adapterPackage: undefined, adapterEntry: undefined, envVar: undefined, server: { command: 'traecli', args: ['acp', 'serve'], searchPaths: ['.local/bin'] }, ...patch });
 const cliFile = { contents: '#!/bin/sh\nexit 0\n', mode: 0o755 };
 const ADAPTER_LAYOUT = 'userMessage.priority =\n  steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);\nexport const x = { steering: {\n    supported: true,\n  } };\n';
