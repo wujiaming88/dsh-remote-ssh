@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.224 — Collapse uncommon Agent config options into a compact settings menu
+
+**Symptom.** After rc.223 named the extra config options, Claude's `Ultracode` and Codex's `Collaboration mode` still occupied two full chips in the composer row even though they are rarely changed, crowding the model, permission and send controls.
+
+**What changed.** Extra Agent config options are no longer always-visible chips. The composer keeps model/reasoning and permission controls as before and puts all extra config options behind one compact gear button (`更多设置` / `More settings`) whose tooltip summarizes the current values. The button opens a two-pane menu: the first pane lists each option with its current value, and the second shows the adapter's per-choice descriptions and option description before applying the choice through `acpSetConfig`. The same menu is used by the main conversation and side chat; the new-session form keeps its labeled fields. The client bundle was rebuilt and the package version is `3.0.0-rc.224`.
+
+**Validation.** Targeted UI/build/DOM tests (`build-client`, `client-composer-layout`, `side-chat-model`, `coverage-client-views-j`, `client-acp-model-select`, `client-hermes-page`, `client-session-setup`, `client-session-actions`) passed **129/129**, including a DOM test that checks the single settings button, the two-pane option menu, descriptions and the emitted `acpSetConfig` calls. The default release gate (`npm run test:full`, real devbox, Claude and Codex loop tests, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`, `DSH_UI_DEPS=/tmp/ui-deps`) ran **2750 tests: 2748 passed, 2 failed, 0 skipped**. One failure was `durable-recovery`'s real-owner form replay timing out (standalone rerun **8/8** passed); the other is the pre-existing Claude `side-chat-real-host` `ERR_STREAM_WRITE_AFTER_END` case recorded since rc.220. Not separately verified: the GUI in a real window; DOM tests cover the rendered control and menu.
+
 ## 3.0.0-rc.223 — Name capability-gated config options and explain their choices
 
 **Symptom.** Extra config options added in rc.222 appeared in the composer as bare value chips such as `Off` (Claude `ultracode`) or `Default` (Codex `collaboration_mode`), with no option name or explanation, so the person could not tell what the control meant or what changing it would do.

@@ -1,7 +1,7 @@
 // ACP adaptation of native ModelSelect: one model+effort trigger and a two-pane
 // menu. Protocol configIds stay independent; only the presentation is combined.
 import React from 'react';
-import {h,ui,NativeIcon,Select} from './shared.js';
+import {h,ui,NativeIcon,Select,useT} from './shared.js';
 import {PermissionIcon} from './composer-controls.js';
 
 // `resolvedModel` is the model the adapter says is actually answering, when that
@@ -47,6 +47,34 @@ export function AcpModelSelect({label,configId,value,options,reasoning,disabled,
     }});
 }
 
+// Uncommon per-Agent configuration options (for example Claude's `ultracode` or
+// Codex's `collaboration_mode`) stay behind one compact settings button instead
+// of occupying the composer row. The menu names each option, shows its current
+// value, and explains each choice from the adapter's own description.
+export function AcpAdvancedConfig({options,onChange}) {
+  const t=useT();
+  const [open,setOpen]=React.useState(false),[pane,setPane]=React.useState(null),[rootFocus,setRootFocus]=React.useState(null);
+  const current=pane?options.find(option=>option.configId===pane):null;
+  const valueLabel=option=>option.options.find(choice=>choice.id===option.value)?.label||option.value||'';
+  const summary=options.map(option=>`${option.label}: ${valueLabel(option)}`).join(' · ');
+  const close=()=>{setOpen(false);setPane(null);setRootFocus(null);};
+  const drill=(event,configId)=>{event.preventDefault();event.stopPropagation();setRootFocus(configId);setPane(configId);};
+  const trigger=h(ui.Button,{variant:'ghost',size:'sm',disabled:options.every(option=>option.disabled),className:'rssh-advanced-config',
+    'aria-label':`${t('acp.moreSettings')}: ${summary}`,'aria-haspopup':'menu','aria-expanded':open,title:`${t('acp.moreSettings')}: ${summary}`,
+    onClick:()=>{if(open)close();else{setRootFocus(null);setPane(null);setOpen(true);}}},
+    h(NativeIcon,{name:'settings',size:16}));
+  const rootItems=options.map(option=>({id:option.configId,label:option.label,
+    trailing:h(React.Fragment,null,h('span',{className:'rssh-model-select-cellValue'},valueLabel(option)),h(NativeIcon,{name:'chevron-right',size:12})),
+    onClick:event=>drill(event,option.configId)}));
+  const choiceItems=current?[...current.options.map(choice=>({id:choice.id,label:choice.label,...(choice.description?{description:choice.description}:{})})),
+    ...(current.note?[{id:'__note-rule',type:'separator'},{id:'__note',type:'note',label:current.note}]:[])]:[];
+  return h(ui.Menu,{open,items:current?choiceItems:rootItems,selectedId:current?current.value:undefined,
+    align:'end',className:'rssh-advanced-config-menu',focusKey:current?current.configId:'root',focusItemId:current?undefined:rootFocus,anchor:trigger,onClose:close,
+    'aria-label':current?current.label:t('acp.moreSettings'),
+    onKeyDown:event=>{if(current&&(event.key==='Escape'||event.key==='Tab'&&event.shiftKey)){event.preventDefault();event.stopPropagation();setPane(null);}},
+    onSelect:id=>{if(!current)return;onChange(current.configId,id,current.boolean);close();}});
+}
+
 // The two seats of a composer that show, and let be changed, what a conversation
 // runs with: its permission mode and its model, with whatever else the adapter
 // lets be chosen beside them. Every composer of the plugin is given them from
@@ -55,12 +83,16 @@ export function AcpModelSelect({label,configId,value,options,reasoning,disabled,
 // modes shows none, rather than a mode made up for it.
 //   action(method, payload) sends a change to the Host for that conversation.
 export function composerSeats(configuration, action) {
-  const controls = configuration.selectors.map(({key, configId, boolean, ...props}) =>
+  const simple = configuration.selectors.filter(item => !item.advanced);
+  const extra = configuration.selectors.filter(item => item.advanced);
+  const controls = simple.map(({key, configId, boolean, ...props}) =>
     h(Select, {...props, key, onChange:value=>action('acpSetConfig',{configId,value:boolean?value==='true':value})}));
   if (configuration.modelSelection) controls.unshift(h(AcpModelSelect, {...configuration.modelSelection, key: 'model-selection',
     onChange:(configId,value)=>action('acpSetConfig',{configId,value})}));
   const modes = configuration.permission ? h(Select, {...configuration.permission,
     className: 'rssh-permission-select', align: 'start', icon: h(PermissionIcon),
     onChange:modeId=>action('acpSetMode',{modeId})}) : null;
-  return { controls, modes };
+  const advanced = extra.length ? h(AcpAdvancedConfig, { key: 'advanced-config', options: extra,
+    onChange: (configId, value, boolean) => action('acpSetConfig', { configId, value: boolean ? value === 'true' : value }) }) : null;
+  return { controls, modes, advanced };
 }

@@ -183,6 +183,7 @@ export default {
   "acp.model": "Model",
   "acp.reasoning": "Reasoning",
   "acp.mode": "Mode",
+  "acp.moreSettings": "More settings",
   "acp.on": "On",
   "acp.off": "Off",
   "acp.running": "Running",

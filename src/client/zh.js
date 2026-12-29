@@ -183,6 +183,7 @@ export default {
   "acp.model": "模型",
   "acp.reasoning": "思考级别",
   "acp.mode": "模式",
+  "acp.moreSettings": "更多设置",
   "acp.on": "开启",
   "acp.off": "关闭",
   "acp.running": "运行中",

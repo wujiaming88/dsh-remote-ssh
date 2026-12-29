@@ -67,7 +67,7 @@ Settings live under **Settings → The Crucible → Remote subagents**: the thre
 
 - Enter / the primary send button use DSH's native `busyEnter` preference: Queue by default while running. Ctrl/Cmd+Enter uses the other mode (Steer by default); Shift+Enter adds a newline. Drafts clear after Host acknowledgement.
 - While running, the primary button becomes an icon Stop instead of the text button; a non-empty draft keeps Send/Steer.
-- Model, reasoning and mode controls follow actual adapter capabilities and update after confirmation.
+- Model, reasoning and mode controls follow actual adapter capabilities and update after confirmation. Uncommon extra options (such as Claude's `ultracode` or Codex's `collaboration_mode`) live behind the **More settings** gear in the composer row; its tooltip summarizes current values and its menu shows the option description and each choice's description.
 - Explicit Queue uses the durable remote owner's FIFO; native Steer reaches Codex `turn/steer`, Claude Code streaming input or TRAE CLI `_session/steering` without cancel-and-resend. The native-style queue supports viewing/removing unsubmitted messages. Unsupported or expired steering retains the draft rather than silently queueing; unknown outcomes retry the original ID/mode. See [delivery contracts](<docs/MESSAGE_DELIVERY.md>).
 - Stop cancels execution/queued work without deleting history.
 - The remote file sidebar shows VS Code-style language/config/image glyphs. Code and config files open in a syntax-highlighted read-only preview, Markdown renders, JSON is formatted, common raster images preview inline, and every text file can switch back to source editing.

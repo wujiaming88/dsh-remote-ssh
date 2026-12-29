@@ -525,6 +525,12 @@
 .rssh-native-composer-row[data-model-compact] .rssh-model-select-effort { display: none; }
 .rssh-model-select-menu { min-width: min(240px, calc(100vw - 24px)); max-width: min(420px, calc(100vw - 24px)); }
 .rssh-model-select-cellValue { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rssh-native-composer-row .rssh-advanced-config {
+  width: 28px; height: 28px; min-height: 28px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  color: var(--dsw-alias-label-secondary); background: transparent;
+}
+.rssh-advanced-config-menu { min-width: min(260px, calc(100vw - 24px)); max-width: min(420px, calc(100vw - 24px)); }
 @container (max-width: 460px) {
   /* ACP modes share a glyph, so never hide the actual permission identity. */
   .rssh-permission-select .rssh-selector-label { max-width: 96px; }
@@ -534,6 +540,7 @@
 }
 @media (hover: hover) {
   .rssh-native-composer-row .rssh-selector:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+  .rssh-native-composer-row .rssh-advanced-config:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .rssh-native-composer-overlayAnchor > .ra-acp-cmd-panel {
   position: absolute; bottom: 8px; left: 0; z-index: 2; width: 100%; max-width: 100%; margin: 0;

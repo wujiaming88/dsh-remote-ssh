@@ -291,7 +291,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // what the side chat starts with — its main conversation's reported modes and models — with a choice made here in place of that.
   const reported = state?.config && (state.config.modes || state.config.models || state.config.reasoning || state.config.configOptions?.length) ? state.config : null;
   const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null, ACP_AGENTS[state?.binding?.agent || agent]?.modeScope === 'edits');
-  const { controls, modes } = composerSeats(configuration, act);
+  const { controls, modes, advanced } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },
     outsideFile ? h(OutsideFilePreview, {sessionId: dshSessionId, path: outsideFile.path, line: outsideFile.line, t, onClose: () => setOutsideFile(null)}) : null,
     // The panel has no heading of its own: its tab names it.
@@ -340,7 +340,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
             if (composerEnterGesture(event) !== null) { event.preventDefault(); send(); }
           } },
         placeholder: t('side.placeholder'), showPlaceholder: !draft.draft && !quotes.length,
-        modes, controls,
+        modes, controls: advanced ? [...controls, advanced] : controls,
         primary: h(ComposerControls, { running, draft: draft.draft, quotes, attachments: draft.attachments || [], sending: draft.sending,
           readingFiles: false, busy: action || opening, status: state?.binding?.status, mode: 'queue', pendingKind: draft.pendingKind,
           disabled: connecting || !!action, onStop: () => act('acpCancel'), onSend: send }) })));
