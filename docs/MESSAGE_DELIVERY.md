@@ -49,6 +49,7 @@ session/prompt（会话忙碌时）→ 下一次 tool 边界注入
 - Codex steering 与普通 prompt FIFO 独立；可能在后续模型 step 生效，不承诺立刻中断当前长文本输出。
 - 补丁后的 Claude v1 支持 Host 选择 `now`/`later`。显式“立即发送”使用 `now`；自动队列在最后一个根 tool 完成后优先使用 `later`，adapter 将其作为 `next`（或打开的权限/提问时的 `later`）。Claude v2 只声明 `later`，由 adapter 决定下一个 tool 边界注入；Codex/Pi 的 `priorities` 以各自 initialize 声明为准。没有 `priorities` 的 adapter 仍声明 `steering.supported`，此时在同一个“runningTools=0”边界回退为 `now`，因此 tool 已完成、不会抢占前台工具，队列仍会在当前 turn 内注入。
 - 普通 `session/prompt` 都有原生 FIFO。插件仍在远端 owner 保留待提交队列，逐项进入 adapter 原生 prompt：这样可可靠撤回未提交项；Claude/Codex/Pi 的 v2 轮次以 `state_update idle` 结算，但仍由 Host 保持单活跃 turn 的事件归属。
+- v2 `session/prompt` 携带稳定的 `idempotencyKey`（Claude v2 的 busy-prompt steering 复用同一机制）；Host 的 `acpCancelRequest` 通过 SDK `cancellationSignal` 对当前 `session/prompt` 发送 `$/cancel_request` 并停止等待，不发送 `session/cancel`。权限/elicitation 的单请求取消仍由 Agent 的请求 ID 正常应答 `cancelled`，不结束整轮。
 
 固定版本源码证据：
 

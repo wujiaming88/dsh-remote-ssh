@@ -111,7 +111,7 @@ if (!installed || !uiDeps) {
     store.receive({ type: 'snapshot', sessions });
     return store;
   }
-  const words = { running: '远端运行中', permission: '远端等待审批', elicitation: '远端等待回答', waiting: '远端等待用户操作', error: '远端会话出错', completed: '远端已完成，尚未查看' };
+  const words = { running: '远端运行中', permission: '远端等待审批', elicitation: '远端等待回答', waiting: '远端等待用户操作', error: '远端会话出错', completed: '远端已完成，尚未查看', unknown: '远端状态未知' };
 
   test('a remote conversation\u2019s row shows a mark for what the Host says about it, in words — and nothing at all for a state it has not confirmed', async () => {
     const store = overview([
@@ -135,8 +135,10 @@ if (!installed || !uiDeps) {
       assert.equal(mark('broken').querySelector('.rssh-native-dot')?.getAttribute('data-state'), 'error'); assert.equal(said('broken'), words.error);
       // A completion not yet looked at.
       assert.equal(mark('done').querySelector('.rssh-native-dot')?.getAttribute('data-state'), 'done'); assert.equal(said('done'), words.completed);
-      // Quiet, stopped, away from the overview, of a state not known, or never reported: no mark, and no empty circle in its place.
-      for (const id of ['quiet', 'stopped', 'away', 'odd', 'never-reported']) {
+      // An unknown state is stated explicitly.
+      assert.equal(mark('odd').querySelector('.rssh-native-dot')?.getAttribute('data-state'), 'warning'); assert.equal(said('odd'), words.unknown);
+      // Quiet, stopped, away from the overview, or never reported: no mark, and no empty circle in its place.
+      for (const id of ['quiet', 'stopped', 'away', 'never-reported']) {
         assert.equal(mark(id), null, id);
         assert.equal(rows[id].seat(), null, id + ': the seat draws nothing, not even an empty element');
       }
@@ -166,7 +168,7 @@ if (!installed || !uiDeps) {
     } finally { await one.unmount(); await two.unmount(); await three.unmount(); store.dispose(); }
   });
 
-  test('when the overview itself loses its connection no row keeps a mark: a disconnected overview is no proof that a remote turn failed; the marks return with the next overview', async () => {
+  test('when the overview itself loses its connection every row says its status is unknown; the marks return with the next overview', async () => {
     const store = overview([session('run', 'running'), session('broken', 'error'), session('done', 'completed', { completionId: completion })]);
     const { entry } = slotFor(store);
     const run = await showRow(entry, 'run'), broken = await showRow(entry, 'broken'), done = await showRow(entry, 'done');
@@ -174,7 +176,7 @@ if (!installed || !uiDeps) {
       assert.ok(run.mark() && broken.mark() && done.mark());
       // What the store does when the feed has gone silent: it says it no longer knows.
       await said(() => store.unknown());
-      for (const row of [run, broken, done]) assert.equal(row.mark(), null, 'no mark is kept from an overview that is gone');
+      for (const row of [run, broken, done]) { assert.equal(row.mark()?.getAttribute('aria-label'), words.unknown); assert.equal(row.mark().querySelector('.rssh-native-dot')?.getAttribute('data-state'), 'warning'); }
       assert.equal(store.getSnapshot().byId.broken.status, 'unknown');
       await said(() => store.receive({ type: 'snapshot', sessions: [session('run', 'running'), session('broken', 'error'), session('done', 'completed', { completionId: completion })] }));
       assert.equal(run.mark()?.getAttribute('aria-label'), words.running); assert.equal(broken.mark()?.getAttribute('aria-label'), words.error);
@@ -265,9 +267,9 @@ if (!installed || !uiDeps) {
       // Quiet again: the status goes; the mark stays as it was, and nothing is named.
       await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'idle', 'claude') }));
       assert.equal(row.corner(), null); assert.equal(row.mark(), null); assert.equal(row.agentMark(), mark);
-      // The overview loses its connection: the Agent is still the one the Host named, so its mark stays; no state is claimed.
+      // The overview loses its connection: the Agent is still the one the Host named, so its mark stays; the state is stated as unknown.
       await said(() => store.unknown());
-      assert.equal(row.agentMark(), mark, 'the mark stays'); assert.equal(row.corner(), null);
+      assert.equal(row.agentMark(), mark, 'the mark stays'); assert.equal(row.corner().getAttribute('data-state'), 'warning'); assert.equal(row.box().getAttribute('aria-label'), words.unknown);
       // The Host revokes the overview: nothing the Host confirmed remains, and nothing is drawn.
       await said(() => store.receive({ type: 'reset', reason: 'access_revoked' }));
       assert.equal(row.seat(), null, 'nothing is drawn, not even an empty element');

@@ -55,8 +55,8 @@ export function AcpModelSelect({label,configId,value,options,reasoning,disabled,
 // modes shows none, rather than a mode made up for it.
 //   action(method, payload) sends a change to the Host for that conversation.
 export function composerSeats(configuration, action) {
-  const controls = configuration.selectors.map(({key, configId, ...props}) =>
-    h(Select, {...props, key, onChange:value=>action('acpSetConfig',{configId,value})}));
+  const controls = configuration.selectors.map(({key, configId, boolean, ...props}) =>
+    h(Select, {...props, key, onChange:value=>action('acpSetConfig',{configId,value:boolean?value==='true':value})}));
   if (configuration.modelSelection) controls.unshift(h(AcpModelSelect, {...configuration.modelSelection, key: 'model-selection',
     onChange:(configId,value)=>action('acpSetConfig',{configId,value})}));
   const modes = configuration.permission ? h(Select, {...configuration.permission,

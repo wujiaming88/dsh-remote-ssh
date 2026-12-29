@@ -43,6 +43,9 @@ test('activity distinguishes actual turns from alive transports and stale cold f
   assert.deepEqual(sessionActivityState({ ...ready, busy: true, pendingPermissions: [{}] }), { status: 'waiting', waitingFor: 'permission' });
   assert.deepEqual(sessionActivityState({ ...ready, busy: true, pendingElicitations: [{}] }), { status: 'waiting', waitingFor: 'elicitation' });
   assert.deepEqual(sessionActivityState({ ...ready, busy: true, agentState: 'requires_action' }), { status: 'waiting', waitingFor: 'user' });
+  assert.deepEqual(sessionActivityState({ ...ready, busy: true, agentState: 'unknown' }), { status: 'unknown' });
+  assert.deepEqual(sessionActivityState({ ...ready, busy: true, agentStateBackground: [{ type: 'terminal' }, { type: 'tool_call' }] }), { status: 'running', background: 2 });
+  assert.deepEqual(sessionActivityState({ ...ready, agentStateBackground: [] }), { status: 'idle' });
   assert.equal(sessionActivityState(ready, { generation: 'old', status: 'completed' }).status, 'idle');
 });
 

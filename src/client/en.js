@@ -183,6 +183,8 @@ export default {
   "acp.model": "Model",
   "acp.reasoning": "Reasoning",
   "acp.mode": "Mode",
+  "acp.on": "On",
+  "acp.off": "Off",
   "acp.running": "Running",
   "acp.waiting": "Waiting for permission",
   "acp.ready": "Ready",

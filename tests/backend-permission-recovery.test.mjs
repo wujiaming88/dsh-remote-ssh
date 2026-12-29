@@ -28,6 +28,35 @@ test('previewed model, thinking level and system prompt survive backend normaliz
   const options=runtimeOptions({selectionRequired:false,remote:true,backend,workspace,cwd:process.cwd(),remoteCwd:'/remote',sessionId:'dsh'},profile);
   assert.equal(options.model,'m2');assert.equal(options.reasoningEffort,'low');assert.equal(options.systemPrompt,'Follow the rules.');
 });
+test('advanced backend fields validate, normalize and reach runtime options and connectAcp',async t=>{
+  const backend=normalizeBackend({type:'claude',permission:'plan',additionalDirectories:['/a','/b'],
+    mcpServers:[{name:'http',type:'http',url:'https://example.test',headers:{Authorization:'Bearer x'}},
+      {name:'stdio',type:'stdio',command:'/bin/echo',args:['hi'],env:[{name:'A',value:'1'}]},{name:'acp',type:'acp',serverId:'s1'}],
+    systemPromptMode:'override',resumeSessionId:'remote-1'});
+  assert.deepEqual(backend,{type:'claude',permission:'plan',model:'',modeId:'',remoteRuntimeDir:'',additionalDirectories:['/a','/b'],
+    mcpServers:[{name:'http',type:'http',url:'https://example.test',headers:[{name:'Authorization',value:'Bearer x'}]},
+      {name:'stdio',type:'stdio',command:'/bin/echo',args:['hi'],env:[{name:'A',value:'1'}]},{name:'acp',type:'acp',serverId:'s1'}],systemPromptMode:'override',resumeSessionId:'remote-1'});
+  const options=runtimeOptions({selectionRequired:false,remote:true,backend,workspace,cwd:process.cwd(),remoteCwd:'/remote',sessionId:'dsh'},profile);
+  assert.deepEqual(options.additionalDirectories,['/a','/b']);assert.equal(options.mcpServers.length,3);assert.equal(options.systemPromptMode,'override');assert.equal(options.resumeSessionId,'remote-1');
+  let seen;
+  const controller={ready:Promise.resolve({sessionId:'remote',protocolCwd:'/remote',initialize:{agentCapabilities:{}},sessionResponse:{modes:{currentModeId:'plan',availableModes:[{id:'plan'}]}}}),
+    async setMode(){return {};},async close(){},async dispose(){}};
+  const acp=session('claude',{permission:'plan',connectImpl:o=>{seen=o;return controller;},systemPromptMode:'override',additionalDirectories:['/a'],mcpServers:[{name:'m',type:'http',url:'https://e'}]});t.after(()=>acp.dispose());
+  await acp.start();
+  assert.equal(seen.systemPromptMode,'override');assert.deepEqual(seen.additionalDirectories,['/a']);assert.deepEqual(seen.mcpServers,[{name:'m',type:'http',url:'https://e'}]);
+});
+test('invalid advanced backend fields are refused before any runtime work',()=>{
+  for(const value of [['relative'],Array.from({length:17},(_,i)=>'/d'+i),['/a\nb'],['/a'.padEnd(1025,'x')],['/a',42]])
+    assert.throws(()=>normalizeBackend({type:'claude',permission:'plan',additionalDirectories:value}),{code:'invalid_backend'});
+  for(const value of [{},[{}],[{name:'',type:'http',url:'https://e'}],[{name:'m',type:'other'}],[{name:'m',type:'stdio',command:'relative'}],
+    [{name:'m',type:'stdio',command:'/bin/echo',args:'x'}],[{name:'m',type:'stdio',command:'/bin/echo',env:{A:1}}],
+    [{name:'m',type:'http',url:'ftp://e'}],[{name:'m',type:'http',url:'https://e',headers:[{name:'',value:'x'}]}],
+    [{name:'m',type:'acp'}],[{name:'m',type:'http',url:'https://e'},{name:'m',type:'http',url:'https://f'}]])
+    assert.throws(()=>normalizeBackend({type:'claude',permission:'plan',mcpServers:value}),{code:'invalid_backend'});
+  for(const systemPromptMode of ['x',1,''])assert.throws(()=>normalizeBackend({type:'claude',permission:'plan',systemPromptMode}),{code:'invalid_backend'});
+  for(const resumeSessionId of [42,'a\nb','x'.repeat(1025)])assert.throws(()=>normalizeBackend({type:'claude',permission:'plan',resumeSessionId}),{code:'invalid_backend'});
+  assert.throws(()=>normalizeBackend({type:'claude',permission:'plan',unknown:true}),{code:'backend_schema_unsupported'});
+});
 for(const agent of ['claude','codex'])for(const live of [false,true])for(const durable of [false,true])
   test(`${agent} ${live?'live':'cold'} ${durable?'durable':'legacy'} default permission remains readable without restoring bypass`,async t=>{
     const acp=session(agent);t.after(()=>acp.dispose());

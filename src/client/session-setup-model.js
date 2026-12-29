@@ -24,7 +24,8 @@ export function createFreshSession({ createSession, openSession, beginNavigation
 export function permissionValuesForAgent(type) { return agentPermissions(type); }
 export function defaultPermissionForAgent(type) { return ACP_AGENTS[type]?.defaultPermission ?? 'acceptEdits'; }
 export function sessionFormForAgent(type) {
-  return { type, permission: defaultPermissionForAgent(type), confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' };
+  return { type, permission: defaultPermissionForAgent(type), confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '',
+    modeId: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '' };
 }
 // An agent whose permissions read differently from the general wording has
 // its own labels; an agent with a single permission names only that one.
@@ -48,6 +49,23 @@ export function sessionBackendPayload(sessionId, form) {
   if (typeof form.model === 'string' && form.model) backend.model = form.model;
   if (typeof form.reasoningEffort === 'string' && form.reasoningEffort) backend.reasoningEffort = form.reasoningEffort;
   if (typeof form.systemPrompt === 'string' && form.systemPrompt.trim()) backend.systemPrompt = form.systemPrompt;
+  if (typeof form.modeId === 'string' && form.modeId) backend.modeId = form.modeId;
+  if (form.systemPromptMode === 'override') {
+    if (!(typeof form.systemPrompt === 'string' && form.systemPrompt.trim())) return { error: 'overridePrompt' };
+    backend.systemPromptMode = 'override';
+  }
+  if (typeof form.additionalDirectoriesText === 'string' && form.additionalDirectoriesText.trim()) {
+    const directories = form.additionalDirectoriesText.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+    if (!directories.length || directories.length > 16 || directories.some(value => value.length > 1024 || !value.startsWith('/') || /[\u0000-\u001f\u007f]/.test(value))) return { error: 'directories' };
+    backend.additionalDirectories = directories;
+  }
+  if (typeof form.mcpServersText === 'string' && form.mcpServersText.trim()) {
+    let servers;
+    try { servers = JSON.parse(form.mcpServersText); } catch { return { error: 'mcp' }; }
+    if (!Array.isArray(servers) || servers.some(server => !server || typeof server !== 'object' || typeof server.name !== 'string' || !server.name || typeof server.type !== 'string')) return { error: 'mcp' };
+    backend.mcpServers = servers;
+  }
+  if (typeof form.resumeSessionId === 'string' && form.resumeSessionId.trim()) backend.resumeSessionId = form.resumeSessionId.trim();
   return { value: { sessionId, backend,
     ...(form.permission === 'bypass' ? { confirmBypass: true } : {}) } };
 }
@@ -74,6 +92,8 @@ export function previewChoices(result) {
   return {
     model: describe(find(['model'], 'model')),
     reasoning: describe(find(['effort', 'thought_level', 'reasoning_effort'], 'thought_level')),
+    mode: describe(find(['mode'], 'mode')),
+    features: result?.features && typeof result.features === 'object' ? result.features : {},
   };
 }
 

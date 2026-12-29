@@ -104,6 +104,16 @@ test('a child state or a completed queued turn cannot idle the root incorrectly'
   state=reduceEvent(state,event(2,{type:'stop',stopReason:'end_turn',busy:true,pendingTurns:1}));assert.equal(state.running,true);
   state=reduceEvent(state,event(3,{type:'stop',stopReason:'end_turn',busy:false,pendingTurns:0}));assert.equal(state.running,false);
 });
+test('an unknown state stops claiming the root is running while unknown future states keep the last report', () => {
+  let state={...initialState(),running:true};
+  state=reduceEvent(state,event(1,{type:'state',state:'unknown'}));
+  assert.equal(state.running,false);
+  assert.equal(state.items.at(-1).state,'unknown');
+  state=reduceEvent(state,event(2,{type:'state',state:'requires_action'}));
+  assert.equal(state.running,true);
+  state=reduceEvent(state,event(3,{type:'state',state:'future'}));
+  assert.equal(state.running,true);
+});
 test('approval and form snapshots override stale historical requests', () => {
   const state=replay([event(1,{type:'permission',requestId:'p'}),event(2,{type:'elicitation',requestId:'e'})],{id:'a',busy:true,pendingPermissions:[],pendingElicitations:[]});
   assert.equal(state.running,true);assert.deepEqual(state.permissions,[]);assert.deepEqual(state.elicitations,[]);

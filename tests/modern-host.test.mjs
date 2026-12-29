@@ -44,22 +44,34 @@ const local = async () => mkdtemp(join(tmpdir(), 'modern-remote-host-'));
 const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
 
 function runtimeFixture({ storeList = false } = {}) {
-  const live = new Map(), saved = new Map(), control = { options: [], list: [], delete: [], created: [] };
-  const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0, sessionOptions: 0, sessionList: 0, sessionDelete: 0 };
+  const live = new Map(), saved = new Map(), control = { options: [], list: [], delete: [], created: [], status: [], read: [], capabilities: null, failAgentStatus: false };
+  const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0, sessionOptions: 0, sessionList: 0, sessionDelete: 0,
+    sessionStatus: 0, providers: 0, authStatus: 0, quotaStatus: 0, agentCapabilities: 0, readSession: 0 };
+  const capabilities = { agentCapabilities: { sessionCapabilities: { options: {}, additionalDirectories: {}, systemPrompt: { mode: { override: {} } },
+      mcp: { http: {}, stdio: {}, acp: {} }, list: {}, resume: {}, delete: {}, status: {} }, providers: {}, auth: { status: {} }, quota: {} },
+    meta: { sessionRead: { supported: true, subagents: {}, filters: { subagents: {} } } } };
+  control.capabilities = capabilities;
+  control.originalCapabilities = capabilities;
   const runtime = {
     store: { get: id => saved.get(id), upsert: value => saved.set(value.id, structuredClone(value)), readEvents: () => ({ events: [] }), ...(storeList ? { list: () => [...saved.values()] } : {}) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
     detach: async id => { const session=live.get(id); if(session)await session.dispose(); live.delete(id); },
     list: args => { calls.list++; return [...saved.values()].filter(s => !args?.dshSessionId || s.dshSessionId === args.dshSessionId); },
     preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.16.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
     probeRemote: async () => { calls.probe++; return { cwd: '/remote/repo', ok: true }; },
-    sessionOptions: async args => { calls.sessionOptions++; control.options.push(args); return { configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'm1' }] }, { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'low' }, { value: 'high', name: 'high' }] }], availableCommands: [] }; },
-    sessionList: async args => { calls.sessionList++; control.list.push(args); return { sessions: [{ sessionId: 'remote-1', cwd: '/remote/repo', title: 'Existing', updatedAt: '2026-01-01T00:00:00.000Z' }] }; },
+    sessionOptions: async args => { calls.sessionOptions++; control.options.push(args); return { configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'm1' }] }, { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'low' }, { value: 'high', name: 'high' }] }], availableCommands: [], capabilities }; },
+    sessionList: async args => { calls.sessionList++; control.list.push(args); return { sessions: [{ sessionId: 'remote-1', cwd: '/remote/repo', title: 'Existing', updatedAt: '2026-01-01T00:00:00.000Z' }], nextCursor: 'next-page', capabilities }; },
     sessionDelete: async args => { calls.sessionDelete++; control.delete.push(args.sessionId); return {}; },
+    sessionStatus: async args => { calls.sessionStatus++; control.status.push(args.sessionId); return { status: 'saved', state: 'idle', capabilities }; },
+    providers: async () => { calls.providers++; if (control.failAgentStatus) throw Object.assign(new Error('providers unavailable'), {code: 'providers_failed'}); return { providers: [{ providerId: 'main', supported: ['anthropic'], current: { apiType: 'anthropic', baseUrl: 'https://api.anthropic.com' } }] }; },
+    authStatus: async () => { calls.authStatus++; return { state: 'authenticated', accounts: [{ label: 'Claude subscription', description: 'OAuth token', active: true }] }; },
+    quotaStatus: async () => { calls.quotaStatus++; return { pools: [] }; },
+    agentCapabilities: async () => { calls.agentCapabilities++; return { capabilities: control.capabilities }; },
+    readSession: async args => { calls.readSession++; control.read.push(args); return { frames: [{ sessionId: 'remote-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native hello' } } }], capabilities }; },
     prepareRemote: async (_args, confirmation) => { assert.equal(confirmation.confirmed, true); calls.prepare++; return { ok: true }; },
     create: async options => {
       calls.create++;
       control.created.push(options);
-      const controller = { ready: Promise.resolve({ sessionId: 'remote-' + calls.create, protocolCwd: '/remote/repo', initialize: { agentCapabilities: {} }, sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] } } }), setMode: async () => ({}), prompt: async () => ({ stopReason: 'end_turn' }), cancel: async () => true, dispose: async () => {}, close: async () => {} };
+      const controller = { ready: Promise.resolve({ sessionId: 'remote-' + calls.create, protocolCwd: '/remote/repo', initialize: { agentCapabilities: { sessionCapabilities: { delete: {}, list: {}, fork: {} }, providers: {}, auth: { status: {} }, quota: {} }, _meta: { sessionRead: { supported: true } } }, sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }, { id: 'auto' }] } } }), setMode: async () => ({}), prompt: async () => ({ stopReason: 'end_turn' }), cancel: async () => true, dispose: async () => {}, close: async () => {} };
       const session = new acpModule.AcpSession({ ...options, id: 'a' + calls.create, connectImpl: () => controller });
       await session.start(); live.set(session.id, session); saved.set(session.id, session.state()); return session;
     },
@@ -483,7 +495,7 @@ test('selection validates explicit fields, confirmation, Session state and racin
     assert.equal(f.calls.create, 0); assert.equal(f.calls.probe, 0); assert.equal(f.calls.prepare, 0); assert.equal(f.writes(), 0);
   } finally { await f.close(); }
 });
-test('options preview, remote session listing and deletion stay metadata-only and v1 Agents degrade explicitly', { skip: !installed }, async () => {
+test('options preview, remote session lifecycle, Agent status and native reads stay metadata-only and v1 Agents degrade explicitly', { skip: !installed }, async () => {
   const f = await fixture();
   try {
     const native = await createNativeSession(f.root, 'options-preview', { workspace: f.shell, meta: { cwd: f.mirror } });
@@ -491,30 +503,84 @@ test('options preview, remote session listing and deletion stay metadata-only an
     const options = await f.host.api.acpSessionOptions({ sessionId: native.id, agent: 'claude' });
     assert.equal(options.supported, true);
     assert.equal(options.configOptions[0].id, 'model');
+    assert.deepEqual({ options: options.features.options, additionalDirectories: options.features.additionalDirectories, systemPromptOverride: options.features.systemPromptOverride,
+      mcp: options.features.mcp, list: options.features.list, delete: options.features.delete, status: options.features.status,
+      providers: options.features.providers, authStatus: options.features.authStatus, quota: options.features.quota, sessionRead: options.features.sessionRead, subagents: options.features.subagents },
+    { options: true, additionalDirectories: true, systemPromptOverride: true, mcp: true, list: true, delete: true, status: true, providers: true, authStatus: true, quota: true, sessionRead: true, subagents: true });
     assert.equal(f.control.options[0].agent, 'claude');
     assert.equal(f.control.options[0].remotePath, '/remote/repo');
     const v1 = await f.host.api.acpSessionOptions({ sessionId: native.id, agent: 'traecli' });
     assert.deepEqual({ supported: v1.supported, reason: v1.reason, configOptions: v1.configOptions, availableCommands: v1.availableCommands }, { supported: false, reason: 'acp_v1', configOptions: [], availableCommands: [] });
+    assert.deepEqual({ systemPrompt: v1.features.systemPrompt, additionalDirectories: v1.features.additionalDirectories, mcp: v1.features.mcp, mcpHttp: v1.features.mcpHttp,
+      list: v1.features.list, resume: v1.features.resume, delete: v1.features.delete, status: v1.features.status, options: v1.features.options, providers: v1.features.providers },
+    { systemPrompt: true, additionalDirectories: true, mcp: true, mcpHttp: true, list: true, resume: true, delete: false, status: false, options: false, providers: false });
     assert.equal(f.calls.sessionOptions, 1);
     await assert.rejects(f.host.api.acpRemoteSessions({}), { code: 'session_required' });
     const listed = await f.host.api.acpRemoteSessions({ sessionId: native.id, agent: 'codex' });
     assert.equal(listed.supported, true);
     assert.equal(listed.sessions[0].sessionId, 'remote-1');
+    assert.equal(listed.nextCursor, 'next-page');
+    assert.equal(listed.features.list, true);
     const v1List = await f.host.api.acpRemoteSessions({ sessionId: native.id, agent: 'hermes' });
-    assert.deepEqual({ supported: v1List.supported, reason: v1List.reason, sessions: v1List.sessions }, { supported: false, reason: 'acp_v1', sessions: [] });
-    assert.equal(f.calls.sessionList, 1);
+    assert.equal(v1List.supported, true);
+    assert.equal(v1List.sessions[0].sessionId, 'remote-1');
+    assert.equal(v1List.features.list, true);
+    assert.equal(v1List.features.delete, false);
+    assert.equal(f.calls.sessionList, 2);
+    await assert.rejects(f.host.api.acpSessionStatus({ sessionId: native.id }), { code: 'bad_request' });
+    const status = await f.host.api.acpSessionStatus({ sessionId: native.id, agent: 'claude', remoteSessionId: 'remote-1' });
+    assert.equal(status.status, 'saved');
+    assert.equal(status.state, 'idle');
+    assert.deepEqual(f.control.status, ['remote-1']);
+    await assert.rejects(f.host.api.acpSessionStatus({ sessionId: native.id, agent: 'hermes', remoteSessionId: 'remote-1' }), { code: 'acp_v2_required' });
+    const agentStatus = await f.host.api.acpAgentStatus({ sessionId: native.id, agent: 'claude' });
+    assert.equal(agentStatus.supported, true);
+    assert.equal(agentStatus.providers.providers[0].providerId, 'main');
+    assert.equal(agentStatus.auth.state, 'authenticated');
+    assert.deepEqual(agentStatus.quota.pools, []);
+    assert.equal(f.calls.agentCapabilities, 1); assert.equal(f.calls.providers, 1); assert.equal(f.calls.authStatus, 1); assert.equal(f.calls.quotaStatus, 1);
+    f.control.capabilities = { agentCapabilities: { sessionCapabilities: {} }, meta: {} };
+    const unsupported = await f.host.api.acpAgentStatus({ sessionId: native.id, agent: 'pi' });
+    assert.deepEqual({ supported: unsupported.supported, reason: unsupported.reason }, { supported: false, reason: 'unsupported' });
+    f.control.capabilities = f.control.originalCapabilities;
+    f.control.failAgentStatus = true;
+    const partial = await f.host.api.acpAgentStatus({ sessionId: native.id, agent: 'claude' });
+    assert.equal(partial.supported, true); assert.equal(partial.errors.providers, 'providers_failed'); assert.equal(partial.auth.state, 'authenticated'); assert.deepEqual(partial.quota.pools, []);
+    f.control.failAgentStatus = false;
+    const v1AgentStatus = await f.host.api.acpAgentStatus({ sessionId: native.id, agent: 'hermes' });
+    assert.deepEqual({ supported: v1AgentStatus.supported, reason: v1AgentStatus.reason }, { supported: false, reason: 'acp_v1' });
+    await assert.rejects(f.host.api.acpReadSession({ sessionId: native.id }), { code: 'bad_request' });
+    const read = await f.host.api.acpReadSession({ sessionId: native.id, agent: 'claude', remoteSessionId: 'remote-1', filters: { subagents: 'full' }, subagentSessionId: 'child-1' });
+    assert.equal(read.frames[0].update.sessionUpdate, 'agent_message_chunk');
+    assert.deepEqual(f.control.read[0].filters, { subagents: 'full' });
+    assert.equal(f.control.read[0].subagentSessionId, 'child-1');
+    await assert.rejects(f.host.api.acpReadSession({ sessionId: native.id, agent: 'traecli', remoteSessionId: 'remote-1' }), { code: 'acp_v2_required' });
     await assert.rejects(f.host.api.acpDeleteRemoteSession({ sessionId: native.id }), { code: 'bad_request' });
     await f.host.api.acpDeleteRemoteSession({ sessionId: native.id, agent: 'pi', remoteSessionId: 'remote-1' });
     assert.deepEqual(f.control.delete, ['remote-1']);
     await assert.rejects(f.host.api.acpDeleteRemoteSession({ sessionId: native.id, agent: 'traecli', remoteSessionId: 'remote-1' }), { code: 'acp_v2_required' });
-    const selected = await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan', model: 'm1', reasoningEffort: 'low', systemPrompt: 'Follow the rules.' } });
+    const selected = await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan', model: 'm1', reasoningEffort: 'low', systemPrompt: 'Follow the rules.',
+      modeId: 'auto', systemPromptMode: 'override', additionalDirectories: ['/extra'], mcpServers: [{ name: 'm', type: 'http', url: 'https://example.test' }] } });
     assert.equal(selected.backend.model, 'm1');
     assert.equal(selected.backend.reasoningEffort, 'low');
     assert.equal(selected.backend.systemPrompt, 'Follow the rules.');
+    assert.equal(selected.backend.modeId, 'auto');
+    assert.equal(selected.backend.systemPromptMode, 'override');
+    assert.deepEqual(selected.backend.additionalDirectories, ['/extra']);
+    assert.deepEqual(selected.backend.mcpServers, [{ name: 'm', type: 'http', url: 'https://example.test' }]);
     await f.host.api.acpStart({ dshSessionId: native.id });
     assert.equal(f.control.created.at(-1).model, 'm1');
     assert.equal(f.control.created.at(-1).reasoningEffort, 'low');
     assert.equal(f.control.created.at(-1).systemPrompt, 'Follow the rules.');
+    assert.equal(f.control.created.at(-1).modeId, 'auto');
+    assert.equal(f.control.created.at(-1).systemPromptMode, 'override');
+    assert.deepEqual(f.control.created.at(-1).additionalDirectories, ['/extra']);
+    assert.deepEqual(f.control.created.at(-1).mcpServers, [{ name: 'm', type: 'http', url: 'https://example.test' }]);
+    const metadata = await f.host.api.sessionActions({ sessionId: native.id });
+    assert.equal(metadata.remoteSessionId, 'remote-1');
+    assert.equal(metadata.canDeleteRemote, true);
+    assert.equal(metadata.canReadNative, true);
+    assert.equal(metadata.canAgentStatus, true);
   } finally { await f.close(); }
 });
 test('recorded remote history missing immutable binding fails closed', { skip: !installed }, async () => {

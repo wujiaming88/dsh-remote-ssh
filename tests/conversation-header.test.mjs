@@ -51,7 +51,7 @@ test('the state of the Session is the mark the app\u2019s own Session list draws
   // An idle Session, and a completion that was seen, have none: the app's header draws no state for a Session at rest (since 3.0.0-rc.151).
   assert.equal(headerStatus({ ...entry, status: 'idle' }, 's1'), null);
   // Nothing reported is nothing shown.
-  assert.equal(headerStatus({ ...entry, status: 'unknown' }, 's1'), null);
+  assert.deepEqual(headerStatus({ ...entry, status: 'unknown' }, 's1'), mark(null, 'header.status.unknown', 'warning'));
   assert.equal(headerStatus(null, 's1'), null);
   assert.equal(headerStatus({ ...entry, status: 'running' }, 's2'), null, 'the state of another Session is not this one');
   assert.equal(headerStatus({ ...entry, status: 'running' }), null);

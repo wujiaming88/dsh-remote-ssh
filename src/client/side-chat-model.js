@@ -83,10 +83,15 @@ export function startConfiguration(inherited, choice) {
   if (!inherited) return null;
   const chosen = choice || {};
   const withChoice = (value, key) => value && chosen[key] !== undefined ? { ...value, currentValue: chosen[key] } : value;
+  const configOptions = Array.isArray(inherited.configOptions) ? inherited.configOptions.map(option => {
+    const id = String(option?.id ?? option?.configId ?? '');
+    return id && chosen[id] !== undefined ? { ...option, currentValue: chosen[id] } : option;
+  }) : undefined;
   return {
     models: withChoice(inherited.models, inherited.models?.configId),
     reasoning: withChoice(inherited.reasoning, inherited.reasoning?.configId),
     modes: inherited.modes && chosen.mode !== undefined ? { ...inherited.modes, currentModeId: chosen.mode } : inherited.modes,
+    ...(configOptions?.length ? { configOptions } : {}),
   };
 }
 

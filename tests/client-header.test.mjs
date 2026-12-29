@@ -56,7 +56,8 @@ test('what the header states is handed to it by functions that leave out whateve
   // The state is the app's mark with its word as the mark's name; what is running, each part of the host that was read, and the moment are each an item of their own.
   assert.match(header,/status \? h\('span', \{ className: 'rssh-header-status', role: 'img', 'aria-label': statusLabel, title: statusLabel \},\s*status\.dot \? h\(ui\.StateDot, \{ state: status\.dot \}\) : h\(NativeIcon, \{ name: status\.icon, size: 14 \}\)/);
   assert.match(header,/running\.subagents\.length \? h\(Fact,/);
-  assert.match(header,/running\.background\.length \? h\(Fact,/);
+  assert.match(header,/backgroundCount \? h\(Fact,/);
+  assert.match(header,/const agentBackground = Number\.isSafeInteger\(statusEntry\?\.background\)/);
   assert.match(header,/host\.map\(item => h\(Fact, \{ key: item\.key, item: item\.key, icon: item\.icon, title: item\.detail \},\s*h\('span', \{ className: 'rssh-header-fact-name' \}, item\.name\), ' ', h\('span', \{ className: 'rssh-header-fact-value' \}, item\.value\)\)\)/,'each host reading is its name and its value, apart for emphasis');
   assert.match(header,/active \? h\('div', \{ className: 'rssh-header-group', 'data-group': 'time'/);
   // The groups are in one order, each named, and nothing else lies between the title and the actions.

@@ -19,6 +19,16 @@ test('Agent selection is session scoped, explicit, and validates each Agent capa
   assert.equal(sessionBackendPayload('', form).error, 'invalid');
   assert.deepEqual(sessionBackendPayload('s', { ...form, model: 'm2', reasoningEffort: 'low', systemPrompt: ' Rules ' }).value.backend,
     { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: ' Rules ' });
+  const advanced = sessionBackendPayload('s', { ...form, modeId: 'auto', systemPrompt: 'Only this', systemPromptMode: 'override',
+    additionalDirectoriesText: '/one\n/two\n', mcpServersText: '[{"name":"m","type":"http","url":"https://example.test"}]', resumeSessionId: 'remote-1' });
+  assert.deepEqual(advanced.value.backend, { type: 'claude', permission: 'acceptEdits', systemPrompt: 'Only this', systemPromptMode: 'override',
+    modeId: 'auto', additionalDirectories: ['/one', '/two'], mcpServers: [{ name: 'm', type: 'http', url: 'https://example.test' }], resumeSessionId: 'remote-1' });
+  assert.equal(sessionBackendPayload('s', { ...form, systemPromptMode: 'override' }).error, 'overridePrompt');
+  assert.equal(sessionBackendPayload('s', { ...form, additionalDirectoriesText: 'relative' }).error, 'directories');
+  assert.equal(sessionBackendPayload('s', { ...form, additionalDirectoriesText: '/' + 'a'.repeat(1100) }).error, 'directories');
+  assert.equal(sessionBackendPayload('s', { ...form, mcpServersText: 'not json' }).error, 'mcp');
+  assert.equal(sessionBackendPayload('s', { ...form, mcpServersText: '{"name":"m"}' }).error, 'mcp');
+  assert.equal(sessionBackendPayload('s', { ...form, mcpServersText: '[{"type":"http"}]' }).error, 'mcp');
 });
 test('Preview choices flatten grouped selects and omit capabilities the Agent did not advertise', () => {
   const choices = previewChoices({ configOptions: [
@@ -28,8 +38,13 @@ test('Preview choices flatten grouped selects and omit capabilities the Agent di
   ] });
   assert.deepEqual(choices.model, { configId: 'model', label: 'Model', currentValue: 'm1', options: [{ id: 'm1', label: 'M1' }, { id: 'm2', label: 'M2' }] });
   assert.deepEqual(choices.reasoning, { configId: 'effort', label: 'Effort', currentValue: 'high', options: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }] });
-  assert.deepEqual(previewChoices({ configOptions: [] }), { model: null, reasoning: null });
-  assert.deepEqual(previewChoices(null), { model: null, reasoning: null });
+  assert.deepEqual(previewChoices({ configOptions: [] }), { model: null, reasoning: null, mode: null, features: {} });
+  assert.deepEqual(previewChoices(null), { model: null, reasoning: null, mode: null, features: {} });
+  const full = previewChoices({ features: { additionalDirectories: true }, configOptions: [
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'auto', options: [{ value: 'default', name: 'Default' }, { value: 'auto', name: 'Auto' }] }
+  ] });
+  assert.deepEqual(full.mode, { configId: 'mode', label: 'Mode', currentValue: 'auto', options: [{ id: 'default', label: 'Default' }, { id: 'auto', label: 'Auto' }] });
+  assert.deepEqual(full.features, { additionalDirectories: true });
 });
 test('Permission catalogs, defaults, labels and Agent switches preserve real backend semantics', () => {
   assert.deepEqual(permissionValuesForAgent('claude'), ['plan', 'acceptEdits', 'bypass']);
@@ -37,8 +52,9 @@ test('Permission catalogs, defaults, labels and Agent switches preserve real bac
   assert.deepEqual(permissionValuesForAgent('pi'), ['default']);
   assert.deepEqual(permissionValuesForAgent('unknown'), []);
   assert.equal(defaultPermissionForAgent('pi'), 'default');
-  assert.deepEqual(sessionFormForAgent('codex'), { type: 'codex', permission: 'acceptEdits', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' });
-  assert.deepEqual(sessionFormForAgent('pi'), { type: 'pi', permission: 'default', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' });
+  const blankForm = { confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '', modeId: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '' };
+  assert.deepEqual(sessionFormForAgent('codex'), { type: 'codex', permission: 'acceptEdits', ...blankForm });
+  assert.deepEqual(sessionFormForAgent('pi'), { type: 'pi', permission: 'default', ...blankForm });
   assert.equal(permissionMessageKey('claude', 'plan'), 'rssh.flow.plan');
   assert.equal(permissionMessageKey('codex', 'plan'), 'session.setup.codex.plan');
   assert.equal(permissionMessageKey('codex', 'acceptEdits'), 'session.setup.codex.acceptEdits');
@@ -157,7 +173,8 @@ test('The confirmation names the mode as its Agent does, and says only what the 
   // The title is built from the name the selector and the checkbox already show, not chosen between two Agents.
   assert.match(source, /title: t\('session\.setup\.riskTitle', \{ mode: t\(permissionMessageKey\(form\.type, 'bypass'\)\) \}\)/);
   assert.doesNotMatch(source, /form\.type === 'codex' \? 'session\.setup\.|claudeRiskTitle|codexRiskTitle|bypassConfirm'\s*\)/);
-  assert.match(source, /payload\.error === 'bypassConfirm' \? 'session\.setup\.riskAcknowledge'/);
+  assert.match(source, /bypassConfirm: 'session\.setup\.riskAcknowledge'/);
+  assert.match(source, /payload\.error === 'bypassConfirm' \? \{ mode: t\(permissionMessageKey\(form\.type, 'bypass'\)\) \} : \{\}/);
   // The messages as the reader holds them, in each language, read from the two files that define them.
   const tables = text => { const zh = text.indexOf('zh: {'), en = text.indexOf('en: {'); assert.ok(zh >= 0 && en > zh);
     const read = block => Object.fromEntries([...block.matchAll(/'([a-z]+(?:\.[a-zA-Z]+)+)':\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/g)].map(m => [m[1], m[2] ?? m[3]]));

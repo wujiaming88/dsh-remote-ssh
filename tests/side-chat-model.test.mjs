@@ -149,11 +149,13 @@ test('the folder button shows the files — beside a side chat when there is roo
   assert.deepEqual(calls, [], 'the same when the sidebar is too narrow for two columns, if both are showing somehow');
 });
 
-test('before a side chat has an Agent, its composer shows what the first message will be sent with: what the side chat starts with, and a choice made in place of it', () => {
+test('before a side chat has an Agent, its composer shows what the first message will be sent with: what the side chat starts with, and a choice made in place of it', async () => {
   const reported = { models: { configId: 'model', currentValue: 'm1', options: [{ value: 'm1', name: 'One' }, { value: 'm2', name: 'Two' }] }, mode: 'plan',
-    modes: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan' }, { id: 'default', name: 'Ask' }] }, sessionId: 'x' };
+    modes: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan' }, { id: 'default', name: 'Ask' }] }, sessionId: 'x',
+    configOptions: [{ id: 'ultracode', name: 'Ultracode', category: 'model_config', type: 'boolean', currentValue: true },
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'One' }] }] };
   // Only what an Agent reported is passed on; anything else it holds is not, and a part it did not report is null.
-  assert.deepEqual(sideChatInherits(reported), { models: reported.models, reasoning: null, modes: reported.modes });
+  assert.deepEqual(sideChatInherits(reported), { models: reported.models, reasoning: null, modes: reported.modes, configOptions: [reported.configOptions[0]] });
   assert.equal(sideChatInherits(null), null);
   assert.deepEqual(sideChatInherits({ modes: { currentModeId: 'x', availableModes: [] } }), { models: null, reasoning: null, modes: null });
   const inherited = sideChatInherits(reported);
@@ -167,6 +169,13 @@ test('before a side chat has an Agent, its composer shows what the first message
   assert.equal(chosen.modelSelection.value, 'm2');
   assert.deepEqual(chosen.permission.options, none.permission.options);
   assert.equal(startConfiguration(null, { mode: 'default' }), null, 'with nothing reported to start with, nothing is shown');
+  const withExtra = composerConfiguration(startConfiguration(inherited, { ultracode: false }), t);
+  assert.deepEqual(withExtra.selectors.map(value => ({ configId: value.configId, boolean: value.boolean, value: value.value })), [{ configId: 'ultracode', boolean: true, value: 'false' }]);
+  const choice = createStartChoice();
+  choice.choose('acpSetConfig', { configId: 'ultracode', value: false });
+  const sent = [];
+  await choice.apply(async (method, payload) => { sent.push([method, payload]); });
+  assert.deepEqual(sent, [['acpSetConfig', { configId: 'ultracode', value: false }]]);
 });
 
 test('a choice made before the side chat starts is kept, shown, applied the moment the side chat runs — the mode first — and then forgotten', async () => {
