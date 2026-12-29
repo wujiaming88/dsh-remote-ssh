@@ -1203,6 +1203,11 @@ button.rssh-stat-pill { cursor: pointer; }
   margin: 0;
   line-height: 1.5;
 }
+.rssh-native-frames { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
+.rssh-native-frame { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.rssh-native-frame:last-child { border-bottom: 0; }
+.rssh-native-frame-kind { font-size: 11px; color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code, ui-monospace, monospace); }
+.rssh-native-frame-text { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ra-acp-suggestions {
   display: flex;
   flex-wrap: wrap;

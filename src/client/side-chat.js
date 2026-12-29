@@ -289,7 +289,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // modes has no seat for one.
   // Until the side chat's own Agent has reported anything, the seats show what the first message will be sent with:
   // what the side chat starts with — its main conversation's reported modes and models — with a choice made here in place of that.
-  const reported = state?.config && (state.config.modes || state.config.models || state.config.reasoning) ? state.config : null;
+  const reported = state?.config && (state.config.modes || state.config.models || state.config.reasoning || state.config.configOptions?.length) ? state.config : null;
   const configuration = composerConfiguration(reported || startConfiguration(inherited, choice) || {}, t, !!action || draft.sending, state ? usageDetails(state).model : null, ACP_AGENTS[state?.binding?.agent || agent]?.modeScope === 'edits');
   const { controls, modes } = composerSeats(configuration, act);
   return h('section', { className: 'rssh-side-chat', 'aria-label': t('side.title') },

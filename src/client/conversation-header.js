@@ -117,6 +117,9 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
   const now = Date.now();
   const status = headerStatus(statusEntry, sessionId);
   const running = runningSubagents(snapshot?.items);
+  const agentBackground = Number.isSafeInteger(statusEntry?.background) && statusEntry.background > 0 ? statusEntry.background : 0;
+  const backgroundCount = Math.max(running.background.length, agentBackground);
+  const backgroundLabel = backgroundCount === 1 ? t('header.backgroundTasksOne') : t('header.backgroundTasks', { count: backgroundCount });
   const host = metricsItems(metrics, t, now, timing.maxAge);
   const active = timeAgo(updatedAt, now, t);
   const created = snapshot?.binding?.createdAt;
@@ -129,6 +132,7 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
   }, [terminalFailure]);
   const count = (list, one, many) => list.length === 1 ? t(one) : t(many, { count: list.length });
   const names = list => t('header.runningList', { names: list.map(subagentName).filter(Boolean).join(t('header.nameSeparator')) || '—' });
+  const backgroundTitle = running.background.length ? names(running.background) : backgroundLabel;
   const statusLabel = status ? t(status.label) : '';
   // The Session's menu, the last control of the header, as the app's own header keeps it (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/
   // skeleton/ConversationSession.tsx:218-224): the app's `contextMenu.button` over the app's `sessionHeader` menu, which the plugin registers this
@@ -143,12 +147,12 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
     h('span', { className: 'rssh-conversation-title', title: title || undefined }, title),
     // What is reported, in three groups. The first is the one to keep when the rest does not fit.
     h('div', { className: 'rssh-header-facts' },
-      status || running.subagents.length || running.background.length ? h('div', { className: 'rssh-header-group', 'data-group': 'state', key: 'state' },
+      status || running.subagents.length || backgroundCount ? h('div', { className: 'rssh-header-group', 'data-group': 'state', key: 'state' },
         // The state is the app's own mark for it; its word is the mark's name, for what cannot see the mark.
         status ? h('span', { className: 'rssh-header-status', role: 'img', 'aria-label': statusLabel, title: statusLabel },
           status.dot ? h(ui.StateDot, { state: status.dot }) : h(NativeIcon, { name: status.icon, size: 14 })) : null,
         running.subagents.length ? h(Fact, { key: 'subagents', item: 'subagents', icon: 'users-outline', title: names(running.subagents) }, count(running.subagents, 'header.subagentsOne', 'header.subagents')) : null,
-        running.background.length ? h(Fact, { key: 'background', item: 'background', icon: 'queue-outline', title: names(running.background) }, count(running.background, 'header.backgroundTasksOne', 'header.backgroundTasks')) : null) : null,
+        backgroundCount ? h(Fact, { key: 'background', item: 'background', icon: 'queue-outline', title: backgroundTitle }, backgroundLabel) : null) : null,
       host ? h('div', { className: 'rssh-header-group', 'data-group': 'host', key: 'host' },
         host.map(item => h(Fact, { key: item.key, item: item.key, icon: item.icon, title: item.detail },
           h('span', { className: 'rssh-header-fact-name' }, item.name), ' ', h('span', { className: 'rssh-header-fact-value' }, item.value)))) : null,

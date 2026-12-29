@@ -254,49 +254,120 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('the setup form previews model and thinking options, appends a system prompt, and lists and deletes remote sessions for v2 Agents while v1 Agents degrade explicitly', async () => {
+  test('the setup form previews model, thinking and extra mode options, sends system prompt modes, directories, MCP and resume IDs, lists/pages/deletes remote sessions and reads Agent status for v2 Agents while TRAE v1 keeps its own capabilities', async () => {
+    const v2Features = { systemPrompt: true, systemPromptOverride: true, additionalDirectories: true, mcp: true, mcpHttp: true, mcpStdio: true, mcpAcp: true,
+      list: true, resume: true, delete: true, status: true, options: true, providers: true, authStatus: true, quota: true, sessionRead: true, subagents: true };
+    const traeFeatures = { systemPrompt: true, additionalDirectories: true, mcp: true, mcpHttp: true, list: true, resume: true };
     answer('acpSessionOptions', args => args.agent === 'traecli'
-      ? { ok: true, supported: false, reason: 'acp_v1', configOptions: [], availableCommands: [] }
-      : { ok: true, supported: true, configOptions: [
+      ? { ok: true, supported: false, reason: 'acp_v1', configOptions: [], availableCommands: [], features: traeFeatures }
+      : { ok: true, supported: true, features: v2Features, configOptions: [
           { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'Model 1' }, { value: 'm2', name: 'Model 2' }] },
-          { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }
+          { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+          { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'acceptEdits', options: [{ value: 'acceptEdits', name: 'Accept edits' }, { value: 'default', name: 'Default' }, { value: 'auto', name: 'Auto' }] }
         ], availableCommands: [] });
     answer('acpRemoteSessions', args => args.agent === 'traecli'
-      ? { ok: true, supported: false, reason: 'acp_v1', sessions: [] }
-      : { ok: true, supported: true, sessions: [{ sessionId: 'r1', cwd: '/work/app', title: 'Older', updatedAt: '2026-01-01T00:00:00.000Z' }] });
+      ? { ok: true, supported: true, sessions: [{ sessionId: 't1', cwd: '/work/app', title: 'TRAE older' }], nextCursor: null }
+      : args.cursor === 'c2'
+        ? { ok: true, supported: true, sessions: [{ sessionId: 'r2', cwd: '/work/app', title: 'Oldest' }], nextCursor: null }
+        : { ok: true, supported: true, sessions: [{ sessionId: 'r1', cwd: '/work/app', title: 'Older', updatedAt: '2026-01-01T00:00:00.000Z' }], nextCursor: 'c2' });
     answer('acpDeleteRemoteSession', { ok: true });
+    answer('acpSessionStatus', { ok: true, status: 'saved', state: 'idle' });
+    answer('acpAgentStatus', { ok: true, supported: true, providers: { providers: [{ providerId: 'main', current: { apiType: 'anthropic', baseUrl: 'https://api.anthropic.com' } }] },
+      auth: { state: 'authenticated', accounts: [{ label: 'Claude subscription', description: 'OAuth token', active: true }] }, quota: { pools: [] }, errors: {} });
     answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'acceptEdits' } });
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     try {
       await pick(page.agent(), 'claude');
-      assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式', '模型', '思考级别', '附加系统指令（append）'], 'the v2 preview offers the common model/thinking fields and an appended system prompt');
+      assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式', '模型', '思考级别', 'Agent 模式（可选）', '系统指令发送方式', '附加系统指令（append）', '额外工作目录', 'MCP servers（JSON）', '恢复远端会话 ID（可选）'], 'the v2 preview offers the common fields and the advertised advanced ones');
       await clickOn(buttonLabelled(page.section(), '模型: Model 1'));
       await clickOn(one(document, '[data-menu-item-id="m2"]')); await settle();
       assert.ok(buttonLabelled(page.section(), '模型: Model 2'), 'a previewed model can be chosen');
       await clickOn(buttonLabelled(page.section(), '思考级别: High'));
       await clickOn(one(document, '[data-menu-item-id="low"]')); await settle();
       assert.ok(buttonLabelled(page.section(), '思考级别: Low'), 'a previewed thinking level can be chosen');
+      await clickOn(buttonLabelled(page.section(), 'Agent 模式（可选）: 跟随权限模式'));
+      await clickOn(one(document, '[data-menu-item-id="auto"]')); await settle();
+      assert.ok(buttonLabelled(page.section(), 'Agent 模式（可选）: Auto'), 'an advertised extra Agent mode can be chosen');
+      await clickOn(buttonLabelled(page.section(), '系统指令发送方式: 追加（append）'));
+      await clickOn(one(document, '[data-menu-item-id="override"]')); await settle();
+      assert.ok(buttonLabelled(page.section(), '系统指令发送方式: 覆盖默认（override）'), 'the Agent that advertises override can be switched to it');
       await typeInto(one(page.section(), 'textarea#rssh-session-system-prompt'), 'Follow rules');
+      await typeInto(one(page.section(), 'textarea#rssh-session-additional-directories'), '/one\n/two');
+      await typeInto(one(page.section(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://example.test"}]');
+      await typeInto(one(page.section(), 'input#rssh-session-resume-id'), 'remote-1');
       await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
       assert.deepEqual(asked('acpRemoteSessions').map(args => args.agent), ['claude'], 'opening the list asks for the selected Agent');
       assert.ok(text(page.section()).includes('Older'), 'the remote session is shown with its title');
+      await clickOn(buttonNamed(page.section(), '查询状态')); await settle();
+      assert.ok(text(page.section()).includes('saved · idle'), 'the Agent-reported session status is shown');
+      await clickOn(buttonNamed(page.section(), '加载更多')); await settle();
+      assert.ok(text(page.section()).includes('Oldest'), 'the next page of remote sessions is appended');
       await clickOn(buttonNamed(page.section(), '删除')); await settle();
       assert.ok(buttonNamed(page.section(), '确认删除'), 'deleting asks for a second click');
       assert.deepEqual(asked('acpDeleteRemoteSession'), [], 'and sends nothing on the first');
       await clickOn(buttonNamed(page.section(), '确认删除')); await settle();
       assert.deepEqual(asked('acpDeleteRemoteSession'), [{ sessionId: 'dsh-1', agent: 'claude', remoteSessionId: 'r1' }]);
       assert.ok(!text(page.section()).includes('Older'), 'the deleted session leaves the list');
+      await clickOn(buttonNamed(page.section(), '打开')); await settle();
+      assert.equal(one(page.section(), 'input#rssh-session-resume-id').value, 'r2', 'opening a remote session fills its resume id');
+      await clickOn(buttonNamed(page.section(), 'Agent 状态')); await settle();
+      assert.ok(text(page.section()).includes('authenticated'), 'the Agent auth status is shown');
+      assert.ok(text(page.section()).includes('anthropic'), 'the provider status is shown');
+      assert.ok(text(page.section()).includes('未报告配额池'), 'an empty quota snapshot is stated');
       await clickOn(page.start()); await settle();
-      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow rules' } }], 'the chosen configuration and system prompt travel with the selection');
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow rules',
+        modeId: 'auto', systemPromptMode: 'override', additionalDirectories: ['/one', '/two'], mcpServers: [{ name: 'm', type: 'http', url: 'https://example.test' }], resumeSessionId: 'r2' } }], 'the chosen configuration and system prompt travel with the selection');
     } finally { await page.unmount(); }
     const v1 = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-2', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     try {
       await pick(v1.agent(), 'traecli');
-      assert.ok(text(v1.section()).includes('该 Agent 仍使用 ACP v1'), 'a v1 Agent says preview and system prompt are unavailable');
-      assert.equal(one(v1.section(), 'textarea#rssh-session-system-prompt'), null, 'and does not offer a field it cannot carry');
+      assert.ok(text(v1.section()).includes('该 Agent 使用 ACP v1'), 'a v1 Agent says model preview is unavailable');
+      assert.ok(one(v1.section(), 'textarea#rssh-session-system-prompt'), 'TRAE v1 keeps its advertised systemPrompt field');
+      assert.ok(one(v1.section(), 'textarea#rssh-session-additional-directories'), 'TRAE v1 keeps its advertised additionalDirectories field');
+      assert.ok(one(v1.section(), 'textarea#rssh-session-mcp-servers'), 'TRAE v1 keeps its advertised MCP field');
+      assert.ok(text(v1.section()).includes('该 Agent 的 ACP v1 仅支持 HTTP MCP servers'), 'TRAE v1 names its transport limit');
       await clickOn(buttonNamed(v1.section(), '远端会话')); await settle();
-      assert.ok(text(v1.section()).includes('远端会话列表与删除不可用'), 'and the remote session list degrades explicitly');
+      assert.ok(text(v1.section()).includes('TRAE older'), 'TRAE v1 lists its remote sessions');
+      assert.equal(buttonNamed(v1.section(), '删除'), undefined, 'TRAE v1 has no delete capability and no delete button');
     } finally { await v1.unmount(); }
+  });
+
+  test('the setup form reports validation failures and renders quota meters and partial Agent status', async () => {
+    const features = { systemPrompt: true, systemPromptOverride: true, additionalDirectories: true, mcp: true, list: true, resume: true, delete: true, status: true, providers: true, authStatus: true, quota: true };
+    answer('acpSessionOptions', { ok: true, supported: true, features, configOptions: [], availableCommands: [] });
+    answer('acpRemoteSessions', { ok: true, supported: true, sessions: [{ sessionId: 'r1', title: 'One' }], nextCursor: null });
+    answer('acpSessionStatus', refusal('status_failed', 'no status'));
+    answer('acpAgentStatus', { ok: true, supported: true, providers: { providers: [{ providerId: 'main', current: { apiType: 'anthropic' } }] },
+      auth: { state: 'authenticated', accounts: [] }, quota: { pools: [{ poolId: 'p1', label: 'Plan', state: 'available', meters: [
+        { meterId: 'm1', label: '5-hour', usedPercent: 42 }, { meterId: 'm2', used: 3, limit: 10, remaining: 7, unit: 'tokens' }] }] }, errors: { quota: 'quota_partial' } });
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'acceptEdits' } });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      await pick(page.agent(), 'claude');
+      await clickOn(buttonLabelled(page.section(), '系统指令发送方式: 追加（append）'));
+      await clickOn(one(document, '[data-menu-item-id="override"]')); await settle();
+      await clickOn(page.start()); await settle();
+      assert.ok(text(page.section()).includes('覆盖默认系统提示时，请填写系统指令。'), 'override requires system instructions');
+      await typeInto(one(page.section(), 'textarea#rssh-session-system-prompt'), 'Only this');
+      await typeInto(one(page.section(), 'textarea#rssh-session-additional-directories'), 'relative');
+      await clickOn(page.start()); await settle();
+      assert.ok(text(page.section()).includes('额外工作目录必须是绝对路径'), 'invalid directories are refused before submission');
+      await typeInto(one(page.section(), 'textarea#rssh-session-additional-directories'), '/ok');
+      await typeInto(one(page.section(), 'textarea#rssh-session-mcp-servers'), 'not json');
+      await clickOn(page.start()); await settle();
+      assert.ok(text(page.section()).includes('MCP servers 必须是非空 JSON 数组'), 'invalid MCP JSON is refused before submission');
+      await typeInto(one(page.section(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://e"}]');
+      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
+      await clickOn(buttonNamed(page.section(), '查询状态')); await settle();
+      assert.ok(text(page.section()).includes('状态查询失败: no status'), 'a failed session status query is stated');
+      await clickOn(buttonNamed(page.section(), 'Agent 状态')); await settle();
+      const content = text(page.section());
+      assert.ok(content.includes('Plan · available · 5-hour 42% · m2 3/10/7'), 'quota pools and meters are shown as reported');
+      assert.ok(content.includes('部分状态不可用：quota: quota_partial'), 'partial Agent status names what was unavailable');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend').at(-1).backend, { type: 'claude', permission: 'acceptEdits', systemPrompt: 'Only this',
+        systemPromptMode: 'override', additionalDirectories: ['/ok'], mcpServers: [{ name: 'm', type: 'http', url: 'https://e' }] });
+    } finally { await page.unmount(); }
   });
 
   test('the Agent choice shows each Agent\'s own mark — in its trigger, in place of the app\'s generic one, and at the start of every row of its open menu: one-colour masks for the four, Hermes\' picture — while the names, the tick, the keys and the names read aloud are as they were', async () => {

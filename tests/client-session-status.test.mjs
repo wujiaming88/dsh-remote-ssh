@@ -26,6 +26,7 @@ const cases = [
   ['waiting', 'future-interaction', 'warning', 'waiting'],
   ['error', undefined, 'error', 'error'],
   ['completed', undefined, 'done', 'completed'],
+  ['unknown', undefined, 'warning', 'unknown'],
 ];
 
 test('remote status mapping preserves waiting reasons and terminal distinctions', () => {
@@ -41,11 +42,12 @@ test('read completions and completions without a confirmed unread identity have 
   assert.equal(presentation(entry('completed',{completionUnread:true}),'remote').state,'done');
 });
 
-test('idle, stopped, disconnected and unknown states never leave an empty-circle placeholder',()=>{
-  for(const status of ['idle','stopped','disconnected','unknown','future-status']){
+test('idle, stopped, disconnected and future states never leave an empty-circle placeholder; an unknown report is stated',()=>{
+  for(const status of ['idle','stopped','disconnected','future-status']){
     assert.equal(presentation(entry(status),'remote'),null);
     assert.equal(presentation(entry(status,{completionUnread:true}),'remote'),null);
   }
+  assert.deepEqual(presentation(entry('unknown'),'remote'),{state:'warning',label:'sessionStatus.unknown'});
 });
 
 test('view acknowledgement removes the glyph entirely and the next unseen completion restores green',()=>{
@@ -69,7 +71,7 @@ test('local, unavailable and mismatched rows never borrow the selected remote st
 
 test('lost overview becomes unknown instead of retaining a spinner or claiming completion', () => {
   assert.equal(presentation(entry('running'), 'remote').state, 'ongoing');
-  assert.equal(presentation(entry('unknown', { waitingFor: 'permission' }), 'remote'), null);
+  assert.deepEqual(presentation(entry('unknown', { waitingFor: 'permission' }), 'remote'), { state: 'warning', label: 'sessionStatus.unknown' });
   // Authorization reset clears the entry rather than presenting unknown local rows.
   assert.equal(presentation(undefined, 'remote'), null);
 });

@@ -19,6 +19,9 @@ const event=(status='running',sessionId='remote-1')=>({type:'upsert',session:{se
 test('status entries contain only known metadata and never copy source payloads',()=>{
   assert.deepEqual(sessionStatusEntry({sessionId:'s',status:'waiting',waitingFor:'permission',prompt:'secret',error:'private',path:'/private'}),{sessionId:'s',status:'waiting',waitingFor:'permission'});
   assert.deepEqual(sessionStatusEntry({sessionId:'s',status:'invented',waitingFor:'permission'}),{sessionId:'s',status:'unknown'});
+  assert.deepEqual(sessionStatusEntry({sessionId:'s',status:'running',background:3}),{sessionId:'s',status:'running',background:3});
+  assert.deepEqual(sessionStatusEntry({sessionId:'s',status:'running',background:0}),{sessionId:'s',status:'running'});
+  assert.deepEqual(sessionStatusEntry({sessionId:'s',status:'running',background:'3'}),{sessionId:'s',status:'running'});
   assert.equal(sessionStatusEntry({status:'running'}),null);
 });
 test('one shared connection serves all rows and repeated start cannot create another stream',()=>{
@@ -33,6 +36,15 @@ test('identical upserts and heartbeats do not rerender rows; listeners unsubscri
   f.requests[0].receive(event());f.requests[0].receive({type:'heartbeat'});
   assert.equal(f.store.getSnapshot(),snapshot);assert.equal(changes,1);
   off();f.requests[0].receive(event('completed'));assert.equal(changes,1);f.store.dispose();
+});
+test('a changed Agent-reported background count rerenders the row',()=>{
+  const f=fixture();let changes=0;f.store.subscribe(()=>changes++);f.store.start();
+  f.requests[0].receive({type:'upsert',session:{sessionId:'remote-1',status:'running',background:1}});
+  assert.equal(f.store.getSnapshot().byId['remote-1'].background,1);
+  const before=changes;f.requests[0].receive({type:'upsert',session:{sessionId:'remote-1',status:'running',background:1}});
+  assert.equal(changes,before,'an identical background count does not rerender');
+  f.requests[0].receive({type:'upsert',session:{sessionId:'remote-1',status:'running',background:2}});
+  assert.equal(changes,before+1);assert.equal(f.store.getSnapshot().byId['remote-1'].background,2);f.store.dispose();
 });
 test('EOF marks known statuses unknown, reconnect snapshot replaces stale sessions',async()=>{
   const f=fixture();f.store.start();f.requests[0].receive(event());f.requests[0].resolve();await f.store.task;

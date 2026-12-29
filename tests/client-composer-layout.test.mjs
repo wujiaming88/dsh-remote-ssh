@@ -57,7 +57,17 @@ test('pure selector adapter preserves advertised config IDs, values and mode wit
   // Both seats are built in one place for every composer of the plugin: the conversation's own and a side chat's.
   assert.match(chat,/composerSeats\(configuration, action\)/);
   assert.match(seats,/onChange:\(configId,value\)=>action\('acpSetConfig',\{configId,value\}\)/);
-  assert.match(seats,/onChange:value=>action\('acpSetConfig',\{configId,value\}\)/);
+  assert.match(seats,/onChange:value=>action\('acpSetConfig',\{configId,value:boolean\?value==='true':value\}\)/);
+  const extras=composerConfiguration({configOptions:[
+    {id:'ultracode',name:'Ultracode',category:'model_config',type:'boolean',currentValue:true},
+    {id:'collaboration_mode',name:'Collaboration',category:'collaboration_mode',type:'select',currentValue:'plan',options:[{value:'plan',name:'Plan'},{name:'More',options:[{value:'default',name:'Default'}]}]},
+    {id:'unknown_type',name:'Unknown',type:'text',currentValue:'x'},
+    {id:'mode',name:'Mode',category:'mode',type:'select',currentValue:'plan',options:[{value:'plan',name:'Plan'}]}
+  ]},key=>key);
+  assert.deepEqual(extras.selectors.map(value=>({key:value.key,configId:value.configId,value:value.value,boolean:value.boolean||false,options:value.options})),[
+    {key:'config:ultracode',configId:'ultracode',value:'true',boolean:true,options:[{id:'true',label:'acp.on'},{id:'false',label:'acp.off'}]},
+    {key:'config:collaboration_mode',configId:'collaboration_mode',value:'plan',boolean:false,options:[{id:'plan',label:'Plan'},{id:'default',label:'Default'}]}
+  ]);
   assert.match(seats,/onChange:modeId=>action\('acpSetMode',\{modeId\}\)/);
 });
 test('Codex effort and Claude thought_level normalize into the same combined model seat',()=>{

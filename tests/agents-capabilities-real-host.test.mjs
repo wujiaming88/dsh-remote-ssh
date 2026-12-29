@@ -62,8 +62,9 @@ const ASKS_AT_START = {
   // Pi keeps its own policy: its built-in tools write inside the workspace and outside it without a question.
   pi: [{ label: 'inside', kind: 'inside', asks: false }, { label: 'outside', kind: 'outside', asks: false }],
   // TRAE CLI starts with no mode selected for it (its own policy) and asks before an edit inside the workspace and
-  // before one outside it alike: "Editing files", approve once or abort.
-  traecli: [{ label: 'inside', kind: 'inside', asks: true, editAsked: true }, { label: 'outside', kind: 'outside', asks: true, editAsked: true }],
+  // before one outside it alike. Depending on the tool the model picks, the question is about its edit tool or a
+  // shell command it chose beside it (seen on 2026-12-29); both are its own valid path, so no editAsked is fixed here.
+  traecli: [{ label: 'inside', kind: 'inside', asks: true }, { label: 'outside', kind: 'outside', asks: true }],
   // Hermes in its Default mode asks before an edit in most runs: "Approve edit: <path>", allow once or deny.
   // Hermes asked before the edit in most runs ("Approve edit: <path>") and made the same edit without a question in one:
   // whether it asks is its own choice; what is asked is the edit itself.

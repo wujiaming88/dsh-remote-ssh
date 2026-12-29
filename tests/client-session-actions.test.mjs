@@ -146,6 +146,33 @@ test('termination confirmation describes irreversible task cancellation and pres
  assert.match(source,/历史记录、SSH 配置和工作区文件会保留/);assert.match(source,/History, SSH configuration, and workspace files are retained/);
 });
 
+test('remote session menu deletes, reads native frames and shows Agent status through capability metadata',async t=>{
+ let f;f=fixture(t,async(method,args)=>{
+  if(method==='sessionActions')return{...f.metadata,remoteSessionId:'remote-1',canDeleteRemote:true,canReadNative:true,canAgentStatus:true};
+  if(method==='acpDeleteRemoteSession')return{ok:true};
+  if(method==='acpReadSession')return{ok:true,frames:[{sessionId:'remote-1',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'native hello'}}}]};
+  if(method==='acpAgentStatus')return{ok:true,supported:true,auth:{state:'authenticated',accounts:[{label:'Claude subscription',description:'OAuth token',active:true}]},providers:{providers:[{providerId:'main',current:{apiType:'anthropic',baseUrl:'https://api.anthropic.com'}}]},quota:{pools:[]},errors:{}};
+  return undefined;
+ });
+ const actions=await header(f);
+ for(const id of ['deleteRemote','readNative','agentStatus'])assert.ok(actions.find(action=>action.id===id),id);
+ actions.find(action=>action.id==='deleteRemote').run();
+ assert.equal(f.dialog().kind,'deleteRemote');
+ let rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
+ assert.equal(findNodes(rendered,'Modal')[0].props.title,'session.deleteRemoteTitle');
+ await f.props().submitAction();
+ assert.deepEqual(f.calls.find(call=>call.method==='acpDeleteRemoteSession').args,{sessionId:'remote',remoteSessionId:'remote-1'});
+ assert.equal(f.dialog(),null);assert.equal(f.toasts.at(-1)[0],'session.deletedRemote');
+ actions.find(action=>action.id==='readNative').run();await flush();
+ assert.equal(f.dialog().kind,'readNative');
+ rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
+ assert.ok(JSON.stringify(rendered).includes('native hello'));
+ actions.find(action=>action.id==='agentStatus').run();await flush();
+ rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
+ const serialized=JSON.stringify(rendered);
+ assert.ok(serialized.includes('authenticated'));assert.ok(serialized.includes('anthropic'));assert.ok(serialized.includes('session.agentStatusNoQuota'));
+});
+
 test('native remote click publishes a provisional dialog before metadata and repeated clicks reuse its identity',async t=>{
  const metadata=deferred();let f;f=fixture(t,method=>method==='sessionActions'?metadata.promise:undefined);
  const first=f.ctx.uiWorkspace.forkSession('remote');

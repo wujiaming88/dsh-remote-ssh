@@ -2,8 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough, Readable, Writable} from 'node:stream';
+import {mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {agent as agentV2, methods as methodsV2, ndJsonStream as ndJsonStreamV2} from '@agentclientprotocol/sdk/experimental/v2/unstable';
-import {AcpSession} from '../lib/acp.js';
+import * as sdkV1 from '@agentclientprotocol/sdk';
+import * as unstableV1 from '@agentclientprotocol/sdk/unstable';
+import {AcpSession, createAcpRuntime} from '../lib/acp.js';
 import {requestRemoteAcp} from '../lib/acp-transport.js';
 import {normalizeV2Initialize, normalizeV2ConfigOptions, normalizeV2Commands, normalizeV2SessionResponse, normalizeV2Update, v2PermissionRequest, v2ConfigValue} from '../lib/acp-v2.js';
 
@@ -172,8 +177,9 @@ test('forwards v2 state updates, streams tool chunks, and applies initial sessio
     {configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{value: 'read-only', name: 'Read-only'}, {value: 'workspace-write', name: 'Workspace'}, {value: 'agent-full-access', name: 'Full'}]}
   ];
   let current = options();
+  const promptParams = [];
   const agent = agentV2({name: 'codex-v2-test'})
-    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: '@agentclientprotocol/codex-acp', version: '2.18.0'}, capabilities: {session: {prompt: {embeddedContext: {}, image: {}}, mcp: {stdio: {}}, delete: {}, fork: {}, options: {}, title: {}, additionalDirectories: {}, systemPrompt: {}}, providers: {}, auth: {status: {}}, quota: {}}}))
+    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: '@agentclientprotocol/codex-acp', version: '2.18.0'}, capabilities: {session: {prompt: {embeddedContext: {}, image: {}}, mcp: {stdio: {}, http: {}}, delete: {}, fork: {}, options: {}, title: {}, additionalDirectories: {}, systemPrompt: {}}, providers: {}, auth: {status: {}}, quota: {}}}))
     .onRequest(methodsV2.agent.session.new, ({params}) => {
       created.push(params);
       const values = new Map((params.configOptions || []).map(option => [option.configId, option.value]));
@@ -186,7 +192,8 @@ test('forwards v2 state updates, streams tool chunks, and applies initial sessio
       current = options(params.configId === 'model' ? params.value : previous('model'), params.configId === 'reasoning_effort' ? params.value : previous('reasoning_effort'), params.configId === 'mode' ? params.value : previous('mode'));
       return {configOptions: current};
     })
-    .onRequest(methodsV2.agent.session.prompt, async ({client}) => {
+    .onRequest(methodsV2.agent.session.prompt, async ({params, client}) => {
+      promptParams.push(params);
       await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'state_update', state: 'running'}});
       await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'state_update', state: 'requires_action'}});
       await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'Bash', name: 'bash', kind: 'execute', status: 'in_progress'}});
@@ -200,7 +207,8 @@ test('forwards v2 state updates, streams tool chunks, and applies initial sessio
   const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
   t.after(() => connection.close());
   queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
-  const session = new AcpSession({profile, agent: 'codex', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 1000, permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow the rules.'});
+  const session = new AcpSession({profile, agent: 'codex', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 1000, permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow the rules.',
+    additionalDirectories: ['/extra'], mcpServers: [{name: 'm', type: 'http', url: 'https://example.test'}]});
   await session.start();
   assert.deepEqual(created[0].configOptions, [
     {configId: 'model', type: 'id', value: 'm2'},
@@ -208,6 +216,8 @@ test('forwards v2 state updates, streams tool chunks, and applies initial sessio
     {configId: 'mode', type: 'id', value: 'workspace-write'}
   ]);
   assert.deepEqual(created[0].systemPrompt, {mode: 'append', content: [{type: 'text', text: 'Follow the rules.'}]});
+  assert.deepEqual(created[0].additionalDirectories, ['/extra']);
+  assert.deepEqual(created[0].mcpServers, [{name: 'm', type: 'http', url: 'https://example.test'}]);
   assert.equal(session.config.model, 'm2');
   assert.equal(session.config.reasoningEffort, 'low');
   assert.equal(session.config.mode, 'workspace-write');
@@ -221,6 +231,8 @@ test('forwards v2 state updates, streams tool chunks, and applies initial sessio
   session.subscribe(event => events.push(event), {replay: false});
   const result = await session.prompt('hello');
   assert.equal(result.stopReason, 'end_turn');
+  assert.equal(typeof promptParams[0].idempotencyKey, 'string');
+  assert.deepEqual(await session.cancelRequest(), {ok: true, sent: false});
   const states = events.filter(event => event.type === 'state').map(event => event.state);
   assert.ok(states.includes('running'));
   assert.ok(states.includes('requires_action'));
@@ -253,7 +265,9 @@ test('runs v2 session/options, list and delete control requests without creating
   assert.deepEqual(seen[0], ['options', {cwd: '/canonical/remote'}]);
   const list = await requestRemoteAcp({profile, agent: 'claude', remotePath: '~/project', spawn, env: {}}, {method: 'session/list', useCwd: true});
   assert.deepEqual(list.sessions, [{sessionId: 's1', cwd: '/canonical/remote', title: 'One'}]);
-  assert.deepEqual(await requestRemoteAcp({profile, agent: 'codex', remotePath: '~/project', spawn, env: {}}, {method: 'session/delete', params: {sessionId: 's1'}}), {});
+  const deleted = await requestRemoteAcp({profile, agent: 'codex', remotePath: '~/project', spawn, env: {}}, {method: 'session/delete', params: {sessionId: 's1'}});
+  assert.equal(deleted.capabilities.protocolVersion, 2);
+  assert.equal(deleted.initialize.protocolVersion, 2);
   await assert.rejects(requestRemoteAcp({profile, agent: 'traecli', remotePath: '~/project', spawn, env: {}}, {method: 'session/options', useCwd: true}), {code: 'acp_v2_required'});
 });
 
@@ -285,7 +299,125 @@ test('steers a busy Claude v2 turn through another session/prompt and reports pr
   await tick();
   assert.deepEqual(await session.controller.steer('second', {priority: 'now'}), {outcome: 'injected'});
   assert.equal(prompts.length, 2);
+  assert.equal(typeof prompts[0].idempotencyKey, 'string');
+  assert.equal(typeof prompts[1].idempotencyKey, 'string');
+  assert.notEqual(prompts[0].idempotencyKey, prompts[1].idempotencyKey);
   assert.equal(prompts[1].prompt[0].text, 'second');
   assert.equal((await turn).stopReason, 'end_turn');
   await session.close();
+});
+
+test('v2 systemPrompt override, additional directories and MCP transports follow advertised capabilities', async t => {
+  async function start(capabilities, options) {
+    const child = fakeProcess(), created = [];
+    const agent = agentV2({name: 'caps-v2-test'})
+      .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: 'caps-test', version: '1'}, capabilities}))
+      .onRequest(methodsV2.agent.session.new, ({params}) => { created.push(params); return {sessionId: 'v2-caps', configOptions: [{configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{value: 'plan', name: 'Plan'}, {value: 'acceptEdits', name: 'Accept edits'}]}], availableCommands: []}; })
+      .onRequest(methodsV2.agent.session.setConfigOption, ({params}) => ({configOptions: [{configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: params.value, options: [{value: 'plan', name: 'Plan'}, {value: 'acceptEdits', name: 'Accept edits'}]}]}))
+      .onRequest(methodsV2.agent.session.close, () => ({}));
+    const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+    t.after(() => connection.close());
+    queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+    const session = new AcpSession({profile, agent: 'claude', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 1000, permission: 'plan', ...options});
+    await session.start();
+    return {session, created};
+  }
+  const ok = await start({session: {systemPrompt: {mode: {override: {}}}, additionalDirectories: {}, mcp: {http: {}, stdio: {}, acp: {}}}}, {
+    systemPrompt: 'Only this', systemPromptMode: 'override', additionalDirectories: ['/extra'], mcpServers: [{name: 'm', type: 'http', url: 'https://example.test'}]});
+  assert.deepEqual(ok.created[0].systemPrompt, {mode: 'override', content: [{type: 'text', text: 'Only this'}]});
+  assert.deepEqual(ok.created[0].additionalDirectories, ['/extra']);
+  assert.deepEqual(ok.created[0].mcpServers, [{name: 'm', type: 'http', url: 'https://example.test'}]);
+  await ok.session.close();
+  await assert.rejects(start({session: {systemPrompt: {}}}, {systemPrompt: 'Only', systemPromptMode: 'override'}), {code: 'system_prompt_override_unsupported'});
+  await assert.rejects(start({session: {}}, {additionalDirectories: ['/x']}), {code: 'additional_directories_unsupported'});
+  await assert.rejects(start({session: {}}, {mcpServers: [{name: 'm', type: 'http', url: 'https://e'}]}), {code: 'mcp_unsupported'});
+  await assert.rejects(start({session: {mcp: {stdio: {}}}}, {mcpServers: [{name: 'm', type: 'http', url: 'https://e'}]}), {code: 'mcp_transport_unsupported'});
+});
+
+test('cancelRequest sends $/cancel_request for the in-flight prompt and settles it as cancelled', async t => {
+  const child = fakeProcess();
+  let releaseHeld;
+  const agent = agentV2({name: 'cancel-request-test'})
+    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: 'cancel-test', version: '1'}, capabilities: {session: {}}}))
+    .onRequest(methodsV2.agent.session.new, () => ({sessionId: 'v2-cancel', configOptions: [{configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{value: 'plan', name: 'Plan'}, {value: 'acceptEdits', name: 'Accept edits'}]}], availableCommands: []}))
+    .onRequest(methodsV2.agent.session.setConfigOption, ({params}) => ({configOptions: [{configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: params.value, options: [{value: 'plan', name: 'Plan'}, {value: 'acceptEdits', name: 'Accept edits'}]}]}))
+    .onRequest(methodsV2.agent.session.prompt, () => new Promise(resolve => { releaseHeld = resolve; }))
+    .onRequest(methodsV2.agent.session.close, () => ({}));
+  const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+  t.after(() => { releaseHeld?.({messageId: 'late'}); connection.close(); });
+  queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+  const session = new AcpSession({profile, agent: 'claude', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 1000, permission: 'plan'});
+  await session.start();
+  assert.deepEqual(await session.cancelRequest(), {ok: true, sent: false});
+  const turn = session.prompt('held prompt');
+  await tick();
+  assert.deepEqual(await session.cancelRequest(), {ok: true, sent: true});
+  assert.equal((await turn).stopReason, 'cancelled');
+  assert.equal(session.status, 'ready');
+  await session.close();
+});
+
+test('v1 TRAE forwards its advertised systemPrompt, additionalDirectories, HTTP MCP and list control', async t => {
+  const created = [], listed = [];
+  const spawn = () => {
+    const child = fakeProcess();
+    const agent = unstableV1.agent()
+      .onRequest('initialize', () => ({protocolVersion: 1, agentCapabilities: {sessionCapabilities: {additionalDirectories: {}, systemPrompt: {}, list: {}, resume: {}, close: {}}, mcpCapabilities: {http: true}}}))
+      .onRequest('session/new', ({params}) => { created.push(params); return {sessionId: 'v1-trae', modes: {currentModeId: 'default', availableModes: [{id: 'default'}]}}; })
+      .onRequest('session/list', ({params}) => { listed.push(params); return {sessions: [{sessionId: 'older', cwd: '/canonical/remote', title: 'Older'}]}; })
+      .onRequest('session/set_mode', () => ({}))
+      .onRequest('session/close', () => ({}));
+    const connection = agent.connect(sdkV1.ndJsonStream(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+    t.after(() => connection.close());
+    queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+    return child;
+  };
+  const session = new AcpSession({profile, agent: 'traecli', remotePath: '~/project', cwd: '/does-not-exist', spawn, startTimeoutMs: 1000, permission: 'default',
+    systemPrompt: 'Rules', additionalDirectories: ['/extra'], mcpServers: [{name: 'm', type: 'http', url: 'https://example.test'}]});
+  await session.start();
+  assert.deepEqual(created[0].systemPrompt, {mode: 'append', content: [{type: 'text', text: 'Rules'}]});
+  assert.deepEqual(created[0].additionalDirectories, ['/extra']);
+  assert.deepEqual(created[0].mcpServers, [{name: 'm', type: 'http', url: 'https://example.test', headers: []}]);
+  await session.close();
+  const list = await requestRemoteAcp({profile, agent: 'traecli', remotePath: '~/project', spawn, env: {}}, {method: 'session/list', useCwd: true});
+  assert.equal(list.sessions[0].sessionId, 'older');
+  assert.equal(list.capabilities.protocolVersion, 1);
+  assert.deepEqual(listed[0], {cwd: '/canonical/remote'});
+  await assert.rejects(requestRemoteAcp({profile, agent: 'traecli', remotePath: '~/project', spawn, env: {}}, {method: 'session/delete', params: {sessionId: 'older'}}), {code: 'acp_v2_required'});
+  await assert.rejects(new AcpSession({profile, agent: 'traecli', remotePath: '~/project', cwd: '/does-not-exist', spawn, startTimeoutMs: 1000, permission: 'default',
+    mcpServers: [{name: 's', type: 'stdio', command: '/bin/echo'}]}).start(), {code: 'mcp_transport_unsupported'});
+});
+
+test('runtime exposes session status, providers/auth/quota, capabilities and sessionRead controls', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-acp-control-')), connections = [], seen = {list: [], read: []};
+  const spawn = () => {
+    const child = fakeProcess();
+    const agent = agentV2({name: 'runtime-control-test'})
+      .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: 'x', version: '1'}, capabilities: {session: {list: {}, status: {}, delete: {}}, providers: {}, auth: {status: {}}, quota: {}}, _meta: {sessionRead: {supported: true, subagents: {}}}}))
+      .onRequest(methodsV2.agent.session.list, ({params}) => { seen.list.push(params); return {sessions: [{sessionId: 's1', cwd: '/canonical/remote', title: 'One'}]}; })
+      .onRequest(methodsV2.agent.session.status, ({params}) => ({status: 'saved', state: 'idle', sessionId: params.sessionId}))
+      .onRequest(methodsV2.agent.providers.list, () => ({providers: [{providerId: 'main', supported: ['anthropic'], required: false, current: {apiType: 'anthropic', baseUrl: 'https://api.anthropic.com'}}]}))
+      .onRequest(methodsV2.agent.auth.status, () => ({state: 'authenticated', accounts: [{label: 'Claude subscription', description: 'OAuth token', active: true}]}))
+      .onRequest(methodsV2.agent.quota.status, () => ({pools: []}))
+      .onRequest('_session/read', params => params, async ({params, client}) => { seen.read.push(params); await client.notify('session/update', {sessionId: params.sessionId, update: {sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: {type: 'text', text: 'native hello'}}}); await new Promise(resolve => setImmediate(resolve)); return {cursor: null}; })
+      .onRequest(methodsV2.agent.session.delete, () => ({}));
+    connections.push(agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin))));
+    queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+    return child;
+  };
+  const runtime = createAcpRuntime({storePath: join(dir, 'sessions.json'), startTimeoutMs: 1000});
+  t.after(async () => { await runtime.shutdown(); for (const connection of connections) connection.close(); rmSync(dir, {recursive: true, force: true}); });
+  const base = {profile, agent: 'claude', remotePath: '~/project', remoteRuntimeDir: '~/.local/share/dsh-remote-acp/v1', spawn, env: {}};
+  const list = await runtime.sessionList({...base, cursor: 'c2'});
+  assert.equal(list.sessions[0].sessionId, 's1');
+  assert.deepEqual(seen.list[0], {cwd: '/canonical/remote', cursor: 'c2'});
+  assert.equal((await runtime.sessionStatus({...base, sessionId: 's1'})).status, 'saved');
+  assert.equal((await runtime.providers(base)).providers[0].providerId, 'main');
+  assert.equal((await runtime.authStatus(base)).state, 'authenticated');
+  assert.deepEqual((await runtime.quotaStatus(base)).pools, []);
+  assert.equal((await runtime.agentCapabilities(base)).capabilities.protocolVersion, 2);
+  const read = await runtime.readSession({...base, sessionId: 's1', filters: {subagents: 'full'}, subagentSessionId: 'child-1'});
+  assert.equal(read.frames[0].update.sessionUpdate, 'agent_message_chunk');
+  assert.deepEqual(seen.read[0], {sessionId: 's1', filters: {subagents: 'full'}, subagentSessionId: 'child-1'});
+  await runtime.sessionDelete({...base, sessionId: 's1'});
 });

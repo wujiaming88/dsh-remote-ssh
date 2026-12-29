@@ -10,6 +10,7 @@ export const messages = {
     'sessionStatus.elicitation': '远端等待回答',
     'sessionStatus.waiting': '远端等待用户操作',
     'sessionStatus.error': '远端会话出错',
+    'sessionStatus.unknown': '远端状态未知',
     'sessionStatus.completed': '远端已完成，尚未查看',
   },
   en: {
@@ -18,6 +19,7 @@ export const messages = {
     'sessionStatus.elicitation': 'Remote session waiting for an answer',
     'sessionStatus.waiting': 'Remote session waiting for user input',
     'sessionStatus.error': 'Remote session error',
+    'sessionStatus.unknown': 'Remote session status unknown',
     'sessionStatus.completed': 'Remote session completed, not yet viewed',
   },
 };
@@ -32,6 +34,7 @@ export function sessionStatusPresentation(entry, sessionId) {
         ? 'sessionStatus.elicitation' : 'sessionStatus.waiting' };
     case 'completed': return entry.completionUnread===true?{ state: 'done', label: 'sessionStatus.completed' }:null;
     case 'error': return { state: 'error', label: 'sessionStatus.error' };
+    case 'unknown': return { state: 'warning', label: 'sessionStatus.unknown' };
     // Quiet/unknown states have no decoration, not an empty-circle placeholder.
     // A disconnected overview is not proof that the remote turn failed.
     default: return null;

@@ -70,8 +70,10 @@ test('a state without a known mark draws the status alone, as it always did: the
   assert.equal(tree.type,'span');assert.equal(tree.props.role,'img');assert.equal(tree.props.title,'sessionStatus.running');assert.equal(tree.props['aria-label'],'sessionStatus.running');
   assert.equal(tree.props.className,undefined,'no box of a mark');
   assert.deepEqual(tree.children,[{type:StateDot,props:{state:'ongoing',className:'rssh-session-status-dot'},children:[]}]);
-  // And a quiet state draws nothing at all.
-  for(const status of ['idle','stopped','unknown','disconnected'])assert.equal(row(entry(status,'claude')).props.role,undefined,status);
+  // An unknown state is named and draws the warning mark; quiet states draw nothing at all.
+  const unknown=row(entry('unknown','claude'));assert.equal(unknown.props.role,'img');assert.equal(unknown.props['aria-label'],'sessionStatus.unknown');
+  assert.equal(unknown.children[1].props.state,'warning');
+  for(const status of ['idle','stopped','disconnected'])assert.equal(row(entry(status,'claude')).props.role,undefined,status);
 });
 
 test('the hover card of a row gets one line for the remote Session\u2019s state — the app\u2019s dot and the words the row\u2019s own mark stands for — and none while the remote Session is at rest',()=>{
@@ -85,8 +87,11 @@ test('the hover card of a row gets one line for the remote Session\u2019s state 
     const drawnLine=line({sessionId:'s',status,...extra});
     assert.deepEqual([drawnLine.children[0].props.state,drawnLine.children[1].children],[state,[label]],status);
   }
+  // An unknown state is stated in the card too.
+  const unknownLine=line({sessionId:'s',status:'unknown'});
+  assert.deepEqual([unknownLine.children[0].props.state,unknownLine.children[1].children],['warning',['sessionStatus.unknown']]);
   // At rest, as at the head of the row: nothing — no line, no dot, no word. Nor for a Session the Host has not confirmed.
-  for(const status of ['idle','stopped','unknown','disconnected'])assert.equal(line(entry(status)),null,status);
+  for(const status of ['idle','stopped','disconnected'])assert.equal(line(entry(status)),null,status);
   assert.equal(line({sessionId:'s',status:'completed'}),null,'a completion that was seen');
   assert.equal(line(entry('running','claude','other')),null,'an entry of another Session');
   assert.equal(line(undefined),null,'no entry');

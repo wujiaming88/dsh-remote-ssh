@@ -885,9 +885,9 @@ if (!installed || !uiDeps) {
       // Quiet again: the status goes, and the mark is as it was, unnamed.
       await said(statuses, { s: entry('s', 'idle', { agent: 'claude' }) });
       assert.equal(box.querySelector('.rssh-session-agent-dot'), null); assert.equal(box.getAttribute('role'), null); assert.equal(box.querySelector('.rssh-agent-mark'), mark);
-      // The overview losing its connection leaves the Agent\u2019s mark — the Host named it — and shows no state, as the store keeps the Agent and not the state.
+      // The overview losing its connection leaves the Agent\u2019s mark — the Host named it — and states that the state is unknown.
       await said(statuses, { s: entry('s', 'unknown', { agent: 'claude' }) });
-      assert.equal(box.querySelector('.rssh-session-agent-dot'), null); assert.ok(box.querySelector('.rssh-agent-mark'), 'the mark stays');
+      assert.equal(box.querySelector('.rssh-session-agent-dot').getAttribute('data-state'), 'warning'); assert.equal(box.getAttribute('aria-label'), '远端状态未知'); assert.ok(box.querySelector('.rssh-agent-mark'), 'the mark stays');
       // Nothing confirmed any more (the overview reset): nothing is drawn.
       await said(statuses, {});
       assert.equal(page.container.firstElementChild, null);

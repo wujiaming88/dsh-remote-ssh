@@ -28,6 +28,14 @@ export const messages={
     'session.forkStatusRunning':'分叉中','session.forkStatusRecovery':'待恢复','session.forkStatusRunningTitle':'分叉正在进行，点击查看进度','session.forkStatusRecoveryTitle':'分叉需要恢复，点击查看详情',
     'session.terminate':'结束远端会话','session.terminateTitle':'确认结束远端会话','session.terminateDescription':'这会终止当前任务、取消待处理审批，并永久关闭此远端会话。历史记录、SSH 配置和工作区文件会保留。此操作不可撤销；仅关闭窗口或归档不会结束远端任务。',
     'session.terminating':'正在确认远端会话结束…','session.terminated':'远端会话已结束，历史记录仍可查看','session.terminateFailed':'未能确认远端会话已结束。恢复信息已保留，请重连后核实。',
+    'session.deleteRemote':'删除远端会话','session.deleteRemoteTitle':'确认删除远端会话','session.deleteRemoteDescription':'这会永久删除 Agent 侧的远端会话记录。DSH 本地历史保留。活跃会话需先结束远端会话。',
+    'session.deletingRemote':'正在删除远端会话…','session.deletedRemote':'远端会话已删除','session.deleteRemoteFailed':'删除远端会话失败','session.deleteRemoteActive':'远端会话仍在运行，请先“结束远端会话”，再删除。',
+    'session.readNative':'查看原生会话记录','session.readNativeTitle':'Agent 原生会话记录','session.readNativeDescription':'读取 Agent 侧的原始会话帧，包括其原生子代理记录；不会修改当前 DSH 会话。',
+    'session.readNativeLoading':'正在读取原生会话记录…','session.readNativeFailed':'读取原生会话记录失败','session.readNativeEmpty':'没有读取到记录。',
+    'session.agentStatus':'Agent 状态','session.agentStatusTitle':'Agent 状态','session.agentStatusDescription':'读取 Agent 报告的 providers、认证与配额状态；不会修改会话。',
+    'session.agentStatusLoading':'正在读取 Agent 状态…','session.agentStatusFailed':'读取 Agent 状态失败','session.agentStatusUnsupported':'该 Agent 不提供 providers、认证或配额状态。',
+    'session.agentStatusAuth':'认证','session.agentStatusProviders':'Providers','session.agentStatusQuota':'配额','session.agentStatusNoQuota':'未报告配额池。','session.agentStatusPartial':'部分状态不可用：{keys}',
+    'session.agentStatusAuthExpired':'Agent 认证未完成或已过期，请先重新登录该 Agent。',
   },
   en:{
     'session.viewSync':'View synchronization','session.renameUnsynced':'Rename (remote unsynced)','session.rename':'Rename','session.pin':'Pin','session.unpin':'Unpin',
@@ -53,6 +61,14 @@ export const messages={
     'session.forkStatusRunning':'Forking','session.forkStatusRecovery':'Recovery needed','session.forkStatusRunningTitle':'Fork in progress; click to view progress','session.forkStatusRecoveryTitle':'Fork needs recovery; click to view details',
     'session.terminate':'End remote session','session.terminateTitle':'Confirm ending the remote session','session.terminateDescription':'This terminates the current task, cancels pending approvals, and permanently closes this remote session. History, SSH configuration, and workspace files are retained. This cannot be undone; closing a window or archiving does not end the remote task.',
     'session.terminating':'Confirming remote termination…','session.terminated':'Remote session ended; its history remains readable','session.terminateFailed':'Remote termination could not be confirmed. Recovery information is retained; reconnect and check again.',
+    'session.deleteRemote':'Delete remote session','session.deleteRemoteTitle':'Confirm deleting the remote session','session.deleteRemoteDescription':'This permanently deletes the Agent-side remote session record. DSH local history is retained. An active session must be ended first.',
+    'session.deletingRemote':'Deleting remote session…','session.deletedRemote':'Remote session deleted','session.deleteRemoteFailed':'Remote session deletion failed','session.deleteRemoteActive':'The remote session is still running. End the remote session first, then delete it.',
+    'session.readNative':'View native session record','session.readNativeTitle':'Agent native session record','session.readNativeDescription':'Reads raw session frames from the Agent, including native subagent records, without modifying the current DSH session.',
+    'session.readNativeLoading':'Loading native session record…','session.readNativeFailed':'Could not read the native session record','session.readNativeEmpty':'No frames were returned.',
+    'session.agentStatus':'Agent status','session.agentStatusTitle':'Agent status','session.agentStatusDescription':'Reads the providers, authentication and quota status the Agent reports; it does not modify the session.',
+    'session.agentStatusLoading':'Loading Agent status…','session.agentStatusFailed':'Could not read Agent status','session.agentStatusUnsupported':'This Agent does not provide providers, authentication or quota status.',
+    'session.agentStatusAuth':'Authentication','session.agentStatusProviders':'Providers','session.agentStatusQuota':'Quota','session.agentStatusNoQuota':'No quota pools reported.','session.agentStatusPartial':'Some status unavailable: {keys}',
+    'session.agentStatusAuthExpired':'The Agent is not authenticated or its credentials have expired. Sign in to the Agent first.',
   },
 };
 
@@ -73,26 +89,51 @@ function ActionsDialog(props) {
   const [title,setTitle]=React.useState('');
   React.useEffect(()=>{setTitle(dialog?.title||'');},[dialog?.key]);
   if(!dialog)return null;
-  const fork=dialog.kind==='fork',terminate=dialog.kind==='terminate';
+  const fork=dialog.kind==='fork',terminate=dialog.kind==='terminate',remove=dialog.kind==='deleteRemote',native=dialog.kind==='readNative',agentStatus=dialog.kind==='agentStatus';
   const operation=fork?dialog.operation:null;
   const completed=fork&&(operation?.runState==='completed'||operation?.phase==='completed');
   const unknown=fork&&!!operation&&!completed&&operation.runState!=='running'&&!operation.recoverable;
   const recovery=fork&&!!operation&&!completed&&!dialog.busy&&operation.recoverable;
   const presentation=fork?forkPresentation(operation,dialog.busy):null;
-  const canSubmit=terminate ? !dialog.busy&&dialog.metadata.canClose===true : fork
+  const canSubmit=native||agentStatus ? false : remove ? !dialog.busy : terminate ? !dialog.busy&&dialog.metadata.canClose===true : fork
     ? !dialog.busy&&!dialog.metadata.pending&&!dialog.metadata.archived&&(!unknown||dialog.allowNew)&&(dialog.metadata.canFork||operation?.recoverable)
     : !dialog.busy&&title.trim().length>0;
   const operationError=operation?.error?formatError(operation,String(operation.runState||operation.phase||'fork')):'';
-  return h(ui.Modal,{open:true,title:t(terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
+  const agentStatusLines=result=>{
+    if(!result?.ok)return [t('session.agentStatusFailed')+': '+formatError(result)];
+    if(result.supported===false)return [t('session.agentStatusUnsupported')];
+    const lines=[];
+    if(result.auth){const accounts=Array.isArray(result.auth.accounts)?result.auth.accounts:[];
+      lines.push(t('session.agentStatusAuth')+': '+[String(result.auth.state||''),...accounts.map(account=>[account.label,account.description,account.active?'✓':''].filter(Boolean).join(' · '))].filter(Boolean).join(' · '));
+      if(String(result.auth.state||'')==='unauthenticated')lines.push(t('session.agentStatusAuthExpired'));}
+    if(result.providers){const providers=Array.isArray(result.providers.providers)?result.providers.providers:[];
+      lines.push(t('session.agentStatusProviders')+': '+providers.map(provider=>[provider.providerId,provider.current?.apiType,provider.current?.baseUrl].filter(Boolean).join(' · ')).filter(Boolean).join(' | '));}
+    if(result.quota){const pools=Array.isArray(result.quota.pools)?result.quota.pools:[];
+      lines.push(t('session.agentStatusQuota')+': '+(pools.length?pools.map(pool=>{const meters=(Array.isArray(pool.meters)?pool.meters:[]).map(meter=>{const amount=meter.usedPercent!=null?`${meter.usedPercent}%`:[meter.used,meter.limit,meter.remaining].filter(value=>value!=null).join('/');return [meter.label||meter.meterId,amount].filter(Boolean).join(' ');}).join(' · ');return [pool.label||pool.poolId,pool.state,meters].filter(Boolean).join(' · ');}).join(' | '):t('session.agentStatusNoQuota')));}
+    const errors=Object.entries(result.errors||{});if(errors.length)lines.push(t('session.agentStatusPartial',{keys:errors.map(([key,value])=>`${key}: ${value}`).join(', ')}));
+    return lines;
+  };
+  return h(ui.Modal,{open:true,title:t(agentStatus?'session.agentStatusTitle':native?'session.readNativeTitle':remove?'session.deleteRemoteTitle':terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
     onClose:()=>props.dismissAction(),
     footer:h(React.Fragment,null,
       h(ui.Button,{variant:'outline',onClick:props.dismissAction},t('session.close')),
-      completed?h(ui.Button,{variant:'primary',disabled:!operation?.sessionId,onClick:()=>props.openFork()},t('session.openFork')):
+      native||agentStatus?null:completed?h(ui.Button,{variant:'primary',disabled:!operation?.sessionId,onClick:()=>props.openFork()},t('session.openFork')):
       h(ui.Button,{variant:'primary',disabled:!canSubmit,onClick:()=>props.submitAction(title)},
-        t(terminate?(dialog.busy?'session.terminating':'session.terminate'):dialog.busy?(fork?'session.forking':'session.renaming'):fork?(operation?.recoverable?'session.recoverFork':'session.fork'):'session.save')))},
+        t(remove?(dialog.busy?'session.deletingRemote':'session.deleteRemote'):terminate?(dialog.busy?'session.terminating':'session.terminate'):dialog.busy?(fork?'session.forking':'session.renaming'):fork?(operation?.recoverable?'session.recoverFork':'session.fork'):'session.save')))},
     h('div',{className:'rssh-session-action-dialog'},
       h('strong',null,dialog.title),
-      terminate?h('p',{role:'alert'},t('session.terminateDescription')):fork?h('p',null,t('session.forkDescription')):h('label',null,t('session.title'),h(ui.Input,{value:title,disabled:dialog.busy,'data-modal-autofocus':'true',onChange:event=>setTitle(event.target.value),onKeyDown:event=>{
+      agentStatus?h(React.Fragment,null,
+        h('p',null,t('session.agentStatusDescription')),
+        dialog.loading?h('p',{role:'status'},t('session.agentStatusLoading')):null,
+        dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,
+        !dialog.loading&&!dialog.error&&dialog.agentStatus?agentStatusLines(dialog.agentStatus).map((line,index)=>h('p',{key:index},line)):null):native?h(React.Fragment,null,
+        h('p',null,t('session.readNativeDescription')),
+        dialog.loading?h('p',{role:'status'},t('session.readNativeLoading')):null,
+        dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,
+        !dialog.loading&&!dialog.error?h('div',{className:'rssh-native-frames'},(dialog.native?.frames||[]).slice(0,300).map((frame,index)=>{
+          const update=frame?.update||{};const text=update.content?.type==='text'?String(update.content.text||''):'';
+          return h('div',{className:'rssh-native-frame',key:index},h('span',{className:'rssh-native-frame-kind'},String(update.sessionUpdate||'')),text?h('span',{className:'rssh-native-frame-text'},text):null);
+        }),!(dialog.native?.frames||[]).length?h('p',null,t('session.readNativeEmpty')):null):null):remove?h('p',{role:'alert'},t('session.deleteRemoteDescription')):terminate?h('p',{role:'alert'},t('session.terminateDescription')):fork?h('p',null,t('session.forkDescription')):h('label',null,t('session.title'),h(ui.Input,{value:title,disabled:dialog.busy,'data-modal-autofocus':'true',onChange:event=>setTitle(event.target.value),onKeyDown:event=>{
         if(event.key==='Enter'&&!event.isComposing&&!event.nativeEvent?.isComposing&&canSubmit){event.preventDefault();props.submitAction(title);}
       }})),
       fork&&dialog.metadata.pending?h('p',{role:'status'},t('session.forkPreparing')):null,
@@ -212,6 +253,24 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     publish({key:crypto.randomUUID(),kind,sessionId:metadata.sessionId,title:metadata.title||'',metadata,
       operation:null,operationId:crypto.randomUUID(),allowNew:false,busy:false,syncStatus:metadata.titleSync?.status,error:kind==='rename'?syncMessage(metadata.titleSync):''});
   }
+  function openNativeRead(metadata) {
+    const key=crypto.randomUUID();
+    publish({key,kind:'readNative',sessionId:metadata.sessionId,title:metadata.title||'',metadata,loading:true,error:'',native:null});
+    api('acpReadSession',{sessionId:metadata.sessionId,remoteSessionId:metadata.remoteSessionId}).then(result=>{
+      if(disposed||current?.key!==key)return;
+      if(!result?.ok){publish({...current,loading:false,error:t('session.readNativeFailed')+': '+formatError(result)});return;}
+      publish({...current,loading:false,error:'',native:result});
+    },error=>{if(!disposed&&current?.key===key)publish({...current,loading:false,error:t('session.readNativeFailed')+': '+String(error?.message||error)});});
+  }
+  function openAgentStatus(metadata) {
+    const key=crypto.randomUUID();
+    publish({key,kind:'agentStatus',sessionId:metadata.sessionId,title:metadata.title||'',metadata,loading:true,error:'',agentStatus:null});
+    api('acpAgentStatus',{sessionId:metadata.sessionId,agent:metadata.agent||undefined}).then(result=>{
+      if(disposed||current?.key!==key)return;
+      if(!result?.ok){publish({...current,loading:false,error:t('session.agentStatusFailed')+': '+formatError(result)});return;}
+      publish({...current,loading:false,error:'',agentStatus:result});
+    },error=>{if(!disposed&&current?.key===key)publish({...current,loading:false,error:t('session.agentStatusFailed')+': '+String(error?.message||error)});});
+  }
   function notifyForkError(task,message) {
     if(current?.kind==='fork'&&current.key===task.key)return;
     ctx.contextMenus.notify(message,false,{label:t('session.fork'),failureLabel:t('session.forkFailed'),run:()=>{if(!disposed)reopenForkStatus(task.sourceSessionId);}});
@@ -286,6 +345,15 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
   async function submit(title) {
     const dialog=current;if(!dialog||dialog.busy)return;
     if(dialog.kind==='fork')return startFork(forkTasks.get(dialog.operationId));
+    if(dialog.kind==='deleteRemote'){
+      publish({...dialog,busy:true,error:''});
+      let result;
+      try{result=await api('acpDeleteRemoteSession',{sessionId:dialog.sessionId,remoteSessionId:dialog.metadata.remoteSessionId});}
+      catch(error){result={ok:false,error:String(error?.message||error)};}
+      if(disposed||current?.key!==dialog.key)return;
+      if(!result?.ok){publish({...current,busy:false,error:(result?.code==='session_active'?t('session.deleteRemoteActive')+' ':'')+formatError(result)});return;}
+      publish(null);ctx.contextMenus.notify(t('session.deletedRemote'),true);return;
+    }
     if(dialog.kind==='terminate'&&dialog.metadata.canClose!==true)return;
     if(dialog.kind==='rename'&&!title.trim()){publish({...dialog,error:t('session.nameRequired')});return;}
     publish({...dialog,busy:true,error:''});
@@ -356,6 +424,9 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
         {id:'rename',label:t(metadata.titleSync&&['failed','unknown'].includes(metadata.titleSync.status)?'session.renameUnsynced':'session.rename'),icon:{key:'workspace.rename'},commandId:'session.rename',disabled:metadata.closed===true,run:()=>openDialog('rename',metadata),failureLabel:t('session.renameFailed')},
         {id:'fork',label:t('session.fork'),icon:{key:'workspace.fork'},disabled:metadata.archived===true||!metadata.canFork&&!metadata.activeForkOperation&&!metadata.forkOperation?.recoverable,
           run:()=>openDialog('fork',metadata),failureLabel:t('session.forkFailed')},
+        ...(metadata.canDeleteRemote===true?[{id:'deleteRemote',label:t('session.deleteRemote'),disabled:!metadata.remoteSessionId,run:()=>openDialog('deleteRemote',metadata),failureLabel:t('session.deleteRemoteFailed')}]:[]),
+        ...(metadata.canReadNative===true&&metadata.remoteSessionId?[{id:'readNative',label:t('session.readNative'),run:()=>openNativeRead(metadata),failureLabel:t('session.readNativeFailed')}]:[]),
+        ...(metadata.canAgentStatus===true?[{id:'agentStatus',label:t('session.agentStatus'),run:()=>openAgentStatus(metadata),failureLabel:t('session.agentStatusFailed')}]:[]),
       ];
     }}));
   ctx.effect(()=>ctx.contextMenus.register({id:'remote-session.terminate',target:'sessionHeader',order:700,observe,

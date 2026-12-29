@@ -6,6 +6,41 @@
 // each mode is shown under the mode's name, as it reports it, with one plain
 // notice under the choices saying what the modes cover. For every other Agent
 // the menu reads as before: the names it reports and nothing else.
+function flattenOptions(options) {
+  const out = [];
+  for (const item of Array.isArray(options) ? options : []) {
+    if (!item || typeof item !== 'object') continue;
+    if (Array.isArray(item.options)) {
+      for (const entry of item.options) if (entry && entry.value !== undefined) out.push({ value: String(entry.value), name: String(entry.name || entry.value) });
+    } else if (item.value !== undefined) out.push({ value: String(item.value), name: String(item.name || item.value) });
+  }
+  return out;
+}
+
+// Model, reasoning and permission mode have their own seats (or are mapped by
+// the Host's permission selector). Every other advertised config option is
+// shown beside them as it is: a boolean as On/Off, a select as its own choices.
+const RESERVED_CONFIG_IDS = new Set(['model', 'effort', 'thought_level', 'reasoning_effort', 'mode', 'permission_mode']);
+const RESERVED_CATEGORIES = new Set(['model', 'thought_level', 'mode']);
+function extraConfigSelectors(config, t, locked) {
+  const options = Array.isArray(config.configOptions) ? config.configOptions : [];
+  return options.flatMap(option => {
+    const id = String(option?.id ?? option?.configId ?? '');
+    if (!id || RESERVED_CONFIG_IDS.has(id) || RESERVED_CATEGORIES.has(option?.category)) return [];
+    const label = String(option.name || option.title || id);
+    if (option.type === 'boolean') {
+      return [{ key: 'config:' + id, configId: id, label, boolean: true,
+        value: String(option.currentValue === true), disabled: locked,
+        options: [{ id: 'true', label: t('acp.on') }, { id: 'false', label: t('acp.off') }] }];
+    }
+    if (option.type === 'select') {
+      const choices = flattenOptions(option.options).map(entry => ({ id: entry.value, label: entry.name || entry.value }));
+      if (!choices.length) return [];
+      return [{ key: 'config:' + id, configId: id, label, value: String(option.currentValue ?? ''), disabled: locked, options: choices }];
+    }
+    return [];
+  });
+}
 export function composerConfiguration(config = {}, t, locked = false, resolvedModel = null, editsOnly = false) {
   const values = ['models', 'reasoning'].flatMap(name => {
     const value = config[name];
@@ -26,5 +61,5 @@ export function composerConfiguration(config = {}, t, locked = false, resolvedMo
     // category `mode`, has no second switch here — no control is made from that option.
     ...(editsOnly ? {note: t('session.setup.modeScopeEdits')} : {}),
   } : null;
-  return {selectors, permission, modelSelection};
+  return {selectors: [...selectors, ...extraConfigSelectors(config, t, locked)], permission, modelSelection};
 }

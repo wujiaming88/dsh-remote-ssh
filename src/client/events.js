@@ -319,7 +319,7 @@ function reduceReplayEvent(previous, event, context) {
     }
     case 'state': {
       const value = typeof event.state === 'object' ? event.state?.state : event.state;
-      const running = ['running', 'working', 'requires_action', 'requires-action'].includes(value) ? true : value === 'idle' ? false : state.running;
+      const running = ['running', 'working', 'requires_action', 'requires-action'].includes(value) ? true : ['idle', 'unknown'].includes(value) ? false : state.running;
       return { ...state, running: rootEvent&&event.inherited!==true ? running : state.running,
         items: upsert(value === 'idle' ? finishThoughts(items,event) : items, item => item.type === 'state' && item.sessionId === event.sessionId,
           item => ({ ...event, key: item?.key || key, type: 'state' })) };

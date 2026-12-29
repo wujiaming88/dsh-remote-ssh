@@ -64,6 +64,7 @@ export function headerStatus(entry, sessionId) {
     // proof that a turn failed.
     case 'disconnected': return mark(null, 'header.status.disconnected', 'close');
     case 'stopped': return mark(null, 'header.status.stopped', 'stop');
+    case 'unknown': return mark(null, 'header.status.unknown', 'warning');
     default: return null;
   }
 }
@@ -295,6 +296,7 @@ export const headerMessages = {
   zh: {
     'header.status.running': '运行中', 'header.status.permission': '等待确认', 'header.status.input': '等待输入', 'header.status.waiting': '等待中',
     'header.status.completed': '已完成', 'header.status.error': '出错', 'header.status.disconnected': '未连接', 'header.status.stopped': '已停止',
+    'header.status.unknown': '状态未知',
     'header.subagents': '{count} 个子 Agent', 'header.subagentsOne': '1 个子 Agent',
     'header.backgroundTasks': '{count} 个后台任务', 'header.backgroundTasksOne': '1 个后台任务',
     'header.runningList': '运行中：{names}', 'header.nameSeparator': '、',
@@ -309,6 +311,7 @@ export const headerMessages = {
   en: {
     'header.status.running': 'Running', 'header.status.permission': 'Waiting for approval', 'header.status.input': 'Waiting for input', 'header.status.waiting': 'Waiting',
     'header.status.completed': 'Completed', 'header.status.error': 'Error', 'header.status.disconnected': 'Not connected', 'header.status.stopped': 'Stopped',
+    'header.status.unknown': 'Status unknown',
     'header.subagents': '{count} sub-agents', 'header.subagentsOne': '1 sub-agent',
     'header.backgroundTasks': '{count} background tasks', 'header.backgroundTasksOne': '1 background task',
     'header.runningList': 'Running: {names}', 'header.nameSeparator': ', ',

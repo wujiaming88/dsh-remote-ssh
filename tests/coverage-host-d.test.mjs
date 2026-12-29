@@ -228,7 +228,7 @@ if (!installed) {
       // Promoted into the running turn: the Agent is steered with it, and it leaves the queue.
       const promoted = await f.post('acpPromoteQueued', { ...base, targetRequestId: 'r2' });
       assert.deepEqual([promoted.ok, promoted.promoted, promoted.outcome, promoted.steering, promoted.session.queuedMessages], [true, true, 'injected', true, []]);
-      assert.deepEqual(f.agent.latest().calls.steers, [{ blocks: [{ type: 'text', text: 'second, edited' }], options: { priority: 'now' } }]);
+      assert.deepEqual(f.agent.latest().calls.steers, [{ blocks: [{ type: 'text', text: 'second, edited' }], options: { priority: 'now', idempotencyKey: 'r2' } }]);
       const started = await f.post('acpRemoveQueued', { ...base, targetRequestId: 'r2' });
       assert.deepEqual([started.ok, started.error.code], [false, 'queue_already_started']);
       // Access revoked while a request was being prepared is refused at submission, each by the step it was waiting for.
