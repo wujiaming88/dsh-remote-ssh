@@ -1225,11 +1225,55 @@ button.rssh-stat-pill { cursor: pointer; }
   margin: 0;
   line-height: 1.5;
 }
-.rssh-native-frames { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow: auto; padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
-.rssh-native-frame { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; border-bottom: 1px solid var(--dsw-alias-border-l1); }
-.rssh-native-frame:last-child { border-bottom: 0; }
-.rssh-native-frame-kind { font-size: 11px; color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code, ui-monospace, monospace); }
-.rssh-native-frame-text { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-primary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rssh-native-modal.rssh-native-record-modal { width: min(780px, calc(100vw - 32px)); max-width: 780px; }
+.rssh-native-record { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rssh-native-record-head { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rssh-native-record-identity { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.rssh-native-record-title { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.rssh-native-record-id { min-width: 0; max-width: 100%; font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rssh-native-record-stats { display: flex; flex-wrap: wrap; gap: 6px; }
+.rssh-native-stat { padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.rssh-native-record-description { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.rssh-native-record-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.rssh-native-record-state { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
+.rssh-native-empty { display: flex; align-items: center; justify-content: center; min-height: 120px; padding: 24px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); color: var(--dsw-alias-label-tertiary); font-size: 13px; text-align: center; }
+.rssh-native-frames { display: flex; flex-direction: column; max-height: min(54vh, 560px); overflow: auto; margin: 0; padding: 2px 12px; list-style: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
+.rssh-native-entry-item { min-width: 0; padding: 10px 0; }
+.rssh-native-entry-item + .rssh-native-entry-item { border-top: 1px solid var(--dsw-alias-border-l1); }
+.rssh-native-entry { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rssh-native-entry-summary { display: flex; flex-direction: column; gap: 4px; min-width: 0; cursor: pointer; list-style: none; }
+.rssh-native-entry-summary::-webkit-details-marker { display: none; }
+.rssh-native-entry-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.rssh-native-entry-chevron { flex: none; color: var(--dsw-alias-label-tertiary); transition: transform 120ms ease; }
+.rssh-native-entry[open] > .rssh-native-entry-summary .rssh-native-entry-chevron { transform: rotate(90deg); }
+.rssh-native-entry-label { display: inline-flex; align-items: center; gap: 5px; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; font-weight: 500; }
+.rssh-native-entry-label > svg { flex: none; color: var(--dsw-alias-label-secondary); }
+.rssh-native-entry-meta { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.rssh-native-entry-type { margin-left: auto; max-width: 55%; padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 10px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rssh-native-badge { padding: 1px 6px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 10px; line-height: 16px; white-space: nowrap; }
+.rssh-native-status { padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 10px; line-height: 16px; white-space: nowrap; }
+.rssh-native-status[data-status="completed"], .rssh-native-status[data-status="in_progress"] { color: var(--dsw-alias-state-business-primary, var(--dsw-alias-label-secondary)); }
+.rssh-native-status[data-status="failed"] { color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-secondary)); }
+.rssh-native-entry-preview { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rssh-native-entry-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 2px 0 0 20px; }
+.rssh-native-entry-text { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rssh-native-entry-muted { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 20px; }
+.rssh-native-entry-empty { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.rssh-native-tool-title { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.rssh-native-tool-kind { color: var(--dsw-alias-label-tertiary); font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 11px; line-height: 16px; }
+.rssh-native-plan { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.rssh-native-plan li { display: flex; align-items: flex-start; gap: 8px; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; }
+.rssh-native-plan-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rssh-native-entry-raw { min-width: 0; }
+.rssh-native-entry-raw > summary { cursor: pointer; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
+.rssh-native-json { margin: 6px 0 0; padding: 8px 10px; max-height: 240px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 11px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .rssh-native-modal.rssh-native-record-modal { width: calc(100vw - 24px); max-width: calc(100vw - 24px); }
+  .rssh-native-record-modal .rssh-native-modal-header, .rssh-native-record-modal .rssh-native-modal-body, .rssh-native-record-modal .rssh-native-modal-footer { padding-left: 16px; padding-right: 16px; }
+  .rssh-native-frames { max-height: 50vh; padding: 2px 10px; }
+  .rssh-native-entry-type { max-width: 45%; }
+}
+@media (prefers-reduced-motion: reduce) { .rssh-native-entry-chevron { transition: none; } }
 .ra-acp-suggestions {
   display: flex;
   flex-wrap: wrap;
