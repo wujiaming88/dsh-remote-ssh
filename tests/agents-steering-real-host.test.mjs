@@ -56,7 +56,7 @@ const MEASURED = {
     takes: { text: 'injected', textResource: 'injected', pngBlob: 'injected', textBlob: 'injected', pdfBlob: 'injected' }, poisonedAfter: null },
   codex: { steering: true, priorities: [], list: true, title: true, auto: false, boundary: null, refused: ['textBlob', 'pdfBlob'],
     takes: { text: 'injected', textResource: 'injected', pngBlob: 'injected', textBlob: 'injected', pdfBlob: 'injected' }, poisonedAfter: null },
-  pi: { steering: true, priorities: ['later'], list: false, title: false, auto: true, boundary: 'after_tool_completed', refused: ['textResource', 'pngBlob', 'textBlob', 'pdfBlob'],
+  pi: { steering: true, priorities: ['later'], list: false, title: true, auto: true, boundary: 'after_tool_completed', refused: ['textResource', 'pngBlob', 'textBlob', 'pdfBlob'],
     takes: { text: 'injected', textResource: 'injected', pngBlob: 'unsupported_content', textBlob: 'unsupported_content', pdfBlob: 'unsupported_content' }, poisonedAfter: null },
   // TRAE CLI takes an image blob at the protocol level and then fails in its model (3003), after which the Session
   // refuses every later turn (measured before the Host refused it). The Host now refuses every embedded blob for it
