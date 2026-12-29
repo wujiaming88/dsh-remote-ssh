@@ -25,17 +25,21 @@ export function useT() {
 
 
 // `note`, when there is one, is a plain sentence drawn as the last row of the open menu, under the choices; it is not a choice.
-export function Select({ label, value, options, onChange, disabled, icon, className = '', align = 'end', note }) {
+export function Select({ label, value, options, onChange, disabled, icon, className = '', align = 'end', note, showLabel = false }) {
   const [open, setOpen] = React.useState(false);
   const selected = options.find(option => option.id === value);
+  const selectedLabel = selected?.label || value || '';
+  const shown = showLabel ? `${label}: ${selectedLabel}` : (selected?.label || value || label);
+  const title = note ? `${label}: ${selectedLabel} — ${note}` : `${label}: ${selectedLabel}`;
+  const menuOptions = options.map(option => option.menuLabel ? { ...option, label: option.menuLabel } : option);
   return h(ui.Menu, {
-    open, items: note ? [...options, {id: '__note-rule', type: 'separator'}, {id: '__note', type: 'note', label: note}] : options, selectedId: value, align,
+    open, items: note ? [...menuOptions, {id: '__note-rule', type: 'separator'}, {id: '__note', type: 'note', label: note}] : menuOptions, selectedId: value, align,
     onClose: () => setOpen(false),
     onSelect: id => { setOpen(false); onChange(id); },
     anchor: h(ui.Button, { variant: 'ghost', size: 'sm', disabled,
-      className: `rssh-selector ${className}`.trim(), 'aria-label': `${label}: ${selected?.label || value || ''}`,
-      title: `${label}: ${selected?.label || value || ''}`, onClick: () => setOpen(current => !current) },
-    icon, h('span', {className:'rssh-selector-label'}, selected?.label || value || label), h(ui.IconChevronDownOutlineRegular, { size: 14 })),
+      className: `rssh-selector ${className}`.trim(), 'aria-label': `${label}: ${selectedLabel}`,
+      title, onClick: () => setOpen(current => !current) },
+    icon, h('span', {className:'rssh-selector-label'}, shown), h(ui.IconChevronDownOutlineRegular, { size: 14 })),
   });
 }
 // The mark of an entry: a folder — closed when the tree shows it closed, otherwise open — or the type of the file.

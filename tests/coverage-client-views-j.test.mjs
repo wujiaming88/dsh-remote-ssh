@@ -91,7 +91,7 @@ if (!installed || !uiDeps) {
   const { createRoot } = await import('react-dom/client');
   // `act` comes from React itself (DSH 0.3.0 runs React 19, under which react-dom/test-utils is deprecated; React 18.3 exports it too).
   const { act } = await import('react');
-  const { ui, locale } = await import('../src/client/shared.js');
+  const { ui, locale, Select } = await import('../src/client/shared.js');
   const { messages: workspaceMessages } = await import('../src/client/workspaces.js');
   const { messages: setupMessages } = await import('../src/client/session-setup.js');
   const { messages: usageMessages } = await import('../src/client/usage.js');
@@ -367,6 +367,21 @@ if (!installed || !uiDeps) {
       await clickOn(page.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend').at(-1).backend, { type: 'claude', permission: 'acceptEdits', systemPrompt: 'Only this',
         systemPromptMode: 'override', additionalDirectories: ['/ok'], mcpServers: [{ name: 'm', type: 'http', url: 'https://e' }] });
+    } finally { await page.unmount(); }
+  });
+
+  test('a labeled config Select names the option and explains it', async () => {
+    const page = await mount(Select, { label: 'Collaboration mode', value: 'plan', showLabel: true,
+      note: 'How Codex collaborates for subsequent turns', onChange: () => {},
+      options: [{ id: 'default', label: 'Default' }, { id: 'plan', label: 'Plan', menuLabel: 'Plan — Plan before making changes' }] });
+    try {
+      const trigger = one(page.container, 'button.rssh-selector');
+      assert.equal(text(trigger), 'Collaboration mode: Plan', 'the trigger names the option and its current value');
+      assert.equal(trigger.getAttribute('title'), 'Collaboration mode: Plan — How Codex collaborates for subsequent turns');
+      await clickOn(trigger); await settle();
+      const items = all(document, '[data-menu-item-id]');
+      assert.ok(items.some(item => item.textContent.includes('Plan — Plan before making changes')), 'the menu explains what the choice does');
+      assert.ok(text(document.body).includes('How Codex collaborates for subsequent turns'), 'the option description is shown under the choices');
     } finally { await page.unmount(); }
   });
 

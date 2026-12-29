@@ -11,8 +11,8 @@ function flattenOptions(options) {
   for (const item of Array.isArray(options) ? options : []) {
     if (!item || typeof item !== 'object') continue;
     if (Array.isArray(item.options)) {
-      for (const entry of item.options) if (entry && entry.value !== undefined) out.push({ value: String(entry.value), name: String(entry.name || entry.value) });
-    } else if (item.value !== undefined) out.push({ value: String(item.value), name: String(item.name || item.value) });
+      for (const entry of item.options) if (entry && entry.value !== undefined) out.push({ value: String(entry.value), name: String(entry.name || entry.value), description: String(entry.description || '') });
+    } else if (item.value !== undefined) out.push({ value: String(item.value), name: String(item.name || item.value), description: String(item.description || '') });
   }
   return out;
 }
@@ -28,15 +28,19 @@ function extraConfigSelectors(config, t, locked) {
     const id = String(option?.id ?? option?.configId ?? '');
     if (!id || RESERVED_CONFIG_IDS.has(id) || RESERVED_CATEGORIES.has(option?.category)) return [];
     const label = String(option.name || option.title || id);
+    const description = typeof option.description === 'string' && option.description.trim() ? option.description.trim() : '';
     if (option.type === 'boolean') {
       return [{ key: 'config:' + id, configId: id, label, boolean: true,
+        showLabel: true, ...(description ? { note: description } : {}),
         value: String(option.currentValue === true), disabled: locked,
         options: [{ id: 'true', label: t('acp.on') }, { id: 'false', label: t('acp.off') }] }];
     }
     if (option.type === 'select') {
-      const choices = flattenOptions(option.options).map(entry => ({ id: entry.value, label: entry.name || entry.value }));
+      const choices = flattenOptions(option.options).map(entry => ({ id: entry.value, label: entry.name || entry.value,
+        ...(entry.description ? { menuLabel: `${entry.name || entry.value} — ${entry.description}` } : {}) }));
       if (!choices.length) return [];
-      return [{ key: 'config:' + id, configId: id, label, value: String(option.currentValue ?? ''), disabled: locked, options: choices }];
+      return [{ key: 'config:' + id, configId: id, label, showLabel: true, ...(description ? { note: description } : {}),
+        value: String(option.currentValue ?? ''), disabled: locked, options: choices }];
     }
     return [];
   });

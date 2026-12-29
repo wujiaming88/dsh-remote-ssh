@@ -59,14 +59,14 @@ test('pure selector adapter preserves advertised config IDs, values and mode wit
   assert.match(seats,/onChange:\(configId,value\)=>action\('acpSetConfig',\{configId,value\}\)/);
   assert.match(seats,/onChange:value=>action\('acpSetConfig',\{configId,value:boolean\?value==='true':value\}\)/);
   const extras=composerConfiguration({configOptions:[
-    {id:'ultracode',name:'Ultracode',category:'model_config',type:'boolean',currentValue:true},
-    {id:'collaboration_mode',name:'Collaboration',category:'collaboration_mode',type:'select',currentValue:'plan',options:[{value:'plan',name:'Plan'},{name:'More',options:[{value:'default',name:'Default'}]}]},
+    {id:'ultracode',name:'Ultracode',category:'model_config',type:'boolean',currentValue:true,description:'Dynamic workflows on every task, at any effort level'},
+    {id:'collaboration_mode',name:'Collaboration mode',category:'collaboration_mode',type:'select',currentValue:'plan',description:'How Codex collaborates for subsequent turns',options:[{value:'plan',name:'Plan',description:'Plan before making changes'},{name:'More',options:[{value:'default',name:'Default'}]}]},
     {id:'unknown_type',name:'Unknown',type:'text',currentValue:'x'},
     {id:'mode',name:'Mode',category:'mode',type:'select',currentValue:'plan',options:[{value:'plan',name:'Plan'}]}
   ]},key=>key);
-  assert.deepEqual(extras.selectors.map(value=>({key:value.key,configId:value.configId,value:value.value,boolean:value.boolean||false,options:value.options})),[
-    {key:'config:ultracode',configId:'ultracode',value:'true',boolean:true,options:[{id:'true',label:'acp.on'},{id:'false',label:'acp.off'}]},
-    {key:'config:collaboration_mode',configId:'collaboration_mode',value:'plan',boolean:false,options:[{id:'plan',label:'Plan'},{id:'default',label:'Default'}]}
+  assert.deepEqual(extras.selectors.map(value=>({key:value.key,configId:value.configId,label:value.label,value:value.value,boolean:value.boolean||false,showLabel:value.showLabel,note:value.note,options:value.options})),[
+    {key:'config:ultracode',configId:'ultracode',label:'Ultracode',value:'true',boolean:true,showLabel:true,note:'Dynamic workflows on every task, at any effort level',options:[{id:'true',label:'acp.on'},{id:'false',label:'acp.off'}]},
+    {key:'config:collaboration_mode',configId:'collaboration_mode',label:'Collaboration mode',value:'plan',boolean:false,showLabel:true,note:'How Codex collaborates for subsequent turns',options:[{id:'plan',label:'Plan',menuLabel:'Plan — Plan before making changes'},{id:'default',label:'Default'}]}
   ]);
   assert.match(seats,/onChange:modeId=>action\('acpSetMode',\{modeId\}\)/);
 });
