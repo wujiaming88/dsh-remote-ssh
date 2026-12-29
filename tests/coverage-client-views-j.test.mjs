@@ -312,10 +312,10 @@ if (!installed || !uiDeps) {
       assert.ok(!text(page.section()).includes('Older'), 'the deleted session leaves the list');
       await clickOn(buttonNamed(page.section(), '打开')); await settle();
       assert.equal(one(page.section(), 'input#rssh-session-resume-id').value, 'r2', 'opening a remote session fills its resume id');
-      await clickOn(buttonNamed(page.section(), 'Agent 状态')); await settle();
-      assert.ok(text(page.section()).includes('authenticated'), 'the Agent auth status is shown');
+      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
+      assert.ok(text(page.section()).includes('已认证'), 'the Agent sign-in status is shown');
       assert.ok(text(page.section()).includes('anthropic'), 'the provider status is shown');
-      assert.ok(text(page.section()).includes('未报告配额池'), 'an empty quota snapshot is stated');
+      assert.ok(text(page.section()).includes('Agent 未上报配额数据（不代表没有额度）'), 'an empty quota snapshot is stated');
       await clickOn(page.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow rules',
         modeId: 'auto', systemPromptMode: 'override', additionalDirectories: ['/one', '/two'], mcpServers: [{ name: 'm', type: 'http', url: 'https://example.test' }], resumeSessionId: 'r2' } }], 'the chosen configuration and system prompt travel with the selection');
@@ -362,10 +362,10 @@ if (!installed || !uiDeps) {
       await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
       await clickOn(buttonNamed(page.section(), '查询状态')); await settle();
       assert.ok(text(page.section()).includes('状态查询失败: no status'), 'a failed session status query is stated');
-      await clickOn(buttonNamed(page.section(), 'Agent 状态')); await settle();
+      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
       const content = text(page.section());
-      assert.ok(content.includes('Plan · available · 5-hour 42% · m2 3/10/7'), 'quota pools and meters are shown as reported');
-      assert.ok(content.includes('部分状态不可用：quota: quota_partial'), 'partial Agent status names what was unavailable');
+      assert.ok(content.includes('Plan · 可用 · 5-hour：已用 42%；m2：已用 3/10 tokens，剩余 7'), 'quota pools and meters are shown as reported');
+      assert.ok(content.includes('部分信息不可用：配额：quota_partial'), 'partial status names what was unavailable');
       await clickOn(page.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend').at(-1).backend, { type: 'claude', permission: 'acceptEdits', systemPrompt: 'Only this',
         systemPromptMode: 'override', additionalDirectories: ['/ok'], mcpServers: [{ name: 'm', type: 'http', url: 'https://e' }] });

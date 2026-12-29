@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.225 — Explain Agent sign-in, provider and quota status in plain words
+
+**Symptom.** The “Agent status” dialog showed raw protocol fields such as `authenticated · Custom model gateway · ark · ✓`, `Providers: openai · openai · https://api.openai.com/v1` and `未报告配额池`, without saying what the panel was for or whether missing quota data meant anything.
+
+**What changed.** The session menu entry and dialog are now titled “登录与配额” / “Sign-in & quota” and explain that they read-only show whether the Agent is signed in, which model provider/gateway it uses and its quota, as reported by the Agent. Authentication states are translated, the active account is shown as “当前账户”, duplicate provider id/api-type is collapsed, quota pool states and meters are formatted with used/limit/remaining, and an empty quota snapshot now says “Agent 未上报配额数据（不代表没有额度）”. The new-session form uses the same formatter. A shared `agent-status-model.js` keeps the wording consistent and is covered by unit and DOM tests. The client bundle was rebuilt and the package version is `3.0.0-rc.225`.
+
+**Validation.** Targeted tests (`build-client`, `client-agent-status`, `client-session-actions`, `client-session-setup`, `coverage-client-views-j`, `client-composer-layout`, `side-chat-model`) passed **110/110**, including the new pure formatter test and DOM coverage of the renamed panel. The default release gate (`npm run test:full`, real devbox, Claude and Codex loop tests, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`, `DSH_UI_DEPS=/tmp/ui-deps`) passed **2751/2751** with **0 failed, 0 skipped**. Not separately verified: the GUI in a real window; DOM tests cover the rendered dialog and form panel.
+
 ## 3.0.0-rc.224 — Collapse uncommon Agent config options into a compact settings menu
 
 **Symptom.** After rc.223 named the extra config options, Claude's `Ultracode` and Codex's `Collaboration mode` still occupied two full chips in the composer row even though they are rarely changed, crowding the model, permission and send controls.
