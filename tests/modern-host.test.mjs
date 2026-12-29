@@ -44,16 +44,21 @@ const local = async () => mkdtemp(join(tmpdir(), 'modern-remote-host-'));
 const profile = { id: 'p1', name: 'fixture', host: 'example.invalid', user: 'fixture', port: 22, authMethod: 'key', keyPath: '', proxyJump: '', remoteRoot: '~' };
 
 function runtimeFixture({ storeList = false } = {}) {
-  const live = new Map(), saved = new Map(); const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0 };
+  const live = new Map(), saved = new Map(), control = { options: [], list: [], delete: [], created: [] };
+  const calls = { create: 0, resume: 0, shutdown: 0, probe: 0, prepare: 0, list: 0, sessionOptions: 0, sessionList: 0, sessionDelete: 0 };
   const runtime = {
     store: { get: id => saved.get(id), upsert: value => saved.set(value.id, structuredClone(value)), readEvents: () => ({ events: [] }), ...(storeList ? { list: () => [...saved.values()] } : {}) }, get: id => live.get(id), findActive: sid => [...live.values()].find(s => s.dshSessionId === sid), forkOperation: () => null,
     detach: async id => { const session=live.get(id); if(session)await session.dispose(); live.delete(id); },
     list: args => { calls.list++; return [...saved.values()].filter(s => !args?.dshSessionId || s.dshSessionId === args.dshSessionId); },
     preparationPlan: () => ({ nodeRequirement: '>=22', packages: ['@agentclientprotocol/sdk@2.16.1'], payload: { runtimeDir: '~/.local/share/dsh-remote-acp/v1' } }),
     probeRemote: async () => { calls.probe++; return { cwd: '/remote/repo', ok: true }; },
+    sessionOptions: async args => { calls.sessionOptions++; control.options.push(args); return { configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'm1' }] }, { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'low' }, { value: 'high', name: 'high' }] }], availableCommands: [] }; },
+    sessionList: async args => { calls.sessionList++; control.list.push(args); return { sessions: [{ sessionId: 'remote-1', cwd: '/remote/repo', title: 'Existing', updatedAt: '2026-01-01T00:00:00.000Z' }] }; },
+    sessionDelete: async args => { calls.sessionDelete++; control.delete.push(args.sessionId); return {}; },
     prepareRemote: async (_args, confirmation) => { assert.equal(confirmation.confirmed, true); calls.prepare++; return { ok: true }; },
     create: async options => {
       calls.create++;
+      control.created.push(options);
       const controller = { ready: Promise.resolve({ sessionId: 'remote-' + calls.create, protocolCwd: '/remote/repo', initialize: { agentCapabilities: {} }, sessionResponse: { modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] } } }), setMode: async () => ({}), prompt: async () => ({ stopReason: 'end_turn' }), cancel: async () => true, dispose: async () => {}, close: async () => {} };
       const session = new acpModule.AcpSession({ ...options, id: 'a' + calls.create, connectImpl: () => controller });
       await session.start(); live.set(session.id, session); saved.set(session.id, session.state()); return session;
@@ -75,7 +80,7 @@ function runtimeFixture({ storeList = false } = {}) {
     shutdownSession: async id => { await live.get(id)?.dispose(); live.delete(id); }, shutdown: async () => { calls.shutdown++; for (const session of live.values()) await session.dispose(); live.clear(); },
     events: () => ({ events: [], cursor: { generation: 'g', seq: 0 }, reset: false, hasMore: false })
   };
-  return { runtime, calls, saved };
+  return { runtime, calls, saved, control };
 }
 async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory, subagents, ownerSleep } = {}) {
   const directory = await local(); const mirror = join(directory, 'mirror'); await mkdir(mirror);
@@ -87,7 +92,7 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
   const raw = { schemaVersion: 3, profiles: [profile], workspacesV3: [{ id: 'w1', profileId: 'p1', title: 'remote', remotePath: '/remote/repo', mirrorPath: mirror, shellWorkspaceId: shell.id, backend: { type: workspaceBackend, permission: 'plan' } }], ...(ownerSleep ? { ownerSleep } : {}) };
   const config = configModule.Config(raw);
   let writes = 0;
-  const { runtime, calls, saved } = runtimeFixture({ storeList: !!ownerSleep });
+  const { runtime, calls, saved, control } = runtimeFixture({ storeList: !!ownerSleep });
   root.provide('profileContext', { dir: directory });
   if (subagents) root.provide('subagents', subagents);
   root.provide('attachments', { admitPromptContent: async parts => parts });
@@ -107,7 +112,7 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
   });
   let runtimeOptions;
   const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: options => { runtimeOptions = options; return runtimeFactory ? runtimeFactory(options) : runtime; }, sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
-  return { shell, directory, mirror, root, list, raw, config, host, runtime, calls, saved, runtimeOptions, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
+  return { shell, directory, mirror, root, list, raw, config, host, runtime, calls, saved, control, runtimeOptions, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
 }
 
 if (!installed) {
@@ -453,7 +458,7 @@ test('selection validates explicit fields, confirmation, Session state and racin
   try {
     const native = await createNativeSession(f.root, 'selection-validation', { workspace: f.shell, meta: { cwd: f.mirror } });
     const choose = backend => f.host.api.selectSessionBackend({ sessionId: native.id, backend });
-    for (const backend of [undefined, null, {}, { type: 'dsh', permission: 'plan' }, { type: 'claude' }, { permission: 'plan' }, { type: 'claude', permission: 'no' }, { type: 'claude', permission: 'default' }, { type: 'pi', permission: 'acceptEdits' }, { type: 'codex', permission: 'plan', model: 'injected' }]) {
+    for (const backend of [undefined, null, {}, { type: 'dsh', permission: 'plan' }, { type: 'claude' }, { permission: 'plan' }, { type: 'claude', permission: 'no' }, { type: 'claude', permission: 'default' }, { type: 'pi', permission: 'acceptEdits' }, { type: 'codex', permission: 'plan', unknown: 'injected' }]) {
       await assert.rejects(async () => choose(backend), { code: 'invalid_remote_backend' });
     }
     await assert.rejects(readFile(join(f.host.stateDir, 'bindings.json')), { code: 'ENOENT' });
@@ -476,6 +481,40 @@ test('selection validates explicit fields, confirmation, Session state and racin
     const used = await createNativeSession(f.root, 'selection-used', { workspace: f.shell, meta: { cwd: f.mirror } }); used.append('turn/start', { turn: 1 });
     await assert.rejects(f.host.api.selectSessionBackend({ sessionId: used.id, backend: { type: 'claude', permission: 'plan' } }), { code: 'session_not_blank' });
     assert.equal(f.calls.create, 0); assert.equal(f.calls.probe, 0); assert.equal(f.calls.prepare, 0); assert.equal(f.writes(), 0);
+  } finally { await f.close(); }
+});
+test('options preview, remote session listing and deletion stay metadata-only and v1 Agents degrade explicitly', { skip: !installed }, async () => {
+  const f = await fixture();
+  try {
+    const native = await createNativeSession(f.root, 'options-preview', { workspace: f.shell, meta: { cwd: f.mirror } });
+    await assert.rejects(f.host.api.acpSessionOptions({}), { code: 'session_required' });
+    const options = await f.host.api.acpSessionOptions({ sessionId: native.id, agent: 'claude' });
+    assert.equal(options.supported, true);
+    assert.equal(options.configOptions[0].id, 'model');
+    assert.equal(f.control.options[0].agent, 'claude');
+    assert.equal(f.control.options[0].remotePath, '/remote/repo');
+    const v1 = await f.host.api.acpSessionOptions({ sessionId: native.id, agent: 'traecli' });
+    assert.deepEqual({ supported: v1.supported, reason: v1.reason, configOptions: v1.configOptions, availableCommands: v1.availableCommands }, { supported: false, reason: 'acp_v1', configOptions: [], availableCommands: [] });
+    assert.equal(f.calls.sessionOptions, 1);
+    await assert.rejects(f.host.api.acpRemoteSessions({}), { code: 'session_required' });
+    const listed = await f.host.api.acpRemoteSessions({ sessionId: native.id, agent: 'codex' });
+    assert.equal(listed.supported, true);
+    assert.equal(listed.sessions[0].sessionId, 'remote-1');
+    const v1List = await f.host.api.acpRemoteSessions({ sessionId: native.id, agent: 'hermes' });
+    assert.deepEqual({ supported: v1List.supported, reason: v1List.reason, sessions: v1List.sessions }, { supported: false, reason: 'acp_v1', sessions: [] });
+    assert.equal(f.calls.sessionList, 1);
+    await assert.rejects(f.host.api.acpDeleteRemoteSession({ sessionId: native.id }), { code: 'bad_request' });
+    await f.host.api.acpDeleteRemoteSession({ sessionId: native.id, agent: 'pi', remoteSessionId: 'remote-1' });
+    assert.deepEqual(f.control.delete, ['remote-1']);
+    await assert.rejects(f.host.api.acpDeleteRemoteSession({ sessionId: native.id, agent: 'traecli', remoteSessionId: 'remote-1' }), { code: 'acp_v2_required' });
+    const selected = await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan', model: 'm1', reasoningEffort: 'low', systemPrompt: 'Follow the rules.' } });
+    assert.equal(selected.backend.model, 'm1');
+    assert.equal(selected.backend.reasoningEffort, 'low');
+    assert.equal(selected.backend.systemPrompt, 'Follow the rules.');
+    await f.host.api.acpStart({ dshSessionId: native.id });
+    assert.equal(f.control.created.at(-1).model, 'm1');
+    assert.equal(f.control.created.at(-1).reasoningEffort, 'low');
+    assert.equal(f.control.created.at(-1).systemPrompt, 'Follow the rules.');
   } finally { await f.close(); }
 });
 test('recorded remote history missing immutable binding fails closed', { skip: !installed }, async () => {

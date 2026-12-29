@@ -21,6 +21,13 @@ test('unknown backend types and permission values remain invalid',()=>{
   for(const permission of ['unknown','bypassPermissions','agent-full-access',false,{},''])assert.throws(()=>normalizeBackend({type:'claude',permission}),{code:'invalid_backend'});
   assert.throws(()=>normalizeBackend({type:'other',permission:'default'}),{code:'invalid_backend'});
 });
+test('previewed model, thinking level and system prompt survive backend normalization and reach runtime options',()=>{
+  const backend=normalizeBackend({type:'claude',permission:'plan',model:'m2',reasoningEffort:'low',systemPrompt:'Follow the rules.'});
+  assert.deepEqual(backend,{type:'claude',permission:'plan',model:'m2',modeId:'',remoteRuntimeDir:'',reasoningEffort:'low',systemPrompt:'Follow the rules.'});
+  for(const input of [{type:'claude',permission:'plan',reasoningEffort:'a\nb'},{type:'claude',permission:'plan',systemPrompt:'a\0b'},{type:'claude',permission:'plan',systemPrompt:42}]) assert.throws(()=>normalizeBackend(input),{code:'invalid_backend'});
+  const options=runtimeOptions({selectionRequired:false,remote:true,backend,workspace,cwd:process.cwd(),remoteCwd:'/remote',sessionId:'dsh'},profile);
+  assert.equal(options.model,'m2');assert.equal(options.reasoningEffort,'low');assert.equal(options.systemPrompt,'Follow the rules.');
+});
 for(const agent of ['claude','codex'])for(const live of [false,true])for(const durable of [false,true])
   test(`${agent} ${live?'live':'cold'} ${durable?'durable':'legacy'} default permission remains readable without restoring bypass`,async t=>{
     const acp=session(agent);t.after(()=>acp.dispose());

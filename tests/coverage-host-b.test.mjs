@@ -784,7 +784,7 @@ test('a failed turn ends the session unless the adapter gave a definitive answer
   const transport = sdkFixture({ 'session/prompt': () => new Promise(() => {}), 'session/set_mode': () => ({}) });
   const adapter = adapterFixture();
   const droppedEvents = [];
-  const dropped = new AcpSession({ profile, agent: 'claude', cwd: tempDir(t), remotePath: '/remote', permission: 'plan', startTimeoutMs: 1000, sdk: transport.sdk,
+  const dropped = new AcpSession({ profile, agent: 'claude', cwd: tempDir(t), remotePath: '/remote', permission: 'plan', startTimeoutMs: 1000, sdk: transport.sdk, protocol: 1,
     spawn: () => { setImmediate(() => adapter.stderr.write('[dsh-acp-runtime] {"type":"ready","cwd":"/remote/repo"}\n')); return adapter; }, onEvent: event => droppedEvents.push(event) });
   await dropped.start();
   assert.equal(dropped.remotePath, '/remote/repo');

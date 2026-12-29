@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
-import { sessionBackendPayload, createSessionSelection, createFreshSession, permissionValuesForAgent, defaultPermissionForAgent, sessionFormForAgent, permissionMessageKey } from '../src/client/session-setup-model.js';
+import { sessionBackendPayload, createSessionSelection, createFreshSession, permissionValuesForAgent, defaultPermissionForAgent, sessionFormForAgent, permissionMessageKey, previewChoices } from '../src/client/session-setup-model.js';
 
 const form = { type: 'claude', permission: 'acceptEdits', confirmBypass: false };
 test('Agent selection is session scoped, explicit, and validates each Agent capability', () => {
@@ -17,6 +17,19 @@ test('Agent selection is session scoped, explicit, and validates each Agent capa
   }
   for (const permission of ['plan', 'acceptEdits', 'bypass']) assert.equal(sessionBackendPayload('s', { type: 'pi', permission, confirmBypass: true }).error, 'invalid');
   assert.equal(sessionBackendPayload('', form).error, 'invalid');
+  assert.deepEqual(sessionBackendPayload('s', { ...form, model: 'm2', reasoningEffort: 'low', systemPrompt: ' Rules ' }).value.backend,
+    { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: ' Rules ' });
+});
+test('Preview choices flatten grouped selects and omit capabilities the Agent did not advertise', () => {
+  const choices = previewChoices({ configOptions: [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'M1' }, { name: 'More', options: [{ value: 'm2', name: 'M2' }] }] },
+    { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+    { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{ value: 'plan', name: 'Plan' }] }
+  ] });
+  assert.deepEqual(choices.model, { configId: 'model', label: 'Model', currentValue: 'm1', options: [{ id: 'm1', label: 'M1' }, { id: 'm2', label: 'M2' }] });
+  assert.deepEqual(choices.reasoning, { configId: 'effort', label: 'Effort', currentValue: 'high', options: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High' }] });
+  assert.deepEqual(previewChoices({ configOptions: [] }), { model: null, reasoning: null });
+  assert.deepEqual(previewChoices(null), { model: null, reasoning: null });
 });
 test('Permission catalogs, defaults, labels and Agent switches preserve real backend semantics', () => {
   assert.deepEqual(permissionValuesForAgent('claude'), ['plan', 'acceptEdits', 'bypass']);
@@ -24,8 +37,8 @@ test('Permission catalogs, defaults, labels and Agent switches preserve real bac
   assert.deepEqual(permissionValuesForAgent('pi'), ['default']);
   assert.deepEqual(permissionValuesForAgent('unknown'), []);
   assert.equal(defaultPermissionForAgent('pi'), 'default');
-  assert.deepEqual(sessionFormForAgent('codex'), { type: 'codex', permission: 'acceptEdits', confirmBypass: false });
-  assert.deepEqual(sessionFormForAgent('pi'), { type: 'pi', permission: 'default', confirmBypass: false });
+  assert.deepEqual(sessionFormForAgent('codex'), { type: 'codex', permission: 'acceptEdits', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' });
+  assert.deepEqual(sessionFormForAgent('pi'), { type: 'pi', permission: 'default', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' });
   assert.equal(permissionMessageKey('claude', 'plan'), 'rssh.flow.plan');
   assert.equal(permissionMessageKey('codex', 'plan'), 'session.setup.codex.plan');
   assert.equal(permissionMessageKey('codex', 'acceptEdits'), 'session.setup.codex.acceptEdits');

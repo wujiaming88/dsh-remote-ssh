@@ -323,6 +323,8 @@ test('mapSessionUpdate normalizes every session/update kind', () => {
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'state_update', state: 'idle' }), { type: 'state', state: 'idle', native: 'state_update' });
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'state_update', state: 'text' }), { type: 'state', state: 'text', native: 'state_update' });
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'state_update' }), { type: 'state', state: null, native: 'state_update' });
+  assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'state_update', state: 'running', background: [{ type: 'terminal', terminalId: 't1', status: 'running' }, { type: 'tool_call', toolCallId: 'c1', title: 'Build' }] }),
+    { type: 'state', state: 'running', background: [{ type: 'terminal', terminalId: 't1', status: 'running' }, { type: 'tool_call', toolCallId: 'c1', title: 'Build' }], native: 'state_update' });
   const base64 = Buffer.from('hello').toString('base64');
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'terminal_update', terminalId: 't', command: 'ls', cwd: null, output: { data: base64 }, exitStatus: { exitCode: '0', signal: null }, size: { cols: 80, rows: 24 } }),
     { type: 'terminal', terminalId: 't', command: 'ls', cwd: null, output: 'hello', outputBase64: base64, exitStatus: { exitCode: 0, signal: null }, size: { cols: 80, rows: 24 }, chunk: false, native: 'terminal_update' });
@@ -1145,7 +1147,7 @@ test('buildRemoteAcpLaunchSpec validates the profile and emits a quoted remote c
   assert.match(launch.remoteCommand, /exit 127; \}; exec 1>&3 3>&-; exec node -e /);
   assert.match(launch.remoteCommand, /' 3>&1 1>&2$/);
   assert.deepEqual(launch.payload, { action: 'start', agent: 'claude', remotePath: "/repo/it's", runtimeDir: '/runtime', agentPath: '/bin/claude', adapterPackage: '@agentclientprotocol/claude-agent-acp', adapterEntry: 'dist/index.js', envVar: 'CLAUDE_CODE_EXECUTABLE',
-    packages: REMOTE_ACP_PACKAGES, installSpecs: { '@wujiaming88/pi-agent-acp': 'github:wujiaming88/pi-agent-acp#v0.4.1' } });
+    packages: REMOTE_ACP_PACKAGES, installSpecs: { '@wujiaming88/pi-agent-acp': 'github:wujiaming88/pi-agent-acp#v0.5.0' } });
   assert.match(launch.bootstrapSource, /^const patchClaudeSteeringSource=\(function patchClaudeSteeringSource\(source\) \{/);
   assert.match(launch.bootstrapSource, /function remoteBootstrap\(patchClaudeSteeringSource\) \{[\s\S]*\}\)\(patchClaudeSteeringSource\)$/);
   const key = buildRemoteAcpLaunchSpec({ profile: { ...profile, authMethod: 'key', keyPath: "/keys/bob's", proxyJump: 'jump@bastion', port: 2222 }, agent: 'codex', sshPath: '/usr/local/bin/ssh', action: 'probe', remotePath: '~/work', remoteRuntimeDir: '~' });
@@ -1176,7 +1178,7 @@ test('remoteAcpPreparationPlan describes what preparation does for adapter and s
   assert.equal(plan.requiresConfirmation, true);
   assert.equal(plan.installScripts, false);
   assert.equal(plan.nodeRequirement, '>=22');
-  assert.deepEqual(plan.packages, ['@agentclientprotocol/sdk@2.16.1', '@agentclientprotocol/claude-agent-acp@0.120.1', '@agentclientprotocol/codex-acp@2.18.0', '@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.4.1']);
+  assert.deepEqual(plan.packages, ['@agentclientprotocol/sdk@2.16.1', '@agentclientprotocol/claude-agent-acp@0.120.1', '@agentclientprotocol/codex-acp@2.18.0', '@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.5.0']);
   assert.match(plan.description, /Install fixed ACP adapters in a private remote directory/);
   assert.equal(plan.action, 'prepare');
   const server = remoteAcpPreparationPlan({ profile, agent: 'traecli' });

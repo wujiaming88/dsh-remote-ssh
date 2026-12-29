@@ -41,7 +41,7 @@
 - 远端 Node.js 22+、npm、bash；文件和 worktree 功能需要 Python 3，worktree 需要 Git。
 - 远端 CLI 的账号、代理、模型网关和额度可用。发现可执行文件不等于已验证模型访问。
 
-运行环境使用固定版本：ACP SDK `2.16.1`、Claude adapter `0.120.1`、Codex adapter `2.18.0`、Pi adapter `pi-agent-acp 0.4.1`（从 GitHub tag 固定安装，Pi 会话使用 ACP v2 预览端点）。Pi 需要远端 Pi 1.6.1+。TRAE CLI 自带 ACP（`traecli acp serve`），不安装适配器：需要远端已安装并登录 TRAE CLI（默认在 `~/.local/bin`），准备步骤只创建运行时目录。它的服务地址必须绕过公司代理，否则每次请求都会失败（996），处理办法见 CHANGELOG 的 3.0.0-rc.111。远端依赖只在确认安装计划后准备，默认目录 `~/.local/share/dsh-remote-acp/v1`，不使用 sudo、不修改 shell、不安装系统 Node。
+运行环境使用固定版本：ACP SDK `2.16.1`、Claude adapter `0.120.1`、Codex adapter `2.18.0`、Pi adapter `pi-agent-acp 0.5.0`（从 GitHub tag 固定安装）。Claude、Codex 与 Pi 会话使用 ACP v2；TRAE CLI 与 Hermes 仍使用 ACP v1。Pi 需要远端 Pi 1.6.1+。TRAE CLI 自带 ACP（`traecli acp serve`），不安装适配器：需要远端已安装并登录 TRAE CLI（默认在 `~/.local/bin`），准备步骤只创建运行时目录。它的服务地址必须绕过公司代理，否则每次请求都会失败（996），处理办法见 CHANGELOG 的 3.0.0-rc.111。远端依赖只在确认安装计划后准备，默认目录 `~/.local/share/dsh-remote-acp/v1`，不使用 sudo、不修改 shell、不安装系统 Node。
 
 ## 使用流程
 
@@ -49,7 +49,7 @@
 
 1. **设置 → 炼丹炉**：新增 key/Kerberos 连接，或从 SSH config 选取配置后明确保存；测试连接。
 2. **添加工作区 → 远端工作区**：只选择连接、目录，以及可选的独立 worktree，不选择 Agent。
-3. 点击工作区的原生 **新会话**，在主会话页选择 **Claude Code / Codex / Pi / TRAE / Hermes** 和权限，再点击 **开始会话**。设置页的工作区路径单独显示并可完整换行（超长不截断），Agent 与权限模式以两个带标签的字段呈现。权限默认 Accept edits（Pi 与 TRAE CLI 为其自身策略）；Bypass 必须明确确认。 Hermes 的三个权限选项对应它自己的三种模式，只管文件修改：终端命令是否先询问由 Hermes 自己的配置决定。Hermes 不支持把消息插入正在运行的一轮（只能排队），不支持按路径附加远端文件（内容可作为文字发送），不上报费用；它正在回答时不能打开侧边对话，一轮结束后才能打开。在一台主机上第一次启动 Hermes 可能需要几分钟。未选择前不启动远端 Agent，也不绑定工作区默认值。
+3. 点击工作区的原生 **新会话**，在主会话页选择 **Claude Code / Codex / Pi / TRAE / Hermes** 和权限，再点击 **开始会话**。Claude、Codex、Pi 会在选择 Agent 后读取 ACP v2 `session/options`，显示可选的模型、思考级别，以及可追加的系统指令；这些选择随会话创建一起传给 Agent。页面还可展开“远端会话”列出并删除该工作区的远端会话。TRAE CLI 与 Hermes 仍使用 ACP v1：页面明确提示新建前预览、系统指令与远端会话列表/删除不可用，并静默隐藏这些控件；它们原有的权限模式与开始会话流程保持不变。设置页的工作区路径单独显示并可完整换行（超长不截断），Agent 与权限模式以带标签的字段呈现。权限默认 Accept edits（Pi 与 TRAE CLI 为其自身策略）；Bypass 必须明确确认。 Hermes 的三个权限选项对应它自己的三种模式，只管文件修改：终端命令是否先询问由 Hermes 自己的配置决定。Hermes 不支持把消息插入正在运行的一轮（只能排队），不支持按路径附加远端文件（内容可作为文字发送），不上报费用；它正在回答时不能打开侧边对话，一轮结束后才能打开。在一台主机上第一次启动 Hermes 可能需要几分钟。未选择前不启动远端 Agent，也不绑定工作区默认值。
 4. 缺少依赖时，查看「准备远端运行环境」计划并确认。错误留在对应远端页面，不偷偷改用本机 DSH 执行。
 
 已选 Agent 后，主会话页顶部也提供 **新建会话**，可在同一工作区重新选择 Agent，并保留当前会话。该入口始终创建独立会话，避免原生工作区入口复用尚未发送消息的空白会话。

@@ -25,25 +25,30 @@
 
 ## Codex 与 Claude Code 的真实原生路径
 
-[准备配置](<../lib/acp-transport.js>)固定 ACP SDK **2.16.1**、Codex adapter **2.18.0**、Claude adapter **0.120.1**，使用 **ACP v1**。实际启用仍以 initialize 顶层 `_meta.steering.supported === true` 为准，不能只凭 agent 名称推断。
+[准备配置](<../lib/acp-transport.js>)固定 ACP SDK **2.16.1**、Codex adapter **2.18.0**、Claude adapter **0.120.1**。Claude、Codex 与 Pi 使用 **ACP v2**；TRAE CLI 与 Hermes 仍使用 **ACP v1**。除下面说明的 Claude v2 外，实际启用以 initialize 顶层 `_meta.steering.supported === true` 为准。
 
-Claude adapter **0.120.1** 默认把 steer 消息放到 `next`（下一个 tool 边界），并把 `later`/`now` 留给打开的权限/提问与内部 interrupt。为复刻 Claude Code 原生队列，[启动 bootstrap](<../lib/acp-transport.js>)对 `dist/v1/acp-agent.js` 应用**精确、幂等、可校验**的最小源码补丁：新增 `steering.priorities = ["now","later"]`，并按 Host 的 `_meta.steering.priority` 选择 SDK 优先级——Host 的 `later` 映射到 `next`（有打开的权限/提问时用 `later`），`now` 映射到 `now`。补丁只在固定文件布局匹配时生效；不匹配则保持原包不改、记录 warning，并回退到 turn 边界 FIFO。除这两处外不修改 adapter，也不在 Host/浏览器执行第三方代码。
+Claude adapter **0.120.1** 的 v1 入口默认把 steer 消息放到 `next`（下一个 tool 边界），并把 `later`/`now` 留给打开的权限/提问与内部 interrupt。为复刻 Claude Code 原生队列，[启动 bootstrap](<../lib/acp-transport.js>)对 `dist/v1/acp-agent.js` 应用**精确、幂等、可校验**的最小源码补丁：新增 `steering.priorities = ["now","later"]`，并按 Host 的 `_meta.steering.priority` 选择 SDK 优先级——Host 的 `later` 映射到 `next`（有打开的权限/提问时用 `later`），`now` 映射到 `now`。补丁只在固定文件布局匹配时生效；不匹配则保持原包不改、记录 warning，并回退到 turn 边界 FIFO。除这两处外不修改 adapter，也不在 Host/浏览器执行第三方代码。
+
+Claude adapter **0.120.1** 的 v2 入口不再广告 `_meta.steering`，也没有 `_session/steering` 或客户端优先级参数；它在会话忙碌时接收另一个 `session/prompt`，按源码中的 `steeringPriority()` 注入到下一个 tool 边界（有打开的权限/提问时用 `later`）。插件因此把 Claude v2 的 steering 声明为 `supported: true`、`priorities: ["later"]`、`protocol: "session/prompt"`，并通过第二个 `session/prompt` 完成注入；不再向 Claude v2 发送 `_session/steering`。Codex v2 与 Pi v2 仍使用 `_session/steering`。
 
 ```text
 Codex:
 _session/steering → CodexAcpServer → CodexAcpClient.steerTurn
                  → app-server turn/steer(threadId, expectedTurnId, input)
 
-Claude Code:
+Claude Code v1:
 _session/steering → promptToClaude → SDKUserMessage
                  → 现有 query() 的 Pushable streaming input
+
+Claude Code v2:
+session/prompt（会话忙碌时）→ 下一次 tool 边界注入
 ```
 
 两端都发送 `_meta.steering.idleBehavior: "promptRequired"`，避免 adapter 在空闲时悄悄启动脱离 Host 管理的新 turn。
 
 - Codex steering 与普通 prompt FIFO 独立；可能在后续模型 step 生效，不承诺立刻中断当前长文本输出。
-- 补丁后的 Claude 支持 Host 选择 `now`/`later`。显式“立即发送”使用 `now`；自动队列在最后一个根 tool 完成后优先使用 `later`，adapter 将其作为 `next`（或打开的权限/提问时的 `later`）。没有 `priorities` 的 adapter 仍声明 `steering.supported`，此时在同一个“runningTools=0”边界回退为 `now`，因此 tool 已完成、不会抢占前台工具，队列仍会在当前 turn 内注入。
-- 两端普通 `session/prompt` 都有原生 FIFO。插件仍在远端 owner 保留待提交队列，逐项进入 adapter 原生 prompt：这样可可靠撤回未提交项，并维持 ACP v1 的单活跃 turn 事件归属。
+- 补丁后的 Claude v1 支持 Host 选择 `now`/`later`。显式“立即发送”使用 `now`；自动队列在最后一个根 tool 完成后优先使用 `later`，adapter 将其作为 `next`（或打开的权限/提问时的 `later`）。Claude v2 只声明 `later`，由 adapter 决定下一个 tool 边界注入；Codex/Pi 的 `priorities` 以各自 initialize 声明为准。没有 `priorities` 的 adapter 仍声明 `steering.supported`，此时在同一个“runningTools=0”边界回退为 `now`，因此 tool 已完成、不会抢占前台工具，队列仍会在当前 turn 内注入。
+- 普通 `session/prompt` 都有原生 FIFO。插件仍在远端 owner 保留待提交队列，逐项进入 adapter 原生 prompt：这样可可靠撤回未提交项；Claude/Codex/Pi 的 v2 轮次以 `state_update idle` 结算，但仍由 Host 保持单活跃 turn 的事件归属。
 
 固定版本源码证据：
 

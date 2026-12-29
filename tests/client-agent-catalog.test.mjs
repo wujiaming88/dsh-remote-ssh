@@ -16,7 +16,7 @@ const toolCall = (fields, sessionId = 's') => mapSessionUpdate({ sessionUpdate: 
 test('the setup form offers each agent its own permissions, wording and starting permission', () => {
   assert.deepEqual(permissionValuesForAgent('traecli'), ['default', 'plan', 'bypass']);
   assert.equal(defaultPermissionForAgent('traecli'), 'default');
-  assert.deepEqual(sessionFormForAgent('traecli'), { type: 'traecli', permission: 'default', confirmBypass: false });
+  assert.deepEqual(sessionFormForAgent('traecli'), { type: 'traecli', permission: 'default', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' });
   assert.equal(permissionMessageKey('traecli', 'default'), 'session.setup.traecli.default');
   assert.equal(permissionMessageKey('traecli', 'bypass'), 'session.setup.traecli.bypass');
   // The other agents read exactly as before.
@@ -29,7 +29,7 @@ test('the setup form offers each agent its own permissions, wording and starting
   // Hermes offers the three modes it advertises, each under the plugin's name for it, and starts on the one that asks before an edit.
   assert.deepEqual(permissionValuesForAgent('hermes'), ['default', 'acceptEdits', 'bypass']);
   assert.equal(defaultPermissionForAgent('hermes'), 'default');
-  assert.deepEqual(sessionFormForAgent('hermes'), { type: 'hermes', permission: 'default', confirmBypass: false });
+  assert.deepEqual(sessionFormForAgent('hermes'), { type: 'hermes', permission: 'default', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' });
   assert.deepEqual(['default', 'acceptEdits', 'bypass'].map(value => permissionMessageKey('hermes', value)), ['session.setup.hermes.default', 'session.setup.hermes.acceptEdits', 'session.setup.hermes.bypass']);
   assert.deepEqual(sessionBackendPayload('d1', { type: 'hermes', permission: 'default' }).value, { sessionId: 'd1', backend: { type: 'hermes', permission: 'default' } });
   assert.equal(sessionBackendPayload('d1', { type: 'hermes', permission: 'plan' }).error, 'invalid', 'a mode Hermes does not advertise is not one it can be given');

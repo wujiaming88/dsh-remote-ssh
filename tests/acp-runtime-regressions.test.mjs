@@ -182,7 +182,7 @@ for(const scenario of ['response','malformed']) test(`real SDK wire ${scenario} 
       }else reply({...base,result:{}})
     }
   })
-  const session=new AcpSession({...f.base,sdk,spawn:()=>{queueMicrotask(()=>child.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'ready',cwd:'/remote'})+'\n'));return child}})
+  const session=new AcpSession({...f.base,protocol:1,sdk,spawn:()=>{queueMicrotask(()=>child.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'ready',cwd:'/remote'})+'\n'));return child}})
   t.after(()=>session.dispose());await session.start()
   if(scenario==='response'){
     await assert.rejects(session.prompt('first'),/429/);await tick()
@@ -306,7 +306,7 @@ test('public SDK transport handles child notifications and dispose never sends s
   const app={onRequest(){return this},onNotification(method,fn){notificationHandlers.set(method,fn);return this},connectWith(_stream,fn){return fn(context)}}
   const sdk={client:()=>app,ndJsonStream:()=>({})}
   const adapter=new EventEmitter();adapter.stdin=new PassThrough();adapter.stdout=new PassThrough();adapter.stderr=new PassThrough();adapter.kill=()=>true
-  const s=new AcpSession({...f.base,sdk,spawn:()=>{queueMicrotask(()=>adapter.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'ready',cwd:'/remote'})+'\n'));return adapter}})
+  const s=new AcpSession({...f.base,protocol:1,sdk,spawn:()=>{queueMicrotask(()=>adapter.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'ready',cwd:'/remote'})+'\n'));return adapter}})
   await s.start()
   notificationHandlers.get('session/update')({params:{sessionId:'child',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'child'}}}})
   const event=s.bufferedEvents().find(e=>e.text==='child');assert.equal(event.sessionId,'child');assert.equal(event.rootSessionId,'root')

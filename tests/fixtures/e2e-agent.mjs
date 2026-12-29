@@ -1,4 +1,4 @@
-// An ACP agent over stdio, standing in for the remote adapter in the end-to-end
+// An ACP v2 agent over stdio, standing in for the remote adapter in the end-to-end
 // tests. It speaks the same JSON-RPC as a real agent and is a real process: it
 // can be slow, busy, refuse to resume, or die. What it does is read from a JSON
 // file at every request, so a test can change it while the agent is running.
@@ -9,45 +9,73 @@
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 
-// Read again at every request, so that a test can change what a running agent does.
 const behavior = () => { try { return JSON.parse(readFileSync(process.env.E2E_AGENT_BEHAVIOR, 'utf8')); } catch { return {}; } };
 process.stderr.write(`[dsh-acp-runtime] ${JSON.stringify({ type: 'ready', cwd: process.env.E2E_AGENT_CWD || process.cwd() })}\n`);
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const turns = new Map();
-let created = 0;
+let created = 0, messageSeq = 0;
 const send = value => { if (value) process.stdout.write(JSON.stringify(value) + '\n'); };
 const update = (sessionId, value) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: value } });
+const configOptions = (mode = 'plan', model = 'm1') => [
+  { configId: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'm1', name: 'm1' }, { value: 'm2', name: 'm2' }] },
+  { configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'plan', name: 'Plan' }, { value: 'acceptEdits', name: 'Accept edits' }, { value: 'bypassPermissions', name: 'Bypass' }] }
+];
 
 async function prompt({ sessionId }) {
   const turn = { cancelled: false };
   turns.set(sessionId, turn);
-  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working on it: ' } });
-  if (behavior().dieOnPrompt) { await sleep(30); process.exit(3); }
-  if (behavior().busy) {
-    // A turn that does not end until it is cancelled: the owner is busy for as long as the test wants.
-    for (let n = 1; !turn.cancelled; n++) { await sleep(100); update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `part ${n} ` } }); }
-    return { stopReason: 'cancelled' };
-  }
-  for (let n = 1; n <= (behavior().chunkCount ?? 3); n++) {
-    if (turn.cancelled) return { stopReason: 'cancelled' };
-    await sleep(behavior().chunkDelayMs ?? 20);
-    update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `answer ${n} ` } });
-  }
-  return { stopReason: 'end_turn' };
+  const messageId = `u-${++messageSeq}`;
+  const run = async () => {
+    update(sessionId, { sessionUpdate: 'state_update', state: 'running' });
+    update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: 'Working on it: ' } });
+    if (behavior().dieOnPrompt) { await sleep(30); process.exit(3); }
+    if (behavior().busy) {
+      // A turn that does not end until it is cancelled: the owner is busy for as long as the test wants.
+      for (let n = 1; !turn.cancelled; n++) { await sleep(100); update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: `part ${n} ` } }); }
+      update(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'cancelled' });
+      return;
+    }
+    for (let n = 1; n <= (behavior().chunkCount ?? 3); n++) {
+      if (turn.cancelled) { update(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'cancelled' }); return; }
+      await sleep(behavior().chunkDelayMs ?? 20);
+      update(sessionId, { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: `answer ${n} ` } });
+    }
+    if (turn.cancelled) update(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'cancelled' });
+    else update(sessionId, { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' });
+  };
+  // v2 accepts the prompt immediately and reports completion through state_update.
+  setTimeout(() => { run().catch(() => {}); }, 0);
+  return { messageId };
 }
 
 async function handle({ method, params = {} }) {
   switch (method) {
     case 'initialize':
-      return { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: {}, sessionCapabilities: { resume: true } }, authMethods: [] };
+      return { protocolVersion: 2, info: { name: 'e2e-agent', version: '1' }, capabilities: { session: { prompt: { image: {}, embeddedContext: {} }, title: {}, fork: {}, delete: {}, options: {}, resume: {}, close: {}, list: {}, systemPrompt: {} }, _meta: { steering: { supported: false } } } };
     case 'session/new':
       created++;
-      return { sessionId: `e2e-${created}`, modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }, { id: 'acceptEdits' }] } };
+      return { sessionId: `e2e-${created}`, configOptions: configOptions(), availableCommands: [] };
     case 'session/resume':
       await sleep(behavior().resumeDelayMs ?? 0);
       if (behavior().resumeFails) throw new Error('The agent cannot resume this Session');
-      return { sessionId: params.sessionId, modes: { currentModeId: 'plan', availableModes: [{ id: 'plan' }] } };
+      return { configOptions: configOptions() };
+    case 'session/fork':
+      created++;
+      return { sessionId: `e2e-${created}`, configOptions: configOptions(), availableCommands: [] };
+    case 'session/set_config_option': {
+      const current = configOptions();
+      const next = current.map(option => option.configId === params.configId ? { ...option, currentValue: params.value } : option);
+      return { configOptions: next };
+    }
+    case 'session/set_title':
+      return { title: String(params.title || '').trim() };
+    case 'session/list':
+      return { sessions: [] };
+    case 'session/delete':
+      return {};
+    case 'session/close':
+      return {};
     case 'session/prompt':
       return await prompt(params);
     default:
