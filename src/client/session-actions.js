@@ -2,9 +2,11 @@ import {guarded} from './guard.js';
 import React from 'react';
 import {api,stream,h,ui,useT,formatError,NAMESPACE} from './shared.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
+import {agentStatusMessages, agentStatusSummary} from './agent-status-model.js';
 
 export const messages={
   zh:{
+    ...agentStatusMessages.zh,
     'session.viewSync':'查看同步状态','session.renameUnsynced':'重命名（远端未同步）','session.rename':'重命名','session.pin':'置顶','session.unpin':'取消置顶',
     'session.fork':'分叉','session.remoteFork':'分叉远端会话','session.forkUnavailable':'远端分叉暂不可用',
     'session.renameTitle':'重命名远端会话','session.title':'会话名称','session.save':'保存','session.close':'关闭',
@@ -32,12 +34,11 @@ export const messages={
     'session.deletingRemote':'正在删除远端会话…','session.deletedRemote':'远端会话已删除','session.deleteRemoteFailed':'删除远端会话失败','session.deleteRemoteActive':'远端会话仍在运行，请先“结束远端会话”，再删除。',
     'session.readNative':'查看原生会话记录','session.readNativeTitle':'Agent 原生会话记录','session.readNativeDescription':'读取 Agent 侧的原始会话帧，包括其原生子代理记录；不会修改当前 DSH 会话。',
     'session.readNativeLoading':'正在读取原生会话记录…','session.readNativeFailed':'读取原生会话记录失败','session.readNativeEmpty':'没有读取到记录。',
-    'session.agentStatus':'Agent 状态','session.agentStatusTitle':'Agent 状态','session.agentStatusDescription':'读取 Agent 报告的 providers、认证与配额状态；不会修改会话。',
-    'session.agentStatusLoading':'正在读取 Agent 状态…','session.agentStatusFailed':'读取 Agent 状态失败','session.agentStatusUnsupported':'该 Agent 不提供 providers、认证或配额状态。',
-    'session.agentStatusAuth':'认证','session.agentStatusProviders':'Providers','session.agentStatusQuota':'配额','session.agentStatusNoQuota':'未报告配额池。','session.agentStatusPartial':'部分状态不可用：{keys}',
-    'session.agentStatusAuthExpired':'Agent 认证未完成或已过期，请先重新登录该 Agent。',
+    'session.agentStatus':'登录与配额','session.agentStatusTitle':'Agent 登录与配额','session.agentStatusDescription':'只读查看 Agent 当前是否已登录、使用的模型服务/网关，以及配额情况。信息由 Agent 自身上报；未上报配额不代表没有额度。',
+    'session.agentStatusLoading':'正在读取登录与配额信息…','session.agentStatusFailed':'读取登录与配额信息失败','session.agentStatusUnsupported':'该 Agent 不提供登录、模型服务或配额信息。',
   },
   en:{
+    ...agentStatusMessages.en,
     'session.viewSync':'View synchronization','session.renameUnsynced':'Rename (remote unsynced)','session.rename':'Rename','session.pin':'Pin','session.unpin':'Unpin',
     'session.fork':'Fork','session.remoteFork':'Fork remote conversation','session.forkUnavailable':'Remote fork unavailable',
     'session.renameTitle':'Rename remote conversation','session.title':'Session name','session.save':'Save','session.close':'Close',
@@ -65,10 +66,8 @@ export const messages={
     'session.deletingRemote':'Deleting remote session…','session.deletedRemote':'Remote session deleted','session.deleteRemoteFailed':'Remote session deletion failed','session.deleteRemoteActive':'The remote session is still running. End the remote session first, then delete it.',
     'session.readNative':'View native session record','session.readNativeTitle':'Agent native session record','session.readNativeDescription':'Reads raw session frames from the Agent, including native subagent records, without modifying the current DSH session.',
     'session.readNativeLoading':'Loading native session record…','session.readNativeFailed':'Could not read the native session record','session.readNativeEmpty':'No frames were returned.',
-    'session.agentStatus':'Agent status','session.agentStatusTitle':'Agent status','session.agentStatusDescription':'Reads the providers, authentication and quota status the Agent reports; it does not modify the session.',
-    'session.agentStatusLoading':'Loading Agent status…','session.agentStatusFailed':'Could not read Agent status','session.agentStatusUnsupported':'This Agent does not provide providers, authentication or quota status.',
-    'session.agentStatusAuth':'Authentication','session.agentStatusProviders':'Providers','session.agentStatusQuota':'Quota','session.agentStatusNoQuota':'No quota pools reported.','session.agentStatusPartial':'Some status unavailable: {keys}',
-    'session.agentStatusAuthExpired':'The Agent is not authenticated or its credentials have expired. Sign in to the Agent first.',
+    'session.agentStatus':'Sign-in & quota','session.agentStatusTitle':'Agent sign-in & quota','session.agentStatusDescription':'Read-only view of whether the Agent is signed in, which model provider/gateway it uses, and its quota. This is reported by the Agent; missing quota data does not mean there is no quota.',
+    'session.agentStatusLoading':'Loading sign-in and quota information…','session.agentStatusFailed':'Could not read sign-in and quota information','session.agentStatusUnsupported':'This Agent does not provide sign-in, model-provider or quota information.',
   },
 };
 
@@ -99,20 +98,7 @@ function ActionsDialog(props) {
     ? !dialog.busy&&!dialog.metadata.pending&&!dialog.metadata.archived&&(!unknown||dialog.allowNew)&&(dialog.metadata.canFork||operation?.recoverable)
     : !dialog.busy&&title.trim().length>0;
   const operationError=operation?.error?formatError(operation,String(operation.runState||operation.phase||'fork')):'';
-  const agentStatusLines=result=>{
-    if(!result?.ok)return [t('session.agentStatusFailed')+': '+formatError(result)];
-    if(result.supported===false)return [t('session.agentStatusUnsupported')];
-    const lines=[];
-    if(result.auth){const accounts=Array.isArray(result.auth.accounts)?result.auth.accounts:[];
-      lines.push(t('session.agentStatusAuth')+': '+[String(result.auth.state||''),...accounts.map(account=>[account.label,account.description,account.active?'✓':''].filter(Boolean).join(' · '))].filter(Boolean).join(' · '));
-      if(String(result.auth.state||'')==='unauthenticated')lines.push(t('session.agentStatusAuthExpired'));}
-    if(result.providers){const providers=Array.isArray(result.providers.providers)?result.providers.providers:[];
-      lines.push(t('session.agentStatusProviders')+': '+providers.map(provider=>[provider.providerId,provider.current?.apiType,provider.current?.baseUrl].filter(Boolean).join(' · ')).filter(Boolean).join(' | '));}
-    if(result.quota){const pools=Array.isArray(result.quota.pools)?result.quota.pools:[];
-      lines.push(t('session.agentStatusQuota')+': '+(pools.length?pools.map(pool=>{const meters=(Array.isArray(pool.meters)?pool.meters:[]).map(meter=>{const amount=meter.usedPercent!=null?`${meter.usedPercent}%`:[meter.used,meter.limit,meter.remaining].filter(value=>value!=null).join('/');return [meter.label||meter.meterId,amount].filter(Boolean).join(' ');}).join(' · ');return [pool.label||pool.poolId,pool.state,meters].filter(Boolean).join(' · ');}).join(' | '):t('session.agentStatusNoQuota')));}
-    const errors=Object.entries(result.errors||{});if(errors.length)lines.push(t('session.agentStatusPartial',{keys:errors.map(([key,value])=>`${key}: ${value}`).join(', ')}));
-    return lines;
-  };
+  const agentStatusView=dialog.agentStatus?agentStatusSummary(dialog.agentStatus,t):null;
   return h(ui.Modal,{open:true,title:t(agentStatus?'session.agentStatusTitle':native?'session.readNativeTitle':remove?'session.deleteRemoteTitle':terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
     onClose:()=>props.dismissAction(),
     footer:h(React.Fragment,null,
@@ -126,7 +112,9 @@ function ActionsDialog(props) {
         h('p',null,t('session.agentStatusDescription')),
         dialog.loading?h('p',{role:'status'},t('session.agentStatusLoading')):null,
         dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,
-        !dialog.loading&&!dialog.error&&dialog.agentStatus?agentStatusLines(dialog.agentStatus).map((line,index)=>h('p',{key:index},line)):null):native?h(React.Fragment,null,
+        !dialog.loading&&!dialog.error&&agentStatusView?h(React.Fragment,null,
+          ...agentStatusView.rows.map(row=>h('p',{key:row.key},h('strong',null,row.label+t('agentStatus.colon')),row.value)),
+          ...agentStatusView.warnings.map((warning,index)=>h('p',{key:'warning'+index,className:'ra-acp-error',role:'alert'},warning))):null):native?h(React.Fragment,null,
         h('p',null,t('session.readNativeDescription')),
         dialog.loading?h('p',{role:'status'},t('session.readNativeLoading')):null,
         dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,

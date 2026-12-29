@@ -170,7 +170,7 @@ test('remote session menu deletes, reads native frames and shows Agent status th
  actions.find(action=>action.id==='agentStatus').run();await flush();
  rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
  const serialized=JSON.stringify(rendered);
- assert.ok(serialized.includes('authenticated'));assert.ok(serialized.includes('anthropic'));assert.ok(serialized.includes('session.agentStatusNoQuota'));
+ assert.ok(serialized.includes('agentStatus.authenticated'));assert.ok(serialized.includes('anthropic'));assert.ok(serialized.includes('agentStatus.noQuota'));
 });
 
 test('native remote click publishes a provisional dialog before metadata and repeated clicks reuse its identity',async t=>{

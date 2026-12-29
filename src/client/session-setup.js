@@ -4,10 +4,12 @@ import { api, useT, ui, formatError, NativeIcon, Select } from './shared.js';
 import { AgentMark } from './agent-mark.js';
 import { css as formCss } from './workspaces.js';
 import { sessionBackendPayload, createSessionSelection, permissionValuesForAgent, permissionMessageKey, permissionScopeKey, sessionFormForAgent, previewChoices } from './session-setup-model.js';
+import { agentStatusMessages, agentStatusSummary } from './agent-status-model.js';
 
 const h = React.createElement;
 export const messages = {
   zh: {
+    ...agentStatusMessages.zh,
     'session.setup.loading': '正在读取远端会话',
     'session.setup.loadingHint': '正在确认工作区与会话配置。',
     'session.setup.loadFailed': '无法读取远端会话配置',
@@ -57,15 +59,8 @@ export const messages = {
     'session.setup.invalidDirectories': '额外工作目录必须是绝对路径，每行一个，最多 16 个。',
     'session.setup.invalidMcp': 'MCP servers 必须是非空 JSON 数组，每项包含 name 与 type。',
     'session.setup.overridePrompt': '覆盖默认系统提示时，请填写系统指令。',
-    'session.setup.agentStatus': 'Agent 状态',
-    'session.setup.agentStatusLoading': '正在读取 Agent 状态…',
-    'session.setup.agentStatusAuth': '认证',
-    'session.setup.agentStatusProviders': 'Providers',
-    'session.setup.agentStatusQuota': '配额',
-    'session.setup.agentStatusNoQuota': '未报告配额池。',
-    'session.setup.agentStatusAccounts': '账户',
-    'session.setup.agentStatusPartial': '部分状态不可用：{keys}',
-    'session.setup.authExpired': 'Agent 认证未完成或已过期，请先重新登录该 Agent。',
+    'session.setup.agentStatus': '登录与配额',
+    'session.setup.agentStatusLoading': '正在读取登录与配额信息…',
     'session.setup.start': '开始会话',
     'session.setup.new': '新建会话',
     'session.setup.newHint': '在同一工作区新建独立会话，重新选择 Agent；当前会话保留。',
@@ -90,6 +85,7 @@ export const messages = {
     'session.setup.riskAcknowledge': '我理解风险，确认启用 {mode}',
   },
   en: {
+    ...agentStatusMessages.en,
     'session.setup.loading': 'Loading remote session',
     'session.setup.loadingHint': 'Checking workspace and session configuration.',
     'session.setup.loadFailed': 'Could not load remote session configuration',
@@ -139,15 +135,8 @@ export const messages = {
     'session.setup.invalidDirectories': 'Additional directories must be absolute paths, one per line, at most 16.',
     'session.setup.invalidMcp': 'MCP servers must be a non-empty JSON array of objects with name and type.',
     'session.setup.overridePrompt': 'Enter system instructions when overriding the default system prompt.',
-    'session.setup.agentStatus': 'Agent status',
-    'session.setup.agentStatusLoading': 'Loading Agent status…',
-    'session.setup.agentStatusAuth': 'Authentication',
-    'session.setup.agentStatusProviders': 'Providers',
-    'session.setup.agentStatusQuota': 'Quota',
-    'session.setup.agentStatusNoQuota': 'No quota pools reported.',
-    'session.setup.agentStatusAccounts': 'Accounts',
-    'session.setup.agentStatusPartial': 'Some status unavailable: {keys}',
-    'session.setup.authExpired': 'The Agent is not authenticated or its credentials have expired. Sign in to the Agent first.',
+    'session.setup.agentStatus': 'Sign-in & quota',
+    'session.setup.agentStatusLoading': 'Loading sign-in and quota information…',
     'session.setup.start': 'Start session',
     'session.setup.new': 'New session',
     'session.setup.newHint': 'Create a separate session in this workspace and choose its Agent. The current session is preserved.',
@@ -397,38 +386,11 @@ export function SessionSetup({ backend, onSelected }) {
     : state.error ? `${t('session.setup.remoteStatusFailed')}: ${formatError(state.error)}`
       : state.result ? [state.result.status, state.result.state].filter(Boolean).join(' · ') : '';
   function agentStatusRows(result) {
-    if (!result?.ok) return [h('div', { role: 'alert', className: 'rssh-flow-error', key: 'error' }, formatError(result))];
-    if (result.supported === false) return [h('div', { className: 'rssh-session-setup-note', key: 'unsupported' }, t(result.reason === 'acp_v1' ? 'session.setup.v1Preview' : 'session.setup.previewUnavailable'))];
-    const rows = [];
-    if (result.auth) {
-      const accounts = Array.isArray(result.auth.accounts) ? result.auth.accounts : [];
-      const value = [String(result.auth.state || ''), ...accounts.map(account => [account.label, account.description, account.active ? '✓' : ''].filter(Boolean).join(' · '))].filter(Boolean).join(' · ');
-      rows.push(h('div', { className: 'rssh-session-setup-agentStatusRow', key: 'auth' },
-        h('span', { className: 'rssh-session-setup-agentStatusLabel' }, t('session.setup.agentStatusAuth')),
-        h('span', { className: 'rssh-session-setup-agentStatusValue' }, value)));
-      if (String(result.auth.state || '') === 'unauthenticated') rows.push(h('div', { className: 'rssh-session-setup-note', role: 'alert', key: 'authExpired' }, t('session.setup.authExpired')));
-    }
-    if (result.providers) {
-      const providers = Array.isArray(result.providers.providers) ? result.providers.providers : [];
-      rows.push(h('div', { className: 'rssh-session-setup-agentStatusRow', key: 'providers' },
-        h('span', { className: 'rssh-session-setup-agentStatusLabel' }, t('session.setup.agentStatusProviders')),
-        h('span', { className: 'rssh-session-setup-agentStatusValue' }, providers.map(provider => [provider.providerId, provider.current?.apiType, provider.current?.baseUrl].filter(Boolean).join(' · ')).filter(Boolean).join(' | '))));
-    }
-    if (result.quota) {
-      const pools = Array.isArray(result.quota.pools) ? result.quota.pools : [];
-      rows.push(h('div', { className: 'rssh-session-setup-agentStatusRow', key: 'quota' },
-        h('span', { className: 'rssh-session-setup-agentStatusLabel' }, t('session.setup.agentStatusQuota')),
-        h('span', { className: 'rssh-session-setup-agentStatusValue' }, pools.length ? pools.map(pool => {
-          const meters = (Array.isArray(pool.meters) ? pool.meters : []).map(meter => {
-            const amount = meter.usedPercent != null ? `${meter.usedPercent}%` : [meter.used, meter.limit, meter.remaining].filter(value => value != null).join('/');
-            return [meter.label || meter.meterId, amount].filter(Boolean).join(' ');
-          }).join(' · ');
-          return [pool.label || pool.poolId, pool.state, meters].filter(Boolean).join(' · ');
-        }).join(' | ') : t('session.setup.agentStatusNoQuota'))));
-    }
-    const errors = Object.entries(result.errors || {});
-    if (errors.length) rows.push(h('div', { className: 'rssh-session-setup-note', key: 'partial' },
-      t('session.setup.agentStatusPartial', { keys: errors.map(([key, value]) => `${key}: ${value}`).join(', ') })));
+    const view = agentStatusSummary(result, t);
+    const rows = view.rows.map(row => h('div', { className: 'rssh-session-setup-agentStatusRow', key: row.key },
+      h('span', { className: 'rssh-session-setup-agentStatusLabel' }, row.label),
+      h('span', { className: 'rssh-session-setup-agentStatusValue' }, row.value)));
+    for (const [index, warning] of view.warnings.entries()) rows.push(h('div', { className: 'rssh-session-setup-note', role: 'alert', key: 'warning' + index }, warning));
     return rows;
   }
   return h('section', { className: 'rssh-session-setup', 'aria-label': t('session.setup.title') },
