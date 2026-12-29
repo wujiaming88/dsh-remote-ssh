@@ -24,7 +24,7 @@ export function createFreshSession({ createSession, openSession, beginNavigation
 export function permissionValuesForAgent(type) { return agentPermissions(type); }
 export function defaultPermissionForAgent(type) { return ACP_AGENTS[type]?.defaultPermission ?? 'acceptEdits'; }
 export function sessionFormForAgent(type) {
-  return { type, permission: defaultPermissionForAgent(type), confirmBypass: false };
+  return { type, permission: defaultPermissionForAgent(type), confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '' };
 }
 // An agent whose permissions read differently from the general wording has
 // its own labels; an agent with a single permission names only that one.
@@ -44,8 +44,37 @@ export function permissionScopeKey(type) { return ACP_AGENTS[type]?.modeScope ==
 export function sessionBackendPayload(sessionId, form) {
   if (!sessionId || !permissionValuesForAgent(form.type).includes(form.permission)) return { error: 'invalid' };
   if (form.permission === 'bypass' && form.confirmBypass !== true) return { error: 'bypassConfirm' };
-  return { value: { sessionId, backend: { type: form.type, permission: form.permission },
+  const backend = { type: form.type, permission: form.permission };
+  if (typeof form.model === 'string' && form.model) backend.model = form.model;
+  if (typeof form.reasoningEffort === 'string' && form.reasoningEffort) backend.reasoningEffort = form.reasoningEffort;
+  if (typeof form.systemPrompt === 'string' && form.systemPrompt.trim()) backend.systemPrompt = form.systemPrompt;
+  return { value: { sessionId, backend,
     ...(form.permission === 'bypass' ? { confirmBypass: true } : {}) } };
+}
+
+function selectOptions(option) {
+  const out = [];
+  for (const item of Array.isArray(option?.options) ? option.options : []) {
+    if (item && Array.isArray(item.options)) {
+      for (const entry of item.options) if (entry && entry.value !== undefined) out.push({ id: String(entry.value), label: String(entry.name || entry.value) });
+    } else if (item && item.value !== undefined) out.push({ id: String(item.value), label: String(item.name || item.value) });
+  }
+  return out;
+}
+
+/** What a v2 options preview can offer before a session exists: model and thinking level are common to Claude, Codex and Pi. */
+export function previewChoices(result) {
+  const configOptions = Array.isArray(result?.configOptions) ? result.configOptions : [];
+  const find = (ids, category) => configOptions.find(option => option && (option.category === category || ids.includes(String(option.id ?? option.configId ?? ''))));
+  const describe = option => {
+    if (!option) return null;
+    const options = selectOptions(option);
+    return { configId: String(option.id ?? option.configId ?? ''), label: String(option.name || ''), currentValue: option.currentValue === undefined ? '' : String(option.currentValue), options };
+  };
+  return {
+    model: describe(find(['model'], 'model')),
+    reasoning: describe(find(['effort', 'thought_level', 'reasoning_effort'], 'thought_level')),
+  };
 }
 
 // Selection is explicitly submitted, never inferred from mounting a conversation.

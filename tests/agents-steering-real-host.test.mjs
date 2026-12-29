@@ -52,11 +52,11 @@ const steeringPermission = agent => agent === 'claude' ? 'acceptEdits' : permiss
 // over `_session/steering`, to each kind of content — `injected`, or the code of its refusal; `poisonedAfter` names
 // the probe after which the Session refused every later turn.
 const MEASURED = {
-  claude: { steering: true, priorities: ['now', 'later'], list: true, title: true, auto: true, boundary: 'after_tool_completed', refused: [],
+  claude: { steering: true, priorities: ['later'], list: true, title: true, auto: true, boundary: 'after_tool_completed', refused: [],
     takes: { text: 'injected', textResource: 'injected', pngBlob: 'injected', textBlob: 'injected', pdfBlob: 'injected' }, poisonedAfter: null },
   codex: { steering: true, priorities: [], list: true, title: true, auto: false, boundary: null, refused: ['textBlob', 'pdfBlob'],
     takes: { text: 'injected', textResource: 'injected', pngBlob: 'injected', textBlob: 'injected', pdfBlob: 'injected' }, poisonedAfter: null },
-  pi: { steering: true, priorities: ['later'], list: true, title: true, auto: true, boundary: 'after_tool_completed', refused: ['textResource', 'pngBlob', 'textBlob', 'pdfBlob'],
+  pi: { steering: true, priorities: ['later'], list: true, title: true, auto: true, boundary: 'after_tool_completed', refused: ['pngBlob', 'textBlob', 'pdfBlob'],
     takes: { text: 'injected', textResource: 'injected', pngBlob: 'unsupported_content', textBlob: 'unsupported_content', pdfBlob: 'unsupported_content' }, poisonedAfter: null },
   // TRAE CLI takes an image blob at the protocol level and then fails in its model (3003), after which the Session
   // refuses every later turn (measured before the Host refused it). The Host now refuses every embedded blob for it
@@ -191,12 +191,12 @@ if (target) {
       assert.equal(session.status, 'ready', 'the Session started' + (session.lastError ? ': ' + session.lastError : ''));
       assert.equal(session.agent, agent);
       assert.equal(typeof session.initialize?.agentInfo?.name, 'string'); assert.ok(session.initialize.agentInfo.name.length > 0);
-      assert.equal(session.initialize?.protocolVersion, agent === 'pi' ? 2 : 1, 'negotiated protocol version');
+      assert.equal(session.initialize?.protocolVersion, ['traecli', 'hermes'].includes(agent) ? 1 : 2, 'negotiated protocol version');
       assert.equal(typeof capabilities.steering.supported, 'boolean', 'steering is declared as a boolean');
       assert.equal(capabilities.steering.supported, expected.steering, '_meta.steering.supported as measured before');
       assert.deepEqual(capabilities.steering.priorities ?? [], expected.priorities, 'the steering priorities declared');
       assert.deepEqual((capabilities.meta?.steering?.priorities ?? []), expected.priorities, 'as the Agent gave them, before the Host filtered them');
-      assert.equal(capabilities.steering.protocol, capabilities.steering.supported ? '_session/steering' : null);
+      assert.equal(capabilities.steering.protocol, capabilities.steering.supported ? (agent === 'claude' ? 'session/prompt' : '_session/steering') : null);
       for (const action of ['fork', 'resume']) assert.equal(typeof declared[action], 'object', 'sessionCapabilities.' + action + ' is declared (05-agent-resume-evidence.md §1)');
       assert.equal(supportsSessionAction(capabilities, 'list'), expected.list, 'sessionCapabilities.list as measured before (05-agent-resume-evidence.md §1)');
       assert.equal(declared.load, undefined, 'sessionCapabilities.load is not declared by any of the five');

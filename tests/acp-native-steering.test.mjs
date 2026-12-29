@@ -72,7 +72,8 @@ test('native steering accepts common blocks intact without reading linked files'
   ];
   const original = structuredClone(prompt);
   for (const agent of ['claude', 'codex', 'pi']) {
-    assert.equal(prepareSteeringPrompt(prompt, capabilities, agent), prompt);
+    const accepted = agent === 'pi' ? prompt.filter(block => block.type !== 'resource' || !block.resource.blob) : prompt;
+    assert.equal(prepareSteeringPrompt(accepted, capabilities, agent), accepted);
     assert.deepEqual(prepareSteeringPrompt('text', capabilities, agent), [{ type: 'text', text: 'text' }]);
   }
   assert.deepEqual(prompt, original);
@@ -108,7 +109,8 @@ test('TRAE CLI is refused every embedded blob: it acknowledges one and then fail
   // injected, then every model request of that Session fails with 3003. Text and links still go through.
   for (const mime of ['image/png', 'application/pdf', 'text/plain']) assert.throws(() => prepareSteeringPrompt([blob(mime)], capabilities, 'traecli'), { code: 'steer_content_unsupported' });
   assert.equal(prepareSteeringPrompt([{ type: 'text', text: 'look here' }, { type: 'resource_link', uri: 'file:///w/a.txt', name: 'a.txt' }], capabilities, 'traecli').length, 2);
-  assert.doesNotThrow(() => prepareSteeringPrompt([blob('image/png')], capabilities, 'pi'));
+  assert.doesNotThrow(() => prepareSteeringPrompt([{ type: 'resource', resource: { uri: 'attachment:text', text: 'context', mimeType: 'text/plain' } }], capabilities, 'pi'));
+  assert.throws(() => prepareSteeringPrompt([blob('image/png')], capabilities, 'pi'), { code: 'steer_content_unsupported' });
 });
 
 test('steer validation rejects malformed blocks without echoing payloads', () => {

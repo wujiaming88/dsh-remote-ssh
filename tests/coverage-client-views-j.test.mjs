@@ -85,7 +85,7 @@ if (!installed || !uiDeps) {
   // A refusal, as the Host sends one (its `failure`): the code and the message under `error`.
   const refusal = (code, message) => ({ ok: false, error: { code, message } });
   const asked = method => requests.filter(request => request.method === method).map(request => request.args);
-  beforeEach(() => { requests.length = 0; answers = {}; });
+  beforeEach(() => { requests.length = 0; answers = { acpSessionOptions: { ok: true, supported: true, configOptions: [], availableCommands: [] } }; });
 
   const React = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -252,6 +252,51 @@ if (!installed || !uiDeps) {
       await pick(page.agent(), 'pi');
       assert.deepEqual(notices(), ['Pi 使用自身的工具策略；不提供 ACP 权限模式切换。'], 'Pi keeps its own note, and gets no other');
     } finally { await page.unmount(); }
+  });
+
+  test('the setup form previews model and thinking options, appends a system prompt, and lists and deletes remote sessions for v2 Agents while v1 Agents degrade explicitly', async () => {
+    answer('acpSessionOptions', args => args.agent === 'traecli'
+      ? { ok: true, supported: false, reason: 'acp_v1', configOptions: [], availableCommands: [] }
+      : { ok: true, supported: true, configOptions: [
+          { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'Model 1' }, { value: 'm2', name: 'Model 2' }] },
+          { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] }
+        ], availableCommands: [] });
+    answer('acpRemoteSessions', args => args.agent === 'traecli'
+      ? { ok: true, supported: false, reason: 'acp_v1', sessions: [] }
+      : { ok: true, supported: true, sessions: [{ sessionId: 'r1', cwd: '/work/app', title: 'Older', updatedAt: '2026-01-01T00:00:00.000Z' }] });
+    answer('acpDeleteRemoteSession', { ok: true });
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'acceptEdits' } });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      await pick(page.agent(), 'claude');
+      assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式', '模型', '思考级别', '附加系统指令（append）'], 'the v2 preview offers the common model/thinking fields and an appended system prompt');
+      await clickOn(buttonLabelled(page.section(), '模型: Model 1'));
+      await clickOn(one(document, '[data-menu-item-id="m2"]')); await settle();
+      assert.ok(buttonLabelled(page.section(), '模型: Model 2'), 'a previewed model can be chosen');
+      await clickOn(buttonLabelled(page.section(), '思考级别: High'));
+      await clickOn(one(document, '[data-menu-item-id="low"]')); await settle();
+      assert.ok(buttonLabelled(page.section(), '思考级别: Low'), 'a previewed thinking level can be chosen');
+      await typeInto(one(page.section(), 'textarea#rssh-session-system-prompt'), 'Follow rules');
+      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
+      assert.deepEqual(asked('acpRemoteSessions').map(args => args.agent), ['claude'], 'opening the list asks for the selected Agent');
+      assert.ok(text(page.section()).includes('Older'), 'the remote session is shown with its title');
+      await clickOn(buttonNamed(page.section(), '删除')); await settle();
+      assert.ok(buttonNamed(page.section(), '确认删除'), 'deleting asks for a second click');
+      assert.deepEqual(asked('acpDeleteRemoteSession'), [], 'and sends nothing on the first');
+      await clickOn(buttonNamed(page.section(), '确认删除')); await settle();
+      assert.deepEqual(asked('acpDeleteRemoteSession'), [{ sessionId: 'dsh-1', agent: 'claude', remoteSessionId: 'r1' }]);
+      assert.ok(!text(page.section()).includes('Older'), 'the deleted session leaves the list');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow rules' } }], 'the chosen configuration and system prompt travel with the selection');
+    } finally { await page.unmount(); }
+    const v1 = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-2', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      await pick(v1.agent(), 'traecli');
+      assert.ok(text(v1.section()).includes('该 Agent 仍使用 ACP v1'), 'a v1 Agent says preview and system prompt are unavailable');
+      assert.equal(one(v1.section(), 'textarea#rssh-session-system-prompt'), null, 'and does not offer a field it cannot carry');
+      await clickOn(buttonNamed(v1.section(), '远端会话')); await settle();
+      assert.ok(text(v1.section()).includes('远端会话列表与删除不可用'), 'and the remote session list degrades explicitly');
+    } finally { await v1.unmount(); }
   });
 
   test('the Agent choice shows each Agent\'s own mark — in its trigger, in place of the app\'s generic one, and at the start of every row of its open menu: one-colour masks for the four, Hermes\' picture — while the names, the tick, the keys and the names read aloud are as they were', async () => {

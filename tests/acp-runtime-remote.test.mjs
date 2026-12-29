@@ -35,9 +35,9 @@ test('Pi launches the pinned adapter entry and GitHub install spec',()=>{
   assert.equal(launch.payload.agent,'pi')
   assert.equal(launch.payload.adapterPackage,'@wujiaming88/pi-agent-acp')
   assert.equal(launch.payload.adapterEntry,'src/index.js')
-  assert.equal(launch.payload.installSpecs['@wujiaming88/pi-agent-acp'],'github:wujiaming88/pi-agent-acp#v0.4.1')
+  assert.equal(launch.payload.installSpecs['@wujiaming88/pi-agent-acp'],'github:wujiaming88/pi-agent-acp#v0.5.0')
   const plan=remoteAcpPreparationPlan({profile,agent:'pi'})
-  assert.ok(plan.packages.includes('@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.4.1'))
+  assert.ok(plan.packages.includes('@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.5.0'))
 })
 test('remote launcher constructs strict SSH stdio command without embedding secrets', () => {
   const launch=buildRemoteAcpLaunchSpec({profile:{...profile,password:'not-exported'},agent:'codex',remotePath:"/work/quote';$(not-a-command)",remoteRuntimeDir:'~/.private runtime'})
@@ -95,7 +95,7 @@ test('prepare has explicit consent gate and installs fixed packages only in remo
   assert.equal(spawned,0)
   const result=await executeBootstrap({action:'prepare'})
   assert.equal(result.writes,1);assert.equal(result.installations.length,1)
-  assert.deepEqual(Array.from(result.installations[0].args),['install','--prefix','/home/alice/.local/share/dsh-remote-acp/v1','--ignore-scripts','--include=optional','--no-audit','--no-fund','--save-exact','@agentclientprotocol/sdk@2.16.1','@agentclientprotocol/claude-agent-acp@0.120.1','@agentclientprotocol/codex-acp@2.18.0','@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.4.1'])
+  assert.deepEqual(Array.from(result.installations[0].args),['install','--prefix','/home/alice/.local/share/dsh-remote-acp/v1','--ignore-scripts','--include=optional','--no-audit','--no-fund','--save-exact','@agentclientprotocol/sdk@2.16.1','@agentclientprotocol/claude-agent-acp@0.120.1','@agentclientprotocol/codex-acp@2.18.0','@wujiaming88/pi-agent-acp@github:wujiaming88/pi-agent-acp#v0.5.0'])
   assert.equal(result.installations[0].opts.stdio[1],2)
 })
 
@@ -154,7 +154,7 @@ test('real SDK 2.16.1 carries remote cwd, permissions, child updates and seriali
     return child
   }
   t.after(()=>connections.forEach(connection=>connection.close()))
-  const s=new AcpSession({profile,agent:'claude',remotePath:'~/project',cwd:'/does-not-exist-on-host',sdk,spawn,startTimeoutMs:1000,permission:'acceptEdits',beforeSsh:async value=>{assert.equal(value,profile);maintenance++}})
+  const s=new AcpSession({profile,agent:'claude',remotePath:'~/project',cwd:'/does-not-exist-on-host',sdk,spawn,startTimeoutMs:1000,permission:'acceptEdits',protocol:1,beforeSsh:async value=>{assert.equal(value,profile);maintenance++}})
   await s.start()
   assert.equal(maintenance,1);assert.equal(calls[0].command,'ssh');assert.equal(calls[0].opts.cwd,undefined)
   assert.equal(rpc[0].params.cwd,'/canonical/remote/project');assert.deepEqual(rpc[0].params.mcpServers,[])
@@ -173,7 +173,7 @@ test('real SDK 2.16.1 carries remote cwd, permissions, child updates and seriali
 test('remote startup failure never falls back to spawning local adapter', async t => {
   const sdk=await import('@agentclientprotocol/sdk'),calls=[]
   const spawn=(command,args)=>{calls.push({command,args});const child=fakeProcess();queueMicrotask(()=>{child.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'error',code:'remote_prepare_required',message:'missing remote adapter',prepareRequired:true})+'\n');child.stdout.end();child.emit('exit',2,null)});return child}
-  const s=new AcpSession({profile,agent:'claude',remotePath:'/remote',sdk,spawn,startTimeoutMs:1000})
+  const s=new AcpSession({profile,agent:'claude',remotePath:'/remote',sdk,spawn,startTimeoutMs:1000,protocol:1})
   await assert.rejects(s.start(),{code:'remote_prepare_required'})
   assert.equal(calls.length,1);assert.equal(calls[0].command,'ssh');assert.equal(s.status,'error')
 })

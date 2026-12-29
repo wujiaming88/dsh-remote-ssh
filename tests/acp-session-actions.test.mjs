@@ -308,7 +308,7 @@ test('real SDK pipeline gates child fork support after initialize without creati
     queueMicrotask(()=>child.stderr.write('[dsh-acp-runtime] '+JSON.stringify({type:'ready',cwd:'/remote'})+'\n'))
     return child
   }
-  const controller=await connectAcp({sdk,spawn,launchSpec:buildRemoteAcpLaunchSpec({profile,remotePath:'/remote'}),forkSessionId:'source',onForkSubmitted(){submitted=true}})
+  const controller=await connectAcp({sdk,protocol:1,spawn,launchSpec:buildRemoteAcpLaunchSpec({profile,remotePath:'/remote'}),forkSessionId:'source',onForkSubmitted(){submitted=true}})
   t.after(async()=>{await controller.dispose();connection.close()})
   await assert.rejects(controller.ready,{code:'fork_unsupported'})
   assert.equal(submitted,false);assert.deepEqual(rpc,[])
@@ -331,7 +331,7 @@ for(const scenario of ['success','unsupported','unknown']) test(`real SDK cold/a
   }
   const runtime=createAcpRuntime({storePath:join(dir,'sessions.json'),sdk,spawn,startTimeoutMs:1000,getProfile:id=>id===profile.id?profile:null})
   t.after(async()=>{await runtime.shutdown();for(const c of connections)c.close()})
-  const source=await runtime.create({id:'cold',profile,remotePath:'/remote/cold'})
+  const source=await runtime.create({id:'cold',profile,remotePath:'/remote/cold',protocol:1})
   await runtime.shutdownSession(source.id)
   runtime.store.upsert({...runtime.store.get(source.id),title:'previous',archived:true})
   const before=structuredClone(runtime.store.get(source.id)),journal=readFileSync(runtime.store.historyPath(source.id),'utf8')
@@ -370,7 +370,7 @@ for(const agent of ['claude','codex']) test(`real SDK pipe ${agent}: independent
   }
   const runtime=createAcpRuntime({storePath:join(dir,'sessions.json'),sdk,spawn,startTimeoutMs:1000})
   t.after(async()=>{await runtime.shutdown();for(const c of connections)c.close()})
-  const source=await runtime.create({id:'source',profile,agent,remotePath:'/remote/source'})
+  const source=await runtime.create({id:'source',profile,agent,remotePath:'/remote/source',protocol:1})
   await source.prompt('parent history');await tick()
   const child=await runtime.fork(source.id,{operationId:'pipe',remotePath:'/remote/child',dshSessionId:'new-dsh'})
   assert.deepEqual(rpc.filter(c=>c[0]===1).map(c=>c[1]),['initialize','session/fork'])

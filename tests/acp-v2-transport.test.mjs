@@ -4,6 +4,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough, Readable, Writable} from 'node:stream';
 import {agent as agentV2, methods as methodsV2, ndJsonStream as ndJsonStreamV2} from '@agentclientprotocol/sdk/experimental/v2/unstable';
 import {AcpSession} from '../lib/acp.js';
+import {requestRemoteAcp} from '../lib/acp-transport.js';
 import {normalizeV2Initialize, normalizeV2ConfigOptions, normalizeV2Commands, normalizeV2SessionResponse, normalizeV2Update, v2PermissionRequest, v2ConfigValue} from '../lib/acp-v2.js';
 
 const profile = {id: 'remote', host: 'example.invalid', user: 'alice', authMethod: 'key', keyPath: '/tmp/key', proxyJump: '', port: 22};
@@ -30,14 +31,27 @@ test('normalizes ACP v2 initialize, session responses, updates and requests to v
   assert.deepEqual(response._meta.pi.commands, [{name: 'help', description: 'Help'}]);
   const tools = new Set();
   assert.equal(normalizeV2Update({sessionUpdate: 'user_message', messageId: 'u', content: []}, {announcedTools: tools}), null);
-  assert.equal(normalizeV2Update({sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'}, {announcedTools: tools}), null);
+  assert.deepEqual(normalizeV2Update({sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'}, {announcedTools: tools}), {sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'});
   assert.equal(normalizeV2Update({sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'Bash', status: 'in_progress'}, {announcedTools: tools}).sessionUpdate, 'tool_call');
   assert.equal(normalizeV2Update({sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed'}, {announcedTools: tools}).sessionUpdate, 'tool_call_update');
   assert.equal(normalizeV2Update({sessionUpdate: 'config_option_update', configOptions: [{configId: 'model'}]}, {announcedTools: tools}).configOptions[0].id, 'model');
   assert.deepEqual(normalizeV2Update({sessionUpdate: 'available_commands_update', availableCommands: [{type: 'command', name: 'help'}]}, {announcedTools: tools}).availableCommands, [{name: 'help', description: undefined}]);
-  assert.deepEqual(v2PermissionRequest({sessionId: 's1', title: 'Confirm', subject: {type: 'tool_call', toolCall: {toolCallId: 't1'}}, options: [{optionId: 'allow'}]}), {sessionId: 's1', toolCall: {toolCallId: 't1'}, options: [{optionId: 'allow'}], title: 'Confirm'});
+  assert.deepEqual(v2PermissionRequest({sessionId: 's1', title: 'Confirm', subject: {type: 'tool_call', toolCall: {toolCallId: 't1'}}, options: [{optionId: 'allow'}]}), {sessionId: 's1', toolCall: {toolCallId: 't1', title: 'Confirm'}, options: [{optionId: 'allow'}], title: 'Confirm'});
   assert.deepEqual(v2ConfigValue(true), {type: 'boolean', value: true});
   assert.deepEqual(v2ConfigValue('m2'), {type: 'id', value: 'm2'});
+  const claude = normalizeV2Initialize({protocolVersion: 2, info: {name: '@agentclientprotocol/claude-agent-acp', version: '0.120.1'}, capabilities: {session: {prompt: {image: {}, embeddedContext: {}}, title: {}, fork: {}, delete: {}, options: {}, additionalDirectories: {}, systemPrompt: {mode: {override: {}}}, mcp: {stdio: {}}, status: {}}, providers: {}, auth: {status: {}}, quota: {}}, _meta: {}});
+  assert.deepEqual(claude._meta.steering, {supported: true, priorities: ['later'], protocol: 'session/prompt'});
+  assert.deepEqual(claude.agentCapabilities.sessionCapabilities.additionalDirectories, {});
+  assert.deepEqual(claude.agentCapabilities.sessionCapabilities.systemPrompt, {mode: {override: {}}});
+  assert.deepEqual(claude.agentCapabilities.sessionCapabilities.mcp, {stdio: {}});
+  assert.deepEqual(claude.agentCapabilities.sessionCapabilities.status, {});
+  assert.deepEqual(claude.agentCapabilities.providers, {});
+  assert.deepEqual(claude.agentCapabilities.auth, {status: {}});
+  assert.deepEqual(claude.agentCapabilities.quota, {});
+  assert.deepEqual(v2PermissionRequest({sessionId: 's1', title: 'Run command', description: 'Needs shell', subject: {type: 'command', command: 'rm -rf tmp', cwd: '/tmp', toolCallId: 'cmd-1', terminalId: 'term-1'}, options: [{optionId: 'allow', kind: 'allow_once'}]}), {
+    sessionId: 's1', title: 'Run command', description: 'Needs shell', options: [{optionId: 'allow', kind: 'allow_once'}],
+    toolCall: {toolCallId: 'cmd-1', title: 'Run command', kind: 'execute', status: 'pending', rawInput: {command: 'rm -rf tmp', cwd: '/tmp'}, terminalId: 'term-1'}
+  });
 });
 
 test('connects a Pi session over ACP v2, normalizes events, and settles prompts on idle state', async t => {
@@ -147,4 +161,131 @@ test('handles v2 fork and resume responses, idle errors, pending-turn rejection 
   await assert.rejects(pending.controller.prompt('again'), {code: 'session_busy'});
   await pending.close();
   await assert.rejects(never, {code: 'closed'});
+});
+
+test('forwards v2 state updates, streams tool chunks, and applies initial session options and mode changes', async t => {
+  const child = fakeProcess();
+  const created = [], configs = [];
+  const options = (model = 'm1', effort = 'high', mode = 'workspace-write') => [
+    {configId: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{value: 'm1', name: 'm1'}, {value: 'm2', name: 'm2'}]},
+    {configId: 'reasoning_effort', name: 'Reasoning', category: 'thought_level', type: 'select', currentValue: effort, options: [{value: 'low', name: 'low'}, {value: 'high', name: 'high'}]},
+    {configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{value: 'read-only', name: 'Read-only'}, {value: 'workspace-write', name: 'Workspace'}, {value: 'agent-full-access', name: 'Full'}]}
+  ];
+  let current = options();
+  const agent = agentV2({name: 'codex-v2-test'})
+    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: '@agentclientprotocol/codex-acp', version: '2.18.0'}, capabilities: {session: {prompt: {embeddedContext: {}, image: {}}, mcp: {stdio: {}}, delete: {}, fork: {}, options: {}, title: {}, additionalDirectories: {}, systemPrompt: {}}, providers: {}, auth: {status: {}}, quota: {}}}))
+    .onRequest(methodsV2.agent.session.new, ({params}) => {
+      created.push(params);
+      const values = new Map((params.configOptions || []).map(option => [option.configId, option.value]));
+      current = options(values.get('model') || 'm1', values.get('reasoning_effort') || 'high', values.get('mode') || 'workspace-write');
+      return {sessionId: 'v2-codex', configOptions: current, availableCommands: [{type: 'command', name: 'review', description: 'Review'}]};
+    })
+    .onRequest(methodsV2.agent.session.setConfigOption, ({params}) => {
+      configs.push(params);
+      const previous = id => current.find(option => option.configId === id).currentValue;
+      current = options(params.configId === 'model' ? params.value : previous('model'), params.configId === 'reasoning_effort' ? params.value : previous('reasoning_effort'), params.configId === 'mode' ? params.value : previous('mode'));
+      return {configOptions: current};
+    })
+    .onRequest(methodsV2.agent.session.prompt, async ({client}) => {
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'state_update', state: 'running'}});
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'state_update', state: 'requires_action'}});
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'Bash', name: 'bash', kind: 'execute', status: 'in_progress'}});
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'tool_call_content_chunk', toolCallId: 't1', content: {type: 'content', content: {type: 'text', text: 'he'}}}});
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'tool_call_content_chunk', toolCallId: 't1', content: {type: 'content', content: {type: 'text', text: 'llo'}}}});
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed'}});
+      await client.notify('session/update', {sessionId: 'v2-codex', update: {sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'}});
+      return {messageId: 'u1'};
+    })
+    .onRequest(methodsV2.agent.session.close, () => ({}));
+  const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+  t.after(() => connection.close());
+  queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+  const session = new AcpSession({profile, agent: 'codex', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 1000, permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow the rules.'});
+  await session.start();
+  assert.deepEqual(created[0].configOptions, [
+    {configId: 'model', type: 'id', value: 'm2'},
+    {configId: 'reasoning_effort', type: 'id', value: 'low'},
+    {configId: 'mode', type: 'id', value: 'workspace-write'}
+  ]);
+  assert.deepEqual(created[0].systemPrompt, {mode: 'append', content: [{type: 'text', text: 'Follow the rules.'}]});
+  assert.equal(session.config.model, 'm2');
+  assert.equal(session.config.reasoningEffort, 'low');
+  assert.equal(session.config.mode, 'workspace-write');
+  assert.deepEqual(session.commands, [{name: 'review', description: 'Review'}]);
+  const modeResult = await session.setMode('agent-full-access');
+  assert.equal(modeResult.modeId, 'agent-full-access');
+  assert.equal(configs.at(-1).configId, 'mode');
+  assert.equal(configs.at(-1).type, 'id');
+  assert.equal(configs.at(-1).value, 'agent-full-access');
+  const events = [];
+  session.subscribe(event => events.push(event), {replay: false});
+  const result = await session.prompt('hello');
+  assert.equal(result.stopReason, 'end_turn');
+  const states = events.filter(event => event.type === 'state').map(event => event.state);
+  assert.ok(states.includes('running'));
+  assert.ok(states.includes('requires_action'));
+  const tool = events.filter(event => event.toolCallId === 't1' && (event.type === 'tool_call' || event.type === 'tool_call_update'));
+  assert.ok(tool.some(event => event.type === 'tool_call'));
+  const outputs = tool.filter(event => event.type === 'tool_call_update' && typeof event.output === 'string').map(event => event.output);
+  assert.ok(outputs.includes('he'));
+  assert.ok(outputs.includes('hello'));
+  await session.close();
+});
+
+test('runs v2 session/options, list and delete control requests without creating a session', async t => {
+  const seen = [];
+  const spawn = () => {
+    const child = fakeProcess();
+    const agent = agentV2({name: 'control-test'})
+      .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: 'x', version: '1'}, capabilities: {session: {list: {}, delete: {}, options: {}}}}))
+      .onRequest(methodsV2.agent.session.options, ({params}) => { seen.push(['options', params]); return {configOptions: [{configId: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{value: 'm1', name: 'm1'}]}], availableCommands: [{type: 'command', name: 'help', description: 'Help'}]}; })
+      .onRequest(methodsV2.agent.session.list, ({params}) => { seen.push(['list', params]); return {sessions: [{sessionId: 's1', cwd: '/canonical/remote', title: 'One'}]}; })
+      .onRequest(methodsV2.agent.session.delete, ({params}) => { seen.push(['delete', params]); return {}; })
+      .onRequest(methodsV2.agent.session.new, () => { throw new Error('must not create a session'); });
+    const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+    t.after(() => connection.close());
+    queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+    return child;
+  };
+  const options = await requestRemoteAcp({profile, agent: 'codex', remotePath: '~/project', spawn, env: {}}, {method: 'session/options', useCwd: true});
+  assert.equal(options.configOptions[0].id, 'model');
+  assert.deepEqual(options.availableCommands, [{name: 'help', description: 'Help'}]);
+  assert.deepEqual(seen[0], ['options', {cwd: '/canonical/remote'}]);
+  const list = await requestRemoteAcp({profile, agent: 'claude', remotePath: '~/project', spawn, env: {}}, {method: 'session/list', useCwd: true});
+  assert.deepEqual(list.sessions, [{sessionId: 's1', cwd: '/canonical/remote', title: 'One'}]);
+  assert.deepEqual(await requestRemoteAcp({profile, agent: 'codex', remotePath: '~/project', spawn, env: {}}, {method: 'session/delete', params: {sessionId: 's1'}}), {});
+  await assert.rejects(requestRemoteAcp({profile, agent: 'traecli', remotePath: '~/project', spawn, env: {}}, {method: 'session/options', useCwd: true}), {code: 'acp_v2_required'});
+});
+
+test('steers a busy Claude v2 turn through another session/prompt and reports promptRequired when idle', async t => {
+  const child = fakeProcess();
+  const prompts = [];
+  let release;
+  const agent = agentV2({name: 'claude-v2-test'})
+    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: '@agentclientprotocol/claude-agent-acp', version: '0.120.1'}, capabilities: {session: {prompt: {image: {}, embeddedContext: {}}, title: {}, fork: {}}}, _meta: {}}))
+    .onRequest(methodsV2.agent.session.new, () => ({sessionId: 'v2-claude', configOptions: [{configId: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{value: 'm1', name: 'm1'}]}, {configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{value: 'plan', name: 'Plan'}]}], availableCommands: []}))
+    .onRequest(methodsV2.agent.session.setConfigOption, ({params}) => ({configOptions: [{configId: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{value: 'm1', name: 'm1'}]}, {configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: params.configId === 'mode' ? params.value : 'plan', options: [{value: 'plan', name: 'Plan'}]}]}))
+    .onRequest(methodsV2.agent.session.prompt, async ({params, client}) => {
+      prompts.push(params);
+      if (prompts.length === 1) { release = async () => client.notify('session/update', {sessionId: 'v2-claude', update: {sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'}}); return {messageId: 'u1'}; }
+      await client.notify('session/update', {sessionId: 'v2-claude', update: {sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'}});
+      return {messageId: 'u2'};
+    })
+    .onRequest(methodsV2.agent.session.close, () => ({}));
+  const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+  t.after(() => connection.close());
+  queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+  const session = new AcpSession({profile, agent: 'claude', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 1000, permission: 'plan'});
+  await session.start();
+  assert.equal(session.capabilities.steering.supported, true);
+  assert.equal(session.capabilities.steering.protocol, 'session/prompt');
+  assert.deepEqual(session.capabilities.steering.priorities, ['later']);
+  assert.deepEqual(await session.controller.steer('idle', {priority: 'now'}), {outcome: 'promptRequired'});
+  const turn = session.prompt('first');
+  await tick();
+  assert.deepEqual(await session.controller.steer('second', {priority: 'now'}), {outcome: 'injected'});
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[1].prompt[0].text, 'second');
+  assert.equal((await turn).stopReason, 'end_turn');
+  await session.close();
 });
