@@ -16,7 +16,7 @@ test('InputBar and DraftEditor trees are copied as explicit props-only presentat
   for(const name of ['root','card','overlayAnchor','accessory','scroll','grow','input','placeholder','row','tools','modes','trailing','standardControls','activity','dock'])assert.ok(view.includes(`rssh-native-composer-${name}`),name);
   for(const marker of ['data-composer-card','data-composer-overlay','data-input-scroll','data-composer-placeholder','data-composer-dock'])assert.ok(view.includes(marker));
   assert.match(chat,/h\(NativeComposerView/);assert.match(chat,/editor: \{value: draft, readOnly: sending/);
-  assert.match(chat,/overlay: commandMenuOpen/);assert.match(chat,/modes: permission, controls: configs/);
+  assert.match(chat,/overlay: commandMenuOpen/);assert.match(chat,/modes: permission, controls: advanced \? \[\.\.\.configs, advanced\] : configs/);
   assert.match(chat,/primary: h\(ComposerControls/);assert.match(chat,/dock: h\(React.Fragment/);
   assert.doesNotMatch(view,/useSession|useInput|useProjection|@deepseek-ai|querySelector|createRoot/);
   assert.doesNotMatch(chat,/className: 'ra-acp-composer'|className: 'ra-acp-compose-bar'/);
@@ -64,9 +64,9 @@ test('pure selector adapter preserves advertised config IDs, values and mode wit
     {id:'unknown_type',name:'Unknown',type:'text',currentValue:'x'},
     {id:'mode',name:'Mode',category:'mode',type:'select',currentValue:'plan',options:[{value:'plan',name:'Plan'}]}
   ]},key=>key);
-  assert.deepEqual(extras.selectors.map(value=>({key:value.key,configId:value.configId,label:value.label,value:value.value,boolean:value.boolean||false,showLabel:value.showLabel,note:value.note,options:value.options})),[
-    {key:'config:ultracode',configId:'ultracode',label:'Ultracode',value:'true',boolean:true,showLabel:true,note:'Dynamic workflows on every task, at any effort level',options:[{id:'true',label:'acp.on'},{id:'false',label:'acp.off'}]},
-    {key:'config:collaboration_mode',configId:'collaboration_mode',label:'Collaboration mode',value:'plan',boolean:false,showLabel:true,note:'How Codex collaborates for subsequent turns',options:[{id:'plan',label:'Plan',menuLabel:'Plan — Plan before making changes'},{id:'default',label:'Default'}]}
+  assert.deepEqual(extras.selectors.map(value=>({key:value.key,configId:value.configId,label:value.label,value:value.value,boolean:value.boolean||false,advanced:value.advanced,note:value.note,options:value.options})),[
+    {key:'config:ultracode',configId:'ultracode',label:'Ultracode',value:'true',boolean:true,advanced:true,note:'Dynamic workflows on every task, at any effort level',options:[{id:'true',label:'acp.on'},{id:'false',label:'acp.off'}]},
+    {key:'config:collaboration_mode',configId:'collaboration_mode',label:'Collaboration mode',value:'plan',boolean:false,advanced:true,note:'How Codex collaborates for subsequent turns',options:[{id:'plan',label:'Plan',description:'Plan before making changes'},{id:'default',label:'Default'}]}
   ]);
   assert.match(seats,/onChange:modeId=>action\('acpSetMode',\{modeId\}\)/);
 });

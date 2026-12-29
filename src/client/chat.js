@@ -409,7 +409,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   // The adapter's resolved model rides the seat's tooltip, never its label.
   const configuration = composerConfiguration(state.config, t, !!busy || sending, usageDetails(state).model, ACP_AGENTS[backend.backend?.type]?.modeScope === 'edits');
   // Built the one way every composer of the plugin builds them.
-  const {controls: configs, modes: permission} = composerSeats(configuration, action);
+  const {controls: configs, modes: permission, advanced} = composerSeats(configuration, action);
   const waiting = state.permissions.length || state.elicitations.length;
   // An elicitation whose schema reads as the app's own question flow takes the composer's place, as an approval does;
   // a form that cannot be read as questions keeps the generic form above the composer, where it always was.
@@ -612,7 +612,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         placeholder: t('acp.composerPlaceholder'),
         showPlaceholder: !draft && !quotes.length && !attachments.length && !references.length,
         add: h(AttachmentButton,{disabled:sending||readingFiles,onClick:()=>attachmentInput.current?.click()}),
-        modes: permission, controls: configs,
+        modes: permission, controls: advanced ? [...configs, advanced] : configs,
         primary: h(ComposerControls, {running:state.running,personRunning,draft,quotes,attachments,references,sending,readingFiles,busy,status:state.binding.status,
           mode:primaryMode,pendingKind,disabled:inputUnavailable,
           onStop:()=>action('acpCancel'),onSend:()=>send()}),

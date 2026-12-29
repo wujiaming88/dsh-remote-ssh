@@ -149,6 +149,8 @@ if (!installed || !uiDeps) {
   const { SyntaxPreview } = await import('../src/client/syntax-preview.js');
   const { NativeQueueView } = await import('../src/client/native-queue-view.js');
   const { ChatPane } = await import('../src/client/chat.js');
+  const { composerConfiguration } = await import('../src/client/native-composer-model.js');
+  const { composerSeats } = await import('../src/client/acp-model-select.js');
   const { applySnapshot } = await import('../src/client/events.js');
   const setup = page => ({ ...page,
     section: () => one(page.container, '.rssh-session-setup'),
@@ -373,15 +375,43 @@ if (!installed || !uiDeps) {
   test('a labeled config Select names the option and explains it', async () => {
     const page = await mount(Select, { label: 'Collaboration mode', value: 'plan', showLabel: true,
       note: 'How Codex collaborates for subsequent turns', onChange: () => {},
-      options: [{ id: 'default', label: 'Default' }, { id: 'plan', label: 'Plan', menuLabel: 'Plan — Plan before making changes' }] });
+      options: [{ id: 'default', label: 'Default' }, { id: 'plan', label: 'Plan', description: 'Plan before making changes' }] });
     try {
       const trigger = one(page.container, 'button.rssh-selector');
       assert.equal(text(trigger), 'Collaboration mode: Plan', 'the trigger names the option and its current value');
       assert.equal(trigger.getAttribute('title'), 'Collaboration mode: Plan — How Codex collaborates for subsequent turns');
       await clickOn(trigger); await settle();
       const items = all(document, '[data-menu-item-id]');
-      assert.ok(items.some(item => item.textContent.includes('Plan — Plan before making changes')), 'the menu explains what the choice does');
+      assert.ok(items.some(item => item.textContent.includes('Plan') && item.textContent.includes('Plan before making changes')), 'the menu explains what the choice does');
       assert.ok(text(document.body).includes('How Codex collaborates for subsequent turns'), 'the option description is shown under the choices');
+    } finally { await page.unmount(); }
+  });
+
+  test('uncommon config options stay behind one compact settings button and explain each choice', async () => {
+    const actions = [];
+    const configuration = composerConfiguration({ configOptions: [
+      { id: 'ultracode', name: 'Ultracode', category: 'model_config', type: 'boolean', currentValue: false, description: 'Dynamic workflows on every task, at any effort level' },
+      { id: 'collaboration_mode', name: 'Collaboration mode', category: 'collaboration_mode', type: 'select', currentValue: 'default', description: 'How Codex collaborates for subsequent turns',
+        options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan', description: 'Plan before making changes' }] }
+    ] }, t);
+    const seats = composerSeats(configuration, (method, payload) => actions.push([method, payload]));
+    assert.equal(seats.controls.length, 0, 'no always-visible extra chip');
+    const page = await mount(seats.advanced);
+    try {
+      const trigger = one(page.container, 'button.rssh-advanced-config');
+      assert.equal(trigger.getAttribute('aria-label'), '更多设置: Ultracode: 关闭 · Collaboration mode: Default');
+      assert.equal(one(page.container, '.rssh-selector'), null, 'not a full-width chip');
+      await clickOn(trigger); await settle();
+      assert.ok(text(document.body).includes('Ultracode')); assert.ok(text(document.body).includes('Collaboration mode'));
+      await clickOn(one(document, '[data-menu-item-id="collaboration_mode"]')); await settle();
+      assert.ok(text(document.body).includes('Plan before making changes'), 'choice description is shown');
+      assert.ok(text(document.body).includes('How Codex collaborates for subsequent turns'), 'option description is shown');
+      await clickOn(one(document, '[data-menu-item-id="plan"]')); await settle();
+      assert.deepEqual(actions, [['acpSetConfig', { configId: 'collaboration_mode', value: 'plan' }]]);
+      await clickOn(trigger); await settle();
+      await clickOn(one(document, '[data-menu-item-id="ultracode"]')); await settle();
+      await clickOn(one(document, '[data-menu-item-id="true"]')); await settle();
+      assert.deepEqual(actions.at(-1), ['acpSetConfig', { configId: 'ultracode', value: true }]);
     } finally { await page.unmount(); }
   });
 

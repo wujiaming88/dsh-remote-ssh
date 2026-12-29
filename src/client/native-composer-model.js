@@ -30,16 +30,16 @@ function extraConfigSelectors(config, t, locked) {
     const label = String(option.name || option.title || id);
     const description = typeof option.description === 'string' && option.description.trim() ? option.description.trim() : '';
     if (option.type === 'boolean') {
-      return [{ key: 'config:' + id, configId: id, label, boolean: true,
-        showLabel: true, ...(description ? { note: description } : {}),
+      return [{ key: 'config:' + id, configId: id, label, boolean: true, advanced: true,
+        ...(description ? { note: description } : {}),
         value: String(option.currentValue === true), disabled: locked,
         options: [{ id: 'true', label: t('acp.on') }, { id: 'false', label: t('acp.off') }] }];
     }
     if (option.type === 'select') {
       const choices = flattenOptions(option.options).map(entry => ({ id: entry.value, label: entry.name || entry.value,
-        ...(entry.description ? { menuLabel: `${entry.name || entry.value} — ${entry.description}` } : {}) }));
+        ...(entry.description ? { description: entry.description } : {}) }));
       if (!choices.length) return [];
-      return [{ key: 'config:' + id, configId: id, label, showLabel: true, ...(description ? { note: description } : {}),
+      return [{ key: 'config:' + id, configId: id, label, advanced: true, ...(description ? { note: description } : {}),
         value: String(option.currentValue ?? ''), disabled: locked, options: choices }];
     }
     return [];

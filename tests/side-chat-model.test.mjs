@@ -12,8 +12,8 @@ import { runInThisContext } from 'node:vm';
 const seatsUrl = new URL('../src/client/acp-model-select.js', import.meta.url);
 const h = (type, props, ...children) => ({ type, props: { ...props, ...(children.length ? { children: children.length === 1 ? children[0] : children } : {}) } });
 Object.assign(globalThis, { h, NativeIcon: 'NativeIcon', ui: { Button: 'Button', Menu: 'Menu', IconChevronDownOutlineRegular: 'ChevronDown' }, Select: 'Select', PermissionIcon: 'PermissionIcon' });
-const seatsSource = readFileSync(seatsUrl, 'utf8').replace(/^import .*$/gm, row => ' '.repeat(row.length)).replace(/^export /gm, '       ') + '\n({ AcpModelSelect, composerSeats });';
-const { AcpModelSelect, composerSeats } = runInThisContext(seatsSource, { filename: seatsUrl.href });
+const seatsSource = readFileSync(seatsUrl, 'utf8').replace(/^import .*$/gm, row => ' '.repeat(row.length)).replace(/^export /gm, '       ') + '\n({ AcpModelSelect, composerSeats, AcpAdvancedConfig });';
+const { AcpModelSelect, composerSeats, AcpAdvancedConfig } = runInThisContext(seatsSource, { filename: seatsUrl.href });
 
 const t = key => ({ 'side.failed.unstarted': '主对话还没有开始。', 'side.failed.unsupported': '不支持。', 'side.failed.notRemote': '没有远程对话。' }[key] || key);
 
@@ -91,6 +91,15 @@ test('the seats of a composer are built from what an Agent reports: a mode and a
   assert.equal(pi.controls.length, 1);
   const empty = composerSeats(composerConfiguration(undefined, t), action);
   assert.equal(empty.modes, null); assert.deepEqual(empty.controls, []);
+  const extra = composerSeats(composerConfiguration({ configOptions: [
+    { id: 'ultracode', name: 'Ultracode', category: 'model_config', type: 'boolean', currentValue: true, description: 'Dynamic workflows on every task, at any effort level' },
+    { id: 'collaboration_mode', name: 'Collaboration mode', category: 'collaboration_mode', type: 'select', currentValue: 'default', description: 'How Codex collaborates for subsequent turns',
+      options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan', description: 'Plan before making changes' }] }
+  ] }, t), action);
+  assert.equal(extra.controls.length, 0, 'uncommon options do not occupy the always-visible row');
+  assert.equal(extra.advanced.type, AcpAdvancedConfig, 'one compact settings button owns them');
+  assert.deepEqual(extra.advanced.props.options.map(option => option.configId), ['ultracode', 'collaboration_mode']);
+  assert.equal(extra.advanced.props.options[0].note, 'Dynamic workflows on every task, at any effort level');
 
   // Locked while a message is on its way: the seats are there, and cannot be changed.
   const locked = composerSeats(composerConfiguration(codex, t, true), action);
