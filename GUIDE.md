@@ -41,7 +41,7 @@
 - 远端 Node.js 22+、npm、bash；文件和 worktree 功能需要 Python 3，worktree 需要 Git。
 - 远端 CLI 的账号、代理、模型网关和额度可用。发现可执行文件不等于已验证模型访问。
 
-运行环境使用固定版本：ACP SDK `2.9.1`、Claude adapter `0.109.1`、Codex adapter `2.9.0`、Pi adapter `pi-agent-acp 0.2.0`（从 GitHub tag 固定安装）。Pi 需要远端 Pi 1.6.1+。TRAE CLI 自带 ACP（`traecli acp serve`），不安装适配器：需要远端已安装并登录 TRAE CLI（默认在 `~/.local/bin`），准备步骤只创建运行时目录。它的服务地址必须绕过公司代理，否则每次请求都会失败（996），处理办法见 CHANGELOG 的 3.0.0-rc.111。远端依赖只在确认安装计划后准备，默认目录 `~/.local/share/dsh-remote-acp/v1`，不使用 sudo、不修改 shell、不安装系统 Node。
+运行环境使用固定版本：ACP SDK `2.16.1`、Claude adapter `0.120.1`、Codex adapter `2.18.0`、Pi adapter `pi-agent-acp 0.2.0`（从 GitHub tag 固定安装）。Pi 需要远端 Pi 1.6.1+。TRAE CLI 自带 ACP（`traecli acp serve`），不安装适配器：需要远端已安装并登录 TRAE CLI（默认在 `~/.local/bin`），准备步骤只创建运行时目录。它的服务地址必须绕过公司代理，否则每次请求都会失败（996），处理办法见 CHANGELOG 的 3.0.0-rc.111。远端依赖只在确认安装计划后准备，默认目录 `~/.local/share/dsh-remote-acp/v1`，不使用 sudo、不修改 shell、不安装系统 Node。
 
 ## 使用流程
 
