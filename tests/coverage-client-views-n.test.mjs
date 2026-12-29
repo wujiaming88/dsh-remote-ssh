@@ -162,7 +162,7 @@ if (!installed || !uiDeps) {
   const willRefuse = (status, value) => downloads.push({ ok: false, status, headers: { get: () => 'application/json' }, json: async () => value });
   const receipt = value => bytes(JSON.stringify(value).padEnd(TRANSFER_RECEIPT_BYTES - 1) + '\n');
   const progress = page => [$('progress', page.container)?.value ?? null, $('.rssh-files-transfer-counts', page.container)?.textContent ?? null];
-  beforeEach(() => { requests.length = 0; answers = {}; scrolledIntoView.length = 0; transfers.length = 0; saved.length = 0; downloads.length = 0; picks.length = 0; writables.length = 0; disk.clear(); delete window.showSaveFilePicker; });
+  beforeEach(() => { requests.length = 0; answers = {}; scrolledIntoView.length = 0; transfers.length = 0; saved.length = 0; downloads.length = 0; picks.length = 0; writables.length = 0; disk.clear(); delete window.showSaveFilePicker; window.localStorage.removeItem('remote-acp.filesSplit.v1'); });
   const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
   const React = await import('react');
@@ -205,6 +205,14 @@ if (!installed || !uiDeps) {
   const settle = async (ms = 15) => { await act(async () => { await sleep(ms); }); };
   async function use(element, event) { await act(async () => { element.dispatchEvent(event); }); }
   const clickOn = element => use(element, new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  // A pointer drag of the file list's separator: this DOM has no PointerEvent of its own, so the event is a mouse
+  // event of the pointer's kind, with the pointer id and client position a browser would give it.
+  const pointerOn = (element, type, { clientY = 0, pointerId = 1, button = 0 } = {}) => {
+    const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, button, clientY });
+    Object.defineProperty(event, 'pointerId', { value: pointerId });
+    return use(element, event);
+  };
+  const keyOn = (element, key) => use(element, new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
   // A click whose immediate effect is looked at: `see` is read as soon as the event has been dispatched, before anything the
   // click started can have run on its own — so it shows what the click itself did.
   async function clickNow(element, see) { let seen; await act(async () => { element.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); seen = see(); }); return seen; }
@@ -384,6 +392,78 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('sessionFiles').slice(-2).map(args => [args.action, args.path]), [['read', 'notes.txt'], ['list', '.']]);
       assert.deepEqual(page.rows().map(row => row.title), ['src', 'notes.txt'], 'the rows already drawn stay while the root is read again');
     } finally { await page.unmount(); }
+  });
+
+  test('the tree and the open file are resized by dragging the bar between them or from the keyboard, reset by double-click, and the chosen share is kept for the next visit', async () => {
+    answer('sessionFiles', args => args.action === 'read' ? readFile('one\ntwo\n') : listing([entry('notes.txt', 'file', 8)]));
+    const page = await openFiles();
+    let mounted = true;
+    try {
+      await settle();
+      assert.equal($('.rssh-files-splitter', page.container), null, 'no file is open, so there is no bar');
+      await clickOn(page.row('notes.txt')); await settle();
+      const body = $('.rssh-files-body', page.container);
+      const bar = $('.rssh-files-splitter', page.container);
+      assert.ok(bar, 'a file is open, so the bar is between it and the tree');
+      assert.deepEqual([bar.getAttribute('role'), bar.getAttribute('aria-orientation'), bar.tabIndex], ['separator', 'horizontal', 0]);
+      assert.equal(bar.getAttribute('aria-label'), t('files.splitLabel'));
+      assert.equal(bar.getAttribute('title'), t('files.splitHint'));
+      assert.deepEqual(['aria-valuemin', 'aria-valuemax', 'aria-valuenow'].map(name => bar.getAttribute(name)), ['20', '80', '40']);
+      assert.deepEqual(['--rssh-files-list-grow', '--rssh-files-document-grow'].map(name => body.style.getPropertyValue(name)), ['0.4', '0.6'], 'two parts of the tree to three of the file until changed');
+      // This DOM lays nothing out: the page is told the body's rectangle, as a browser would.
+      body.getBoundingClientRect = () => ({ top: 100, height: 400, bottom: 500, left: 0, right: 300, width: 300, x: 0, y: 100 });
+      let captured = null, released = null;
+      bar.setPointerCapture = id => { captured = id; };
+      bar.releasePointerCapture = id => { released = id; };
+      await pointerOn(bar, 'pointerdown', { clientY: 200, pointerId: 7, button: 2 }); await settle();
+      assert.equal(bar.getAttribute('data-dragging'), null, 'another button does not start a drag');
+      await pointerOn(bar, 'pointerdown', { clientY: 200, pointerId: 7 }); await settle();
+      assert.equal(bar.getAttribute('data-dragging'), 'true');
+      assert.equal(captured, 7, 'the pointer is captured for the drag');
+      await pointerOn(bar, 'pointermove', { clientY: 300, pointerId: 7 }); await settle();
+      assert.deepEqual(['--rssh-files-list-grow', '--rssh-files-document-grow'].map(name => body.style.getPropertyValue(name)), ['0.5', '0.5']);
+      assert.equal(bar.getAttribute('aria-valuenow'), '50');
+      await pointerOn(bar, 'pointermove', { clientY: 9999, pointerId: 7 }); await settle();
+      assert.deepEqual(['--rssh-files-list-grow', '--rssh-files-document-grow'].map(name => body.style.getPropertyValue(name)), ['0.8', '0.2'], 'the tree cannot take the whole body');
+      await pointerOn(bar, 'pointermove', { clientY: -9999, pointerId: 7 }); await settle();
+      assert.deepEqual(['--rssh-files-list-grow', '--rssh-files-document-grow'].map(name => body.style.getPropertyValue(name)), ['0.2', '0.8'], 'nor can the open file');
+      await pointerOn(bar, 'pointermove', { clientY: 300, pointerId: 7 }); await settle();
+      assert.equal(window.localStorage.getItem('remote-acp.filesSplit.v1'), null, 'nothing is stored until the drag ends');
+      await pointerOn(bar, 'pointerup', { clientY: 300, pointerId: 7 }); await settle();
+      assert.equal(bar.getAttribute('data-dragging'), null);
+      assert.equal(released, 7, 'the pointer is released at the end');
+      assert.equal(window.localStorage.getItem('remote-acp.filesSplit.v1'), '0.5');
+      await pointerOn(bar, 'pointermove', { clientY: 500, pointerId: 7 }); await settle();
+      assert.equal(body.style.getPropertyValue('--rssh-files-list-grow'), '0.5', 'a drag that has ended changes nothing');
+      // Keyboard: arrows move the bar, Home and End reach the bounds, and other keys leave it alone.
+      await keyOn(bar, 'Home'); await settle(); assert.equal(bar.getAttribute('aria-valuenow'), '20');
+      await keyOn(bar, 'End'); await settle(); assert.equal(bar.getAttribute('aria-valuenow'), '80');
+      await keyOn(bar, 'ArrowUp'); await settle(); assert.equal(bar.getAttribute('aria-valuenow'), '75');
+      await keyOn(bar, 'ArrowDown'); await settle(); assert.equal(bar.getAttribute('aria-valuenow'), '80');
+      await keyOn(bar, 'ArrowLeft'); await settle(); assert.equal(bar.getAttribute('aria-valuenow'), '80');
+      assert.equal(window.localStorage.getItem('remote-acp.filesSplit.v1'), '0.8');
+      // Double-click puts it back to two parts to three.
+      await use(bar, new window.MouseEvent('dblclick', { bubbles: true, cancelable: true })); await settle();
+      assert.deepEqual([body.style.getPropertyValue('--rssh-files-list-grow'), bar.getAttribute('aria-valuenow')], ['0.4', '40']);
+      // Closing the file removes the bar; opening another keeps the share chosen for the visit.
+      await clickOn(page.control(t('files.closeFile'))); await settle();
+      assert.equal($('.rssh-files-splitter', page.container), null);
+      assert.equal($('.rssh-file-document', page.container), null);
+      await clickOn(page.row('notes.txt')); await settle();
+      const again = $('.rssh-files-splitter', page.container);
+      await pointerOn(again, 'pointerdown', { clientY: 200, pointerId: 8 });
+      await pointerOn(again, 'pointermove', { clientY: 340, pointerId: 8 });
+      await pointerOn(again, 'pointerup', { clientY: 340, pointerId: 8 });
+      await settle();
+      assert.equal(body.style.getPropertyValue('--rssh-files-list-grow'), '0.6');
+      await page.unmount(); mounted = false;
+      const restored = await openFiles();
+      try {
+        await settle();
+        await clickOn(restored.row('notes.txt')); await settle();
+        assert.equal($('.rssh-files-body', restored.container).style.getPropertyValue('--rssh-files-list-grow'), '0.6', 'the chosen share is used again on the next visit');
+      } finally { await restored.unmount(); }
+    } finally { if (mounted) await page.unmount(); }
   });
 
   test('what is typed is the person\u2019s until it is saved: it is called unsaved, keeps its file from being read again and the tab from closing while the tree and the other views stay open, and is saved with the version that was read', async () => {

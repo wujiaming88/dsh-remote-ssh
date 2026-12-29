@@ -30,13 +30,15 @@ const body=ast.body.filter(n=>n.type!=='ImportDeclaration').map(n=>{
 const create=new Function('React','h','ui','api','useT','formatError','FileGlyph','NativeIcon','formatFileSize','fileEntryPath','fileViewState','ROOT','beingRead','folderRead','folderReading','revealed','toggled','treeRows','filePreviewKind','HIGHLIGHT_LIMIT','languageForFile','SyntaxPreview','HTTP_BASE','window','fetch','transferFile','writeDownload','WorkspaceSearch','WorkspaceGit','GitMarks','gitFileChanges','withReason','emptyWorkspaceViews','statusRead','statusReloaded','unsavedFiles','withShown','withoutKept','pathMenuTarget','publishPathMenuPage',body+';return {RemoteFilesSidebar,assertFileCloseAllowed,messages};');
 const flat=node=>!node||typeof node!=='object'?[]:[node,...node.children.flatMap(flat)];
 const text=node=>typeof node==='string'?node:node?.children?.map(text).join('')||'';
-function fixture(t,path,extra){
+function fixture(t,path,extra,storage){
   const hooks=[],effects=[],requests=[],events=new Map();let cursor=0,changed=false,tree;
   const effect=(fn,deps)=>{const i=cursor++,old=hooks[i];if(!old||deps.some((v,j)=>v!==old.deps[j])){hooks[i]={deps,cleanup:old?.cleanup};effects.push(()=>{hooks[i].cleanup?.();hooks[i].cleanup=fn();});}};
   const React={Fragment:'Fragment',useState(initial){const i=cursor++;hooks[i]??={value:initial};return[hooks[i].value,value=>{hooks[i].value=typeof value==='function'?value(hooks[i].value):value;changed=true;}];},useRef(value){const i=cursor++;hooks[i]??={current:value};return hooks[i];},useEffect:effect,useLayoutEffect:effect};
   const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity).filter(c=>c!==null&&c!==undefined&&c!==false)});
   const api=(method,args)=>new Promise(resolve=>requests.push({method,args,resolve}));
-  const window={addEventListener:(type,fn)=>events.set(type,fn),removeEventListener:type=>events.delete(type)};
+  const stored=new Map();
+  const window={addEventListener:(type,fn)=>events.set(type,fn),removeEventListener:type=>events.delete(type),
+    ...(storage===null?{}:{localStorage:storage||{getItem:key=>stored.has(key)?stored.get(key):null,setItem:(key,value)=>{stored.set(key,String(value));}}})};
   const {RemoteFilesSidebar,assertFileCloseAllowed,messages}=create(React,h,{Button:'Button',Modal:'Modal',StateDot:'StateDot'},api,()=> (key,args)=>key+(args?':'+args.count:''),formatError,'Glyph','NativeIcon',formatFileSize,fileEntryPath,fileViewState,ROOT,beingRead,folderRead,folderReading,revealed,toggled,treeRows,filePreviewKind,HIGHLIGHT_LIMIT,languageForFile,'SyntaxPreview','/remote',window,()=>{throw Error('Unexpected request')},()=>{throw Error('Unexpected upload or download')},()=>{throw Error('Unexpected download into a chosen file')},WorkspaceSearch,WorkspaceGit,GitMarks,gitFileChanges,withReason,emptyWorkspaceViews,statusRead,statusReloaded,unsavedFiles,withShown,withoutKept,pathMenuTarget,publishPathMenuPage);
   // The app's context-menu service, as the page gets it: each row's trigger props carry the target the gesture would hand the service.
   const useContextMenu=()=>({getTriggerProps:(target,handlers)=>({...handlers,menu:target})});
@@ -48,7 +50,7 @@ function fixture(t,path,extra){
   render();
   // The tree of the page: looked for by any of its classes, as a browser would find it.
   const listed=()=>flat(tree).find(n=>typeof n.props.className==='string'&&n.props.className.split(' ').includes('rssh-files-list'));
-  return {requests,events,messages,render,navigate,get tree(){return tree;},all:()=>flat(tree),byClass:name=>flat(tree).find(n=>n.props.className===name),listed,button:label=>flat(tree).find(n=>n.type==='Button'&&(n.props['aria-label']===label||text(n)===label)),close:()=>assertFileCloseAllowed('s1',{id:'files'}),async reply(value,index=requests.length-1){requests[index].resolve(value);await Promise.resolve();render();}};
+  return {requests,events,messages,window,render,navigate,get tree(){return tree;},all:()=>flat(tree),byClass:name=>flat(tree).find(n=>n.props.className===name),listed,button:label=>flat(tree).find(n=>n.type==='Button'&&(n.props['aria-label']===label||text(n)===label)),close:()=>assertFileCloseAllowed('s1',{id:'files'}),async reply(value,index=requests.length-1){requests[index].resolve(value);await Promise.resolve();render();}};
 }
 
 test('file sizes omit unknown values and use honest binary units',()=>{
@@ -224,6 +226,81 @@ test('image retry remounts a failed image rather than merely clearing feedback',
   image.props.onError();f.render();f.button('files.retry').props.onClick();f.render();await f.reply({ok:true,binary:true});
   assert.notEqual(f.byClass('rssh-files-image').props.key,image.props.key);
 });
+test('the tree and the open file share the body by a draggable ratio, adjustable from the keyboard, resettable by double-click and kept for later visits',async t=>{
+  const f=fixture(t,'a.txt');
+  assert.equal(f.byClass('rssh-files-splitter'),undefined,'no file is open, so there is no bar to drag');
+  assert.equal(f.byClass('rssh-files-body').props.style,undefined,'the tree has the body to itself');
+  await f.reply({ok:true,content:'one',binary:false});
+  const bar=()=>f.byClass('rssh-files-splitter'), body=()=>f.byClass('rssh-files-body');
+  const style=()=>body().props.style;
+  let handle=bar();
+  assert.deepEqual([handle.props.role,handle.props.tabIndex,handle.props['aria-orientation'],handle.props['aria-label'],handle.props['aria-valuemin'],handle.props['aria-valuemax'],handle.props['aria-valuenow'],handle.props.title,handle.props['data-dragging']],
+    ['separator',0,'horizontal','files.splitLabel',20,80,40,'files.splitHint',undefined]);
+  assert.deepEqual(style(),{'--rssh-files-list-grow':'0.4','--rssh-files-document-grow':'0.6'});
+  let rect={top:100,height:400},captured=null,released=null;
+  const target={parentElement:{getBoundingClientRect:()=>rect},setPointerCapture:id=>{captured=id;},releasePointerCapture:id=>{released=id;}};
+  const event=patch=>({button:0,pointerId:1,clientY:300,currentTarget:target,preventDefault(){this.prevented=true;},...patch});
+  const down=patch=>{bar().props.onPointerDown(event(patch));f.render();};
+  const move=patch=>{bar().props.onPointerMove(event(patch));f.render();};
+  const up=patch=>{bar().props.onPointerUp(event(patch));f.render();};
+  down({button:2});
+  assert.equal(bar().props['data-dragging'],undefined,'another button does not start a drag');
+  assert.equal(captured,null);
+  const started=event();bar().props.onPointerDown(started);f.render();
+  assert.equal(started.prevented,true);
+  assert.equal(bar().props['data-dragging'],'true');assert.equal(captured,1);
+  move({pointerId:2,clientY:200});
+  assert.deepEqual(style(),{'--rssh-files-list-grow':'0.4','--rssh-files-document-grow':'0.6'},'a pointer that is not the one dragging does not move the bar');
+  move({clientY:300});
+  assert.deepEqual(style(),{'--rssh-files-list-grow':'0.5','--rssh-files-document-grow':'0.5'});assert.equal(bar().props['aria-valuenow'],50);
+  move({clientY:1000});
+  assert.deepEqual(style(),{'--rssh-files-list-grow':'0.8','--rssh-files-document-grow':'0.2'},'the tree cannot take the whole body');
+  move({clientY:0});
+  assert.deepEqual(style(),{'--rssh-files-list-grow':'0.2','--rssh-files-document-grow':'0.8'},'nor can the open file');
+  move({clientY:300});
+  up({pointerId:2});
+  assert.equal(bar().props['data-dragging'],'true','another pointer does not end the drag');
+  assert.equal(f.window.localStorage.getItem('remote-acp.filesSplit.v1'),null,'nothing is kept until the drag ends');
+  up();
+  assert.equal(bar().props['data-dragging'],undefined);assert.equal(released,1);
+  assert.equal(f.window.localStorage.getItem('remote-acp.filesSplit.v1'),'0.5');
+  move({clientY:500});
+  assert.equal(bar().props['aria-valuenow'],50,'a drag that has ended changes nothing');
+  rect={top:100,height:0};
+  down({pointerId:3});move({pointerId:3,clientY:300});up({pointerId:3});
+  assert.equal(bar().props['aria-valuenow'],50,'a body with no height cannot place the bar');
+  rect={top:100,height:400};
+  const press=key=>{let prevented=false;bar().props.onKeyDown({key,preventDefault(){prevented=true;}});f.render();return prevented;};
+  assert.equal(press('Enter'),false);assert.equal(bar().props['aria-valuenow'],50);
+  assert.equal(press('ArrowDown'),true);assert.equal(bar().props['aria-valuenow'],55);assert.equal(f.window.localStorage.getItem('remote-acp.filesSplit.v1'),'0.55');
+  press('ArrowUp');assert.equal(bar().props['aria-valuenow'],50);
+  press('Home');assert.equal(bar().props['aria-valuenow'],20);
+  press('End');assert.equal(bar().props['aria-valuenow'],80);assert.equal(f.window.localStorage.getItem('remote-acp.filesSplit.v1'),'0.8');
+  bar().props.onDoubleClick();f.render();
+  assert.equal(bar().props['aria-valuenow'],40);assert.equal(f.window.localStorage.getItem('remote-acp.filesSplit.v1'),'0.4');
+  f.button('files.closeFile').props.onClick();f.render();
+  assert.equal(f.byClass('rssh-files-splitter'),undefined,'closing the file takes the bar away');
+  assert.equal(f.byClass('rssh-files-body').props.style,undefined,'and gives the tree the body again');
+  const withStored=async value=>{
+    const page=fixture(t,'a.txt',{},{getItem:key=>key==='remote-acp.filesSplit.v1'?value:null,setItem(){}});
+    await page.reply({ok:true,content:'one',binary:false});
+    return page;
+  };
+  const saved=await withStored('0.65');
+  assert.equal(saved.byClass('rssh-files-splitter').props['aria-valuenow'],65,'the share chosen before is used again');
+  assert.deepEqual(saved.byClass('rssh-files-body').props.style,{'--rssh-files-list-grow':'0.65','--rssh-files-document-grow':'0.35'});
+  assert.equal((await withStored('0.95')).byClass('rssh-files-splitter').props['aria-valuenow'],80,'a stored share beyond the bounds is held to them');
+  assert.equal((await withStored('not a number')).byClass('rssh-files-splitter').props['aria-valuenow'],40,'a stored share that is not a number is ignored');
+  const blocked=fixture(t,'a.txt',{},{getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}});
+  await blocked.reply({ok:true,content:'one',binary:false});
+  assert.equal(blocked.byClass('rssh-files-splitter').props['aria-valuenow'],40);
+  blocked.byClass('rssh-files-splitter').props.onKeyDown({key:'ArrowDown',preventDefault(){}});blocked.render();
+  assert.equal(blocked.byClass('rssh-files-splitter').props['aria-valuenow'],45,'a browser that refuses storage still lets the bar move');
+  const bare=fixture(t,'a.txt',{},null);
+  await bare.reply({ok:true,content:'one',binary:false});
+  bare.byClass('rssh-files-splitter').props.onKeyDown({key:'ArrowDown',preventDefault(){}});bare.render();
+  assert.equal(bare.byClass('rssh-files-splitter').props['aria-valuenow'],45,'without storage the bar still moves');
+});
 test('code/config previews default to type-aware mode with an explicit source toggle',async t=>{
   const f=fixture(t,'/repo/src/App.tsx');await f.reply({ok:true,content:'const x = 1;',binary:false,version:'v1',size:12});
   const preview=f.all().find(n=>n.type==='SyntaxPreview');assert.ok(preview);assert.equal(preview.props.language,'typescript');assert.equal(preview.props.text,'const x = 1;');
@@ -366,9 +443,14 @@ test('full-height CSS has no legacy caps and bundle wires stylesheet and transla
   const rule=name=>css.match(new RegExp('\\.'+name+' \\{([^}]+)\\}'))?.[1]||'';
   for(const name of ['rssh-session-files','rssh-files-body','rssh-files-list','rssh-file-document','rssh-file-editor','rssh-files-image-view'])assert.match(rule(name),/min-height: 0/);
   assert.match(rule('rssh-session-files'),/overflow: hidden/);assert.match(rule('rssh-files-list'),/flex: 1 1 0/);
-  // The tree and the file open in the view share the body: each scrolls by itself, and with a file open the tree takes two parts of the height to its three.
-  assert.match(rule('rssh-files-body'),/flex-direction: column/);assert.match(rule('rssh-files-list'),/overflow: auto/);assert.match(rule('rssh-file-document'),/flex: 3 1 0/);assert.match(rule('rssh-file-document'),/overflow: hidden/);
-  assert.match(css,/\.rssh-files-body\[data-document\] > \.rssh-files-list \{ flex: 2 1 0; \}/);
+  // The tree and the file open in the view share the body: each scrolls by itself, and their ratio follows the bar between them.
+  assert.match(rule('rssh-files-body'),/flex-direction: column/);assert.match(rule('rssh-files-list'),/overflow: auto/);assert.match(rule('rssh-file-document'),/flex: var\(--rssh-files-document-grow, 3\) 1 0/);assert.match(rule('rssh-file-document'),/overflow: hidden/);
+  assert.match(css,/\.rssh-files-body\[data-document\] > \.rssh-files-list \{ flex: var\(--rssh-files-list-grow, 2\) 1 0; \}/);
+  assert.match(rule('rssh-files-splitter'),/flex: none/);assert.match(rule('rssh-files-splitter'),/height: 9px/);assert.match(rule('rssh-files-splitter'),/cursor: row-resize/);assert.match(rule('rssh-files-splitter'),/touch-action: none/);
+  assert.match(css,/\.rssh-files-splitter::before \{[^}]*background: var\(--dsw-alias-border-l3\)/);
+  assert.match(css,/\.rssh-files-splitter\[data-dragging\]::before[^}]*background: var\(--dsw-alias-state-business-primary\)/);
+  assert.match(css,/\.rssh-files-splitter:focus-visible \{ outline: 2px solid var\(--dsw-alias-state-business-primary\)/);
+  assert.doesNotMatch(rule('rssh-file-document'),/border-top/,'the bar draws the line between the tree and the file');
   assert.match(rule('rssh-files-row'),/padding: 5px 10px 5px calc\(10px \+ var\(--rssh-files-depth, 0\) \* 16px\)/,'a row is indented by its depth in the tree');
   assert.doesNotMatch(css,/rssh-files-size/,'no size is drawn in the tree');
   assert.match(rule('rssh-file-editor'),/resize: none/);assert.match(rule('rssh-files-toolbar'),/min-height: 38px/);
