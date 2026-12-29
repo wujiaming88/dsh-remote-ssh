@@ -1,6 +1,7 @@
 import {guarded} from './guard.js';
 import React from 'react';
-import {api,stream,h,ui,useT,formatError,NAMESPACE} from './shared.js';
+import {api,stream,h,ui,useT,formatError,NAMESPACE,NativeIcon} from './shared.js';
+import {nativeRecordView} from './native-session-model.js';
 import {REMOTE_SESSION_PROJECTION_KEY} from '../../lib/protocol.js';
 import {agentStatusMessages, agentStatusSummary} from './agent-status-model.js';
 import {mergeAgentStatus} from './agent-control.js';
@@ -35,6 +36,18 @@ export const messages={
     'session.deletingRemote':'正在删除远端会话…','session.deletedRemote':'远端会话已删除','session.deleteRemoteFailed':'删除远端会话失败','session.deleteRemoteActive':'远端会话仍在运行，请先“结束远端会话”，再删除。',
     'session.readNative':'查看原生会话记录','session.readNativeTitle':'Agent 原生会话记录','session.readNativeDescription':'读取 Agent 侧的原始会话帧，包括其原生子代理记录；不会修改当前 DSH 会话。',
     'session.readNativeLoading':'正在读取原生会话记录…','session.readNativeFailed':'读取原生会话记录失败','session.readNativeEmpty':'没有读取到记录。',
+    'session.readNativeFrames':'{count} 帧','session.readNativeMessages':'{count} 条消息','session.readNativeThoughts':'{count} 条思考',
+    'session.readNativeTools':'{count} 个工具调用','session.readNativePlans':'{count} 个计划','session.readNativeUsage':'{count} 条用量',
+    'session.readNativeSystem':'{count} 条系统记录','session.readNativeOther':'{count} 条其他记录',
+    'session.readNativeTruncated':'仅显示前 {shown} 帧，共 {total} 帧。','session.readNativeRaw':'原始数据',
+    'session.readNativeThought':'思考过程','session.readNativeAssistant':'助手','session.readNativeUser':'用户',
+    'session.readNativeTool':'工具调用','session.readNativePlan':'计划','session.readNativeUsageLabel':'用量',
+    'session.readNativeSystemLabel':'系统记录','session.readNativeOtherLabel':'其他记录','session.readNativeSubagent':'子代理',
+    'session.readNativeNoText':'（无文本内容）','session.readNativeReplayComplete':'历史回放完成','session.readNativeSessionInfo':'会话信息',
+    'session.readNativeCursorUpdate':'游标更新','session.readNativeSessionRewound':'会话已回退','session.readNativeModeUpdate':'模式更新',
+    'session.readNativeConfigUpdate':'配置更新','session.readNativeCommandsUpdate':'命令列表更新','session.readNativeUnknown':'未知记录',
+    'session.readNativeStatus.pending':'等待中','session.readNativeStatus.in_progress':'进行中','session.readNativeStatus.completed':'已完成',
+    'session.readNativeStatus.failed':'失败','session.readNativeStatus.cancelled':'已取消','session.readNativeTokenModel':'模型：',
     'session.agentStatus':'登录与配额','session.agentStatusTitle':'Agent 登录与配额','session.agentStatusDescription':'只读查看 Agent 当前是否已登录、使用的模型服务/网关，以及配额情况。信息由 Agent 自身上报；未上报配额不代表没有额度。',
     'session.agentStatusLoading':'正在读取登录与配额信息…','session.agentStatusFailed':'读取登录与配额信息失败','session.agentStatusUnsupported':'该 Agent 不提供登录、模型服务或配额信息。',
     'session.agentStatusLiveError':'实时更新已断开，当前显示上次读取结果。',
@@ -68,6 +81,18 @@ export const messages={
     'session.deletingRemote':'Deleting remote session…','session.deletedRemote':'Remote session deleted','session.deleteRemoteFailed':'Remote session deletion failed','session.deleteRemoteActive':'The remote session is still running. End the remote session first, then delete it.',
     'session.readNative':'View native session record','session.readNativeTitle':'Agent native session record','session.readNativeDescription':'Reads raw session frames from the Agent, including native subagent records, without modifying the current DSH session.',
     'session.readNativeLoading':'Loading native session record…','session.readNativeFailed':'Could not read the native session record','session.readNativeEmpty':'No frames were returned.',
+    'session.readNativeFrames':'{count} frames','session.readNativeMessages':'{count} messages','session.readNativeThoughts':'{count} thoughts',
+    'session.readNativeTools':'{count} tool calls','session.readNativePlans':'{count} plans','session.readNativeUsage':'{count} usage updates',
+    'session.readNativeSystem':'{count} system events','session.readNativeOther':'{count} other records',
+    'session.readNativeTruncated':'Showing the first {shown} of {total} frames.','session.readNativeRaw':'Raw data',
+    'session.readNativeThought':'Thought process','session.readNativeAssistant':'Assistant','session.readNativeUser':'User',
+    'session.readNativeTool':'Tool call','session.readNativePlan':'Plan','session.readNativeUsageLabel':'Usage',
+    'session.readNativeSystemLabel':'System','session.readNativeOtherLabel':'Other record','session.readNativeSubagent':'Subagent',
+    'session.readNativeNoText':'(no text content)','session.readNativeReplayComplete':'Replay complete','session.readNativeSessionInfo':'Session info',
+    'session.readNativeCursorUpdate':'Cursor update','session.readNativeSessionRewound':'Session rewound','session.readNativeModeUpdate':'Mode update',
+    'session.readNativeConfigUpdate':'Configuration update','session.readNativeCommandsUpdate':'Commands updated','session.readNativeUnknown':'Unknown record',
+    'session.readNativeStatus.pending':'Pending','session.readNativeStatus.in_progress':'In progress','session.readNativeStatus.completed':'Completed',
+    'session.readNativeStatus.failed':'Failed','session.readNativeStatus.cancelled':'Cancelled','session.readNativeTokenModel':'Model: ',
     'session.agentStatus':'Sign-in & quota','session.agentStatusTitle':'Agent sign-in & quota','session.agentStatusDescription':'Read-only view of whether the Agent is signed in, which model provider/gateway it uses, and its quota. This is reported by the Agent; missing quota data does not mean there is no quota.',
     'session.agentStatusLoading':'Loading sign-in and quota information…','session.agentStatusFailed':'Could not read sign-in and quota information','session.agentStatusUnsupported':'This Agent does not provide sign-in, model-provider or quota information.',
     'session.agentStatusLiveError':'Live updates are disconnected; showing the last result.',
@@ -86,6 +111,129 @@ function forkPresentation(operation,busy) {
   return{step,progress,running};
 }
 
+const NATIVE_SYSTEM_LABELS = {
+  replay_complete: 'session.readNativeReplayComplete', session_info_update: 'session.readNativeSessionInfo',
+  cursor_update: 'session.readNativeCursorUpdate', session_rewound: 'session.readNativeSessionRewound',
+  current_mode_update: 'session.readNativeModeUpdate', config_option_update: 'session.readNativeConfigUpdate',
+  available_commands_update: 'session.readNativeCommandsUpdate',
+};
+const NATIVE_STATUSES = new Set(['pending', 'in_progress', 'completed', 'failed', 'cancelled']);
+const NATIVE_STATS = [['messages', 'session.readNativeMessages'], ['thoughts', 'session.readNativeThoughts'],
+  ['tools', 'session.readNativeTools'], ['plans', 'session.readNativePlans'], ['usage', 'session.readNativeUsage'],
+  ['system', 'session.readNativeSystem'], ['other', 'session.readNativeOther']];
+
+function nativeFirstLine(text) {
+  return String(text || '').trim().split(/\r?\n/)[0] || '';
+}
+
+function nativeUsageText(entry, t) {
+  const parts = [];
+  if (entry.usageType === 'usage_update') {
+    if (entry.used != null && entry.size != null) parts.push(entry.used + ' / ' + entry.size);
+    else if (entry.used != null) parts.push(String(entry.used));
+    else if (entry.size != null) parts.push(String(entry.size));
+    if (entry.cost && typeof entry.cost.amount === 'number') parts.push([entry.cost.amount, entry.cost.currency].filter(Boolean).join(' '));
+  } else {
+    if (entry.model) parts.push(t('session.readNativeTokenModel') + entry.model);
+    if (entry.tokens) {
+      for (const [key, value] of Object.entries(entry.tokens)) {
+        if (typeof value === 'number' && Number.isFinite(value)) parts.push(key + ': ' + value);
+        else if (typeof value === 'string') parts.push(key + ': ' + value);
+      }
+    }
+  }
+  return parts.join(' · ');
+}
+
+function NativeRecord({dialog, t}) {
+  const view = nativeRecordView(dialog.native?.frames);
+  const primary = dialog.metadata?.remoteSessionId || view.entries.find(entry => entry.sessionId)?.sessionId || '';
+  const status = value => NATIVE_STATUSES.has(value) ? t('session.readNativeStatus.' + value) : value;
+  const label = (icon, text) => h('span', {className: 'rssh-native-entry-label'}, h(NativeIcon, {name: icon, size: 14}), text);
+  const raw = entry => h('details', {className: 'rssh-native-entry-raw'},
+    h('summary', null, t('session.readNativeRaw')),
+    h('pre', {className: 'rssh-native-json'}, JSON.stringify(entry.frames, null, 2)));
+  const head = (entry, content, chevron) => h('span', {className: 'rssh-native-entry-head'},
+    chevron ? h(NativeIcon, {name: 'chevron-right', size: 12, className: 'rssh-native-entry-chevron'}) : null,
+    content,
+    entry.sessionId && primary && entry.sessionId !== primary ? h('span', {className: 'rssh-native-badge'}, t('session.readNativeSubagent')) : null,
+    entry.frames.length > 1 ? h('span', {className: 'rssh-native-entry-meta'}, t('session.readNativeFrames', {count: entry.frames.length})) : null,
+    entry.type ? h('code', {className: 'rssh-native-entry-type'}, entry.type) : null);
+  const renderEntry = entry => {
+    if (entry.kind === 'thought') {
+      return h('details', {className: 'rssh-native-entry rssh-native-entry-thought', 'data-kind': 'thought'},
+        h('summary', {className: 'rssh-native-entry-summary'},
+          head(entry, label('think-outline', t('session.readNativeThought')), true),
+          h('span', {className: 'rssh-native-entry-preview'}, entry.text ? nativeFirstLine(entry.text) : t('session.readNativeNoText'))),
+        h('div', {className: 'rssh-native-entry-body'},
+          h('div', {className: entry.text ? 'rssh-native-entry-text rssh-native-entry-muted' : 'rssh-native-entry-empty'}, entry.text || t('session.readNativeNoText')),
+          raw(entry)));
+    }
+    if (entry.kind === 'message') {
+      const assistant = entry.role === 'assistant';
+      return h('article', {className: 'rssh-native-entry rssh-native-entry-message', 'data-kind': 'message', 'data-role': entry.role},
+        head(entry, label(assistant ? 'message' : 'users-outline', t(assistant ? 'session.readNativeAssistant' : 'session.readNativeUser'))),
+        h('div', {className: entry.text ? 'rssh-native-entry-text' : 'rssh-native-entry-empty'}, entry.text || t('session.readNativeNoText')),
+        raw(entry));
+    }
+    if (entry.kind === 'tool') {
+      return h('article', {className: 'rssh-native-entry rssh-native-entry-tool', 'data-kind': 'tool'},
+        head(entry, h(React.Fragment, null, label('tool', t('session.readNativeTool')),
+          entry.status ? h('span', {className: 'rssh-native-status', 'data-status': entry.status}, status(entry.status)) : null)),
+        h('div', {className: 'rssh-native-tool-title'}, entry.title || entry.toolCallId || t('session.readNativeTool')),
+        entry.toolKind ? h('span', {className: 'rssh-native-tool-kind'}, entry.toolKind) : null,
+        raw(entry));
+    }
+    if (entry.kind === 'plan') {
+      return h('article', {className: 'rssh-native-entry rssh-native-entry-plan', 'data-kind': 'plan'},
+        head(entry, label('plan-outline', t('session.readNativePlan'))),
+        entry.items.length ? h('ul', {className: 'rssh-native-plan'}, entry.items.map((item, index) => h('li', {key: index, 'data-status': item.status || ''},
+          h('span', {className: 'rssh-native-plan-text'}, String(item.content ?? '')),
+          item.status ? h('span', {className: 'rssh-native-status', 'data-status': item.status}, status(item.status)) : null)))
+          : h('div', {className: 'rssh-native-entry-empty'}, t('session.readNativeNoText')),
+        raw(entry));
+    }
+    if (entry.kind === 'usage') {
+      const text = nativeUsageText(entry, t);
+      return h('article', {className: 'rssh-native-entry rssh-native-entry-usage', 'data-kind': 'usage'},
+        head(entry, label('usage', t('session.readNativeUsageLabel'))),
+        text ? h('div', {className: 'rssh-native-entry-text rssh-native-entry-usageText'}, text) : null,
+        raw(entry));
+    }
+    if (entry.kind === 'system') {
+      const icon = ['replay_complete', 'cursor_update', 'session_rewound'].includes(entry.systemType) ? 'clock-outline' : 'settings-outline';
+      return h('details', {className: 'rssh-native-entry rssh-native-entry-system', 'data-kind': 'system'},
+        h('summary', {className: 'rssh-native-entry-summary'},
+          head(entry, label(icon, t(NATIVE_SYSTEM_LABELS[entry.systemType] || 'session.readNativeSystemLabel')), true),
+          entry.summary ? h('span', {className: 'rssh-native-entry-preview'}, entry.summary) : null),
+        h('pre', {className: 'rssh-native-json'}, JSON.stringify(entry.frames, null, 2)));
+    }
+    return h('details', {className: 'rssh-native-entry rssh-native-entry-other', 'data-kind': 'other'},
+      h('summary', {className: 'rssh-native-entry-summary'},
+        head(entry, label('code', t(entry.type ? 'session.readNativeOtherLabel' : 'session.readNativeUnknown')), true)),
+      h('pre', {className: 'rssh-native-json'}, JSON.stringify(entry.frames, null, 2)));
+  };
+  const stats = view.total > 0 ? [
+    {key: 'frames', text: t('session.readNativeFrames', {count: view.total})},
+    ...NATIVE_STATS.filter(([key]) => view.counts[key] > 0).map(([key, messageKey]) => ({key, text: t(messageKey, {count: view.counts[key]})})),
+  ] : [];
+  return h('div', {className: 'rssh-native-record'},
+    (dialog.title || primary || stats.length) ? h('div', {className: 'rssh-native-record-head'},
+      h('div', {className: 'rssh-native-record-identity'},
+        dialog.title ? h('strong', {className: 'rssh-native-record-title'}, dialog.title) : null,
+        primary ? h('span', {className: 'rssh-native-record-id', dir: 'ltr', title: primary}, primary) : null),
+      stats.length ? h('div', {className: 'rssh-native-record-stats'}, stats.map(stat => h('span', {key: stat.key, className: 'rssh-native-stat'}, stat.text))) : null) : null,
+    h('p', {className: 'rssh-native-record-description'}, t('session.readNativeDescription')),
+    dialog.loading ? h('p', {className: 'rssh-native-record-state', role: 'status'}, t('session.readNativeLoading')) : null,
+    dialog.error ? h('p', {className: 'rssh-native-record-state ra-acp-error', role: 'alert'}, dialog.error) : null,
+    !dialog.loading && !dialog.error && view.truncated
+      ? h('p', {className: 'rssh-native-record-note', role: 'status'}, t('session.readNativeTruncated', {shown: view.shown, total: view.total})) : null,
+    !dialog.loading && !dialog.error ? (view.entries.length
+      ? h('ol', {className: 'rssh-native-frames'}, view.entries.map(entry => h('li', {key: entry.key, className: 'rssh-native-entry-item'}, renderEntry(entry))))
+      : h('div', {className: 'rssh-native-empty'}, t('session.readNativeEmpty'))) : null);
+}
+
+
 function ActionsDialog(props) {
   const t=useT();const dialog=props.useActionDialog(value=>value);
   const [title,setTitle]=React.useState('');
@@ -102,7 +250,7 @@ function ActionsDialog(props) {
     : !dialog.busy&&title.trim().length>0;
   const operationError=operation?.error?formatError(operation,String(operation.runState||operation.phase||'fork')):'';
   const agentStatusView=dialog.agentStatus?agentStatusSummary(dialog.agentStatus,t):null;
-  return h(ui.Modal,{open:true,title:t(agentStatus?'session.agentStatusTitle':native?'session.readNativeTitle':remove?'session.deleteRemoteTitle':terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
+  return h(ui.Modal,{open:true,className:native?'rssh-native-record-modal':undefined,title:t(agentStatus?'session.agentStatusTitle':native?'session.readNativeTitle':remove?'session.deleteRemoteTitle':terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
     onClose:()=>props.dismissAction(),
     footer:h(React.Fragment,null,
       h(ui.Button,{variant:'outline',onClick:props.dismissAction},t('session.close')),
@@ -110,7 +258,7 @@ function ActionsDialog(props) {
       h(ui.Button,{variant:'primary',disabled:!canSubmit,onClick:()=>props.submitAction(title)},
         t(remove?(dialog.busy?'session.deletingRemote':'session.deleteRemote'):terminate?(dialog.busy?'session.terminating':'session.terminate'):dialog.busy?(fork?'session.forking':'session.renaming'):fork?(operation?.recoverable?'session.recoverFork':'session.fork'):'session.save')))},
     h('div',{className:'rssh-session-action-dialog'},
-      h('strong',null,dialog.title),
+      native?null:h('strong',null,dialog.title),
       agentStatus?h(React.Fragment,null,
         h('p',null,t('session.agentStatusDescription')),
         dialog.loading?h('p',{role:'status'},t('session.agentStatusLoading')):null,
@@ -118,14 +266,7 @@ function ActionsDialog(props) {
         !dialog.loading&&!dialog.error&&agentStatusView?h(React.Fragment,null,
           ...agentStatusView.rows.map(row=>h('p',{key:row.key},h('strong',null,row.label+t('agentStatus.colon')),row.value)),
           ...agentStatusView.warnings.map((warning,index)=>h('p',{key:'warning'+index,className:'ra-acp-error',role:'alert'},warning)),
-          dialog.liveError?h('p',{role:'alert',className:'ra-acp-error'},t('session.agentStatusLiveError')):null):null):native?h(React.Fragment,null,
-        h('p',null,t('session.readNativeDescription')),
-        dialog.loading?h('p',{role:'status'},t('session.readNativeLoading')):null,
-        dialog.error?h('p',{className:'ra-acp-error',role:'alert'},dialog.error):null,
-        !dialog.loading&&!dialog.error?h('div',{className:'rssh-native-frames'},(dialog.native?.frames||[]).slice(0,300).map((frame,index)=>{
-          const update=frame?.update||{};const text=update.content?.type==='text'?String(update.content.text||''):'';
-          return h('div',{className:'rssh-native-frame',key:index},h('span',{className:'rssh-native-frame-kind'},String(update.sessionUpdate||'')),text?h('span',{className:'rssh-native-frame-text'},text):null);
-        }),!(dialog.native?.frames||[]).length?h('p',null,t('session.readNativeEmpty')):null):null):remove?h('p',{role:'alert'},t('session.deleteRemoteDescription')):terminate?h('p',{role:'alert'},t('session.terminateDescription')):fork?h('p',null,t('session.forkDescription')):h('label',null,t('session.title'),h(ui.Input,{value:title,disabled:dialog.busy,'data-modal-autofocus':'true',onChange:event=>setTitle(event.target.value),onKeyDown:event=>{
+          dialog.liveError?h('p',{role:'alert',className:'ra-acp-error'},t('session.agentStatusLiveError')):null):null):native?h(NativeRecord,{dialog,t}):remove?h('p',{role:'alert'},t('session.deleteRemoteDescription')):terminate?h('p',{role:'alert'},t('session.terminateDescription')):fork?h('p',null,t('session.forkDescription')):h('label',null,t('session.title'),h(ui.Input,{value:title,disabled:dialog.busy,'data-modal-autofocus':'true',onChange:event=>setTitle(event.target.value),onKeyDown:event=>{
         if(event.key==='Enter'&&!event.isComposing&&!event.nativeEvent?.isComposing&&canSubmit){event.preventDefault();props.submitAction(title);}
       }})),
       fork&&dialog.metadata.pending?h('p',{role:'status'},t('session.forkPreparing')):null,

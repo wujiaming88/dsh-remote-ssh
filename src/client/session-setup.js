@@ -31,14 +31,29 @@ export const messages = {
     'session.setup.systemPromptAppend': '追加（append）',
     'session.setup.systemPromptOverride': '覆盖默认（override）',
     'session.setup.additionalDirectoriesField': '额外工作目录',
-    'session.setup.additionalDirectoriesPlaceholder': '每行一个绝对路径，例如 /path/one',
     'session.setup.mcpField': 'MCP servers（JSON）',
     'session.setup.mcpPlaceholder': '[{"name":"example","type":"stdio","command":"/usr/bin/foo","args":[],"env":[]}]',
     'session.setup.mcpHint': '以 JSON 数组配置 MCP servers；stdio 的 command 需为绝对路径。敏感 env/headers 会保存到本地配置。',
     'session.setup.mcpV1Hint': '该 Agent 的 ACP v1 仅支持 HTTP MCP servers。',
     'session.setup.resumeField': '恢复远端会话 ID（可选）',
-    'session.setup.resumeHint': '从下方远端会话列表选择“打开”，或手动填写会话 ID。',
+    'session.setup.resumeHint': '手动填写会话 ID，或从远端会话列表选择。',
     'session.setup.resumeClear': '清除',
+    'session.setup.resumePick': '从远端会话列表选择',
+    'session.setup.advanced': '高级设置',
+    'session.setup.advancedHint': '按需配置；未填写时使用 Agent 默认值。',
+    'session.setup.advancedEmpty': '未配置',
+    'session.setup.advancedCount': '已配置 {count} 项',
+    'session.setup.advancedReset': '重置高级设置',
+    'session.setup.advancedDone': '完成',
+    'session.setup.advancedNone': '当前 Agent 没有可配置的高级项。',
+    'session.setup.directoriesAdd': '添加',
+    'session.setup.directoriesInputLabel': '添加额外工作目录',
+    'session.setup.directoriesPlaceholder': '/path/to/directory',
+    'session.setup.directoriesEmpty': '尚未添加额外目录。',
+    'session.setup.directoriesHint': '输入绝对路径后按回车添加，最多 16 个。',
+    'session.setup.directoriesRemove': '移除 {path}',
+    'session.setup.mcpFormat': '格式化 JSON',
+    'session.setup.summaryResume': '恢复 {id}',
     'session.setup.previewLoading': '正在读取可用模型与思考级别…',
     'session.setup.v1Preview': '该 Agent 使用 ACP v1，无法在新建前预览模型、思考级别与 Agent 模式；开始会话后仍可调整。',
     'session.setup.previewUnavailable': '暂时无法读取可选配置，将使用 Agent 默认值；开始会话后仍可调整。',
@@ -110,14 +125,29 @@ export const messages = {
     'session.setup.systemPromptAppend': 'Append',
     'session.setup.systemPromptOverride': 'Override default',
     'session.setup.additionalDirectoriesField': 'Additional directories',
-    'session.setup.additionalDirectoriesPlaceholder': 'One absolute path per line, e.g. /path/one',
     'session.setup.mcpField': 'MCP servers (JSON)',
     'session.setup.mcpPlaceholder': '[{"name":"example","type":"stdio","command":"/usr/bin/foo","args":[],"env":[]}]',
     'session.setup.mcpHint': 'Configure MCP servers as a JSON array; a stdio command must be absolute. Sensitive env/headers are saved to the local config.',
     'session.setup.mcpV1Hint': 'This Agent\'s ACP v1 supports HTTP MCP servers only.',
     'session.setup.resumeField': 'Resume remote session ID (optional)',
-    'session.setup.resumeHint': 'Choose Open from the remote sessions below, or enter a session ID.',
+    'session.setup.resumeHint': 'Enter a session ID, or choose one from the remote sessions.',
     'session.setup.resumeClear': 'Clear',
+    'session.setup.resumePick': 'Choose from remote sessions',
+    'session.setup.advanced': 'Advanced settings',
+    'session.setup.advancedHint': 'Optional. Unfilled fields use the Agent defaults.',
+    'session.setup.advancedEmpty': 'Not configured',
+    'session.setup.advancedCount': '{count} configured',
+    'session.setup.advancedReset': 'Reset advanced settings',
+    'session.setup.advancedDone': 'Done',
+    'session.setup.advancedNone': 'This Agent has no configurable advanced settings.',
+    'session.setup.directoriesAdd': 'Add',
+    'session.setup.directoriesInputLabel': 'Add additional directory',
+    'session.setup.directoriesPlaceholder': '/path/to/directory',
+    'session.setup.directoriesEmpty': 'No additional directories added.',
+    'session.setup.directoriesHint': 'Enter an absolute path and press Enter; up to 16.',
+    'session.setup.directoriesRemove': 'Remove {path}',
+    'session.setup.mcpFormat': 'Format JSON',
+    'session.setup.summaryResume': 'Restore {id}',
     'session.setup.previewLoading': 'Loading available models and thinking levels…',
     'session.setup.v1Preview': 'This Agent uses ACP v1, so model, thinking-level and Agent-mode preview are unavailable before the session starts; you can still adjust them after it starts.',
     'session.setup.previewUnavailable': 'Could not load the optional configuration; Agent defaults will be used, and you can adjust them after the session starts.',
@@ -192,8 +222,35 @@ const css = `
 .rssh-session-setup-inline{display:flex;align-items:center;gap:8px;min-width:0}
 .rssh-session-setup-inline > :first-child{flex:1;min-width:0}
 .rssh-session-setup-clear{border:0;background:none;padding:0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer;text-decoration:underline}
+.rssh-session-setup-resumePick{display:flex;min-width:0}
+.rssh-session-setup-fieldHead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.rssh-session-setup-fieldHead .rssh-session-setup-field-label{margin:0}
+.rssh-session-setup-fieldAction{margin-right:-6px}
+.rssh-session-setup-code{font-family:var(--ds-font-family-code, ui-monospace, monospace);font-size:12px;line-height:18px;tab-size:2}
+.rssh-session-setup-advanced{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;min-height:42px;padding:0 10px 0 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}
+.rssh-session-setup-advanced > svg:first-child{flex:none;color:var(--dsw-alias-label-secondary)}
+.rssh-session-setup-advanced > svg:last-child{flex:none;color:var(--dsw-alias-label-tertiary)}
+.rssh-session-setup-advancedTitle{flex:none;font-weight:500}
+.rssh-session-setup-advancedSummary{flex:1;min-width:0;text-align:right;color:var(--dsw-alias-label-tertiary);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rssh-session-setup-advanced[data-configured="true"] .rssh-session-setup-advancedSummary{color:var(--dsw-alias-label-secondary)}
+.rssh-session-setup-advanced:disabled{opacity:.5;cursor:default}
+.rssh-session-setup-tools{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:0 -6px}
+.rssh-session-setup-secondary{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
+.rssh-session-setup-tools .rssh-session-setup-secondaryButton{display:inline-flex;align-items:center;gap:6px;padding:0 6px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.rssh-session-setup-directoryList{display:flex;flex-direction:column;gap:6px}
+.rssh-session-setup-directory{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px 6px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
+.rssh-session-setup-directory > svg{flex:none;color:var(--dsw-alias-label-tertiary)}
+.rssh-session-setup-directory-path{flex:1;min-width:0;font-family:var(--ds-font-family-code, ui-monospace, monospace);font-size:12px;line-height:18px;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
+.rssh-session-setup-directoryRemove{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.rssh-session-setup-directoryRemove:disabled{opacity:.5;cursor:default}
+.rssh-session-setup-directoryEmpty{padding:8px 10px;border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.rssh-session-setup-directoryInput{display:flex;align-items:center;gap:8px;min-width:0}
+.rssh-session-setup-directoryInput .rssh-session-setup-input{flex:1;min-width:0}
+.rssh-native-modal.rssh-session-setup-advancedDialog{width:min(680px, calc(100vw - 32px));max-width:680px}
+.rssh-session-setup-advancedDialog .rssh-native-modal-body{max-height:min(68vh, 640px);overflow-y:auto}
+.rssh-session-setup-advancedDialog .rssh-native-modal-footer{justify-content:space-between}
+.rssh-session-setup-advancedBody{display:flex;flex-direction:column;gap:14px;min-width:0}
 .rssh-session-setup-remote{display:flex;flex-direction:column;gap:8px}
-.rssh-session-setup-remoteToggle{align-self:flex-start;border:0;background:none;padding:0;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:18px;cursor:pointer;text-decoration:underline}
 .rssh-session-setup-remoteList{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
 .rssh-session-setup-remoteRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
 .rssh-session-setup-remoteTitle{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -212,9 +269,12 @@ const css = `
 .rssh-session-setup-agentStatusLabel{color:var(--dsw-alias-label-tertiary);font-size:11px}
 .rssh-session-setup-agentStatusValue{color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}
 .rssh-session-setup-note{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere}
-.rssh-session-setup-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
+.rssh-session-setup-summary{flex:1 1 160px;min-width:0;margin-right:auto;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rssh-session-setup-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px 12px;flex-wrap:wrap;min-width:0;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
 @media(hover:hover){.rssh-session-setup-field .rssh-selector:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}}
-@media(max-width:560px){.rssh-session-setup{padding:20px 12px}.rssh-session-setup-chips{grid-template-columns:1fr}}
+@media(hover:hover){.rssh-session-setup-advanced:hover:not(:disabled){border-color:var(--dsw-alias-border-l3);background:var(--dsw-alias-interactive-bg-hover)}}
+@media(hover:hover){.rssh-session-setup-directoryRemove:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}
+@media(max-width:560px){.rssh-session-setup{padding:20px 12px}.rssh-session-setup-chips{grid-template-columns:1fr}.rssh-session-setup-summary{flex-basis:100%}.rssh-session-setup-directoryInput{flex-wrap:wrap}.rssh-native-modal.rssh-session-setup-advancedDialog{width:calc(100vw - 24px);max-width:calc(100vw - 24px)}.rssh-session-setup-advancedDialog .rssh-native-modal-header,.rssh-session-setup-advancedDialog .rssh-native-modal-description,.rssh-session-setup-advancedDialog .rssh-native-modal-body,.rssh-session-setup-advancedDialog .rssh-native-modal-footer{padding-left:16px;padding-right:16px}.rssh-session-setup-advancedDialog .rssh-native-modal-body{max-height:min(64vh, 560px)}}
 `;
 
 const EMPTY_PREVIEW = { loading: false, supported: false, reason: 'none', model: null, reasoning: null, mode: null, features: {} };
@@ -232,6 +292,9 @@ export function SessionSetup({ backend, onSelected }) {
   const [status, setStatus] = React.useState({ busy: false, error: null });
   const [error, setError] = React.useState('');
   const [confirmation, setConfirmation] = React.useState(false), [acknowledged, setAcknowledged] = React.useState(false);
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
+  const [directoryDraft, setDirectoryDraft] = React.useState('');
+  const [resumePicking, setResumePicking] = React.useState(false);
   const controller = React.useRef(null), latest = React.useRef(onSelected); latest.current = onSelected;
   const remoteToken = React.useRef(0), currentType = React.useRef(form.type); currentType.current = form.type;
   React.useLayoutEffect(() => {
@@ -315,6 +378,7 @@ export function SessionSetup({ backend, onSelected }) {
       setAgentStatus(EMPTY_AGENT_STATUS);
       setSessionStatuses({});
       setConfirmation(false); setAcknowledged(false);
+      setAdvancedOpen(false); setDirectoryDraft(''); setResumePicking(false);
     } else setForm(current => ({ ...current, [key]: value, ...(key !== 'confirmBypass' ? { confirmBypass: false } : {}), ...(key === 'permission' ? { modeId: '' } : {}) }));
     clearError();
   };
@@ -334,6 +398,34 @@ export function SessionSetup({ backend, onSelected }) {
     setForm(current => ({ ...current, permission: 'bypass', confirmBypass: true, modeId: '' }));
     cancelConfirmation(); clearError();
   };
+  const directories = String(form.additionalDirectoriesText || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+  function addDirectories() {
+    const additions = directoryDraft.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+    if (!additions.length) return;
+    const next = [...new Set([...directories, ...additions])];
+    if (next.length > 16 || next.some(value => value.length > 1024 || !value.startsWith('/') || /[\u0000-\u001f\u007f]/.test(value))) {
+      setError(t('session.setup.invalidDirectories')); return;
+    }
+    setForm(current => ({ ...current, additionalDirectoriesText: next.join('\n') }));
+    setDirectoryDraft(''); clearError();
+  }
+  function removeDirectory(value) {
+    setForm(current => ({ ...current, additionalDirectoriesText: String(current.additionalDirectoriesText || '')
+      .split(/\r?\n/).map(item => item.trim()).filter(Boolean).filter(item => item !== value).join('\n') }));
+    clearError();
+  }
+  function formatMcp() {
+    try {
+      const servers = JSON.parse(String(form.mcpServersText || '').trim());
+      if (!Array.isArray(servers) || servers.some(server => !server || typeof server !== 'object' || typeof server.name !== 'string' || !server.name || typeof server.type !== 'string')) throw new Error('invalid');
+      setForm(current => ({ ...current, mcpServersText: JSON.stringify(servers, null, 2) }));
+      clearError();
+    } catch { setError(t('session.setup.invalidMcp')); }
+  }
+  function resetAdvanced() {
+    setForm(current => ({ ...current, modeId: '', systemPrompt: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '' }));
+    setDirectoryDraft(''); clearError();
+  }
   function submit(event) {
     event.preventDefault();
     if (disabled || confirmation) return;
@@ -342,7 +434,9 @@ export function SessionSetup({ backend, onSelected }) {
       const keys = { bypassConfirm: 'session.setup.riskAcknowledge', overridePrompt: 'session.setup.overridePrompt',
         directories: 'session.setup.invalidDirectories', mcp: 'session.setup.invalidMcp' };
       const key = keys[payload.error] || 'session.setup.invalid';
-      setError(t(key, payload.error === 'bypassConfirm' ? { mode: t(permissionMessageKey(form.type, 'bypass')) } : {})); return;
+      setError(t(key, payload.error === 'bypassConfirm' ? { mode: t(permissionMessageKey(form.type, 'bypass')) } : {}));
+      if (payload.error === 'overridePrompt' || payload.error === 'directories' || payload.error === 'mcp') setAdvancedOpen(true);
+      return;
     }
     clearError(); void controller.current?.submit(payload.value);
   }
@@ -370,9 +464,15 @@ export function SessionSetup({ backend, onSelected }) {
   const showMcpV1Hint = features.mcp && !features.mcpStdio && !features.mcpAcp;
   const toggleRemote = () => {
     remoteToken.current++;
+    setResumePicking(false);
     setRemote(current => ({ ...current, open: !current.open, error: null, pendingDelete: null, loading: false,
       ...(current.open ? { sessions: [], supported: false, reason: 'none', nextCursor: null, live: false, liveReason: '', liveError: null } : {}) }));
   };
+  function pickRemote() {
+    setResumePicking(true); setAdvancedOpen(false);
+    setRemote(current => current.open ? { ...current, error: null, pendingDelete: null } : { ...EMPTY_REMOTE, open: true });
+  }
+  const toggleAgentStatus = () => setAgentStatus(current => ({ ...current, open: !current.open, result: current.open ? null : current.result, error: null, liveError: null }));
   async function loadMoreRemote() {
     if (remote.loading || !remote.nextCursor) return;
     const token = remoteToken.current;
@@ -400,7 +500,16 @@ export function SessionSetup({ backend, onSelected }) {
     } catch (error) { setRemote(current => ({ ...current, loading: false, error, pendingDelete: null })); }
   }
   const remoteErrorText = failure => failure?.code === 'session_active' ? t('session.setup.remoteDeleteActive') : formatError(failure);
-  const openRemote = session => { setForm(current => ({ ...current, resumeSessionId: String(session.sessionId) })); clearError(); };
+  const openRemote = session => {
+    setForm(current => ({ ...current, resumeSessionId: String(session.sessionId) }));
+    clearError();
+    if (resumePicking) {
+      setResumePicking(false);
+      remoteToken.current++;
+      setRemote(EMPTY_REMOTE);
+      setAdvancedOpen(true);
+    }
+  };
   async function querySessionStatus(session) {
     const type = form.type;
     setSessionStatuses(current => ({ ...current, [session.sessionId]: { loading: true } }));
@@ -424,6 +533,68 @@ export function SessionSetup({ backend, onSelected }) {
     for (const [index, warning] of view.warnings.entries()) rows.push(h('div', { className: 'rssh-session-setup-note', role: 'alert', key: 'warning' + index }, warning));
     return rows;
   }
+  const errorBlock = error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null;
+  const advancedCount = [form.modeId, form.systemPrompt.trim(), form.additionalDirectoriesText.trim(), form.mcpServersText.trim(), form.resumeSessionId.trim()].filter(Boolean).length;
+  const advancedSummary = advancedCount ? t('session.setup.advancedCount', { count: advancedCount }) : t('session.setup.advancedEmpty');
+  const selectionSummary = [
+    form.type ? ACP_AGENTS[form.type]?.label || form.type : '',
+    form.type && form.permission && !invalidPermission ? t(permissionMessageKey(form.type, form.permission)) : '',
+    form.resumeSessionId.trim() ? t('session.setup.summaryResume', { id: form.resumeSessionId.trim() }) : '',
+  ].filter(Boolean).join(' · ');
+  const advancedFields = [];
+  if (preview.supported && extraModes.length) advancedFields.push(h('div', { className: 'rssh-session-setup-field', key: 'mode' },
+    h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.modeField')),
+    h(Select, { label: t('session.setup.modeField'), value: form.modeId, options: modeOptions, disabled, align: 'start', onChange: value => change('modeId', value) }),
+    h('span', { className: 'rssh-session-setup-note' }, t('session.setup.modeHint'))));
+  if (showSystemPrompt) advancedFields.push(h('div', { className: 'rssh-session-setup-field', key: 'systemPrompt' },
+    features.systemPromptOverride ? h('div', { className: 'rssh-session-setup-field' },
+      h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.systemPromptModeField')),
+      h(Select, { label: t('session.setup.systemPromptModeField'), value: form.systemPromptMode, options: [
+        { id: 'append', label: t('session.setup.systemPromptAppend') },
+        { id: 'override', label: t('session.setup.systemPromptOverride') }], disabled, align: 'start',
+        onChange: value => change('systemPromptMode', value) })) : null,
+    h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-system-prompt' },
+      t(systemPromptOverride ? 'session.setup.systemPromptOverrideField' : 'session.setup.systemPromptField')),
+    h('textarea', { id: 'rssh-session-system-prompt', className: 'rssh-session-setup-systemPrompt', rows: 4, value: form.systemPrompt, disabled,
+      placeholder: t(systemPromptOverride ? 'session.setup.systemPromptOverridePlaceholder' : 'session.setup.systemPromptPlaceholder'),
+      onChange: event => change('systemPrompt', event.target.value) })));
+  if (features.additionalDirectories) advancedFields.push(h('div', { className: 'rssh-session-setup-field', key: 'directories' },
+    h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-additional-directory-input' }, t('session.setup.additionalDirectoriesField')),
+    directories.length ? h('div', { className: 'rssh-session-setup-directoryList' }, directories.map(path => h('div', { className: 'rssh-session-setup-directory', key: path },
+      h(NativeIcon, { name: 'folder', size: 14 }),
+      h('span', { className: 'rssh-session-setup-directory-path', dir: 'ltr', title: path }, path),
+      h('button', { type: 'button', className: 'rssh-session-setup-directoryRemove', disabled, title: t('session.setup.directoriesRemove', { path }),
+        'aria-label': t('session.setup.directoriesRemove', { path }), onClick: () => removeDirectory(path) }, h(NativeIcon, { name: 'close', size: 12 })))))
+      : h('div', { className: 'rssh-session-setup-directoryEmpty' }, t('session.setup.directoriesEmpty')),
+    h('div', { className: 'rssh-session-setup-directoryInput' },
+      h('input', { id: 'rssh-session-additional-directory-input', className: 'rssh-session-setup-input', type: 'text', value: directoryDraft, disabled,
+        placeholder: t('session.setup.directoriesPlaceholder'), 'aria-label': t('session.setup.directoriesInputLabel'),
+        onChange: event => setDirectoryDraft(event.target.value),
+        onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing) { event.preventDefault(); addDirectories(); } } }),
+      h(ui.Button, { type: 'button', variant: 'outline', disabled: disabled || !directoryDraft.trim(), onClick: addDirectories }, t('session.setup.directoriesAdd'))),
+    h('span', { className: 'rssh-session-setup-note' }, t('session.setup.directoriesHint'))));
+  if (features.mcp) advancedFields.push(h('div', { className: 'rssh-session-setup-field', key: 'mcp' },
+    h('div', { className: 'rssh-session-setup-fieldHead' },
+      h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-mcp-servers' }, t('session.setup.mcpField')),
+      h(ui.Button, { type: 'button', variant: 'ghost', size: 'sm', className: 'rssh-session-setup-fieldAction', disabled: disabled || !form.mcpServersText.trim(), onClick: formatMcp }, t('session.setup.mcpFormat'))),
+    h('textarea', { id: 'rssh-session-mcp-servers', className: 'rssh-session-setup-textarea rssh-session-setup-code', rows: 5, value: form.mcpServersText, disabled,
+      placeholder: t('session.setup.mcpPlaceholder'), onChange: event => change('mcpServersText', event.target.value) }),
+    h('span', { className: 'rssh-session-setup-note' }, showMcpV1Hint ? t('session.setup.mcpV1Hint') : t('session.setup.mcpHint'))));
+  if (features.resume || features.list) advancedFields.push(h('div', { className: 'rssh-session-setup-field', key: 'resume' },
+    h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-resume-id' }, t('session.setup.resumeField')),
+    h('div', { className: 'rssh-session-setup-inline' },
+      h('input', { id: 'rssh-session-resume-id', className: 'rssh-session-setup-input', type: 'text', value: form.resumeSessionId, disabled,
+        onChange: event => change('resumeSessionId', event.target.value),
+        onKeyDown: event => { if (event.key === 'Enter') event.preventDefault(); } }),
+      form.resumeSessionId ? h('button', { type: 'button', className: 'rssh-session-setup-clear', disabled, onClick: () => change('resumeSessionId', '') }, t('session.setup.resumeClear')) : null),
+    features.list ? h('div', { className: 'rssh-session-setup-resumePick' },
+      h(ui.Button, { type: 'button', variant: 'ghost', size: 'sm', disabled, onClick: pickRemote }, h(NativeIcon, { name: 'queue-outline', size: 14 }), t('session.setup.resumePick'))) : null,
+    h('span', { className: 'rssh-session-setup-note' }, t('session.setup.resumeHint'))));
+  const advancedNotice = !preview.loading && preview.reason !== 'none' && !preview.supported
+    ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t(preview.reason === 'acp_v1' ? 'session.setup.v1Preview' : 'session.setup.previewUnavailable')) : null;
+  const advancedNone = !preview.loading && advancedFields.length === 0
+    ? h('div', { className: 'rssh-session-setup-note' }, t('session.setup.advancedNone')) : null;
+
   return h('section', { className: 'rssh-session-setup', 'aria-label': t('session.setup.title') },
     h('style', null, formCss + css),
     h('form', { className: 'rssh-flow rssh-session-setup-form', onSubmit: submit, 'aria-busy': status.busy },
@@ -446,44 +617,26 @@ export function SessionSetup({ backend, onSelected }) {
         form.type === 'pi' ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.piPermission')) : null,
         permissionScopeKey(form.type) ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t(permissionScopeKey(form.type))) : null,
         previewFields,
-        preview.supported && extraModes.length ? h('div', { className: 'rssh-session-setup-field' },
-          h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.modeField')),
-          h(Select, { label: t('session.setup.modeField'), value: form.modeId, options: modeOptions, disabled, align: 'start', onChange: value => change('modeId', value) }),
-          h('span', { className: 'rssh-session-setup-note' }, t('session.setup.modeHint'))) : null,
-        showSystemPrompt ? h('div', { className: 'rssh-session-setup-field' },
-          features.systemPromptOverride ? h('div', { className: 'rssh-session-setup-field' },
-            h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.systemPromptModeField')),
-            h(Select, { label: t('session.setup.systemPromptModeField'), value: form.systemPromptMode, options: [
-              { id: 'append', label: t('session.setup.systemPromptAppend') },
-              { id: 'override', label: t('session.setup.systemPromptOverride') }], disabled, align: 'start',
-              onChange: value => change('systemPromptMode', value) })) : null,
-          h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-system-prompt' },
-            t(systemPromptOverride ? 'session.setup.systemPromptOverrideField' : 'session.setup.systemPromptField')),
-          h('textarea', { id: 'rssh-session-system-prompt', className: 'rssh-session-setup-systemPrompt', rows: 3, value: form.systemPrompt, disabled,
-            placeholder: t(systemPromptOverride ? 'session.setup.systemPromptOverridePlaceholder' : 'session.setup.systemPromptPlaceholder'),
-            onChange: event => change('systemPrompt', event.target.value) })) : null,
-        features.additionalDirectories ? h('div', { className: 'rssh-session-setup-field' },
-          h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-additional-directories' }, t('session.setup.additionalDirectoriesField')),
-          h('textarea', { id: 'rssh-session-additional-directories', className: 'rssh-session-setup-textarea', rows: 2, value: form.additionalDirectoriesText, disabled,
-            placeholder: t('session.setup.additionalDirectoriesPlaceholder'), onChange: event => change('additionalDirectoriesText', event.target.value) })) : null,
-        features.mcp ? h('div', { className: 'rssh-session-setup-field' },
-          h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-mcp-servers' }, t('session.setup.mcpField')),
-          h('textarea', { id: 'rssh-session-mcp-servers', className: 'rssh-session-setup-textarea', rows: 4, value: form.mcpServersText, disabled,
-            placeholder: t('session.setup.mcpPlaceholder'), onChange: event => change('mcpServersText', event.target.value) }),
-          h('span', { className: 'rssh-session-setup-note' }, showMcpV1Hint ? t('session.setup.mcpV1Hint') : t('session.setup.mcpHint'))) : null,
-        features.resume || features.list ? h('div', { className: 'rssh-session-setup-field' },
-          h('label', { className: 'rssh-session-setup-field-label', htmlFor: 'rssh-session-resume-id' }, t('session.setup.resumeField')),
-          h('div', { className: 'rssh-session-setup-inline' },
-            h('input', { id: 'rssh-session-resume-id', className: 'rssh-session-setup-input', type: 'text', value: form.resumeSessionId, disabled,
-              onChange: event => change('resumeSessionId', event.target.value) }),
-            form.resumeSessionId ? h('button', { type: 'button', className: 'rssh-session-setup-clear', disabled, onClick: () => change('resumeSessionId', '') }, t('session.setup.resumeClear')) : null),
-          h('span', { className: 'rssh-session-setup-note' }, t('session.setup.resumeHint'))) : null,
         preview.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.previewLoading')) : null,
         form.type && !preview.loading && !preview.supported && preview.reason !== 'none'
           ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t(preview.reason === 'acp_v1' ? 'session.setup.v1Preview' : 'session.setup.previewUnavailable')) : null,
-        form.type ? h('div', { className: 'rssh-session-setup-remote' },
-          h('button', { type: 'button', className: 'rssh-session-setup-remoteToggle', disabled, 'aria-expanded': remote.open, onClick: toggleRemote }, t('session.setup.remoteSessions')),
-          remote.open ? h('div', { className: 'rssh-session-setup-remoteList' },
+        form.type ? h('button', { type: 'button', className: 'rssh-session-setup-advanced', disabled, 'data-configured': advancedCount > 0,
+          'aria-haspopup': 'dialog', 'aria-expanded': advancedOpen, onClick: () => setAdvancedOpen(true) },
+          h(NativeIcon, { name: 'settings-outline', size: 16 }),
+          h('span', { className: 'rssh-session-setup-advancedTitle' }, t('session.setup.advanced')),
+          h('span', { className: 'rssh-session-setup-advancedSummary' }, advancedSummary),
+          h(NativeIcon, { name: 'chevron-right', size: 14 })) : null,
+        form.type ? h('div', { className: 'rssh-session-setup-tools' },
+          h('div', { className: 'rssh-session-setup-secondary' },
+            h(ui.Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'rssh-session-setup-secondaryButton', disabled,
+              'aria-expanded': remote.open, onClick: toggleRemote },
+              h(NativeIcon, { name: 'queue-outline', size: 14 }), t('session.setup.remoteSessions')),
+            (features.providers || features.authStatus || features.quota)
+              ? h(ui.Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'rssh-session-setup-secondaryButton', disabled,
+                'aria-expanded': agentStatus.open, onClick: toggleAgentStatus },
+                h(NativeIcon, { name: 'usage', size: 14 }), t('session.setup.agentStatus')) : null)) : null,
+        form.type && remote.open ? h('div', { className: 'rssh-session-setup-remote' },
+          h('div', { className: 'rssh-session-setup-remoteList' },
             remote.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLoading')) : null,
             remote.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, remoteErrorText(remote.error)) : null,
             !remote.loading && !remote.error && !remote.supported ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteUnsupported')) : null,
@@ -499,20 +652,30 @@ export function SessionSetup({ backend, onSelected }) {
               sessionStatuses[session.sessionId] ? h('span', { className: 'rssh-session-setup-remoteStatus', role: 'status' }, sessionStatusText(sessionStatuses[session.sessionId])) : null)),
             remote.live ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLive')) : null,
             remote.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.remoteLiveError')) : null,
-            remote.nextCursor && remote.supported ? h('button', { type: 'button', className: 'rssh-session-setup-remoteMore', disabled: disabled || remote.loading, onClick: loadMoreRemote }, t('session.setup.remoteMore')) : null) : null) : null,
-        (features.providers || features.authStatus || features.quota) ? h('div', { className: 'rssh-session-setup-agentStatus' },
-          h('button', { type: 'button', className: 'rssh-session-setup-remoteToggle', disabled, 'aria-expanded': agentStatus.open,
-            onClick: () => setAgentStatus(current => ({ ...current, open: !current.open, result: current.open ? null : current.result, error: null, liveError: null })) }, t('session.setup.agentStatus')),
-          agentStatus.open ? h('div', { className: 'rssh-session-setup-agentStatusBox' },
-            agentStatus.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.agentStatusLoading'))
-              : agentStatus.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, formatError(agentStatus.error))
-                : agentStatus.result ? h(React.Fragment, null, agentStatusRows(agentStatus.result),
-                  agentStatus.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.agentStatusLiveError')) : null) : null) : null) : null,
+            remote.nextCursor && remote.supported ? h('button', { type: 'button', className: 'rssh-session-setup-remoteMore', disabled: disabled || remote.loading, onClick: loadMoreRemote }, t('session.setup.remoteMore')) : null)) : null,
+        form.type && agentStatus.open && (features.providers || features.authStatus || features.quota) ? h('div', { className: 'rssh-session-setup-agentStatusBox' },
+          agentStatus.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.agentStatusLoading'))
+            : agentStatus.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, formatError(agentStatus.error))
+              : agentStatus.result ? h(React.Fragment, null, agentStatusRows(agentStatus.result),
+                agentStatus.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.agentStatusLiveError')) : null) : null) : null,
         backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
-        error || status.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, error || formatError(status.error)) : null,
+        errorBlock,
         h('div', { className: 'rssh-session-setup-actions' },
+          form.type && selectionSummary ? h('span', { className: 'rssh-session-setup-summary', title: selectionSummary }, selectionSummary) : null,
           h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
             disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))),
+      h(ui.Modal, { open: advancedOpen, onClose: () => setAdvancedOpen(false),
+        className: 'rssh-session-setup-advancedDialog',
+        title: t('session.setup.advanced'), description: t('session.setup.advancedHint'), closeLabel: t('rssh.flow.close'),
+        footer: h(React.Fragment, null,
+          h(ui.Button, { type: 'button', variant: 'ghost', disabled: status.busy || advancedCount === 0, onClick: resetAdvanced }, t('session.setup.advancedReset')),
+          h(ui.Button, { type: 'button', variant: 'primary', onClick: () => setAdvancedOpen(false) }, t('session.setup.advancedDone'))) },
+        h('div', { className: 'rssh-session-setup-advancedBody' },
+          errorBlock,
+          preview.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.previewLoading')) : null,
+          advancedNotice,
+          advancedNone,
+          ...advancedFields)),
       h(ui.Modal, { open: confirmation, onClose: cancelConfirmation,
         title: t('session.setup.riskTitle', { mode: t(permissionMessageKey(form.type, 'bypass')) }),
         description: t('rssh.flow.bypassWarning'), closeLabel: t('rssh.flow.close'),

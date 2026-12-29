@@ -289,23 +289,45 @@ if (!installed || !uiDeps) {
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     try {
       await pick(page.agent(), 'claude');
-      assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式', '模型', '思考级别', 'Agent 模式（可选）', '系统指令发送方式', '附加系统指令（append）', '额外工作目录', 'MCP servers（JSON）', '恢复远端会话 ID（可选）'], 'the v2 preview offers the common fields and the advertised advanced ones');
+      assert.deepEqual(all(page.section(), '.rssh-session-setup-field-label').map(text), ['Agent', '权限模式', '模型', '思考级别'], 'the main form keeps only the common fields');
+      assert.equal(text(one(page.section(), '.rssh-session-setup-advancedSummary')), '未配置', 'advanced settings start empty');
+      assert.equal(one(page.section(), 'textarea#rssh-session-system-prompt'), null, 'advanced fields stay out of the main form');
       await clickOn(buttonLabelled(page.section(), '模型: Model 1'));
       await clickOn(one(document, '[data-menu-item-id="m2"]')); await settle();
       assert.ok(buttonLabelled(page.section(), '模型: Model 2'), 'a previewed model can be chosen');
       await clickOn(buttonLabelled(page.section(), '思考级别: High'));
       await clickOn(one(document, '[data-menu-item-id="low"]')); await settle();
       assert.ok(buttonLabelled(page.section(), '思考级别: Low'), 'a previewed thinking level can be chosen');
-      await clickOn(buttonLabelled(page.section(), 'Agent 模式（可选）: 跟随权限模式'));
+      await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
+      assert.ok(page.dialog(), 'advanced settings open in a dialog');
+      assert.equal(text(one(page.dialog(), '.rssh-native-modal-title')), '高级设置');
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-field-label').map(text), ['Agent 模式（可选）', '系统指令发送方式', '附加系统指令（append）', '额外工作目录', 'MCP servers（JSON）', '恢复远端会话 ID（可选）'], 'the dialog holds the advertised advanced fields');
+      await clickOn(buttonLabelled(page.dialog(), 'Agent 模式（可选）: 跟随权限模式'));
       await clickOn(one(document, '[data-menu-item-id="auto"]')); await settle();
-      assert.ok(buttonLabelled(page.section(), 'Agent 模式（可选）: Auto'), 'an advertised extra Agent mode can be chosen');
-      await clickOn(buttonLabelled(page.section(), '系统指令发送方式: 追加（append）'));
+      assert.ok(buttonLabelled(page.dialog(), 'Agent 模式（可选）: Auto'), 'an advertised extra Agent mode can be chosen');
+      await clickOn(buttonLabelled(page.dialog(), '系统指令发送方式: 追加（append）'));
       await clickOn(one(document, '[data-menu-item-id="override"]')); await settle();
-      assert.ok(buttonLabelled(page.section(), '系统指令发送方式: 覆盖默认（override）'), 'the Agent that advertises override can be switched to it');
-      await typeInto(one(page.section(), 'textarea#rssh-session-system-prompt'), 'Follow rules');
-      await typeInto(one(page.section(), 'textarea#rssh-session-additional-directories'), '/one\n/two');
-      await typeInto(one(page.section(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://example.test"}]');
-      await typeInto(one(page.section(), 'input#rssh-session-resume-id'), 'remote-1');
+      assert.ok(buttonLabelled(page.dialog(), '系统指令发送方式: 覆盖默认（override）'), 'the Agent that advertises override can be switched to it');
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-system-prompt'), 'Follow rules');
+      const directoryInput = one(page.dialog(), 'input#rssh-session-additional-directory-input');
+      await keyOn(directoryInput, 'Enter'); await settle();
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-directory-path'), [], 'an empty entry adds nothing');
+      await typeInto(directoryInput, '/one');
+      await clickOn(buttonNamed(page.dialog(), '添加')); await settle();
+      await typeInto(directoryInput, '/two');
+      await keyOn(directoryInput, 'Enter'); await settle();
+      await typeInto(directoryInput, '/three');
+      await keyOn(directoryInput, 'Enter'); await settle();
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-directory-path').map(text), ['/one', '/two', '/three'], 'directories are added as a list');
+      await clickOn(buttonLabelled(page.dialog(), '移除 /three')); await settle();
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-directory-path').map(text), ['/one', '/two'], 'a directory can be removed');
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://example.test"}]');
+      await clickOn(buttonNamed(page.dialog(), '格式化 JSON')); await settle();
+      assert.equal(one(page.dialog(), 'textarea#rssh-session-mcp-servers').value, JSON.stringify([{ name: 'm', type: 'http', url: 'https://example.test' }], null, 2), 'MCP JSON can be formatted in place');
+      await typeInto(one(page.dialog(), 'input#rssh-session-resume-id'), 'remote-1');
+      assert.equal(text(one(page.section(), '.rssh-session-setup-advancedSummary')), '已配置 5 项', 'the main form summarizes configured advanced settings');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
+      assert.equal(page.dialog(), null, 'closing the dialog returns to the main form');
       await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
       assert.deepEqual(asked('acpRemoteSessions').map(args => args.agent), ['claude'], 'opening the list asks for the selected Agent');
       assert.ok(text(page.section()).includes('Older'), 'the remote session is shown with its title');
@@ -320,7 +342,16 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('acpDeleteRemoteSession'), [{ sessionId: 'dsh-1', agent: 'claude', remoteSessionId: 'r1' }]);
       assert.ok(!text(page.section()).includes('Older'), 'the deleted session leaves the list');
       await clickOn(buttonNamed(page.section(), '打开')); await settle();
-      assert.equal(one(page.section(), 'input#rssh-session-resume-id').value, 'r2', 'opening a remote session fills its resume id');
+      assert.equal(one(page.section(), 'input#rssh-session-resume-id'), null, 'the resume field lives in advanced settings');
+      await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
+      assert.equal(one(page.dialog(), 'input#rssh-session-resume-id').value, 'r2', 'opening a remote session fills its resume id');
+      await clickOn(buttonNamed(page.dialog(), '从远端会话列表选择')); await settle();
+      assert.equal(page.dialog(), null, 'choosing from the list closes the dialog');
+      assert.ok(one(page.section(), '.rssh-session-setup-remoteList'), 'the remote list stays in the main form');
+      await clickOn(buttonNamed(page.section(), '打开')); await settle();
+      assert.equal(one(page.section(), '.rssh-session-setup-remoteList'), null, 'picking a session closes the list');
+      assert.equal(one(page.dialog(), 'input#rssh-session-resume-id').value, 'r2', 'and returns to the dialog with the chosen id');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
       await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
       assert.ok(text(page.section()).includes('已认证'), 'the Agent sign-in status is shown');
       assert.ok(text(page.section()).includes('anthropic'), 'the provider status is shown');
@@ -333,10 +364,13 @@ if (!installed || !uiDeps) {
     try {
       await pick(v1.agent(), 'traecli');
       assert.ok(text(v1.section()).includes('该 Agent 使用 ACP v1'), 'a v1 Agent says model preview is unavailable');
-      assert.ok(one(v1.section(), 'textarea#rssh-session-system-prompt'), 'TRAE v1 keeps its advertised systemPrompt field');
-      assert.ok(one(v1.section(), 'textarea#rssh-session-additional-directories'), 'TRAE v1 keeps its advertised additionalDirectories field');
-      assert.ok(one(v1.section(), 'textarea#rssh-session-mcp-servers'), 'TRAE v1 keeps its advertised MCP field');
-      assert.ok(text(v1.section()).includes('该 Agent 的 ACP v1 仅支持 HTTP MCP servers'), 'TRAE v1 names its transport limit');
+      assert.equal(one(v1.section(), 'textarea#rssh-session-system-prompt'), null, 'v1 advanced fields stay in the dialog');
+      await clickOn(one(v1.section(), '.rssh-session-setup-advanced')); await settle();
+      assert.ok(one(v1.dialog(), 'textarea#rssh-session-system-prompt'), 'TRAE v1 keeps its advertised systemPrompt field');
+      assert.ok(one(v1.dialog(), 'input#rssh-session-additional-directory-input'), 'TRAE v1 keeps its advertised additionalDirectories field');
+      assert.ok(one(v1.dialog(), 'textarea#rssh-session-mcp-servers'), 'TRAE v1 keeps its advertised MCP field');
+      assert.ok(text(v1.dialog()).includes('该 Agent 的 ACP v1 仅支持 HTTP MCP servers'), 'TRAE v1 names its transport limit');
+      await clickOn(buttonNamed(v1.dialog(), '完成')); await settle();
       await clickOn(buttonNamed(v1.section(), '远端会话')); await settle();
       assert.ok(text(v1.section()).includes('TRAE older'), 'TRAE v1 lists its remote sessions');
       assert.equal(buttonNamed(v1.section(), '删除'), undefined, 'TRAE v1 has no delete capability and no delete button');
@@ -355,19 +389,31 @@ if (!installed || !uiDeps) {
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     try {
       await pick(page.agent(), 'claude');
-      await clickOn(buttonLabelled(page.section(), '系统指令发送方式: 追加（append）'));
+      await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
+      await clickOn(buttonLabelled(page.dialog(), '系统指令发送方式: 追加（append）'));
       await clickOn(one(document, '[data-menu-item-id="override"]')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
       await clickOn(page.start()); await settle();
-      assert.ok(text(page.section()).includes('覆盖默认系统提示时，请填写系统指令。'), 'override requires system instructions');
-      await typeInto(one(page.section(), 'textarea#rssh-session-system-prompt'), 'Only this');
-      await typeInto(one(page.section(), 'textarea#rssh-session-additional-directories'), 'relative');
+      assert.ok(page.dialog(), 'an override error reopens advanced settings');
+      assert.ok(text(page.dialog()).includes('覆盖默认系统提示时，请填写系统指令。'), 'override requires system instructions');
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-system-prompt'), 'Only this');
+      const directoryInput = one(page.dialog(), 'input#rssh-session-additional-directory-input');
+      await typeInto(directoryInput, 'relative');
+      await clickOn(buttonNamed(page.dialog(), '添加')); await settle();
+      assert.ok(text(page.dialog()).includes('额外工作目录必须是绝对路径'), 'invalid directories are refused before submission');
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-directory-path'), [], 'an invalid directory is not added');
+      await typeInto(directoryInput, '/ok');
+      await clickOn(buttonNamed(page.dialog(), '添加')); await settle();
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-directory-path').map(text), ['/ok']);
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-mcp-servers'), 'not json');
+      await clickOn(buttonNamed(page.dialog(), '格式化 JSON')); await settle();
+      assert.ok(text(page.dialog()).includes('MCP servers 必须是非空 JSON 数组'), 'formatting refuses invalid MCP JSON');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
       await clickOn(page.start()); await settle();
-      assert.ok(text(page.section()).includes('额外工作目录必须是绝对路径'), 'invalid directories are refused before submission');
-      await typeInto(one(page.section(), 'textarea#rssh-session-additional-directories'), '/ok');
-      await typeInto(one(page.section(), 'textarea#rssh-session-mcp-servers'), 'not json');
-      await clickOn(page.start()); await settle();
-      assert.ok(text(page.section()).includes('MCP servers 必须是非空 JSON 数组'), 'invalid MCP JSON is refused before submission');
-      await typeInto(one(page.section(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://e"}]');
+      assert.ok(page.dialog(), 'an MCP error reopens advanced settings');
+      assert.ok(text(page.dialog()).includes('MCP servers 必须是非空 JSON 数组'), 'invalid MCP JSON is refused before submission');
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://e"}]');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
       await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
       await clickOn(buttonNamed(page.section(), '查询状态')); await settle();
       assert.ok(text(page.section()).includes('状态查询失败: no status'), 'a failed session status query is stated');
@@ -378,6 +424,34 @@ if (!installed || !uiDeps) {
       await clickOn(page.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend').at(-1).backend, { type: 'claude', permission: 'acceptEdits', systemPrompt: 'Only this',
         systemPromptMode: 'override', additionalDirectories: ['/ok'], mcpServers: [{ name: 'm', type: 'http', url: 'https://e' }] });
+    } finally { await page.unmount(); }
+  });
+
+  test('advanced settings explain when an Agent offers none and reset configured fields', async () => {
+    answer('acpSessionOptions', args => args.agent === 'traecli'
+      ? { ok: true, supported: false, reason: 'acp_v1', features: {}, configOptions: [], availableCommands: [] }
+      : { ok: true, supported: true, features: { systemPrompt: true, mcp: true }, configOptions: [], availableCommands: [] });
+    const trae = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      await pick(trae.agent(), 'traecli');
+      await clickOn(one(trae.section(), '.rssh-session-setup-advanced')); await settle();
+      assert.ok(text(trae.dialog()).includes('当前 Agent 没有可配置的高级项。'), 'an Agent without advanced fields says so');
+      assert.equal(buttonNamed(trae.dialog(), '重置高级设置').disabled, true, 'nothing to reset');
+      await clickOn(buttonNamed(trae.dialog(), '完成')); await settle();
+    } finally { await trae.unmount(); }
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
+    try {
+      await pick(page.agent(), 'claude');
+      await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-system-prompt'), 'Temp');
+      await typeInto(one(page.dialog(), 'textarea#rssh-session-mcp-servers'), '[]');
+      assert.equal(text(one(page.section(), '.rssh-session-setup-advancedSummary')), '已配置 2 项', 'the summary counts configured fields');
+      await clickOn(buttonNamed(page.dialog(), '重置高级设置')); await settle();
+      assert.equal(one(page.dialog(), 'textarea#rssh-session-system-prompt').value, '');
+      assert.equal(one(page.dialog(), 'textarea#rssh-session-mcp-servers').value, '');
+      assert.equal(text(one(page.section(), '.rssh-session-setup-advancedSummary')), '未配置', 'reset clears the summary');
+      assert.equal(buttonNamed(page.dialog(), '重置高级设置').disabled, true, 'nothing left to reset');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
     } finally { await page.unmount(); }
   });
 

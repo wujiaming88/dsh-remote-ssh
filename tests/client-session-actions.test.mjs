@@ -14,18 +14,19 @@ const react={Fragment:'Fragment',useState:initial=>[typeof initial==='function'?
 const h=(type,props,...children)=>({type,props:props||{},children:children.flat(Infinity)});
 const ui={Modal:'Modal',Button:'Button',Input:'Input',Checkbox:'Checkbox',StateDot:'StateDot'};
 let apiImpl, streamImpl=async()=>{};
-globalThis.__dshClientActionsTest={react,shared:{api:(...args)=>apiImpl(...args),stream:(...args)=>streamImpl(...args),h,ui,useT:()=>key=>key,formatError,NAMESPACE:'namespace'}};
+globalThis.__dshClientActionsTest={react,shared:{api:(...args)=>apiImpl(...args),stream:(...args)=>streamImpl(...args),h,ui,useT:()=>key=>key,formatError,NAMESPACE:'namespace',NativeIcon:'NativeIcon'}};
 registerHooks({resolve(specifier,context,next){
  if(specifier==='react')return{url:'dsh-test:react',shortCircuit:true};
  if(specifier==='./shared.js'&&context.parentURL?.includes('/src/client/session-actions.js'))return{url:'dsh-test:shared',shortCircuit:true};
  return next(specifier,context);
 },load(url,context,next){
  if(url==='dsh-test:react')return{format:'module',source:'export default globalThis.__dshClientActionsTest.react;',shortCircuit:true};
- if(url==='dsh-test:shared')return{format:'module',source:"const s=globalThis.__dshClientActionsTest.shared;export const api=s.api,stream=s.stream,h=s.h,ui=s.ui,useT=s.useT,formatError=s.formatError,NAMESPACE=s.NAMESPACE;",shortCircuit:true};
+ if(url==='dsh-test:shared')return{format:'module',source:"const s=globalThis.__dshClientActionsTest.shared;export const api=s.api,stream=s.stream,h=s.h,ui=s.ui,useT=s.useT,formatError=s.formatError,NAMESPACE=s.NAMESPACE,NativeIcon=s.NativeIcon;",shortCircuit:true};
  return next(url,context);
 }});
 const {installSessionActions:install,messages}=await import('../src/client/session-actions.js?controller-tests');
-function renderDialog(component,dialog,overrides={}){const calls=[];const tree=drawn(component,{useActionDialog:read=>read(dialog),dismissAction:()=>calls.push('dismiss'),submitAction:value=>calls.push(['submit',value]),openFork:()=>calls.push('open'),allowNewFork:value=>calls.push(['allow',value]),...overrides});return{tree,calls};}
+function expand(node){if(Array.isArray(node))return node.flatMap(expand);if(!node||typeof node!=='object')return node;if(typeof node.type==='function')return expand(node.type(node.props));return{...node,children:(node.children||[]).flatMap(expand)};}
+function renderDialog(component,dialog,overrides={}){const calls=[];const tree=expand(drawn(component,{useActionDialog:read=>read(dialog),dismissAction:()=>calls.push('dismiss'),submitAction:value=>calls.push(['submit',value]),openFork:()=>calls.push('open'),allowNewFork:value=>calls.push(['allow',value]),...overrides}));return{tree,calls};}
 function findNodes(node,type,found=[]){if(!node||typeof node!=='object')return found;if(node.type===type)found.push(node);for(const child of node.children||[])findNodes(child,type,found);for(const value of Object.values(node.props||{}))if(value&&typeof value==='object')findNodes(value,type,found);return found;}
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
@@ -171,6 +172,109 @@ test('remote session menu deletes, reads native frames and shows Agent status th
  rendered=renderDialog(f.registration('shell.overlay').component,f.dialog()).tree;
  const serialized=JSON.stringify(rendered);
  assert.ok(serialized.includes('agentStatus.authenticated'));assert.ok(serialized.includes('anthropic'));assert.ok(serialized.includes('agentStatus.noQuota'));
+});
+
+test('native record dialog groups raw frames into readable entries and keeps raw data available', async t => {
+ const frames = [
+  {sessionId:'remote-1',update:{sessionUpdate:'user_message_chunk',content:{type:'text',text:'question'}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_thought',messageId:'t1',content:[]}},
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_thought_chunk',messageId:'t1',content:{type:'text',text:'Thinking'}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_message',messageId:'m1',content:[]}},
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_message_chunk',messageId:'m1',content:{type:'text',text:'native hello'}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'replay_complete'}},
+  {sessionId:'remote-1',update:{sessionUpdate:'session_info_update',title:'Greeting'}},
+  {sessionId:'child-1',update:{sessionUpdate:'agent_message_chunk',messageId:'c1',content:{type:'text',text:'sub'}}},
+ ];
+ let f; f = fixture(t, async method => {
+  if (method === 'sessionActions') return {...f.metadata, remoteSessionId:'remote-1', canReadNative:true};
+  if (method === 'acpReadSession') return {ok:true, frames};
+  return undefined;
+ });
+ const actions = await header(f);
+ actions.find(action => action.id === 'readNative').run(); await flush();
+ const rendered = renderDialog(f.registration('shell.overlay').component, f.dialog()).tree;
+ const serialized = JSON.stringify(rendered);
+ const modal = findNodes(rendered, 'Modal')[0];
+ assert.equal(modal.props.className, 'rssh-native-record-modal');
+ assert.equal(modal.props.title, 'session.readNativeTitle');
+ for (const key of ['session.readNativeThought','session.readNativeAssistant','session.readNativeUser','session.readNativeReplayComplete','session.readNativeSessionInfo','session.readNativeRaw','session.readNativeSubagent']) assert.ok(serialized.includes(key), key);
+ assert.ok(serialized.includes('Greeting'));
+ assert.ok(serialized.includes('native hello'));
+ assert.ok(serialized.includes('Thinking'));
+ assert.ok(serialized.includes('question'));
+ assert.ok(!serialized.includes('rssh-native-frame-kind'), 'the old raw frame list is gone');
+ const stats = findNodes(rendered, 'span').filter(node => node.props.className === 'rssh-native-stat');
+ assert.equal(stats.length, 4, 'frames, messages, thoughts and system events are summarized');
+ const pre = findNodes(rendered, 'pre').map(node => JSON.stringify(node)).join('\n');
+ assert.ok(pre.includes('agent_thought_chunk'), 'raw JSON keeps the original frame kinds');
+ assert.ok(pre.includes('child-1'), 'raw JSON keeps subagent frames');
+ const messages = findNodes(rendered, 'article').filter(node => node.props.className.includes('rssh-native-entry-message'));
+ assert.deepEqual(messages.map(node => node.props['data-role']), ['user','assistant','assistant']);
+ assert.ok(JSON.stringify(messages[0]).includes('rssh-native-entry-text'));
+});
+
+test('native record dialog renders tools, plans, usage, empty content and unknown entries', async t => {
+ const frames = [
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_message',messageId:'empty',content:[]}},
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_thought',messageId:'empty-thought',content:[]}},
+  {sessionId:'remote-1',update:{sessionUpdate:'tool_call',toolCallId:'call-1',title:'Read file',kind:'read',status:'pending'}},
+  {sessionId:'remote-1',update:{sessionUpdate:'tool_call_update',toolCallId:'call-1',status:'completed'}},
+  {sessionId:'remote-1',update:{sessionUpdate:'tool_call',toolCallId:'call-2'}},
+  {sessionId:'remote-1',update:{sessionUpdate:'tool_call',toolCallId:'call-3',status:'weird'}},
+  {sessionId:'remote-1',update:{sessionUpdate:'plan',entries:[{content:'Step 1',status:'in_progress'},{content:'Step 2'}]}},
+  {sessionId:'remote-1',update:{sessionUpdate:'agent_message_chunk',messageId:'between',content:{type:'text',text:'between'}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'plan',entries:[]}},
+  {sessionId:'remote-1',update:{sessionUpdate:'usage_update',used:12,size:100,cost:{amount:0.5,currency:'USD'}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'usage_update',used:7}},
+  {sessionId:'remote-1',update:{sessionUpdate:'usage_update',size:300}},
+  {sessionId:'remote-1',update:{sessionUpdate:'usage_update',cost:{amount:1}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'token_usage',model:'gpt-x',usage:{input_tokens:10,output_tokens:5,note:'ok',flag:true}}},
+  {sessionId:'remote-1',update:{sessionUpdate:'token_usage'}},
+  {sessionId:'remote-1',update:{sessionUpdate:'mystery'}},
+  {sessionId:'remote-1',update:{}},
+ ];
+ let f; f = fixture(t, async method => {
+  if (method === 'sessionActions') return {...f.metadata, remoteSessionId:'remote-1', canReadNative:true};
+  if (method === 'acpReadSession') return {ok:true, frames};
+  return undefined;
+ });
+ const actions = await header(f);
+ actions.find(action => action.id === 'readNative').run(); await flush();
+ const rendered = renderDialog(f.registration('shell.overlay').component, f.dialog()).tree;
+ const serialized = JSON.stringify(rendered);
+ for (const key of ['session.readNativeTool','session.readNativePlan','session.readNativeUsageLabel','session.readNativeOtherLabel','session.readNativeUnknown','session.readNativeNoText','session.readNativeStatus.completed','session.readNativeStatus.in_progress']) assert.ok(serialized.includes(key), key);
+ assert.ok(serialized.includes('Read file'));
+ assert.ok(serialized.includes('weird'), 'an unknown tool status is shown as reported');
+ assert.ok(serialized.includes('Step 1'));
+ assert.ok(serialized.includes('mystery'));
+ const stats = findNodes(rendered, 'span').filter(node => node.props.className === 'rssh-native-stat');
+ assert.equal(stats.length, 7, 'every represented category is counted');
+ const toolTitles = findNodes(rendered, 'div').filter(node => node.props.className === 'rssh-native-tool-title').map(node => node.children.join(''));
+ assert.deepEqual(toolTitles, ['Read file','call-2','call-3']);
+ const usageTexts = findNodes(rendered, 'div').filter(node => node.props.className === 'rssh-native-entry-text rssh-native-entry-usageText').map(node => node.children.join(''));
+ assert.deepEqual(usageTexts, ['12 / 100 · 0.5 USD','7','300','1','session.readNativeTokenModelgpt-x · input_tokens: 10 · output_tokens: 5 · note: ok']);
+ const plans = findNodes(rendered, 'article').filter(node => node.props.className.includes('rssh-native-entry-plan'));
+ assert.equal(plans.length, 2);
+ assert.ok(JSON.stringify(plans[0]).includes('Step 2'));
+ assert.ok(JSON.stringify(plans[1]).includes('session.readNativeNoText'), 'an empty plan says it has no content');
+});
+
+test('native record dialog shows loading, failure, empty and truncated states', t => {
+ const f = fixture(t);
+ const component = f.registration('shell.overlay').component;
+ const loading = JSON.stringify(renderDialog(component, {kind:'readNative',title:'',loading:true,error:'',native:null}).tree);
+ assert.ok(loading.includes('session.readNativeLoading'));
+ const failure = JSON.stringify(renderDialog(component, {kind:'readNative',title:'',loading:false,error:'boom',native:null}).tree);
+ assert.ok(failure.includes('boom'));
+ const empty = JSON.stringify(renderDialog(component, {kind:'readNative',title:'',loading:false,error:'',metadata:{remoteSessionId:'r1'},native:{frames:[]}}).tree);
+ assert.ok(empty.includes('session.readNativeEmpty'));
+ assert.ok(!empty.includes('rssh-native-frames'));
+ const frames = Array.from({length:301}, () => ({sessionId:'r1',update:{sessionUpdate:'replay_complete'}}));
+ const truncated = renderDialog(component, {kind:'readNative',title:'',loading:false,error:'',metadata:{remoteSessionId:'r1'},native:{frames}}).tree;
+ const serialized = JSON.stringify(truncated);
+ assert.ok(serialized.includes('session.readNativeTruncated'));
+ const stats = findNodes(truncated, 'span').filter(node => node.props.className === 'rssh-native-stat');
+ assert.equal(stats.length, 2, 'frames and system events are summarized');
 });
 
 test('Agent status dialog follows its live stream, reports a broken stream, and releases the watch when dismissed',async t=>{
