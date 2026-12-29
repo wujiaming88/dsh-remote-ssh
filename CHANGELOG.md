@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.217 — Let the remote file list and preview be resized by dragging
+
+**Symptom.** In the 「文件」 sidebar, the file tree above and the open file preview/editor below always shared the height in a fixed 2:3 ratio. A long tree left the preview cramped, and a long file left only a few rows of the tree; there was no way to change the split.
+
+**What changed.** A focusable horizontal separator now sits between the tree and the open file. Dragging it with a pointer (mouse or touch) resizes the two areas live, clamped to 20%–80% so neither can disappear. The arrow keys move it in 5% steps, Home/End reach the bounds, and double-click restores the default 2:3. It is exposed as `role="separator"` with its orientation, label and 20–80 value; the chosen share is stored in `localStorage` under `remote-acp.filesSplit.v1` and restored on later visits. Without an open file there is no separator and the tree keeps the whole body, as before. The divider line moved from the document border into the separator, which shows a blue line while hovered, dragged or focused. Chinese and English labels and `GUIDE.md` / `GUIDE_EN.md` were updated.
+
+**Validation.** The full release gate (`npm run test:full`, real devbox, Claude + Codex, `DSH_REAL_AGENT=claude`, `DSH_REAL_HOST_LOCK=host`) ran **2733 tests: 2733 passed, 0 failed, 0 skipped**. Focused file-sidebar tests passed: 28 pure render tests and 31 Electron/jsdom page tests, including the new pointer-drag, clamping, keyboard, double-click, close/reopen and remount-persistence cases. `src/client/files.js` was at 99.13% line coverage (the remaining lines are pre-existing), and all 78 added or changed lines in it were covered; the CSS assertions were updated for the new flex custom properties and separator rules. The page test exercised the pointer events in real React and jsdom; a live mouse drag in the running desktop window was not taken.
+
 ## 3.0.0-rc.216 — Treat a failed steering result as queued, and steer by default on Codex
 
 **Symptom.** On a Codex review turn (Codex marks `review` and `compact` turns as not steerable), 「立即发送」 returned the adapter's `{outcome:"failed"}`. The plugin treated every result other than `injected`/`promptRequired` as unknown, set `steeringUncertain`, froze the session, and showed “上次立即发送的结果未知，消息仍在队列中”. The message stayed queued, but the person could not retry, send new messages or let the queue drain. Separately, Codex sessions defaulted to queueing on Enter while Codex CLI steers by default.
