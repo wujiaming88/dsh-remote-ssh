@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
-import {usageDetails,formatTokens,formatPercentage,formatCost,sessionStats,formatElapsed,formatCompactTokens,usageSummary,usageRollup,usageReading,activityReading,formatCacheHit} from '../src/client/usage-model.js';
+import {usageDetails,formatTokens,formatPercentage,formatCost,sessionStats,formatElapsed,formatCompactTokens,formatPillTokens,formatStatDuration,formatTokensPerSecond,usageSummary,usageRollup,usageReading,activityReading,formatCacheHit} from '../src/client/usage-model.js';
 import { t } from './helpers/usage-locale.mjs';
 import {initialState,reduceEvent} from '../src/client/events.js';
 import {mapSessionUpdate} from '../lib/acp-events.js';
@@ -121,29 +121,36 @@ test('session statistics count settled turns, running work and elapsed age from 
 // The three tests below were rewritten with the dock. Each assertion keeps the
 // intent of the one it replaces and says so; where an earlier test banned
 // something that is now shown, the reason for the change is stated.
-test('session statistics pill is a click-open dock entry beside the context meter',()=>{
+test('session statistics pill is a click-open dock entry beside the context meter, typed like the native dialog',()=>{
   const usage=readFileSync(new URL('../src/client/usage.js',import.meta.url),'utf8');
   const chat=readFileSync(new URL('../src/client/chat.js',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../src/client/styles.css',import.meta.url),'utf8');
   assert.match(usage,/export function SessionStatsPill/);
-  // Age still ticks so an idle Session's elapsed time does not freeze.
-  assert.match(usage,/setInterval\(\(\)=>setNow\(Date\.now\(\)\),30000\)/);
-  assert.match(usage,/formatElapsed\(elapsedMs\)/);
-  // Empty remains empty: a Session with no turn at all renders nothing. The
-  // test is on the reading, not on a hard-coded pair of fields, because the
-  // reading now also knows about cancelled and interrupted turns.
+  // The native stats dialog is read from the Host's step ledger, not the page's
+  // own age and turn status: the pill takes only the measured metrics.
+  assert.doesNotMatch(usage,/setInterval|formatElapsed|sessionStats/);
+  assert.match(usage,/const segments=activityReading\(metrics,t\);/);
+  assert.match(usage,/if\(metrics&&metrics\.steps>0\)/);
+  // Empty remains empty: no measured step renders no pill.
   assert.match(usage,/const available=segments\.length>0/);assert.match(usage,/if\(!available\)return null/);
   // Each pill carries its dock role the way a native pill does.
   assert.match(usage,/stat:\x27activity\x27/);assert.match(usage,/stat:\x27usage\x27/);
   assert.match(usage,/\x27data-composer-stat\x27:stat/);
-  // Beside the context meter, in the dock. The pills count the whole Session
-  // (`dock`, from the journal's turn boundaries) and the meter reads now.
-  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{state:dock,metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)\)/);
+  // Beside the context meter, in the dock.
+  assert.match(chat,/dock: h\(React\.Fragment,null,h\(SessionStatsPill,\{metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)\)/);
   const view=readFileSync(new URL('../src/client/native-composer-view.js',import.meta.url),'utf8');
   assert.match(view,/h\(\x27div\x27, \{className: \x27rssh-native-composer-dock\x27, \x27data-composer-dock\x27: \x27\x27\}, dock\)/);
+  // The dialog's body type is the native stat-dialog.module.css type (12/18),
+  // not the composer type it used to inherit through the popover anchor.
+  assert.match(css,/\.rssh-native-menu\.rssh-stat-panel\s*\{[^}]*font-size: 12px;[^}]*line-height: 18px;/);
+  assert.match(css,/\.rssh-stat-title-label > svg\s*\{[^}]*width: 14px; height: 14px/);
 });
-test('compact context tokens remain visible but cost-only readings are hidden',()=>{
+test('compact context tokens remain visible; the native pill formatter is whole above 100 and one decimal below',()=>{
   assert.equal(formatCompactTokens(null),'—');assert.equal(formatCompactTokens(0),'0');
   assert.match(formatCompactTokens(28100),/^28[.,]1K$/);assert.equal(formatCompactTokens(1000000),'1M');
+  assert.equal(formatPillTokens(null),'—');assert.equal(formatPillTokens(705),'705');assert.equal(formatPillTokens(28100),'28.1K');
+  assert.equal(formatPillTokens(12200),'12.2K');assert.equal(formatPillTokens(140673),'141K');
+  assert.equal(formatPillTokens(140673677),'141M','the native composer pill rounds 140.7M tokens to 141M');
   assert.equal(usageSummary(usageDetails({})),null);
   assert.deepEqual(usageSummary(usageDetails({usage:{used:0}})),{kind:'context',value:'0 tok'});
   assert.equal(usageSummary(usageDetails({usage:{used:28100}})).kind,'context');
@@ -153,51 +160,82 @@ test('compact context tokens remain visible but cost-only readings are hidden',(
   assert.deepEqual(usageReading(usageRollup({turns:{}}),t),[]);
   assert.deepEqual(usageReading(usageRollup({turns:{a:{tokens:{total:0}}}}),t),[]);
 });
-test('usage and activity use the native pills\x27 icons, honest labels, and independent availability',()=>{
+test('native duration and speed formatting use localised units and whole tok/s from ten up',()=>{
+  assert.equal(formatStatDuration(null,t),'—');
+  assert.equal(formatStatDuration(2000,t),'2秒');
+  assert.equal(formatStatDuration(1500,t),'1.5秒');
+  assert.equal(formatStatDuration(59990,t),'60秒');
+  assert.equal(formatStatDuration(60000,t),'1分0秒');
+  assert.equal(formatStatDuration(2708572,t),'45分9秒');
+  assert.equal(formatStatDuration(2787882,t),'46分28秒');
+  assert.equal(formatTokensPerSecond(null),'—');
+  assert.equal(formatTokensPerSecond(7.54),'7.5');
+  assert.equal(formatTokensPerSecond(42.25),'42');
+  assert.equal(formatTokensPerSecond(227.8),'228');
+});
+test('activity readings follow the native turns/steps and TPS pill; no observed step means no reading',()=>{
+  assert.deepEqual(activityReading(null,t),[]);
+  assert.deepEqual(activityReading({turns:3,steps:0,tps:5},t),[]);
+  assert.deepEqual(activityReading({turns:3,steps:9,tps:null},t),['3 轮 9 步']);
+  assert.deepEqual(activityReading({turns:13,steps:605,tps:227.8},t),['13 轮 605 步','228 tok/s']);
+  assert.deepEqual(activityReading({turns:13,steps:605,tps:0},t),['13 轮 605 步','0 tok/s']);
+});
+test('usage and activity use the native pills icons, labels and rows, with no cost or reported-turn row',()=>{
   const source=readFileSync(new URL('../src/client/usage.js',import.meta.url),'utf8');
   assert.match(source,/export function UsagePill/);assert.match(source,/export function SessionStatsPill/);
   const icons=readFileSync(new URL('../src/client/native-icons.js',import.meta.url),'utf8');
   const iconAst=parse(icons,{ecmaVersion:'latest',sourceType:'module'});
   const map=iconAst.body.find(node=>node.type==='ExportNamedDeclaration'&&node.declaration?.declarations?.[0]?.id.name==='NATIVE_ICON_SOURCES').declaration.declarations[0].init.arguments[0];
   const key=name=>map.properties.find(property=>property.key.value===name).value.properties.find(property=>property.key.value==='key').value.value;
-  // The native StatsPills give the activity pill the gauge and the usage pill
-  // the database. The earlier mapping here had both roles on the wrong glyph.
   assert.equal(key('activity'),'gauge-outline');assert.equal(key('usage'),'database-outline');
   assert.equal(key('stats'),'data-outline','the per-message usage widget keeps the chart glyph');
   assert.notEqual(key('activity'),key('usage'));
   assert.match(source,/function ActivityIcon\(\)\{return h\(NativeIcon,\{name:\x27activity\x27,size:14/);
   assert.match(source,/function UsageIcon\(\)\{return h\(NativeIcon,\{name:\x27usage\x27,size:14/);
-  // The note that used to sit under a cost row is gone for good: a label that
-  // needs a disclaimer is the wrong label.
   assert.doesNotMatch(source,/usage\.contextNote|rssh-meter-note|这是当前上下文占用|并非累计输入|Current context occupancy, not cumulative/);
   assert.doesNotMatch(source,/usage\.costNote|不代表最终账单|not a final invoice/);
-  // The context meter still reports the model and its ~used / capacity figures,
-  // and its reading is not confused with an execution duration. Capacity is no
-  // longer a row of the usage dialog: it belongs to the context, not to tokens.
   assert.match(source,/row\(\x27usage\.model\x27,details\.model\)/);
-  assert.match(source,/~\$\{formatTokens\(details\.used\)\} \/ \$\{formatTokens\(details\.capacity\)\}/);
+  assert.match(source,/formatTokens\(details\.used\)\} \/ \$\{formatTokens\(details\.capacity\)/);
   assert.doesNotMatch(source,/row\(\x27usage\.capacity\x27/);
-  assert.doesNotMatch(source,/const reading=stats\.running>0/);
-  // ACP has no provider speed. TTFT/TPS now come only from the Host's step
-  // ledger, built from observed step boundaries; with no metrics neither row
-  // is drawn. Cache hit is different: both codex and claude report the buckets
-  // it is computed from, so it is shown — in the usage dialog.
-  assert.match(source,/if\(metrics\?\.ttft\)rows\.push\(\[t\('stats\.ttftLabel'\),formatElapsed\(metrics\.ttft\.averageMs\)\]\)/);
-  assert.match(source,/if\(metrics\?\.tps!=null\)rows\.push\(\[t\('stats\.tpsLabel'\),`\$\{metrics\.tps\.toFixed\(1\)\} tok\/s`\]\)/);
+  // Session statistics dialog: native rows from the Host's step ledger, only
+  // where measured; no elapsed age, completed/cancelled counts or running word.
+  assert.match(source,/if\(metrics&&metrics\.steps>0\)\{/);
+  assert.match(source,/if\(metrics\.llmMs>0\)rows\.push\(\[t\(\x27stats\.llmTime\x27\),formatStatDuration\(metrics\.llmMs,t\)\]\)/);
+  assert.match(source,/if\(metrics\.toolMs>0\)rows\.push\(\[t\(\x27stats\.toolTime\x27\),formatStatDuration\(metrics\.toolMs,t\)\]\)/);
+  assert.match(source,/if\(metrics\.ttft\)rows\.push\(\[t\(\x27stats\.ttftLabel\x27\),formatStatDuration\(metrics\.ttft\.averageMs,t\)\]\)/);
+  assert.match(source,/if\(metrics\.tps!=null\)rows\.push\(\[t\(\x27stats\.tpsLabel\x27\),t\(\x27stats\.tokensPerSecond\x27,\{tps:formatTokensPerSecond\(metrics\.tps\)\}\)\]\)/);
+  assert.doesNotMatch(source,/formatElapsed|formatCost|stats\.running|stats\.completed|stats\.cancelled|stats\.interrupted|stats\.elapsed|stats\.sessionCost|stats\.reportedTurns/);
   assert.doesNotMatch(source,/decodeSpeed/);
+  // Usage dialog: native title, exact total and the reported buckets only.
   assert.match(source,/rollup\.cacheHit/);
-  // Only Claude Code reports money, as a Session-running total. It is stated
-  // as such and never as this turn\x27s cost or an invoice.
-  assert.match(source,/t\(\x27stats\.sessionCost\x27\),formatCost\(details\.cost\)/);
-  assert.doesNotMatch(source,/stats\.turnCost|本轮花费|最终账单/);
+  assert.match(source,/t\(\x27stats\.input\x27\),formatTokens\(rollup\.input\)/);
+  assert.match(source,/headline:rollup\.total!==null\?t\(\x27stats\.exactTokens\x27,\{value:formatTokens\(rollup\.total\)\}\):null,rows/);
+  assert.doesNotMatch(source,/t\(\x27stats\.(sessionCost|reportedTurns)\x27\)/);
   assert.match(source,/if\(details\.percent===null\)setOpen\(false\)/);
-  // Every zh string has an en twin, so neither locale falls back to a key.
+  // Every zh string has an en twin, in the same order, and the labels are the
+  // native DSH 0.4.0-rc.2 ones this dock is read beside.
   const ast=parse(source,{ecmaVersion:'latest',sourceType:'module'});
   const messages=ast.body.find(node=>node.type==='ExportNamedDeclaration'&&node.declaration?.declarations?.[0]?.id.name==='messages').declaration.declarations[0].init;
-  // `zh`/`en` are identifiers (key.name); the message keys are string literals (key.value).
   const keysOf=lang=>messages.properties.find(p=>p.key.name===lang).value.properties.map(p=>p.key.value);
+  const dictOf=lang=>Object.fromEntries(messages.properties.find(p=>p.key.name===lang).value.properties.map(p=>[p.key.value,p.value.value]));
   assert.deepEqual(keysOf('en'),keysOf('zh'),'every message key exists in both locales, in the same order');
+  const zh=dictOf('zh'),en=dictOf('en');
+  assert.equal(zh['stats.title'],'会话统计');assert.equal(zh['stats.counts'],'{turns} 轮 {steps} 步');
+  assert.equal(zh['stats.llmTime'],'模型用时');assert.equal(zh['stats.toolTime'],'工具调用用时');
+  assert.equal(zh['stats.ttftLabel'],'首 token 平均（TTFT）');assert.equal(zh['stats.tpsLabel'],'输出速度（TPS）');
+  assert.equal(zh['stats.usageTitle'],'Token 用量');assert.equal(zh['stats.exactTokens'],'{value} tok');
+  assert.equal(zh['stats.input'],'未缓存输入');assert.equal(zh['stats.cacheRead'],'缓存读取');
+  assert.equal(zh['stats.cacheWrite'],'缓存写入');assert.equal(zh['stats.output'],'输出');
+  assert.equal(en['stats.title'],'Session statistics');assert.equal(en['stats.counts'],'{turns} turns {steps} steps');
+  assert.equal(en['stats.llmTime'],'LLM time');assert.equal(en['stats.toolTime'],'Tool time');
+  assert.equal(en['stats.ttftLabel'],'Avg time to first token (TTFT)');assert.equal(en['stats.tpsLabel'],'Tokens per second (TPS)');
+  assert.equal(en['stats.usageTitle'],'Token usage');assert.equal(en['stats.exactTokens'],'{value} tok');
+  assert.equal(en['stats.input'],'Uncached input');assert.equal(en['stats.cacheRead'],'Cached input');
+  assert.equal(en['stats.cacheWrite'],'Cache write');assert.equal(en['stats.output'],'Output');
   for(const key of keysOf('zh'))assert.ok(!/累计费用|Cumulative cost/.test(key));
+  for(const gone of ['stats.completed','stats.cancelled','stats.cancelledLabel','stats.interrupted','stats.elapsed','stats.elapsedLabel','stats.running','stats.turnsLabel','stats.turnsCount','stats.sessionCost','stats.reportedTurns']){
+    assert.equal(gone in zh,false,gone+' is not native');
+  }
 });
 test('Escape closes every dock popover from its trigger without swallowing Tab or closed Escape',()=>{
   const source=readFileSync(new URL('../src/client/usage.js',import.meta.url),'utf8');

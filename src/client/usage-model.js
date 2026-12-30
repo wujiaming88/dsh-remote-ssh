@@ -47,6 +47,15 @@ export function formatCompactTokens(value) {
   const unit = divisor === 1e9 ? 'G' : divisor === 1e6 ? 'M' : 'K';
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value / divisor) + unit;
 }
+// The native composer UsagePill formats through token-format.ts: whole K/M
+// from 100 up, one decimal below 100, and never G. The overview's own compact
+// format above is a separate presentation and stays as it was.
+export function formatPillTokens(value) {
+  if (nonnegative(value) === null) return '—';
+  if (value < 1000) return formatTokens(value);
+  const scaled = candidate => candidate >= 100 ? String(Math.round(candidate)) : String(Math.round(candidate * 10) / 10);
+  return value < 1e6 ? `${scaled(value / 1000)}K` : `${scaled(value / 1e6)}M`;
+}
 export function usageSummary(details) {
   if (details.used !== null) return { kind: 'context', value: `${formatCompactTokens(details.used)} tok` };
   return null;
@@ -64,6 +73,22 @@ export function formatCost(cost) {
   const digits = amount === 0 || amount >= 0.01 ? 2 : Math.min(20, Math.max(2, -Math.floor(Math.log10(amount)) + 1));
   const text = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: digits }).format(amount);
   return cost.currency ? `${text} ${cost.currency}` : text;
+}
+// The native statistics dialog's compact duration (ui-chat StatsPills.formatDuration):
+// seconds below a minute, then whole minutes and seconds, with the locale's own units.
+export function formatStatDuration(ms, t) {
+  const value = nonnegative(ms);
+  if (value === null) return '—';
+  const seconds = value / 1000;
+  if (seconds < 60) return t('duration.compactSeconds', { seconds: Math.round(seconds * 10) / 10 });
+  const whole = Math.round(seconds);
+  return t('duration.compactMinutes', { minutes: Math.floor(whole / 60), seconds: whole % 60 });
+}
+// The native TPS figure (ui-chat message-chrome.formatTokensPerSecond): whole tokens from ten up, one decimal below.
+export function formatTokensPerSecond(tps) {
+  const value = nonnegative(tps);
+  if (value === null) return '—';
+  return value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
 }
 // ACP's own `cost` is a cumulative figure for the whole Session. This is a
 // per-turn sum over the token detail instead. codex and claude both report
@@ -97,20 +122,14 @@ export function usageRollup(state) {
 // The pill readings, as plain segments the view joins with the dock's
 // separator glyph. A segment is omitted rather than shown as "—": the native
 // pills only ever print what the projection actually has.
-//
-// Activity: completed turns, and cancelled turns stated separately when the
-// reader stopped something. The two are never summed: "6 轮 · 2 取消" reads as
-// eight, and the point of showing the cancels is that they are not completions.
-// An interrupted turn (its stop never arrived) is not the reader's doing and is
-// not announced on the pill; it is counted in the dialog only.
-export function activityReading(stats, t) {
-  const segments = [];
-  // A Session whose every turn lost its stop still had turns; report them as
-  // turns rather than rendering an empty dock under a transcript with replies.
-  const settled = stats.completed > 0 ? stats.completed : stats.cancelled === 0 ? stats.interrupted : 0;
-  if (settled > 0) segments.push(t('stats.turnsLabel', { count: settled }));
-  if (stats.cancelled > 0) segments.push(t('stats.cancelled', { count: stats.cancelled }));
-  if (stats.running > 0) segments.push(t('stats.running'));
+// Activity: observed turns and steps, with the whole-Session TPS when measured,
+// exactly as the native ActivityPill reads them. No observed step means no pill.
+export function activityReading(metrics, t) {
+  const turns = metrics?.turns, steps = metrics?.steps;
+  if (!Number.isSafeInteger(turns) || !Number.isSafeInteger(steps) || steps <= 0) return [];
+  const segments = [t('stats.counts', { turns, steps })];
+  if (typeof metrics.tps === 'number' && Number.isFinite(metrics.tps) && metrics.tps >= 0)
+    segments.push(t('stats.tokensPerSecond', { tps: formatTokensPerSecond(metrics.tps) }));
   return segments;
 }
 // Usage: whole-Session tokens, plus the cache-hit share when any input was
@@ -121,7 +140,7 @@ export function activityReading(stats, t) {
 // Session that never billed.
 export function usageReading(rollup, t) {
   const segments = [];
-  if (rollup.total !== null && rollup.total > 0) segments.push(t('stats.tokens', { value: formatCompactTokens(rollup.total) }));
+  if (rollup.total !== null && rollup.total > 0) segments.push(t('stats.tokens', { value: formatPillTokens(rollup.total) }));
   if (rollup.cacheHit !== null) segments.push(t('stats.cacheHit', { percent: formatCacheHit(rollup.cacheHit) }));
   return segments;
 }

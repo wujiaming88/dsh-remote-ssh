@@ -8,19 +8,28 @@ page();
 const standins = globalThis.__ecStandins;
 const { readSessionMetrics, useSessionMetrics } = await import('../src/client/session-metrics.js');
 const { SessionStatsPill } = await import('../src/client/usage.js');
+const { locale } = await import('../src/client/shared.js');
+const { messages: usageMessages } = await import('../src/client/usage.js');
+const zh = usageMessages.zh;
+locale.t = (key, params = {}) => String(zh[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => String(params[name]));
 
-const ready = { ok: true, state: 'ready', metrics: { ttft: { count: 37, averageMs: 61_991 }, tps: 303.4 } };
-const metrics = { ttft: { count: 37, averageMs: 61_991 }, tps: 303.4 };
+const metrics = { turns: 13, steps: 605, llmMs: 2_708_572, toolMs: 2_787_882, ttft: { count: 37, averageMs: 61_991 }, tps: 303.4 };
+const ready = { ok: true, state: 'ready', metrics };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-test('a metrics answer is read only when it is a complete ready shape; zero TPS is a reading, junk is nothing', () => {
+test('a metrics answer is read only when it carries the complete counts and times; a zero TPS is a reading, junk timing is omitted', () => {
   assert.deepEqual(readSessionMetrics(ready), metrics);
-  assert.deepEqual(readSessionMetrics({ ok: true, state: 'ready', metrics: { ttft: null, tps: 0 } }), { ttft: null, tps: 0 });
-  assert.deepEqual(readSessionMetrics({ ok: true, state: 'ready', metrics: { ttft: { count: 2, averageMs: 0 }, tps: null } }), { ttft: { count: 2, averageMs: 0 }, tps: null });
-  assert.equal(readSessionMetrics({ ok: true, state: 'ready', metrics: { ttft: { count: 0, averageMs: 1 }, tps: null } }), null);
-  assert.equal(readSessionMetrics({ ok: true, state: 'ready', metrics: { ttft: { count: 1, averageMs: -1 }, tps: null } }), null);
-  assert.equal(readSessionMetrics({ ok: true, state: 'ready', metrics: { ttft: null, tps: NaN } }), null);
-  assert.equal(readSessionMetrics({ ok: true, state: 'ready', metrics: { ttft: null, tps: -1 } }), null);
+  const zero = { turns: 0, steps: 0, llmMs: 0, toolMs: 0, ttft: null, tps: 0 };
+  assert.deepEqual(readSessionMetrics({ ok: true, state: 'ready', metrics: zero }), zero);
+  assert.deepEqual(readSessionMetrics({ ok: true, state: 'ready', metrics: { turns: 1, steps: 2, llmMs: 0, toolMs: 0, ttft: { count: 2, averageMs: 0 }, tps: null } }),
+    { turns: 1, steps: 2, llmMs: 0, toolMs: 0, ttft: { count: 2, averageMs: 0 }, tps: null });
+  for (const bad of [
+    { ...metrics, turns: -1 }, { ...metrics, turns: 1.5 }, { ...metrics, steps: '2' }, { ...metrics, steps: -1 },
+    { ...metrics, llmMs: -1 }, { ...metrics, toolMs: NaN }, { ...metrics, llmMs: undefined },
+    { ttft: metrics.ttft, tps: metrics.tps },
+  ]) assert.equal(readSessionMetrics({ ok: true, state: 'ready', metrics: bad }), null);
+  const invalidTimings = readSessionMetrics({ ok: true, state: 'ready', metrics: { ...metrics, ttft: { count: 0, averageMs: 1 }, tps: NaN } });
+  assert.equal(invalidTimings.turns, 13); assert.equal(invalidTimings.ttft, null); assert.equal(invalidTimings.tps, null, 'junk timing fields are omitted, never shown');
   assert.equal(readSessionMetrics({ ok: true, state: 'pending' }), null);
   assert.equal(readSessionMetrics({ ok: false }), null);
   assert.equal(readSessionMetrics(null), null);
@@ -44,7 +53,7 @@ test('the hook asks by binding and turn boundary, shows a ready reading, and nev
   assert.equal(calls.length, 1, 'the same binding and boundary state does not ask again');
 
   const next = { binding: { id: 'b1' }, turns: { t: { startSeq: 1, endSeq: 9 } } };
-  const nextReply = { ...ready, metrics: { ttft: { count: 38, averageMs: 62_000 }, tps: 304 } };
+  const nextReply = { ...ready, metrics: { ...metrics, ttft: { count: 38, averageMs: 62_000 }, tps: 304 } };
   reply = nextReply;
   mount(Probe, { state: next, dshSessionId: 'd1' }, context);
   assert.equal(observed.at(-1), null, 'a reading for the old turn boundary is not shown for the new one');
@@ -115,16 +124,20 @@ test('no binding or Session asks nothing, and unmounting cancels a pending retry
   assert.equal(calls, 1, 'a pending retry does not fire after the page is gone');
 });
 
-test('the statistics dialog draws TTFT and TPS rows only when the Host measured them', () => {
-  const state = { turns: { a: { status: 'completed', startSeq: 1, endSeq: 5 } }, binding: { startedAt: 1000 } };
+test('the statistics dialog draws native model/tool/TTFT/TPS rows only when the Host measured them', () => {
+  const counts = { turns: 2, steps: 5 };
   const rowsOf = props => Object.fromEntries(mount(SessionStatsPill, props, newHooks()).props.rows);
-  const rows = rowsOf({ state, metrics: { ttft: { count: 2, averageMs: 4000 }, tps: 42.25 } });
-  assert.equal(rows['stats.ttftLabel'], '4s');
-  assert.equal(rows['stats.tpsLabel'], '42.3 tok/s');
-  const ttftOnly = rowsOf({ state, metrics: { ttft: { count: 2, averageMs: 4000 }, tps: null } });
-  assert.ok('stats.ttftLabel' in ttftOnly);
-  assert.equal('stats.tpsLabel' in ttftOnly, false);
-  const none = rowsOf({ state, metrics: null });
-  assert.deepEqual(Object.keys(none).filter(key => key.startsWith('stats.t')), [], 'no measurement, no TPS/TTFT row');
+  const rows = rowsOf({ metrics: { ...counts, llmMs: 4000, toolMs: 5200, ttft: { count: 2, averageMs: 4000 }, tps: 42.25 } });
+  assert.deepEqual(rows, {
+    [zh['stats.llmTime']]: '4秒',
+    [zh['stats.toolTime']]: '5.2秒',
+    [zh['stats.ttftLabel']]: '4秒',
+    [zh['stats.tpsLabel']]: '42 tok/s',
+  });
+  const none = rowsOf({ metrics: { ...counts, llmMs: 0, toolMs: 0, ttft: null, tps: null } });
+  assert.deepEqual(none, {}, 'no measurement, no timing row');
+  const ttftOnly = rowsOf({ metrics: { ...counts, llmMs: 0, toolMs: 0, ttft: { count: 2, averageMs: 4000 }, tps: null } });
+  assert.deepEqual(Object.keys(ttftOnly), [zh['stats.ttftLabel']]);
+  assert.deepEqual(rowsOf({ metrics: { ...counts, llmMs: 0, toolMs: 0, ttft: null, tps: 0 } }), { [zh['stats.tpsLabel']]: '0 tok/s' }, 'zero TPS is a reading');
   unmountAll();
 });

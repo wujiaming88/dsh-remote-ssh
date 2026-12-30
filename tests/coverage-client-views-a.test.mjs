@@ -465,7 +465,7 @@ if (!installed || !uiDeps) {
   const { NativeMessageActions, NativeMessageCopy, NativeMessageUsage, NativeMessageTime, NativeUserMessage, NativeAssistantMessage } = await import('../src/client/native-message-view.js');
   const { turnUsageText, turnUsageRows } = await import('../src/client/message-meta-model.js');
   const { UsageMeter, SessionStatsPill, UsagePill, dismissUsagePopover } = await import('../src/client/usage.js');
-  const { usageDetails, formatTokens, formatPercentage, formatCost } = await import('../src/client/usage-model.js');
+  const { usageDetails, formatTokens, formatPercentage, formatTokensPerSecond } = await import('../src/client/usage-model.js');
 
   // The plugin's words as the app shows them in Chinese, from the shipped tables; a key without a table entry
   // is shown as the key. Filling {name} is done as the app's locale does: from the params, or left as written.
@@ -1458,45 +1458,37 @@ if (!installed || !uiDeps) {
     await view.unmount();
   });
 
-  test('the turn pill counts completed, cancelled and interrupted turns apart and ages the whole session, in a dialog that says each', async () => {
-    // The pill reads the clock every 30 s; the test turns that clock itself.
-    const real = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval, now: Date.now };
-    let alarm, cleared = 0, now = 1_000_000;
-    globalThis.setInterval = (fn, ms) => { alarm = { fn, ms }; return 77; };
-    globalThis.clearInterval = id => { if (id === 77) cleared++; };
-    Date.now = () => now;
-    try {
-      const turn = status => ({ status });
-      const state = { binding: { startedAt: now - 65_000 }, turns: { a: turn('completed'), b: turn('cancelled'), c: turn('interrupted'), d: turn('completed') } };
-      const view = await mount(h(SessionStatsPill, { state: {} }));
-      assert.equal(view.container.childElementCount, 0, 'a session with no turn at all shows no pill');
-      await view.rerender(h(SessionStatsPill, { state }));
-      const pill = $('.rssh-stat-pill', view.container);
-      const reading = [t('stats.turnsLabel', { count: 2 }), t('stats.cancelled', { count: 1 })].join(' \u00b7 ');
-      assert.equal(pill.getAttribute('data-composer-stat'), 'activity'); assert.equal(pill.getAttribute('aria-haspopup'), 'dialog');
-      assert.deepEqual($$('.rssh-stat-label-seg', pill).map(segment => segment.textContent), [t('stats.turnsLabel', { count: 2 }), t('stats.cancelled', { count: 1 })], 'completed and cancelled are never summed');
-      assert.equal(textContent('.rssh-stat-sep', pill), '\u00b7', 'joined by the dock\u2019s separator'); assert.equal(pill.getAttribute('aria-label'), `${t('stats.title')}: ${reading}`);
-      await click(pill);
-      const panel = $('.rssh-stat-panel', view.container);
-      assert.equal(panel.getAttribute('role'), 'dialog'); assert.equal(panel.getAttribute('aria-label'), t('stats.title'));
-      assert.equal($('.rssh-stat-title-value', panel), null, 'the turn dialog has no headline figure');
-      const rows = () => rowsOf('.rssh-stat-row', panel);
-      assert.deepEqual(rows(), [[t('stats.completed'), t('stats.turnsCount', { count: 2 })], [t('stats.cancelledLabel'), t('stats.turnsCount', { count: 1 })], [t('stats.interrupted'), t('stats.turnsCount', { count: 1 })], [t('stats.elapsed'), '1m 5s']], 'an interrupted turn is stated, not folded into a count');
-      alarm.fn(); assert.equal(rows()[3][1], '1m 5s', 'the age is recomputed only when the pill renders again');
-      await view.rerender(h(SessionStatsPill, { state: { ...state, running: true } }));
-      assert.ok($$('.rssh-stat-label-seg', view.container).some(segment => segment.textContent === t('stats.running')), 'a running turn is announced');
-      await view.rerender(h(SessionStatsPill, { state: { turns: { x: turn('interrupted') } } }));
-      assert.deepEqual($$('.rssh-stat-label-seg', view.container).map(segment => segment.textContent), [t('stats.turnsLabel', { count: 1 })], 'a session whose every turn lost its stop still had turns');
-      await click($('.rssh-stat-pill', view.container));
-      assert.deepEqual(rowsOf('.rssh-stat-row', view.container), [[t('stats.completed'), t('stats.turnsCount', { count: 0 })], [t('stats.interrupted'), t('stats.turnsCount', { count: 1 })], [t('stats.elapsed'), '\u2014']], 'no cancelled turn: no cancelled row; no start known: no age');
-      await press($('.rssh-stat-pill', view.container), 'Escape');
-      assert.equal($('.rssh-stat-panel', view.container).hidden, true);
-      await view.unmount();
-      assert.equal(alarm.ms, 30000); assert.equal(cleared, 1, 'the clock is stopped with the pill');
-    } finally { Object.assign(globalThis, { setInterval: real.setInterval, clearInterval: real.clearInterval }); Date.now = real.now; }
+  test('the session statistics pill reads the Host step ledger and opens the native counts and timing dialog', async () => {
+    const metrics = { turns: 2, steps: 5, llmMs: 4000, toolMs: 5200, ttft: { count: 2, averageMs: 1500 }, tps: 227.8 };
+    const view = await mount(h(SessionStatsPill, { metrics: null }));
+    assert.equal(view.container.childElementCount, 0, 'no step metrics: no pill');
+    await view.rerender(h(SessionStatsPill, { metrics: { turns: 0, steps: 0, llmMs: 0, toolMs: 0, ttft: null, tps: null } }));
+    assert.equal(view.container.childElementCount, 0, 'no observed step: no pill');
+    await view.rerender(h(SessionStatsPill, { metrics }));
+    const pill = $('.rssh-stat-pill', view.container);
+    assert.equal(pill.getAttribute('data-composer-stat'), 'activity'); assert.equal(pill.getAttribute('aria-haspopup'), 'dialog');
+    const counts = t('stats.counts', { turns: 2, steps: 5 });
+    const speed = t('stats.tokensPerSecond', { tps: formatTokensPerSecond(227.8) });
+    const reading = [counts, speed].join(' · ');
+    assert.deepEqual($$('.rssh-stat-label-seg', pill).map(segment => segment.textContent), [counts, speed]);
+    assert.equal(textContent('.rssh-stat-sep', pill), '·', 'joined by the dock separator');
+    assert.equal(pill.getAttribute('aria-label'), t('stats.title') + ': ' + reading);
+    await click(pill);
+    const panel = $('.rssh-stat-panel', view.container);
+    assert.equal(panel.getAttribute('role'), 'dialog'); assert.equal(panel.getAttribute('aria-label'), t('stats.title'));
+    assert.equal(textContent('.rssh-stat-title-value', panel), counts, 'the native dialog headlines the same turn and step counts');
+    assert.deepEqual(rowsOf('.rssh-stat-row', panel), [
+      [t('stats.llmTime'), '4秒'], [t('stats.toolTime'), '5.2秒'], [t('stats.ttftLabel'), '1.5秒'], [t('stats.tpsLabel'), '228 tok/s'],
+    ], 'native model/tool/TTFT/TPS rows, with no completed/elapsed rows');
+    await press(pill, 'Escape'); assert.equal(panel.hidden, true);
+    await view.rerender(h(SessionStatsPill, { metrics: { turns: 2, steps: 5, llmMs: 0, toolMs: 0, ttft: null, tps: null } }));
+    assert.equal($('.rssh-stat-panel', view.container), null, 'counts with no measured time are a static reading, as the native plain pill');
+    assert.equal($('.rssh-stat-pill', view.container).getAttribute('aria-haspopup'), null);
+    assert.deepEqual($$('.rssh-stat-label-seg', view.container).map(segment => segment.textContent), [counts]);
+    await view.unmount();
   });
 
-  test('the usage pill sums what every turn reported with the cache hit recomputed from those sums, and hides for a session that reported nothing', async () => {
+  test('the usage pill sums every turn, hides for nothing reported, and opens the native token dialog without cost or reported-turn rows', async () => {
     const tokens = (input, cacheRead, cacheWrite, output) => ({ tokens: { input, cacheRead, cacheWrite, output, total: input + cacheRead + cacheWrite + output } });
     const state = { usage: { cost: { amount: 0.42, currency: 'USD' } }, turns: { a: tokens(100, 300, 0, 50), b: tokens(100, 100, 5, 50) } };
     const view = await mount(h(UsagePill, { state: {} }));
@@ -1511,19 +1503,21 @@ if (!installed || !uiDeps) {
     assert.equal(textContent('.rssh-stat-title-value', panel), t('stats.exactTokens', { value: formatTokens(705) }), 'the headline is the exact total');
     assert.deepEqual(rowsOf('.rssh-stat-row', panel), [
       [t('stats.cacheHitLabel'), '66%'], [t('stats.input'), formatTokens(200)], [t('stats.cacheRead'), formatTokens(400)], [t('stats.cacheWrite'), formatTokens(5)],
-      [t('stats.output'), formatTokens(100)], [t('stats.sessionCost'), formatCost({ amount: 0.42, currency: 'USD' })], [t('stats.reportedTurns'), t('stats.turnsCount', { count: 2 })],
-    ]);
+      [t('stats.output'), formatTokens(100)],
+    ], 'native rows only: the reported cost and reported-turn count are not native');
     await press(pill, 'Escape'); assert.equal(panel.hidden, true);
 
     await view.rerender(h(UsagePill, { state: { turns: { a: tokens(100, 300, 0, 50) } } }));
     await click($('.rssh-stat-pill', view.container));
     assert.equal($('.rssh-stat-row dd', view.container).textContent.includes('cacheWrite'), false);
-    assert.deepEqual(rowsOf('.rssh-stat-row', view.container).map(row => row[0]), [t('stats.cacheHitLabel'), t('stats.input'), t('stats.cacheRead'), t('stats.output'), t('stats.reportedTurns')], 'nothing reported: no row for it');
+    assert.deepEqual(rowsOf('.rssh-stat-row', view.container).map(row => row[0]), [t('stats.cacheHitLabel'), t('stats.input'), t('stats.cacheRead'), t('stats.output')], 'nothing reported: no row for it');
     await view.rerender(h(UsagePill, { state: { turns: { a: { tokens: { total: 10 } } } } }));
     const thin = $('.rssh-stat-pill', view.container);
-    assert.equal(thin.getAttribute('title'), `${t('stats.usageTitle')}: ${t('stats.tokens', { value: '10' })}`);
+    assert.equal(thin.getAttribute('title'), t('stats.usageTitle') + ': ' + t('stats.tokens', { value: '10' }));
+    assert.deepEqual($$('.rssh-stat-label-seg', thin).map(segment => segment.textContent), [t('stats.tokens', { value: '10' })]);
+    assert.equal($('.rssh-stat-panel', view.container), null, 'a total with no reported buckets has no dialog rows');
     await click(thin);
-    assert.deepEqual(rowsOf('.rssh-stat-row', view.container), [[t('stats.reportedTurns'), t('stats.turnsCount', { count: 1 })]], 'a turn that reports only a total: the dialog states only what it can');
+    assert.equal($('.rssh-stat-panel', view.container), null);
     await view.rerender(h(UsagePill, { state: { turns: { a: { tokens: { total: 0 } } } } }));
     assert.equal(view.container.childElementCount, 0, 'a total of zero is nothing to show');
     await view.unmount();

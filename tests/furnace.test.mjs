@@ -2,7 +2,7 @@
 // the Host (furnace.js) — which asks nothing of a remote host except, under its own rules, one reading of an idle one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, hourlyTokens, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, sessionPerformance, spread, summarizeActivity } from '../lib/furnace-model.js';
+import { HOST_PROBE_MS, aggregateActivity, contextUsage, hostCondition, hourlyTurns, hourlyTokens, localDay, rangeDayKeys, rangeDays, rangeStart, sessionBucket, sessionPerformance, spread, summarizeActivity, summarizeStepPerformance } from '../lib/furnace-model.js';
 import { createFurnace, RESOURCES_INTERVAL_MS, RESOURCES_STALE_MS } from '../lib/furnace.js';
 
 // A fixed "now": 2026-12-17 10:30:00 by this machine's clock, so that the days below are what the calendar says.
@@ -103,11 +103,23 @@ test('TTFT and TPS come only from step records: every timed step counts, TPS onl
   const totals = aggregateActivity([{ agent: 'claude', summary }], { range: 'today', now: NOW });
   assert.deepEqual(totals.ttft, { count: 5, averageMs: 1680, medianMs: 1000, p90Ms: 4000, maxMs: 4000 });
   assert.equal(totals.tps, 7.5, '90 output tokens over 12 decode seconds');
-  assert.deepEqual(sessionPerformance(summary), { ttft: { count: 5, averageMs: 1680 }, tps: 7.5 }, 'the dialog reads the same step-level summary');
+  assert.deepEqual(sessionPerformance(summary), { turns: 0, steps: 0, llmMs: 0, toolMs: 0, ttft: { count: 5, averageMs: 1680 }, tps: 7.5 }, 'the dialog reads the same step-level summary');
   const empty = summarizeActivity([], { since, until: NOW });
   assert.equal(aggregateActivity([{ agent: 'claude', summary: empty }], { range: 'today', now: NOW }).tps, null);
   assert.equal(aggregateActivity([{ agent: 'claude', summary: empty }], { range: 'today', now: NOW }).ttft, null);
-  assert.deepEqual(sessionPerformance(empty), { ttft: null, tps: null });
+  assert.deepEqual(sessionPerformance(empty), { turns: 0, steps: 0, llmMs: 0, toolMs: 0, ttft: null, tps: null });
+});
+
+test('the native session statistics read observed turns, steps, model/tool time, TTFT and TPS from step records', () => {
+  const records = [
+    { seq: 1, turnId: 'a', ts: NOW - 1000, submitted: true, steps: 2, ttftMs: [2000, 1000], decodeMs: 10_000, llmMs: 2500, toolMs: 400, complete: true, output: 50 },
+    { seq: 2, turnId: 'b', ts: NOW - 900, submitted: true, steps: 1, ttftMs: [], decodeMs: 0, llmMs: 300, toolMs: 0, complete: false, output: 10 },
+    { seq: 3, turnId: 'side', ts: NOW - 800, submitted: false, steps: 9, ttftMs: [1], decodeMs: 0, llmMs: 9999, toolMs: 9999, complete: true, output: 99 },
+    { seq: 4, turnId: 'old', ts: 1, submitted: true, steps: 5, ttftMs: [1], decodeMs: 0, llmMs: 1, toolMs: 1, complete: true, output: 1 },
+  ];
+  const summary = summarizeStepPerformance(records, { since: NOW - 5000, until: NOW });
+  assert.deepEqual(summary, { turns: 2, steps: 3, llmMs: 2800, toolMs: 400, ttft: [2000, 1000], speed: { tokens: 50, ms: 10_000 } });
+  assert.deepEqual(sessionPerformance(summary), { turns: 2, steps: 3, llmMs: 2800, toolMs: 400, ttft: { count: 2, averageMs: 1500 }, tps: 5 });
 });
 
 test('a turn whose start was never seen is not a turn, and a stop without a reason is no failure', () => {

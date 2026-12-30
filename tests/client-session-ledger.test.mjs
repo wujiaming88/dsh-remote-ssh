@@ -250,13 +250,14 @@ test('the page asks only while the window is short, drops stale answers, and giv
   assert.match(side, /h\(RunningTail, \{ state: tailState\(state, ledger\), t \}\)/, 'and so does the side chat\'s');
   assert.match(pane, /h\(Transcript,\{guardItems:true,items:answeredItems,running:state\.running,turns,/, 'the conversation area keeps the page\'s own turns with ledger token detail overlaid');
   assert.match(chat, /import \{ dockState, tailState, transcriptTurns \} from '\.\/session-ledger-model\.js';/);
-  // the two counting pills read the whole; the context meter reads now
-  assert.match(pane, /h\(SessionStatsPill,\{state:dock,metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
+  // the two counting pills read the Host's whole-Session facts; the context meter reads now
+  assert.match(pane, /h\(SessionStatsPill,\{metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
   assert.doesNotMatch(pane, /h\(SessionStatsPill,\{state\}\)|h\(UsagePill,\{state\}\)/, 'no pill is left counting the page');
-  // the usage view itself is untouched: it still reads only what it is given
+  // The usage view still reads only what it is given; the Host's step metrics
+  // arrive from useSessionMetrics, not from the page or the turn ledger.
   const usage = readFileSync(new URL('../src/client/usage.js', import.meta.url), 'utf8');
-  assert.match(usage, /const stats=sessionStats\(state\);/);
   assert.match(usage, /const rollup=usageRollup\(state\);/);
+  assert.doesNotMatch(usage, /sessionStats|formatElapsed|values.*state\.turns/, 'the native stats dialog reads measured metrics');
   assert.doesNotMatch(usage, /acpTurnBoundaries|hasEarlier|ledger/, 'the view knows nothing of where the turns came from');
 });
 

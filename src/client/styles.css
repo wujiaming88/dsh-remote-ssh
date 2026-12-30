@@ -747,6 +747,12 @@ button.rssh-stat-pill { cursor: pointer; }
   min-width: min(300px, calc(100vw - 24px));
   max-width: min(440px, calc(100vw - 24px));
   padding: 16px;
+  /* Same body type as ui-chat stat-dialog.module.css: the dialog was inheriting
+     the composer's larger type because the menu sits outside the pill anchor. */
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: default;
 }
 .rssh-stat-title {
   display: flex;
@@ -757,6 +763,7 @@ button.rssh-stat-pill { cursor: pointer; }
   font-weight: 500;
 }
 .rssh-stat-title-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.rssh-stat-title-label > svg { width: 14px; height: 14px; flex: none; }
 .rssh-stat-title-value { font-variant-numeric: tabular-nums; }
 .rssh-stat-rule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
 .rssh-stat-details {

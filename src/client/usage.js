@@ -1,34 +1,34 @@
 import React from 'react';
 import {h,ui,useT,NativeIcon} from './shared.js';
-import {usageDetails,formatTokens,formatPercentage,formatCost,sessionStats,formatElapsed,activityReading,usageReading,usageRollup,formatCacheHit} from './usage-model.js';
+import {usageDetails,formatTokens,formatPercentage,formatStatDuration,formatTokensPerSecond,activityReading,usageReading,usageRollup,formatCacheHit} from './usage-model.js';
 
 export const messages = {
   zh: {
     'usage.title':'上下文与用量','usage.context':'上下文','usage.usage':'用量',
     'usage.model':'模型','usage.reasoning':'思考级别','usage.mode':'权限模式',
-    'stats.title':'会话统计','stats.turns':'轮','stats.elapsed':'会话时长','stats.running':'进行中',
+    'stats.title':'会话统计',
     'usage.contextUsed':'当前上下文 token','usage.capacity':'上下文容量',
     // Dock pills, worded after the native StatsPills (counts · speed / total · cache hit).
-    'stats.turnsLabel':'{count} 轮','stats.cancelled':'{count} 取消','stats.turnsCount':'{count} 轮',
-    'stats.completed':'已完成','stats.cancelledLabel':'已取消','stats.interrupted':'中断','stats.elapsedLabel':'会话时长',
+    'stats.counts':'{turns} 轮 {steps} 步',
+    'stats.llmTime':'模型用时','stats.toolTime':'工具调用用时',
     'stats.ttftLabel':'首 token 平均（TTFT）','stats.tpsLabel':'输出速度（TPS）',
-    'stats.tokens':'{value} tok','stats.cacheHit':'缓存命中 {percent}%','stats.cacheHitLabel':'缓存命中',
-    'stats.usageTitle':'用量','stats.exactTokens':'共 {value} tok',
-    'stats.input':'输入','stats.cacheRead':'缓存读取','stats.cacheWrite':'缓存写入','stats.output':'输出',
-    'stats.sessionCost':'本会话累计花费','stats.reportedTurns':'已报告的轮次',
+    'stats.tokensPerSecond':'{tps} tok/s','stats.tokens':'{value} tok','stats.cacheHit':'缓存命中 {percent}%','stats.cacheHitLabel':'缓存命中',
+    'stats.usageTitle':'Token 用量','stats.exactTokens':'{value} tok',
+    'stats.input':'未缓存输入','stats.cacheRead':'缓存读取','stats.cacheWrite':'缓存写入','stats.output':'输出',
+    'duration.compactSeconds':'{seconds}秒','duration.compactMinutes':'{minutes}分{seconds}秒',
   },
   en: {
     'usage.title':'Context & usage','usage.context':'Context','usage.usage':'Usage',
     'usage.model':'Model','usage.reasoning':'Reasoning','usage.mode':'Permission mode',
-    'stats.title':'Session statistics','stats.turns':'turns','stats.elapsed':'Session age','stats.running':'Running',
+    'stats.title':'Session statistics',
     'usage.contextUsed':'Current context tokens','usage.capacity':'Context capacity',
-    'stats.turnsLabel':'{count} turns','stats.cancelled':'{count} cancelled','stats.turnsCount':'{count} turns',
-    'stats.completed':'Completed','stats.cancelledLabel':'Cancelled','stats.interrupted':'Interrupted','stats.elapsedLabel':'Session age',
-    'stats.ttftLabel':'Average first token (TTFT)','stats.tpsLabel':'Output speed (TPS)',
-    'stats.tokens':'{value} tok','stats.cacheHit':'cache hit {percent}%','stats.cacheHitLabel':'Cache hit',
-    'stats.usageTitle':'Usage','stats.exactTokens':'{value} tok in total',
-    'stats.input':'Input','stats.cacheRead':'Cache read','stats.cacheWrite':'Cache write','stats.output':'Output',
-    'stats.sessionCost':'Session cost so far','stats.reportedTurns':'Turns reporting tokens',
+    'stats.counts':'{turns} turns {steps} steps',
+    'stats.llmTime':'LLM time','stats.toolTime':'Tool time',
+    'stats.ttftLabel':'Avg time to first token (TTFT)','stats.tpsLabel':'Tokens per second (TPS)',
+    'stats.tokensPerSecond':'{tps} tok/s','stats.tokens':'{value} tok','stats.cacheHit':'Cache hit {percent}%','stats.cacheHitLabel':'Cache hit',
+    'stats.usageTitle':'Token usage','stats.exactTokens':'{value} tok',
+    'stats.input':'Uncached input','stats.cacheRead':'Cached input','stats.cacheWrite':'Cache write','stats.output':'Output',
+    'duration.compactSeconds':'{seconds}s','duration.compactMinutes':'{minutes}m{seconds}s',
   },
 };
 
@@ -120,32 +120,26 @@ function StatPill({stat,icon,title,segments,headline,rows}){
       h('div',{className:'rssh-stat-row',key:index},h('dt',null,name),h('dd',null,value)))));
 }
 
-// Turn counts with whole-Session age, opening the turn dialog.
-export function SessionStatsPill({state,metrics}) {
+// Observed turns and steps with whole-Session model/tool time, TTFT and TPS,
+// matching the native ActivityPill and its dialog. Every figure is omitted when
+// the Host's measured steps have not supplied it; no observed step means no pill.
+export function SessionStatsPill({metrics}) {
   const t=useT();
-  const [now,setNow]=React.useState(()=>Date.now());
-  React.useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),30000);return()=>clearInterval(id);},[]);
-  const stats=sessionStats(state);
-  const segments=activityReading(stats,t);
-  const elapsedMs=stats.startedAt==null?null:Math.max(0,now-stats.startedAt);
+  const segments=activityReading(metrics,t);
   const rows=[];
-  rows.push([t('stats.completed'),t('stats.turnsCount',{count:stats.completed})]);
-  if(stats.cancelled>0)rows.push([t('stats.cancelledLabel'),t('stats.turnsCount',{count:stats.cancelled})]);
-  // An interrupted turn lost its stop event. It is stated, not folded into the
-  // count: the reader did not choose it, and it explains a reply that looks cut.
-  if(stats.interrupted>0)rows.push([t('stats.interrupted'),t('stats.turnsCount',{count:stats.interrupted})]);
-  // Step-level readings from the Host; both stay out when nothing was measured.
-  if(metrics?.ttft)rows.push([t('stats.ttftLabel'),formatElapsed(metrics.ttft.averageMs)]);
-  if(metrics?.tps!=null)rows.push([t('stats.tpsLabel'),`${metrics.tps.toFixed(1)} tok/s`]);
-  rows.push([t('stats.elapsed'),formatElapsed(elapsedMs)]);
-  return h(StatPill,{stat:'activity',icon:h(ActivityIcon),title:t('stats.title'),segments,headline:null,rows});
+  if(metrics&&metrics.steps>0){
+    if(metrics.llmMs>0)rows.push([t('stats.llmTime'),formatStatDuration(metrics.llmMs,t)]);
+    if(metrics.toolMs>0)rows.push([t('stats.toolTime'),formatStatDuration(metrics.toolMs,t)]);
+    if(metrics.ttft)rows.push([t('stats.ttftLabel'),formatStatDuration(metrics.ttft.averageMs,t)]);
+    if(metrics.tps!=null)rows.push([t('stats.tpsLabel'),t('stats.tokensPerSecond',{tps:formatTokensPerSecond(metrics.tps)})]);
+  }
+  return h(StatPill,{stat:'activity',icon:h(ActivityIcon),title:t('stats.title'),segments,headline:segments.length?segments[0]:null,rows});
 }
 
 // Whole-Session tokens and cache hit, opening the token breakdown.
 export function UsagePill({state}) {
   const t=useT();
   const rollup=usageRollup(state);
-  const details=usageDetails(state);
   const segments=usageReading(rollup,t);
   const rows=[];
   if(rollup.cacheHit!==null)rows.push([t('stats.cacheHitLabel'),`${formatCacheHit(rollup.cacheHit)}%`]);
@@ -153,9 +147,6 @@ export function UsagePill({state}) {
   if(rollup.cacheRead!==null)rows.push([t('stats.cacheRead'),formatTokens(rollup.cacheRead)]);
   if(rollup.cacheWrite!==null&&rollup.cacheWrite>0)rows.push([t('stats.cacheWrite'),formatTokens(rollup.cacheWrite)]);
   if(rollup.output!==null)rows.push([t('stats.output'),formatTokens(rollup.output)]);
-  // Only Claude Code reports money, as a running total for the whole Session.
-  if(details.cost)rows.push([t('stats.sessionCost'),formatCost(details.cost)]);
-  if(rollup.reportedTurns>0)rows.push([t('stats.reportedTurns'),t('stats.turnsCount',{count:rollup.reportedTurns})]);
   return h(StatPill,{stat:'usage',icon:h(UsageIcon),title:t('stats.usageTitle'),segments,
     headline:rollup.total!==null?t('stats.exactTokens',{value:formatTokens(rollup.total)}):null,rows});
 }

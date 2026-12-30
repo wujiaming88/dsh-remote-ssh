@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { initialState, applySnapshot, reduceEvent, replay, personTurnRunning } from '../src/client/events.js';
 import { acpQuestionField, acpQuestionAnswersValid } from '../src/client/presentation.js';
-import { sessionStats, activityReading, usageRollup, usageReading, formatCacheHit } from '../src/client/usage-model.js';
+import { sessionStats, usageRollup, usageReading, formatCacheHit } from '../src/client/usage-model.js';
 import { t } from './helpers/usage-locale.mjs';
 const event = (seq, patch) => ({ generation: 'g1', seq, sessionId: 'root', ...patch });
 
@@ -275,15 +275,6 @@ test('cancelled turns are counted apart from completed ones',()=>{
   }
   const stats=sessionStats(state);
   assert.equal(stats.completed,4);assert.equal(stats.cancelled,2);assert.equal(stats.running,0);
-  assert.deepEqual(activityReading(stats,t),['4 轮','2 取消'],'never summed into six');
-  // Nothing cancelled: no cancel segment at all.
-  const clean={...stats,cancelled:0};assert.deepEqual(activityReading(clean,t),['4 轮']);
-  // Running is a third segment, after the counts.
-  assert.deepEqual(activityReading({...stats,running:1},t),['4 轮','2 取消','进行中']);
-  // Every turn lost its stop: they are still reported as turns, not an empty dock.
-  assert.deepEqual(activityReading({completed:0,cancelled:0,interrupted:2,running:0},t),['2 轮']);
-  assert.deepEqual(activityReading({completed:0,cancelled:2,interrupted:0,running:0},t),['2 取消']);
-  assert.deepEqual(activityReading({completed:0,cancelled:0,interrupted:0,running:0},t),[]);
 });
 // Per-turn token detail is summed; cache hit is recomputed from the sums, so a
 // 30M-token turn outweighs a 20K one instead of being averaged with it.

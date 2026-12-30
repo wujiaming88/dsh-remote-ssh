@@ -135,6 +135,11 @@ test('handles v2 fork and resume responses, idle errors, pending-turn rejection 
         await client.notify('session/update', {sessionId: params.sessionId, update: {sessionUpdate: 'state_update', state: 'idle', stopReason: 'error', error: {code: -32603, message: 'model failed'}}});
         return {messageId: 'user-error'};
       }
+      if (params.prompt[0].text === 'after-error') {
+        await client.notify('session/update', {sessionId: params.sessionId, update: {sessionUpdate: 'state_update', state: 'running'}});
+        await client.notify('session/update', {sessionId: params.sessionId, update: {sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn'}});
+        return {messageId: 'user-next'};
+      }
       return {messageId: 'user-never'};
     })
     .onRequest(methodsV2.agent.session.close, () => ({}));
@@ -155,6 +160,10 @@ test('handles v2 fork and resume responses, idle errors, pending-turn rejection 
   await resumed.close();
   const failing = await start();
   await assert.rejects(failing.prompt('error'), /model failed/);
+  await tick();
+  assert.equal(failing.status, 'ready', 'a model failure ends its Turn, not the Agent session');
+  assert.equal((await failing.prompt('after-error')).stopReason, 'end_turn', 'the next prompt reaches the still-live Agent');
+  assert.equal(failing.status, 'ready');
   await assert.rejects(failing.controller.setMode('plan'), {code: 'mode_unsupported'});
   await failing.close();
   const rejecting = await start();
