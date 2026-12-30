@@ -1,6 +1,6 @@
 // Per-turn footer facts: the context usage snapshot at stop and the authoritative
 // completion timestamp. Never infer either from the current session or wall clock.
-import {formatCompactTokens,formatPercentage,formatTokens} from './usage-model.js';
+import {formatPillTokens,formatPercentage,formatTokens} from './usage-model.js';
 
 const finiteNonnegative = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 const firstNumber = (...values) => values.map(finiteNonnegative).find(value => value !== null) ?? null;
@@ -86,15 +86,17 @@ export function turnUsageText(usage) {
   return `${formatTokens(usage.total)} tok`;
 }
 
-// The app's dialog gives a row to a field only when it was reported (DSH 0.3.0-rc.1, dsh-client-ui-chat/src/client/chat/TurnUsagePanel.tsx:68-94:
-// the model, the cache hit, the cache read and the cache write each by their own condition); a field nobody reported has no row, not a dash.
+// The app's dialog gives a row to a field only when it was reported (DSH 0.4.0-rc.2, dsh-client-ui-chat/src/client/chat/TurnUsagePanel.tsx):
+// a field nobody reported has no row, not a dash. A zero cache write is omitted, as the native DeepSeek per-turn
+// dialog shows no such row and the composer's own UsagePill drops it too.
 export function turnUsageRows(usage, labels) {
   if (!usage) return [];
   const rows = [];
   if (usage.model) rows.push([labels.model, usage.model]);
   if (usage.cacheHit !== null) rows.push([labels.cacheHit, formatPercentage(usage.cacheHit)]);
-  for (const [name, value] of [[labels.input, usage.input], [labels.cacheRead, usage.cacheRead], [labels.cacheWrite, usage.cacheWrite], [labels.output, usage.output]]) {
-    if (value !== null) rows.push([name, `${formatTokens(value)} tok`]);
+  const counts = [[labels.input, usage.input], [labels.cacheRead, usage.cacheRead], [labels.cacheWrite, usage.cacheWrite], [labels.output, usage.output]];
+  for (const [name, value] of counts) {
+    if (value !== null && !(name === labels.cacheWrite && value === 0)) rows.push([name, `${formatTokens(value)} tok`]);
   }
   return rows;
 }
@@ -112,7 +114,7 @@ export function turnMessageMeta(turn = {}) {
   const endedAt = finiteNonnegative(turn?.endedAt);
   return {
     usage: total === null ? null : tokens,
-    tokens: total === null ? null : formatCompactTokens(total),
+    tokens: total === null ? null : formatPillTokens(total),
     endedAt,
     time: formatTurnTime(endedAt),
     dateTime: endedAt === null ? null : new Date(endedAt).toISOString(),

@@ -44,7 +44,12 @@ test('assistant copy actions use hover or keyboard focus under every reply but t
   assert.match(css,/\[data-actions-reveal='hover'\]:hover \.rssh-native-message-actions,/);
   assert.match(css,/\[data-actions-reveal='hover'\]:focus-within \.rssh-native-message-actions \{ opacity: 1;/);
   // Preserve layout and keyboard reachability: no display/visibility hiding or tabindex removal.
-  assert.doesNotMatch(css,/display:\s*none|visibility:\s*hidden/);
+  // The one exception follows native TurnUsagePanel.module.css: at <=480px its label is hidden and the
+  // icon-only usage control keeps its aria-label, while the assistant action rows stay untouched.
+  const narrow = /@media \(max-width: 480px\) \{[\s\S]*?\n\}/;
+  assert.match(css.match(narrow)?.[0] ?? '', /\.rssh-turn-usage-trigger > span \{ display: none; \}/);
+  assert.doesNotMatch(css.replace(narrow, ''), /display:\s*none|visibility:\s*hidden/);
+  assert.match(css,/\.rssh-turn-usage-panel > \.rssh-native-menu-material \{ background: transparent; backdrop-filter: none; \}/, 'the native panel surface owns its material without a second translucent layer');
   assert.doesNotMatch(assistant,/tabIndex|aria-hidden/);
 });
 test('message chrome uses native action geometry without invented clocks or capabilities',()=>{

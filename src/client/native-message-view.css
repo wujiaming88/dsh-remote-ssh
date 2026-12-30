@@ -64,21 +64,38 @@
 .rssh-native-message-action svg { width: calc(15px + var(--dsh-content-font-delta, 0px)); height: calc(15px + var(--dsh-content-font-delta, 0px)); }
 .rssh-native-message-actions[data-clock='end'] .rssh-native-message-action svg { flex: none; width: calc(16px + var(--dsh-content-font-delta, 0px)); height: calc(16px + var(--dsh-content-font-delta, 0px)); }
 .rssh-native-message-meta { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--dsw-alias-label-tertiary); font-size: calc(11px + var(--dsh-content-font-delta, 0px)); line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.rssh-native-message-usage svg { width: 14px; height: 14px; }
+.rssh-native-message-usage svg { width: calc(15px + var(--dsh-content-font-delta, 0px)); height: calc(15px + var(--dsh-content-font-delta, 0px)); flex: none; }
 .rssh-native-message-time { padding-left: 2px; }
-.rssh-turn-usage-trigger { padding: 0 2px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; cursor: pointer; font: inherit; }
-.rssh-turn-usage-trigger:hover { color: var(--dsw-alias-label-secondary); }
+/* TurnUsagePanel.module.css (DSH 0.4.0-rc.2): the icon-row usage pill. Its 28px trigger,
+   8px side padding and hover/expanded fill match the neighbouring message actions. */
+.rssh-turn-usage-trigger { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; flex: 0 1 auto; height: calc(28px + var(--dsh-content-font-delta, 0px)); padding: 6px 8px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px); font-weight: 400; font-variant-numeric: tabular-nums; line-height: calc(24px + var(--dsh-content-font-delta, 0px)); white-space: nowrap; cursor: pointer; }
+.rssh-turn-usage-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rssh-turn-usage-trigger[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary); }
+@media (hover: hover) {
+  .rssh-turn-usage-trigger:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary); }
+}
 .rssh-turn-usage-trigger:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
-.rssh-turn-usage-panel { box-sizing: border-box; width: min(360px, calc(100vw - 24px)); min-width: 0; padding: 14px 16px; border-radius: var(--dsw-radius-lg); background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter); --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); box-shadow: var(--dsw-elevation-prominent); text-align: left; }
-.rssh-turn-usage-card { display: flex; flex-direction: column; gap: 10px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 20px; }
-.rssh-turn-usage-header { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
-.rssh-turn-usage-icon { display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
-.rssh-turn-usage-heading { flex: 1 1 auto; min-width: 0; font-weight: 500; }
-.rssh-turn-usage-total { flex: none; font-variant-numeric: tabular-nums; font-weight: 500; }
-.rssh-turn-usage-rows { display: grid; gap: 4px; margin: 0; }
-.rssh-turn-usage-row { display: grid; grid-template-columns: minmax(96px, auto) minmax(0, 1fr); align-items: baseline; gap: 12px; }
+@media (max-width: 480px) {
+  .rssh-turn-usage-trigger { justify-content: center; width: calc(28px + var(--dsh-content-font-delta, 0px)); padding: 6px; }
+  .rssh-turn-usage-trigger > span { display: none; }
+}
+/* stat-dialog.module.css (DSH 0.4.0-rc.2) panel/title/titleRule/details. Two classes so
+   the width and 12/18 type beat the Menu's max-width and inherited composer type. */
+.rssh-native-menu.rssh-turn-usage-panel { box-sizing: border-box; width: max-content; min-width: min(300px, calc(100vw - 24px)); max-width: min(440px, calc(100vw - 24px)); padding: 16px; border-radius: var(--dsw-radius-lg); background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter); --dsw-elevation-stroke-color: var(--dsw-alias-border-l1); box-shadow: var(--dsw-elevation-prominent); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); cursor: default; text-align: left; }
+.rssh-turn-usage-panel > .rssh-native-menu-material { background: transparent; backdrop-filter: none; }
+.rssh-turn-usage-card { display: flex; flex-direction: column; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
+.rssh-turn-usage-header { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--dsw-alias-label-primary); font-weight: 500; }
+.rssh-turn-usage-icon { display: inline-flex; flex: none; color: inherit; }
+.rssh-turn-usage-icon svg { width: 14px; height: 14px; flex: none; }
+.rssh-turn-usage-heading { flex: 1 1 auto; min-width: 0; font-weight: inherit; }
+.rssh-turn-usage-total { flex: none; font-variant-numeric: tabular-nums; }
+.rssh-turn-usage-rule { margin-bottom: 10px; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.rssh-turn-usage-rows { display: grid; grid-template-columns: minmax(76px, auto) minmax(0, 1fr); gap: 6px 16px; margin: 0; color: var(--dsw-alias-label-tertiary); }
+.rssh-turn-usage-row { display: contents; }
+.rssh-turn-usage-row dt, .rssh-turn-usage-row dd { min-width: 0; margin: 0; }
 .rssh-turn-usage-row dt { color: var(--dsw-alias-label-tertiary); }
-.rssh-turn-usage-row dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); text-align: right; font-variant-numeric: tabular-nums; }
+.rssh-turn-usage-row dd { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; text-align: right; }
+.rssh-turn-usage-row dd.rssh-turn-usage-route { overflow-wrap: anywhere; }
 .rssh-native-message-actions .rssh-native-message-extra { color: var(--dsw-alias-label-tertiary); }
 @media (hover: hover) {
   :is(.rssh-native-user,.rssh-native-assistant)[data-actions-reveal='hover'] .rssh-native-message-actions { opacity: 0; transition: opacity 80ms ease; }
