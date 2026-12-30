@@ -18,7 +18,7 @@ import {turnMessageMeta,formatTurnTime} from './message-meta-model.js';
 import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from './running-tail-model.js';
 import {MarkdownBody} from './native-body.js';
 import {reportedToolPaths} from './path-mentions.js';
-import {activeRootScope,actionLabel,responseCopyParts,processTreeSummary,processCategoryPresentation,processItemActivity,connectionPresentation} from './stream-view-model.js';
+import {activeRootScope,responseCopyParts,processTreeSummary,processCategoryPresentation,processActivityCounts,processItemActivity,connectionPresentation} from './stream-view-model.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
   commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
 
@@ -27,6 +27,8 @@ export const messages={
     'flow.copyCommand':'复制命令','flow.copyPart':'复制这段回复','flow.copyTurn':'复制本轮回复','flow.process':'执行过程','flow.processCount':'项记录','flow.stopped':'已停止','flow.interrupted':'已中断',
     'flow.processDone.thinking':'已完成分析','flow.processDone.read':'已读取文件','flow.processDone.readImage':'已读取图片','flow.processDone.write':'已写入文件','flow.processDone.search':'已搜索代码','flow.processDone.edit':'修改了文件','flow.processDone.commands':'执行了命令',
     'flow.processDone.code':'运行了代码','flow.processDone.webSearch':'已搜索网页','flow.processDone.webFetch':'已访问网页','flow.processDone.subagents':'已协调子智能体','flow.processDone.plan':'更新了计划','flow.processDone.questions':'向用户提出了问题','flow.processDone.tools':'已调用工具',
+    'flow.stepProcess.thinking':'正在分析请求','flow.stepProcess.thinkingNext':'{title}，正在思考下一步',
+    'flow.stepProcess.read':'正在读取文件','flow.stepProcess.readImage':'正在读取图片','flow.stepProcess.write':'正在写入文件','flow.stepProcess.search':'正在搜索代码','flow.stepProcess.edit':'正在编辑文件','flow.stepProcess.commands':'正在运行命令','flow.stepProcess.code':'正在运行代码','flow.stepProcess.webSearch':'正在搜索网页','flow.stepProcess.webFetch':'正在访问网页','flow.stepProcess.subagents':'正在协调子智能体','flow.stepProcess.plan':'正在更新计划','flow.stepProcess.questions':'等待你的操作','flow.stepProcess.tools':'正在调用工具',
     'flow.processJoinTwo':'{first}并{second}','flow.processComma':'，','flow.processSharedPrefix':'已','flow.processMore':'{title}等',
     'flow.toolRead':'读取','flow.toolEdit':'编辑','flow.toolSearch':'搜索','flow.toolExecute':'运行命令','flow.toolFetch':'获取内容','flow.toolDelete':'删除','flow.toolMove':'移动','flow.toolThink':'思考','flow.toolOther':'工具','flow.toolInput':'输入','flow.toolOutput':'输出',
     'flow.closedReadOnly':'远端会话已结束，历史记录为只读。',
@@ -48,6 +50,8 @@ export const messages={
     'flow.copyCommand':'Copy command','flow.copyPart':'Copy this response','flow.copyTurn':'Copy turn responses','flow.process':'Activity','flow.processCount':'records','flow.stopped':'Stopped','flow.interrupted':'Interrupted',
     'flow.processDone.thinking':'Analysis completed','flow.processDone.read':'Read files','flow.processDone.readImage':'Read images','flow.processDone.write':'Wrote files','flow.processDone.search':'Searched code','flow.processDone.edit':'Edited files','flow.processDone.commands':'Ran commands',
     'flow.processDone.code':'Ran code','flow.processDone.webSearch':'Searched the web','flow.processDone.webFetch':'Visited web pages','flow.processDone.subagents':'Coordinated subagents','flow.processDone.plan':'Updated the plan','flow.processDone.questions':'Asked questions','flow.processDone.tools':'Called tools',
+    'flow.stepProcess.thinking':'Analyzing the request','flow.stepProcess.thinkingNext':'{title}, thinking about the next step',
+    'flow.stepProcess.read':'Reading files','flow.stepProcess.readImage':'Reading images','flow.stepProcess.write':'Writing files','flow.stepProcess.search':'Searching code','flow.stepProcess.edit':'Editing files','flow.stepProcess.commands':'Running commands','flow.stepProcess.code':'Running code','flow.stepProcess.webSearch':'Searching the web','flow.stepProcess.webFetch':'Visiting web pages','flow.stepProcess.subagents':'Coordinating subagents','flow.stepProcess.plan':'Updating the plan','flow.stepProcess.questions':'Waiting for your action','flow.stepProcess.tools':'Calling tools',
     'flow.processJoinTwo':'{first} and {second}','flow.processComma':', ','flow.processSharedPrefix':'','flow.processMore':'{title}, etc.',
     'flow.toolRead':'Read','flow.toolEdit':'Edit','flow.toolSearch':'Search','flow.toolExecute':'Run command','flow.toolFetch':'Fetch','flow.toolDelete':'Delete','flow.toolMove':'Move','flow.toolThink':'Reasoning','flow.toolOther':'Tool','flow.toolInput':'Input','flow.toolOutput':'Output',
     'flow.closedReadOnly':'This remote session has ended. Its history is read-only.',
@@ -196,6 +200,9 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
       }});
   }
   const activeScope=running?activeRootScope(turns,rootSessionId):null;
+  // A reply, a new input or another process run ends a group before its Turn ends; only the tail
+  // process run of the active Turn is still live, as the app's group data is closed at those boundaries.
+  const liveGroupKey=(()=>{if(!activeScope)return null;const last=entries.at(-1);return last?.kind==='process'&&last.scope===activeScope&&!last.settled?last.key:null;})();
   const copyLabels={copy:t('flow.copy'),copied:t('flow.copied'),copyFailed:t('flow.copyFailed')};
   // Child conversations reuse the same filtering, message roles and copy rules.
   // The parent already supplies a disclosure; do not add another process shell.
@@ -297,11 +304,15 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     }
     const facts=processTreeSummary(entry,built.map);
     const current=facts.runningItem;
-    const live=!!(running&&entry.scope===activeScope&&!entry.settled&&current&&
-      (current.type!=='thought'||thoughtIsStreaming(current,items,running)));
+    const groupLive=entry.key===liveGroupKey;
+    const live=!!(groupLive&&current&&(current.type!=='thought'||thoughtIsStreaming(current,items,running)));
     const activity=processCategoryPresentation(entry,t,built.map);
-    // While a step of this group runs its heading is the live title alone, as the app's is: no count beside it.
-    const title=policy.showProcessSummary?(live?actionLabel(current,t):activity.title):t('flow.process');
+    // While the group's Turn runs, its heading follows the app's live wording: an active tool names
+    // its activity, otherwise the completed work is followed by the app's thinking-next phrase.
+    const activeKind=groupLive&&current&&current.type!=='thought'?processItemActivity(current)||'tools':null;
+    const activityCounts=processActivityCounts(entry,built.map);
+    const nextTitle=activityCounts.length&&activityCounts[0].kind!=='context'?t('flow.stepProcess.thinkingNext',{title:activity.title}):t('flow.stepProcess.thinking');
+    const title=policy.showProcessSummary?(groupLive?(activeKind?t(`flow.stepProcess.${activeKind}`):nextTitle):activity.title):t('flow.process');
     const summary=!live&&facts.failedCount?`${t('flow.hadFailures')} ${facts.failedCount}`:'';
     const iconActivity=live?(current?.type==='thought'?'thinking':processItemActivity(current)||activity.activity):activity.activity;
     // As in the app, a group neither opens nor folds by itself while its Turn runs: the heading above follows the
@@ -329,10 +340,10 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
           const saved=previous[entry.key],readingFlat=!!(saved?.readingFlat||presentation.flat);
           return saved?.open&&saved.readingFlat===readingFlat?previous:{...previous,[entry.key]:{open:true,readingFlat}};
         }),
-        scrollRunning:!!(running&&entry.scope===activeScope&&!entry.settled),
-        running:live,status:entry.settled&&entry.interrupted?t('flow.interrupted'):undefined,
-        // The heading of a group whose step runs carries no state word: its live title shimmers, as the app's does.
-        shimmer:live,
+        scrollRunning:groupLive,
+        running:groupLive,status:entry.settled&&entry.interrupted?t('flow.interrupted'):undefined,
+        // While the group's Turn runs, its live heading keeps shimmering, as the app's does; no state word is added.
+        shimmer:groupLive,
         children:()=>entry.items.map(item=>render(item,entry.responses.get(item.key)))})));
   });
 }

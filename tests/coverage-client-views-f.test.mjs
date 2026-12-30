@@ -366,9 +366,9 @@ if (!installed || !uiDeps) {
       assert.equal(heading.getAttribute('aria-expanded'), 'false', 'the group arrives closed, as in the app');
       assert.equal(body.hidden, true, 'and draws none of its rows until it is opened');
       assert.equal(page.container.querySelector('.rssh-turn-summary'), null, 'a running turn has no summary row');
-      assert.equal(wordsOf(heading), '思考中', 'the heading names the step that runs');
+      assert.equal(wordsOf(heading), '正在分析请求', 'the heading names the live reasoning phase, as the app does');
       assert.ok(liveTitleOf(heading), 'and the live title carries the shimmer');
-      assert.equal(liveTitleOf(heading).querySelector(':scope > .rssh-running-text-base').textContent, '思考中');
+      assert.equal(liveTitleOf(heading).querySelector(':scope > .rssh-running-text-base').textContent, '正在分析请求');
       assert.ok(liveTitleOf(heading).querySelector(':scope > .rssh-running-text-decoration[aria-hidden="true"][inert] .rssh-running-sweep .rssh-running-highlight > .rssh-running-text-base'), 'through a decorative copy that assistive technology ignores');
       assert.doesNotMatch(heading.textContent, /运行中/, 'no state word on the heading while a step runs');
       assert.equal(heading.querySelector('.rssh-flow-status, .rssh-flow-active-mark, .rssh-flow-summary'), null, 'nor a mark, nor a count, beside the title');
@@ -377,16 +377,16 @@ if (!installed || !uiDeps) {
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2, { streaming: false }), liveTool('k1', 3)], running, true)); await settle();
       assert.equal(groupsOf(page).length, 1); assert.equal(headingOf(groupsOf(page)[0]), heading, 'the heading is the same control throughout');
       assert.equal(heading.getAttribute('aria-expanded'), 'false', 'a new step does not open the group'); assert.equal(body.hidden, true);
-      assert.equal(wordsOf(heading), 'git status', 'the heading follows the step that runs'); assert.ok(liveTitleOf(heading), 'still shimmering');
+      assert.equal(wordsOf(heading), '正在运行命令', 'the heading names the running activity, as the app does'); assert.ok(liveTitleOf(heading), 'still shimmering');
       // The step ends and the next has not been reported: the heading sums up the group; nothing opened or folded.
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2, { streaming: false }), doneTool('k1', 3)], running, true)); await settle();
       assert.equal(heading.getAttribute('aria-expanded'), 'false', 'between two steps nothing opens'); assert.equal(body.hidden, true, 'and nothing folds: the group was closed and stays so');
-      assert.equal(wordsOf(heading), '执行了命令', 'the heading sums up what the group did');
-      assert.equal(heading.querySelector('[data-shimmer]'), null, 'nothing shimmers while no step runs');
+      assert.equal(wordsOf(heading), '执行了命令，正在思考下一步', 'the heading sums up what the group did and that it is thinking next');
+      assert.ok(liveTitleOf(heading), 'the live heading keeps shimmering until the group settles');
       // The next step begins.
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), liveTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
       assert.equal(heading.getAttribute('aria-expanded'), 'false', 'the next step does not open the group either'); assert.equal(body.hidden, true);
-      assert.equal(wordsOf(heading), 'npm test', 'the heading follows the new step'); assert.ok(liveTitleOf(heading), 'and shimmers again');
+      assert.equal(wordsOf(heading), '正在运行命令', 'the heading names the next running activity'); assert.ok(liveTitleOf(heading), 'and shimmers again');
       // A step that failed earlier is not counted beside the live title; once no step runs, the count is back on the heading.
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3, { status: 'failed' }), liveTool('k2', 4, { title: 'npm test' })], running, true)); await settle();
       assert.equal(heading.querySelector('.rssh-flow-summary'), null, 'no count beside a live title');
@@ -395,9 +395,12 @@ if (!installed || !uiDeps) {
       // A reply of the Agent cuts the group: the one before it stays as it was, and the one after it arrives closed.
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), reply('a1', 4, 'Working on it.'), liveTool('k2', 5, { title: 'npm test' })], running, true)); await settle();
       assert.equal(groupsOf(page).length, 2, 'the reply ends one group and the next step starts another');
-      assert.equal(heading.getAttribute('aria-expanded'), 'false', 'the group before the reply stays as it was'); assert.equal(heading.querySelector('[data-shimmer]'), null, 'no step runs in it any more');
+      const endedHeading=headingOf(groupsOf(page)[0]);
+      assert.equal(endedHeading.getAttribute('aria-expanded'), 'false', 'the group before the reply stays as it was');
+      assert.equal(wordsOf(endedHeading), '执行了命令', 'it closes with its work summary rather than a live title');
+      assert.equal(endedHeading.querySelector('[data-shimmer]'), null, 'no step runs in it any more');
       assert.equal(headingOf(groupsOf(page)[1]).getAttribute('aria-expanded'), 'false', 'the group after the reply arrives closed');
-      assert.equal(wordsOf(headingOf(groupsOf(page)[1])), 'npm test', 'its heading names the step that runs');
+      assert.equal(wordsOf(headingOf(groupsOf(page)[1])), '正在运行命令', 'its heading names the running activity');
     } finally { await page.unmount(); }
   });
 
@@ -424,7 +427,7 @@ if (!installed || !uiDeps) {
       sizes(body, { scrollHeight: 800 });
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), liveTool('k1', 3), liveTool('k2', 4, { title: 'npm test' }), liveTool('k3', 5, { title: 'npm run build' })], running, true)); await settle();
       assert.equal(body.scrollTop, 200, 'a reader who left the foot is not pulled down to the new rows');
-      assert.equal(wordsOf(heading), 'npm run build', 'while the heading keeps following the step that runs');
+      assert.equal(wordsOf(heading), '正在运行命令', 'while the heading keeps naming the running activity');
       // A reply of the Agent cuts the group: the one the person opened stays open, without a live title; the next arrives closed.
       await page.rerender(Transcript, transcriptProps([question(), thought('t1', 2), doneTool('k1', 3), doneTool('k2', 4, { title: 'npm test' }), doneTool('k3', 5, { title: 'npm run build' }), reply('a1', 6, 'Working on it.'), liveTool('k4', 7, { title: 'git diff' })], running, true)); await settle();
       assert.equal(groupsOf(page).length, 2);

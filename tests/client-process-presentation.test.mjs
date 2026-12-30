@@ -73,7 +73,9 @@ test('native single-seat disclosure swaps icon for chevron with keyboard, hover 
   // so a ring that named it painted nothing.
   assert.match(css,/\.rssh-flow-toggle:focus-visible \{[^}]*outline: var\(--dsw-focus-ring-width\) solid var\(--dsw-focus-ring-color, var\(--dsw-alias-state-business-primary\)\)/);
   assert.doesNotMatch(css,/state-info-primary/);
-  assert.match(css,/\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-chevron \{ transform: rotate\(0deg\)/);
+  assert.match(css,/\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-icon \{ opacity: 0; \}/);
+  assert.match(css,/\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-chevron \{ opacity: 1; transform: rotate\(180deg\)/);
+  assert.doesNotMatch(css,/rotate\(-90deg\)/, 'a closed row shows the down-facing chevron on hover, as native DisclosureRow draws it');
   assert.match(css,/prefers-reduced-motion: reduce/);
   assert.match(css,/\.rssh-flow-title \{[^}]*max-width: 100%/);
   assert.match(css,/\.rssh-flow-title \{[^}]*flex: 0 1 auto;[^}]*min-width: 0/);
