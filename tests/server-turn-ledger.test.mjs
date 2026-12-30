@@ -199,6 +199,33 @@ test('after a restart the ledger is read from its file: the same boundaries, not
   assert.deepEqual(scans, [], 'the stop was the last event: the file is complete through the end');
 });
 
+test('token_usage calls are noted with their counts and model, and read back without content', async t => {
+  const { store, file, scans } = openStore(t);
+  const ledger = createTurnLedger({ store });
+  const start = event(1, 'turn_start', { turnId: 'v2' });
+  const call = event(2, 'token_usage', { turnId: 'v2', model: 'm', usage: { totalTokens: 23, inputTokens: 20, outputTokens: 3, cachedReadTokens: 10, cachedWriteTokens: 0 }, text: 'not kept' });
+  const stop = event(3, 'stop', { turnId: 'v2', stopReason: 'end_turn', busy: false, pendingTurns: 0, response: { stopReason: 'end_turn', messageId: 'm' } });
+  live(store, ID, [start, call, stop]);
+  assert.deepEqual(projectBoundary(call), { type: 'token_usage', seq: 2, ts: call.ts, sessionId: 'agent-session', turnId: 'v2', usage: call.usage, model: 'm' });
+  assert.equal(lines(file).some(row => row.event?.type === 'token_usage'), true);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /not kept|"text"/, 'the usage counts and model travel; prompt and reply content do not');
+  const kept = await ledger.boundaries(ID);
+  assert.deepEqual(kept.events.map(e => [e.seq, e.type]), [[1, 'turn_start'], [2, 'token_usage'], [3, 'stop']]);
+  assert.deepEqual(scans, [], 'noted as it was written; read from the file');
+});
+test('a boundary-only ledger file from before token_usage is ignored and the journal is scanned once more', async t => {
+  const { store, scans } = openStore(t);
+  const start = event(1, 'turn_start', { turnId: 'v2' });
+  const call = event(2, 'token_usage', { turnId: 'v2', model: 'm', usage: { totalTokens: 23, inputTokens: 20, outputTokens: 3, cachedReadTokens: 10, cachedWriteTokens: 0 } });
+  const stop = event(3, 'stop', { turnId: 'v2', stopReason: 'end_turn', busy: false, pendingTurns: 0, response: { stopReason: 'end_turn', messageId: 'm' } });
+  live(store, ID, [start, call, stop]);
+  // What rc.239 left under the old suffix: complete through the stop, but no token_usage call.
+  appendFileSync(store.derivedPath(ID, 'turns'), JSON.stringify({ through: 3, event: projectBoundary(start) }) + '\n' + JSON.stringify({ through: 3, event: projectBoundary(stop) }) + '\n');
+  const kept = await createTurnLedger({ store }).boundaries(ID);
+  assert.ok(scans.length > 0, 'the new suffix does not trust the old file');
+  assert.deepEqual(kept.events.map(e => e.type), ['turn_start', 'token_usage', 'stop']);
+  assert.equal(existsSync(store.derivedPath(ID, LEDGER_SUFFIX)), true, 'and the rebuilt ledger is kept under the new suffix');
+});
 test('what follows the last boundary is read once after a restart, and marked complete', async t => {
   const { store, scans, file } = openStore(t);
   createTurnLedger({ store });

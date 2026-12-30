@@ -153,7 +153,7 @@ async function installation(t, afterConversation = () => {}) {
   // removal takes away, and the turn ledger's bare `through` watermark, a scan bookmark that moves
   // when a later read finds events a earlier one had not seen on disk yet.
   const files = dir => readdirSync(dir).sort().flatMap(name => { const path = join(dir, name); return statSync(path).isDirectory() ? files(path) : [path]; });
-  const record = path => path.endsWith('.turns') ? readFileSync(path, 'utf8').split('\n').filter(line => line && !/^\{"through":\d+\}$/.test(line)).join('\n') : readFileSync(path);
+  const record = path => /\.turns(?:-v\d+)?$/.test(path) ? readFileSync(path, 'utf8').split('\n').filter(line => line && !/^\{"through":\d+\}$/.test(line)).join('\n') : readFileSync(path);
   const store = () => { const snapshot = Object.fromEntries(files(stateDir).filter(path => relative(stateDir, path) !== 'terminal' && !relative(stateDir, path).startsWith('terminal/')).map(path => [relative(stateDir, path), record(path)])); return { ...snapshot, bindings: snapshot['bindings.json'] }; };
   return { ...w, data, stateDir, start, id, mirror, workspaceId: created.workspace.id, shellId: created.workspace.shellWorkspaceId, saved: structuredClone(first.raw), store, stored: store() };
 }

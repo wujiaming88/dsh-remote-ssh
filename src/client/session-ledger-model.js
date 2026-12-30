@@ -72,6 +72,31 @@ export function turnSignature(turns) {
   return latest;
 }
 
+// What the transcript's per-turn metadata reads: the loaded turns, with the
+// whole-Session ledger's token detail where the ledger has passed a turn's stop.
+// A history page can begin in the middle of a long ACP v2 turn, so the
+// `token_usage` calls loaded with it are not the whole turn's tokens; the
+// ledger is. The turn keeps its loaded status, initiator and wording — only the
+// token summary is replaced. A running turn keeps the live reducer's answer;
+// turns the ledger has not reached are left as loaded.
+export function transcriptTurns(state, ledger) {
+  const turns = state?.turns || {};
+  const lastSeq = ledger?.lastSeq;
+  if (!state?.hasEarlier || ledger?.status !== 'ready' || !Number.isSafeInteger(lastSeq) || lastSeq <= 0) return turns;
+  let changed = false;
+  const next = { ...turns };
+  for (const [scope, turn] of Object.entries(turns)) {
+    const record = ledger.turns?.[scope];
+    if (!record?.tokens || turn?.status === 'running' || !Number.isSafeInteger(record.endSeq) || record.endSeq > lastSeq) continue;
+    // A load that saw this turn end after the ledger's cut has a newer fact; keep it.
+    if (Number.isSafeInteger(turn?.endSeq) && turn.endSeq > lastSeq) continue;
+    if (turn.tokens === record.tokens) continue;
+    next[scope] = { ...turn, tokens: record.tokens };
+    changed = true;
+  }
+  return changed ? next : turns;
+}
+
 // What the running line is given. The browser holds one page of a long Session,
 // and a turn that began before that page has no start the page knows: the line
 // said the app's sentence with no time and no kind for the rest of such a turn
