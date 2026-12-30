@@ -250,6 +250,7 @@ const css = `
 .rssh-session-setup-advancedDialog .rssh-native-modal-body{max-height:min(68vh, 640px);overflow-y:auto}
 .rssh-session-setup-advancedDialog .rssh-native-modal-footer{justify-content:space-between}
 .rssh-session-setup-advancedBody{display:flex;flex-direction:column;gap:14px;min-width:0}
+.rssh-session-setup-advancedBody > .rssh-session-setup-tools{margin:0 -6px;padding-bottom:12px;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .rssh-session-setup-remote{display:flex;flex-direction:column;gap:8px}
 .rssh-session-setup-remoteList{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1)}
 .rssh-session-setup-remoteRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center}
@@ -297,6 +298,7 @@ export function SessionSetup({ backend, onSelected }) {
   const [resumePicking, setResumePicking] = React.useState(false);
   const controller = React.useRef(null), latest = React.useRef(onSelected); latest.current = onSelected;
   const remoteToken = React.useRef(0), currentType = React.useRef(form.type); currentType.current = form.type;
+  const advancedBodyRef = React.useRef(null);
   React.useLayoutEffect(() => {
     const selection = createSessionSelection({ request: api, changed: setStatus, selected: result => latest.current(result) });
     controller.current = selection;
@@ -322,7 +324,7 @@ export function SessionSetup({ backend, onSelected }) {
     return () => { alive = false; };
   }, [form.type, backend.sessionId]);
   React.useEffect(() => {
-    if (!remote.open || !form.type) return;
+    if (!advancedOpen || !remote.open || !form.type) return;
     const token = ++remoteToken.current;
     let alive = true;
     let watch = null;
@@ -346,9 +348,9 @@ export function SessionSetup({ backend, onSelected }) {
       }
     }).catch(error => { if (alive && token === remoteToken.current) setRemote(current => ({ ...current, loading: false, error })); });
     return () => { alive = false; watch?.abort(); };
-  }, [remote.open, form.type, backend.sessionId]);
+  }, [advancedOpen, remote.open, form.type, backend.sessionId]);
   React.useEffect(() => {
-    if (!agentStatus.open || !form.type) return;
+    if (!advancedOpen || !agentStatus.open || !form.type) return;
     let alive = true;
     let watch = null;
     setAgentStatus(current => ({ ...current, loading: true, error: null, liveError: null }));
@@ -366,7 +368,7 @@ export function SessionSetup({ backend, onSelected }) {
       }
     }).catch(error => { if (alive) setAgentStatus({ open: true, loading: false, result: null, error }); });
     return () => { alive = false; watch?.abort(); };
-  }, [agentStatus.open, form.type, backend.sessionId]);
+  }, [advancedOpen, agentStatus.open, form.type, backend.sessionId]);
   const disabled = status.busy || backend.archived === true;
   const clearError = () => { setError(''); setStatus(current => ({ ...current, error: null })); };
   const change = (key, value) => {
@@ -379,7 +381,12 @@ export function SessionSetup({ backend, onSelected }) {
       setSessionStatuses({});
       setConfirmation(false); setAcknowledged(false);
       setAdvancedOpen(false); setDirectoryDraft(''); setResumePicking(false);
-    } else setForm(current => ({ ...current, [key]: value, ...(key !== 'confirmBypass' ? { confirmBypass: false } : {}), ...(key === 'permission' ? { modeId: '' } : {}) }));
+    } else {
+      // A confirmed Bypass risk acknowledgement belongs to that permission choice. Changing the model,
+      // thinking level or an advanced field must keep it; only switching the permission itself clears it
+      // (and changing the Agent starts the form over through sessionFormForAgent).
+      setForm(current => ({ ...current, [key]: value, ...(key === 'permission' ? { confirmBypass: false, modeId: '' } : {}) }));
+    }
     clearError();
   };
   const choosePermission = value => {
@@ -469,8 +476,10 @@ export function SessionSetup({ backend, onSelected }) {
       ...(current.open ? { sessions: [], supported: false, reason: 'none', nextCursor: null, live: false, liveReason: '', liveError: null } : {}) }));
   };
   function pickRemote() {
-    setResumePicking(true); setAdvancedOpen(false);
+    setResumePicking(true);
     setRemote(current => current.open ? { ...current, error: null, pendingDelete: null } : { ...EMPTY_REMOTE, open: true });
+    // The remote list sits at the top of the advanced dialog; bring it into view when chosen from the resume field.
+    if (advancedBodyRef.current) advancedBodyRef.current.scrollTop = 0;
   }
   const toggleAgentStatus = () => setAgentStatus(current => ({ ...current, open: !current.open, result: current.open ? null : current.result, error: null, liveError: null }));
   async function loadMoreRemote() {
@@ -507,7 +516,6 @@ export function SessionSetup({ backend, onSelected }) {
       setResumePicking(false);
       remoteToken.current++;
       setRemote(EMPTY_REMOTE);
-      setAdvancedOpen(true);
     }
   };
   async function querySessionStatus(session) {
@@ -626,38 +634,6 @@ export function SessionSetup({ backend, onSelected }) {
           h('span', { className: 'rssh-session-setup-advancedTitle' }, t('session.setup.advanced')),
           h('span', { className: 'rssh-session-setup-advancedSummary' }, advancedSummary),
           h(NativeIcon, { name: 'chevron-right', size: 14 })) : null,
-        form.type ? h('div', { className: 'rssh-session-setup-tools' },
-          h('div', { className: 'rssh-session-setup-secondary' },
-            h(ui.Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'rssh-session-setup-secondaryButton', disabled,
-              'aria-expanded': remote.open, onClick: toggleRemote },
-              h(NativeIcon, { name: 'queue-outline', size: 14 }), t('session.setup.remoteSessions')),
-            (features.providers || features.authStatus || features.quota)
-              ? h(ui.Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'rssh-session-setup-secondaryButton', disabled,
-                'aria-expanded': agentStatus.open, onClick: toggleAgentStatus },
-                h(NativeIcon, { name: 'usage', size: 14 }), t('session.setup.agentStatus')) : null)) : null,
-        form.type && remote.open ? h('div', { className: 'rssh-session-setup-remote' },
-          h('div', { className: 'rssh-session-setup-remoteList' },
-            remote.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLoading')) : null,
-            remote.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, remoteErrorText(remote.error)) : null,
-            !remote.loading && !remote.error && !remote.supported ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteUnsupported')) : null,
-            !remote.loading && !remote.error && remote.supported && remote.sessions.length === 0 ? h('div', { className: 'rssh-session-setup-note' }, t('session.setup.remoteEmpty')) : null,
-            remote.sessions.map(session => h('div', { className: 'rssh-session-setup-remoteRow', key: session.sessionId },
-              h('span', { className: 'rssh-session-setup-remoteTitle', title: String(session.sessionId) }, String(session.title || session.sessionId)),
-              h('span', { className: 'rssh-session-setup-remoteMeta' }, [session.cwd, session.updatedAt].filter(Boolean).join(' · ')),
-              h('div', { className: 'rssh-session-setup-remoteActions' },
-                features.resume ? h('button', { type: 'button', className: 'rssh-session-setup-remoteAction', disabled, onClick: () => openRemote(session) }, t('session.setup.remoteOpen')) : null,
-                features.status ? h('button', { type: 'button', className: 'rssh-session-setup-remoteAction', disabled: disabled || remote.loading || sessionStatuses[session.sessionId]?.loading, onClick: () => querySessionStatus(session) }, t('session.setup.remoteStatus')) : null,
-                features.delete ? h('button', { type: 'button', className: 'rssh-session-setup-remoteDelete', disabled: disabled || remote.loading, onClick: () => deleteRemote(session) },
-                  remote.pendingDelete === session.sessionId ? t('session.setup.remoteConfirmDelete') : t('session.setup.remoteDelete')) : null),
-              sessionStatuses[session.sessionId] ? h('span', { className: 'rssh-session-setup-remoteStatus', role: 'status' }, sessionStatusText(sessionStatuses[session.sessionId])) : null)),
-            remote.live ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLive')) : null,
-            remote.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.remoteLiveError')) : null,
-            remote.nextCursor && remote.supported ? h('button', { type: 'button', className: 'rssh-session-setup-remoteMore', disabled: disabled || remote.loading, onClick: loadMoreRemote }, t('session.setup.remoteMore')) : null)) : null,
-        form.type && agentStatus.open && (features.providers || features.authStatus || features.quota) ? h('div', { className: 'rssh-session-setup-agentStatusBox' },
-          agentStatus.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.agentStatusLoading'))
-            : agentStatus.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, formatError(agentStatus.error))
-              : agentStatus.result ? h(React.Fragment, null, agentStatusRows(agentStatus.result),
-                agentStatus.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.agentStatusLiveError')) : null) : null) : null,
         backend.archived ? h('div', { role: 'status', className: 'rssh-flow-warning' }, t('session.setup.archived')) : null,
         errorBlock,
         h('div', { className: 'rssh-session-setup-actions' },
@@ -670,11 +646,43 @@ export function SessionSetup({ backend, onSelected }) {
         footer: h(React.Fragment, null,
           h(ui.Button, { type: 'button', variant: 'ghost', disabled: status.busy || advancedCount === 0, onClick: resetAdvanced }, t('session.setup.advancedReset')),
           h(ui.Button, { type: 'button', variant: 'primary', onClick: () => setAdvancedOpen(false) }, t('session.setup.advancedDone'))) },
-        h('div', { className: 'rssh-session-setup-advancedBody' },
+        h('div', { className: 'rssh-session-setup-advancedBody', ref: advancedBodyRef },
           errorBlock,
           preview.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.previewLoading')) : null,
           advancedNotice,
           advancedNone,
+          form.type ? h('div', { className: 'rssh-session-setup-tools' },
+            h('div', { className: 'rssh-session-setup-secondary' },
+              h(ui.Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'rssh-session-setup-secondaryButton', disabled,
+                'aria-expanded': remote.open, onClick: toggleRemote },
+                h(NativeIcon, { name: 'queue-outline', size: 14 }), t('session.setup.remoteSessions')),
+              (features.providers || features.authStatus || features.quota)
+                ? h(ui.Button, { type: 'button', size: 'sm', variant: 'ghost', className: 'rssh-session-setup-secondaryButton', disabled,
+                  'aria-expanded': agentStatus.open, onClick: toggleAgentStatus },
+                  h(NativeIcon, { name: 'usage', size: 14 }), t('session.setup.agentStatus')) : null)) : null,
+          form.type && remote.open ? h('div', { className: 'rssh-session-setup-remote' },
+            h('div', { className: 'rssh-session-setup-remoteList' },
+              remote.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLoading')) : null,
+              remote.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, remoteErrorText(remote.error)) : null,
+              !remote.loading && !remote.error && !remote.supported ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteUnsupported')) : null,
+              !remote.loading && !remote.error && remote.supported && remote.sessions.length === 0 ? h('div', { className: 'rssh-session-setup-note' }, t('session.setup.remoteEmpty')) : null,
+              remote.sessions.map(session => h('div', { className: 'rssh-session-setup-remoteRow', key: session.sessionId },
+                h('span', { className: 'rssh-session-setup-remoteTitle', title: String(session.sessionId) }, String(session.title || session.sessionId)),
+                h('span', { className: 'rssh-session-setup-remoteMeta' }, [session.cwd, session.updatedAt].filter(Boolean).join(' · ')),
+                h('div', { className: 'rssh-session-setup-remoteActions' },
+                  features.resume ? h('button', { type: 'button', className: 'rssh-session-setup-remoteAction', disabled, onClick: () => openRemote(session) }, t('session.setup.remoteOpen')) : null,
+                  features.status ? h('button', { type: 'button', className: 'rssh-session-setup-remoteAction', disabled: disabled || remote.loading || sessionStatuses[session.sessionId]?.loading, onClick: () => querySessionStatus(session) }, t('session.setup.remoteStatus')) : null,
+                  features.delete ? h('button', { type: 'button', className: 'rssh-session-setup-remoteDelete', disabled: disabled || remote.loading, onClick: () => deleteRemote(session) },
+                    remote.pendingDelete === session.sessionId ? t('session.setup.remoteConfirmDelete') : t('session.setup.remoteDelete')) : null),
+                sessionStatuses[session.sessionId] ? h('span', { className: 'rssh-session-setup-remoteStatus', role: 'status' }, sessionStatusText(sessionStatuses[session.sessionId])) : null)),
+              remote.live ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.remoteLive')) : null,
+              remote.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.remoteLiveError')) : null,
+              remote.nextCursor && remote.supported ? h('button', { type: 'button', className: 'rssh-session-setup-remoteMore', disabled: disabled || remote.loading, onClick: loadMoreRemote }, t('session.setup.remoteMore')) : null)) : null,
+          form.type && agentStatus.open && (features.providers || features.authStatus || features.quota) ? h('div', { className: 'rssh-session-setup-agentStatusBox' },
+            agentStatus.loading ? h('div', { className: 'rssh-session-setup-note', role: 'status' }, t('session.setup.agentStatusLoading'))
+              : agentStatus.error ? h('div', { role: 'alert', className: 'rssh-flow-error' }, formatError(agentStatus.error))
+                : agentStatus.result ? h(React.Fragment, null, agentStatusRows(agentStatus.result),
+                  agentStatus.liveError ? h('div', { className: 'rssh-session-setup-note', role: 'alert' }, t('session.setup.agentStatusLiveError')) : null) : null) : null,
           ...advancedFields)),
       h(ui.Modal, { open: confirmation, onClose: cancelConfirmation,
         title: t('session.setup.riskTitle', { mode: t(permissionMessageKey(form.type, 'bypass')) }),

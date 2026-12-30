@@ -129,7 +129,7 @@ test('Opening failure retains the created identity for explicit retry', async ()
 test('Setup UI stays localized and accessible and cannot mount the runtime before selection', () => {
   const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
   parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
-  assert.match(source, /type: ''/); assert.match(source, /key !== 'confirmBypass' \? \{ confirmBypass: false \}/);
+  assert.match(source, /type: ''/); assert.match(source, /key === 'permission' \? \{ confirmBypass: false, modeId: '' \}/);
   assert.match(source, /h\(Select,/); assert.match(source, /h\(ui\.Modal,/); assert.match(source, /h\(ui\.Checkbox,/);
   // The trigger of the Agent choice carries the chosen Agent's own mark, where a generic icon once stood; each row of its menu carries its Agent's.
   assert.match(source, /icon: form\.type \? h\(AgentMark, \{ agent: form\.type \}\) : h\(NativeIcon, \{ name: 'agent-preset-outline', size: 16 \}\)/); assert.match(source, /icon: h\(AgentMark, \{ agent: id \}\)/); assert.match(source, /name: 'permission'/);
