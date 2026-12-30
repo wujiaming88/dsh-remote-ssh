@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {transcriptEntries,transcriptPolicy,processGroupPresentation} from '../src/client/transcript-model.js';
 import {settledTurnSummaries,settledTurnPresentation,turnSummaryText,processFocusProtection,processRunOpen} from '../src/client/turn-summary-model.js';
+import {initialState,reduceEvent} from '../src/client/events.js';
 
 const scope=(session='root',turn='turn')=>JSON.stringify([session,turn]);
 const processKey=(session='root',turn='turn',first='first')=>`process:${scope(session,turn)}:item:${first}`;
@@ -313,4 +314,52 @@ test('presentation ignores process groups from other scopes and stale keys witho
   const manual=freeze({[processKey('child')]:{open:true},[processKey()]:{open:false}});
   assert.deepEqual(settledTurnPresentation(summary,[...entries,other],policy,manual,undefined),{open:false,collapsible:true,pin:false});
   assert.deepEqual(settledTurnPresentation({...summary,processKeys:['gone']},entries,policy,manual,undefined,true),{open:false,collapsible:false,pin:false});
+});
+
+test('a completed Turn still owns its summary at its process after a Session state update', () => {
+  const ev=(seq,patch)=>({generation:'g',seq,sessionId:'root',...patch});
+  let state=initialState();
+  for(const e of [
+    ev(1,{type:'user_message',requestId:'r1',text:'one',turnId:'t1'}),
+    ev(2,{type:'turn_start',turnId:'t1'}),
+    ev(3,{type:'state',state:'running',turnId:'t1'}),
+    ev(4,{type:'thought',text:'think one',turnId:'t1',messageId:'m1'}),
+    ev(5,{type:'text',text:'answer one',turnId:'t1',messageId:'m2'}),
+    ev(6,{type:'state',state:'idle',stopReason:'end_turn',turnId:'t1'}),
+    ev(7,{type:'stop',stopReason:'end_turn',busy:false,turnId:'t1'}),
+    ev(8,{type:'user_message',requestId:'r2',text:'two',turnId:'t2'}),
+    ev(9,{type:'turn_start',turnId:'t2'}),
+    ev(10,{type:'state',state:'running',turnId:'t2'}),
+    ev(11,{type:'thought',text:'think two',turnId:'t2',messageId:'m3'}),
+    ev(12,{type:'text',text:'answer two',turnId:'t2',messageId:'m4'}),
+    ev(13,{type:'state',state:'idle',stopReason:'end_turn',turnId:'t2'}),
+    ev(14,{type:'stop',stopReason:'end_turn',busy:false,turnId:'t2'}),
+  ]) state=reduceEvent(state,e);
+  const entries=transcriptEntries(state.items,{turns:state.turns});
+  assert.equal(entries.some(entry=>entry.item?.type==='state'),false,'the normal idle state is not a transcript row');
+  const summary=settledTurnSummaries(entries,state.turns,'root').get(JSON.stringify(['root','t2']));
+  assert.ok(summary && summary.processKeys.length===1);
+  assert.match(summary.ownerKey,/^process:/,'the summary anchors to this Turn’s process, not to an old state item');
+  assert.equal(entries.some(entry=>entry.kind==='process'&&entry.key===summary.ownerKey),true);
+});
+
+test('a status-only Turn keeps its error state as the summary anchor', () => {
+  const entries=transcriptEntries([
+    item('user','user',{seq:1}),
+    item('state','state',{seq:2,state:'idle',stopReason:'error',error:'boom'}),
+  ],{turns});
+  const summary=settledTurnSummaries(entries,turns,'root').get(scope());
+  assert.equal(summary.ownerKey,'state');
+  assert.equal(summary.afterOwner,false);
+});
+
+test('a visible error state before the reply does not anchor the summary ahead of the reply', () => {
+  const entries=transcriptEntries([
+    item('user','user',{seq:1}),
+    item('state','state',{seq:2,state:'idle',stopReason:'error',error:'boom'}),
+    item('assistant','reply',{seq:3,text:'partial'}),
+  ],{turns});
+  const summary=settledTurnSummaries(entries,turns,'root').get(scope());
+  assert.equal(summary.ownerKey,'reply');
+  assert.equal(entries.some(entry=>entry.item?.key==='state'),true);
 });

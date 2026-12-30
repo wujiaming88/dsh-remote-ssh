@@ -438,8 +438,14 @@ function reduceReplayEvent(previous, event, context) {
     case 'state': {
       const value = typeof event.state === 'object' ? event.state?.state : event.state;
       const running = ['running', 'working', 'requires_action', 'requires-action'].includes(value) ? true : ['idle', 'unknown'].includes(value) ? false : state.running;
-      const stateItems = upsert(value === 'idle' ? finishThoughts(items,event) : items, item => item.type === 'state' && item.sessionId === event.sessionId,
-        item => ({ ...event, key: item?.key || key, type: 'state' }));
+      const finished = value === 'idle' ? finishThoughts(items,event) : items;
+      // A state is the Session's latest status, not one status per Turn. Keep one
+      // item, but move it to this event's position with this event's key: keeping
+      // the first state's key and slot made the latest completed Turn's summary
+      // anchor to an old position and hid its process before the Turn itself.
+      const previous = finished.find(item => item.type === 'state' && item.sessionId === event.sessionId);
+      const stateItems = [...previous ? finished.filter(item => item !== previous) : finished, { ...event, key, type: 'state' }];
+      if(previous && context)context.toolIndices=null;
       // Codex's ACP v2 child sessions report their own running/idle state as a `state_update`
       // with the child's sessionId, while announcing the child with `subagent_update`. Carry
       // that state into the matching sub-agent; without it a finished child stays 'running'.

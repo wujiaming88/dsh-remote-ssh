@@ -16,6 +16,10 @@ test('empty text and transient idle state do not create visible message shells',
   assert.equal(visibleTranscriptItem(item('assistant','a',{text:' \n'})),false);
   assert.equal(visibleTranscriptItem(item('thought','a',{text:''})),false);
   assert.equal(visibleTranscriptItem(item('state','a',{state:'idle'})),false);
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'end_turn'})),false,'a normal completion is the Turn summary, not another row');
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'completed'})),false);
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'cancelled'})),true);
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'error'})),true);
   assert.equal(visibleTranscriptItem(item('state','a',{state:'error',error:'failed'})),true);
   assert.equal(visibleTranscriptItem(item('native_event','a',{event:{type:'update',detail:{unknown:true}}})),true);
 });
