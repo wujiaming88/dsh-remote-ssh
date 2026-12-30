@@ -1,6 +1,7 @@
 /* The overview page (src/client/furnace.js). Its colours are the app's own theme variables, so that it follows the
    light and dark theme as the rest of the interface does; the only colours of its own are the five that tell the
-   Agents apart in the chart, lighter on a dark theme. Nothing moves: no transition is needed to read a figure.
+   Agents apart in the chart, lighter on a dark theme. Figures do not move; only the transient pending pill sweeps,
+   and that sweep stops under reduced motion.
 
    Type: the page reads at the app's content size; a figure is set a little larger and always in tabular numerals; a
    label, a note or a unit is one step smaller and one step paler. Space: 4px steps, sections a full 28px apart. */
@@ -52,6 +53,19 @@ body[data-ds-dark-theme] .rssh-furnace {
 .rssh-furnace-range button[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); font-weight: 600; }
 .rssh-furnace-range button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, currentColor); outline-offset: -2px; }
 .rssh-furnace-updated { font-size: var(--dsw-font-xxs-12, 12px); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+/* Pending records: a compact status pill beside the figures it qualifies. The spinner and the low-contrast sweep say
+   the count is still changing without showing a percentage the Host never reported. */
+.rssh-furnace-pending { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 26px; padding: 3px 11px 3px 9px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--fx-shadow); color: var(--dsw-alias-label-secondary); font-size: var(--dsw-font-xxs-12, 12px); line-height: 1.5; white-space: nowrap; }
+.rssh-furnace-pending::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 28%, color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent) 50%, transparent 72%); transform: translateX(-100%); animation: rssh-furnace-pending-sweep 2.4s ease-in-out infinite; }
+.rssh-furnace-pending > * { position: relative; z-index: 1; }
+.rssh-furnace-pending-mark { display: inline-flex; align-items: center; flex: none; }
+.rssh-furnace-pending-body { min-width: 0; }
+.rssh-furnace-pending-label { white-space: nowrap; }
+.rssh-furnace-pending-count { color: var(--dsw-alias-label-primary); font-weight: 650; font-variant-numeric: tabular-nums; }
+.rssh-furnace-pending-separator, .rssh-furnace-pending-excluded { color: var(--dsw-alias-label-tertiary); }
+@keyframes rssh-furnace-pending-sweep { 0% { transform: translateX(-100%); } 60%, to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .rssh-furnace-pending::after { display: none; animation: none; } }
+@media (max-width: 640px) { .rssh-furnace-pending { white-space: normal; } .rssh-furnace-pending-label { white-space: normal; } }
 
 .rssh-furnace-section h2 { font-size: 16px; font-weight: 650; margin: 0 0 14px; letter-spacing: -.005em; color: var(--dsw-alias-label-primary); }
 .rssh-fx-subtitle { font-size: 13px; font-weight: 600; margin: 0; letter-spacing: .02em; }
