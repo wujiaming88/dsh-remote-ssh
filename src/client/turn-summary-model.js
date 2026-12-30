@@ -40,7 +40,11 @@ export function settledTurnSummaries(entries,turns,rootSessionId) {
     if(group.child)continue;
     const turn=turns instanceof Map?turns.get(scope):Object.hasOwn(turns||{},scope)?turns[scope]:undefined;
     if(!turn||!SETTLED_STATUSES.has(turn.status))continue;
-    const owner=group.entries.find(entry=>entry.kind!=='item'||entry.item?.type!=='user');
+    // Anchor the summary to process or reply content, not to a status item: a
+    // Session-level state can arrive after the user input but is not the Turn's
+    // first visible work. Keep a status-only Turn anchored to that status.
+    const owner=group.entries.find(entry=>entry.kind!=='item'||!['user','state'].includes(entry.item?.type))
+      ||group.entries.find(entry=>entry.kind!=='item'||entry.item?.type!=='user');
     const fallback=group.entries.at(-1);
     let seenProcess=false,interleaved=false;
     for(const entry of group.entries){

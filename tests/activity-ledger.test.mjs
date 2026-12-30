@@ -57,11 +57,25 @@ test('one line per event of the kinds that matter, with no content: no thought, 
   for (const type of ['user_message', 'text', 'thought', 'title']) assert.equal(projectActivity(event(11, type, { text: 'x' })), null, type + ' is not kept');
   assert.equal(projectActivity({ type: 'tool_call' }), null, 'an event without a sequence is not kept');
   assert.equal(projectActivity(null), null);
-  assert.deepEqual([...ACTIVITY_TYPES].sort(), ['error', 'permission', 'permission_resolved', 'stop', 'tool_call', 'turn_start', 'usage']);
+  assert.deepEqual([...ACTIVITY_TYPES].sort(), ['error', 'permission', 'permission_resolved', 'stop', 'token_usage', 'tool_call', 'turn_start', 'usage']);
+  assert.equal(ACTIVITY_SUFFIX, 'activity-v2', 'the versioned file leaves an older projection without ACP v2 token calls unread');
   assert.deepEqual(projectActivity(event(13, 'usage', { usage: { used: 1200, size: 200000 } })), { type: 'usage', seq: 13, ts: 1_700_000_013_000, used: 1200, size: 200000 });
   assert.equal(projectActivity(event(14, 'usage', { usage: {} })), null, 'a reading with no number is nothing');
   const long = projectActivity(event(12, 'tool_call', { title: 'x'.repeat(200), name: 'ignored' }));
   assert.equal(long.title.length, 80, 'a title is cut short');
+});
+
+test('an ACP v2 token_usage call keeps numeric counters only, with cached input subtracted from inputTokens', () => {
+  const projected = projectActivity(event(20, 'token_usage', { turnId: 't1', model: 'm', usage: {
+    totalTokens: 150, inputTokens: 120, outputTokens: 30, cachedReadTokens: 100, cachedWriteTokens: 0 } }));
+  assert.deepEqual(projected, { type: 'token_usage', seq: 20, ts: 1_700_000_020_000, turnId: 't1',
+    usage: { input: 20, output: 30, cachedRead: 100, cachedWrite: 0 } });
+  assert.deepEqual(projectActivity(event(21, 'token_usage', { usage: { inputTokens: 10, outputTokens: 2 } })).usage,
+    { input: null, output: 2, cachedRead: null, cachedWrite: null }, 'missing cache counters leave uncached input unknown, but reported output is kept');
+  assert.equal(projectActivity(event(22, 'token_usage', { usage: {} })), null, 'no counter is nothing');
+  assert.equal(projectActivity(event(23, 'token_usage', { usage: { totalTokens: 5 } })), null, 'a total alone names no input or output part');
+  assert.equal(projectActivity(event(24, 'token_usage', { usage: { inputTokens: 1, outputTokens: 1, cachedReadTokens: 2, cachedWriteTokens: 0 } })).usage.input, null,
+    'cached input larger than inputTokens is not turned into a negative uncached input');
 });
 
 test('tokens are read by each Agent\'s own names, and nothing is made where none was reported', () => {

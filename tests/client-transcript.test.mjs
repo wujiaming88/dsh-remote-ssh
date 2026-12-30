@@ -16,6 +16,10 @@ test('empty text and transient idle state do not create visible message shells',
   assert.equal(visibleTranscriptItem(item('assistant','a',{text:' \n'})),false);
   assert.equal(visibleTranscriptItem(item('thought','a',{text:''})),false);
   assert.equal(visibleTranscriptItem(item('state','a',{state:'idle'})),false);
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'end_turn'})),false,'a normal completion is the Turn summary, not another row');
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'completed'})),false);
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'cancelled'})),true);
+  assert.equal(visibleTranscriptItem(item('state','a',{state:'idle',stopReason:'error'})),true);
   assert.equal(visibleTranscriptItem(item('state','a',{state:'error',error:'failed'})),true);
   assert.equal(visibleTranscriptItem(item('native_event','a',{event:{type:'update',detail:{unknown:true}}})),true);
 });
@@ -28,6 +32,13 @@ test('one process item still receives the completed-turn fold policy',()=>{
     assert.equal(processGroupOpen(group,transcriptPolicy({transcriptView:'verbose'})),true);
     assert.equal(processGroupOpen(group,transcriptPolicy({transcriptView:'standard'}),true),true);
   }
+});
+test('a compaction joins the process run around it instead of standing as a row of its own',()=>{
+  const items=[item('tool','read',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call'}}),
+    item('compaction','compact',{compactionId:'c',status:'completed'}),
+    item('tool','run',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call2'}}),item('assistant','after',{text:'After',seq:9})];
+  const entries=transcriptEntries(items,{turns:closed});
+  assert.deepEqual(entryShape(entries),['process:[read,compact,run]','after']);
 });
 test('accepted native presentation preferences cover all modes without old aliases',()=>{
   assert.equal(transcriptPolicy({transcriptView:'compact'}).showProcessSummary,false);

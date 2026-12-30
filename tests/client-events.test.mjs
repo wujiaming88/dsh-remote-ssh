@@ -444,6 +444,21 @@ test('completed compactions are counted once per id',()=>{
   assert.equal(usageRollup({}).compactions,0);
 });
 
+test('a state update moves to its current position and takes the new event key',()=>{
+  let state=reduceEvent(initialState(),event(1,{type:'state',state:'running',turnId:'t1'}));
+  state=reduceEvent(state,event(2,{type:'user_message',text:'one',turnId:'t1'}));
+  state=reduceEvent(state,event(3,{type:'state',state:'idle',stopReason:'end_turn',turnId:'t1'}));
+  assert.deepEqual(state.items.map(item=>item.type),['user','state']);
+  assert.equal(state.items.at(-1).key,'g1:3','the state uses the event position that just arrived');
+  state=reduceEvent(state,event(4,{type:'user_message',text:'two',turnId:'t2'}));
+  state=reduceEvent(state,event(5,{type:'state',state:'running',turnId:'t2'}));
+  const states=state.items.filter(item=>item.type==='state');
+  assert.equal(states.length,1,'one latest status per Session');
+  assert.equal(states[0].turnId,'t2');
+  assert.equal(states[0].key,'g1:5');
+  assert.equal(state.items.at(-1),states[0]);
+});
+
 test('a Session that runs because the Agent began a turn is running, but no turn of the person’s is: how such a turn ends is drawn in words',()=>{
   const agent={status:'running',startSeq:1,startedAt:1,initiator:'agent'},scope=JSON.stringify(['root','agent']);
   assert.equal(personTurnRunning({running:false,turns:{[scope]:agent}}),false,'nothing runs');

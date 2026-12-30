@@ -1,5 +1,5 @@
 import {acpNormalizeExit} from './presentation.js';
-const PROCESS_TYPES = new Set(['thought','tool','plan','subagent','terminal_event']);
+const PROCESS_TYPES = new Set(['thought','tool','plan','subagent','terminal_event','compaction']);
 const processValue = item => item?.type === 'tool' ? item.tool : item?.type === 'subagent' ? item.subagent : item;
 export function transcriptScope(item) {
   const value = processValue(item);
@@ -20,7 +20,13 @@ export function visibleTranscriptItem(item) {
   if (item.type==='user'&&['queued','cancelled'].includes(item.delivery)) return false;
   if (item.type==='system'&&item.submitted===false&&item.stopReason==='cancelled') return false;
   if (['assistant','thought'].includes(item.type)) return !!String(item.text || '').trim();
-  if (item.type === 'state' && !item.error && !item.errorMessage && !item.stopReason) return false;
+  if (item.type === 'state') {
+    if (item.error || item.errorMessage) return true;
+    if (!item.stopReason) return false;
+    // A normally completed idle status is not a transcript row; the Turn summary
+    // and reply already say it. Keep failed or stopped states as rows.
+    return !['end_turn', 'completed'].includes(String(item.stopReason));
+  }
   if (item.type === 'native_event' && ['title','lifecycle'].includes(item.event?.type)) return false;
   return true;
 }

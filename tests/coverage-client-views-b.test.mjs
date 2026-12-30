@@ -282,27 +282,30 @@ if (!installed || !uiDeps) {
     await view.unmount();
   });
 
-  test('a compaction is summarised from its text blocks, its own text, its error or its status, in that order, and marked running or failed', async () => {
+  test('a compaction is summarised by its state — running, stopped, failed or landed — and never by its raw status', async () => {
     const item = { type: 'compaction', key: 'c', status: 'in_progress', summary: [{ type: 'text', text: 'kept ' }, { type: 'other' }, { type: 'text', text: 'the plan' }] };
     const view = await mount(h(cards.AcpCompactionCard, { item, t, labels }));
     let card = section(view);
     assert.equal(textContent('.rssh-flow-title', card), t('acp.compaction'));
-    assert.equal(summarised(card), 'kept the plan', 'only the text blocks, joined');
+    assert.equal(summarised(card), t('flow.compacting'), 'the running state, not the raw status');
     assert.ok(card.hasAttribute('data-running')); assert.equal(announced(card), t('acp.running'));
     await open(view);
-    assert.equal(textContent('.rssh-native-markdown', card), 'kept the plan');
+    assert.equal(textContent('.rssh-native-markdown', card), 'kept the plan', 'the summary text itself stays in the opened body');
 
     const variants = [
-      [{ summaryText: 'own words', status: 'done' }, 'own words', false, false],
-      [{ error: 'compaction failed' }, 'compaction failed', false, true],
-      [{ status: 'failed' }, 'failed', false, true],
-      [{ status: 'started' }, 'started', true, false],
-      [{ summary: 'a plain string' }, '', false, false],
-      [{}, '', false, false],
+      [{ summaryText: 'own words', status: 'done' }, t('acp.compactionDone'), t('acp.compactionLanded'), false, false],
+      [{ summaryText: 'own words', status: 'completed' }, t('acp.compactionDone'), t('acp.compactionLanded'), false, false],
+      [{ error: 'compaction failed' }, t('acp.compaction'), 'compaction failed', false, true],
+      [{ status: 'failed' }, t('acp.compaction'), t('acp.toolFailed'), false, true],
+      [{ status: 'started' }, t('acp.compaction'), t('flow.compacting'), true, false],
+      [{ status: 'cancelled' }, t('acp.compaction'), t('acp.compactionStopped'), false, false],
+      [{ summary: 'a plain string' }, t('acp.compaction'), '', false, false],
+      [{}, t('acp.compaction'), '', false, false],
     ];
-    for (const [change, summary, running, failed] of variants) {
+    for (const [change, title, summary, running, failed] of variants) {
       await view.rerender(h(cards.AcpCompactionCard, { item: { type: 'compaction', key: 'c', ...change }, t, labels }));
       card = section(view);
+      assert.equal(textContent('.rssh-flow-title', card), title, JSON.stringify(change));
       assert.equal(summarised(card), summary, JSON.stringify(change));
       assert.equal(card.hasAttribute('data-running'), running); assert.equal(card.hasAttribute('data-failed'), failed);
       assert.equal(announced(card), failed ? t('acp.toolFailed') : running ? t('acp.running') : '');
@@ -358,7 +361,7 @@ if (!installed || !uiDeps) {
     const children = $('.rssh-flow-children', view.container);
     assert.equal(children.childElementCount, 16, 'every type of nested item draws its card; a thought and a text message each bring their raw-details disclosure beside them');
     const titles = [...texts('.rssh-flow-title', children), ...texts('.rssh-native-tool-title', children)];
-    for (const title of ['Read a.ts', 'Sub', t('acp.state'), t('acp.plan'), t('acp.sessionMessage'), t('acp.terminalEvent'), t('acp.nativeEventFallback'), t('acp.compaction')]) assert.ok(titles.includes(title), 'a nested ' + title);
+    for (const title of ['Read a.ts', 'Sub', t('acp.state'), t('acp.plan'), t('acp.sessionMessage'), t('acp.terminalEvent'), t('acp.nativeEventFallback'), t('acp.compactionDone')]) assert.ok(titles.includes(title), 'a nested ' + title);
     assert.equal(texts('.rssh-flow-raw summary', children).filter(text => text === t('acp.sourceFallback')).length, 1, 'only the item that lost its source says so');
     assert.equal(textContent('summary', $('.rssh-tool-flow', children).nextElementSibling), t('acp.sourceFallback'), 'and that is the first item');
     assert.equal(textContent('.rssh-thought-title', children), t('acp.thought')); assert.ok($('.rssh-thought', children).hasAttribute('data-running'), 'the last thought of a running turn is streaming');

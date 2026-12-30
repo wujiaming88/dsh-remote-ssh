@@ -404,6 +404,27 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('a compaction is a row inside the process group around it, and its live heading is not mistaken for a running tool', async () => {
+    const compaction = (status, extra = {}) => item('compaction', 'c1', { seq: 4, compactionId: 'c1', status, ...extra });
+    const page = await openTranscript({ items: [question(), doneTool('k1', 3), compaction('in_progress')], turns: running, running: true });
+    try {
+      assert.equal(groupsOf(page).length, 1, 'the compaction does not split the process run');
+      const group = groupsOf(page)[0], heading = headingOf(group);
+      assert.equal(wordsOf(heading), '执行了命令，正在思考下一步', 'no tool runs while only a compaction runs');
+      await clickOn(heading); await settle();
+      const compactionSection = () => [...bodyOf(group).querySelectorAll('section.rssh-flow')]
+        .find(node => [t('acp.compaction'), t('acp.compactionDone')].includes(node.querySelector('.rssh-flow-title')?.textContent));
+      assert.equal(text(compactionSection().querySelector('.rssh-flow-summary')), t('flow.compacting'));
+      assert.equal(text(compactionSection().querySelector('.rssh-flow-status')), t('acp.running'));
+      await page.rerender(Transcript, transcriptProps([question(), doneTool('k1', 3), compaction('completed', { summary: [{ type: 'text', text: 'Earlier work' }] })], running, true)); await settle();
+      const done = compactionSection();
+      assert.equal(done.querySelector('.rssh-flow-title').textContent, t('acp.compactionDone'));
+      assert.equal(done.querySelector('.rssh-flow-summary').textContent, t('acp.compactionLanded'));
+      assert.equal(done.querySelector('.rssh-flow-status, .rssh-flow-failure'), null, 'no raw status word, and no running or failed mark');
+      assert.doesNotMatch(done.textContent, /completed/);
+    } finally { await page.unmount(); }
+  });
+
   test('a group follows only what the person chose while its turn runs: opened, it stays open and follows its new rows until they leave the foot; closed, it stays closed', async () => {
     const page = await openTranscript({ items: [question(), thought('t1', 2), liveTool('k1', 3)], turns: running, running: true });
     try {

@@ -309,7 +309,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     const activity=processCategoryPresentation(entry,t,built.map);
     // While the group's Turn runs, its heading follows the app's live wording: an active tool names
     // its activity, otherwise the completed work is followed by the app's thinking-next phrase.
-    const activeKind=groupLive&&current&&current.type!=='thought'?processItemActivity(current)||'tools':null;
+    const activeKind=groupLive&&current&&current.type!=='thought'&&current.type!=='compaction'?processItemActivity(current)||'tools':null;
     const activityCounts=processActivityCounts(entry,built.map);
     const nextTitle=activityCounts.length&&activityCounts[0].kind!=='context'?t('flow.stepProcess.thinkingNext',{title:activity.title}):t('flow.stepProcess.thinking');
     const title=policy.showProcessSummary?(groupLive?(activeKind?t(`flow.stepProcess.${activeKind}`):nextTitle):activity.title):t('flow.process');

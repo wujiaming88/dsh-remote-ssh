@@ -750,6 +750,19 @@ export function createFurnacePage(ctx) {
     if (!visible && !snapshot) return null;
     const switching = snapshot ? snapshot.range !== range : false;
     const counts = snapshot ? { running: snapshot.running.length, online: snapshot.hosts.filter(host => hostStanding(host, held.current[host.id]) === 'online').length } : null;
+    // While records are still being read, say so beside the figures they qualify,
+    // not as a stray paragraph above the first section. The pill is a status, not a
+    // control: the full sentence stays available through title and the accessible name.
+    const pending = snapshot?.pending ? h('span', {
+      className: 'rssh-furnace-pending', role: 'status',
+      title: t('furnace.pendingReading', { n: snapshot.pending }),
+      'aria-label': t('furnace.pendingReading', { n: snapshot.pending }),
+    },
+      h('span', { className: 'rssh-furnace-pending-mark', 'aria-hidden': true }, h(ui.StateDot, { state: 'ongoing', size: 12 })),
+      h('span', { className: 'rssh-furnace-pending-body' },
+        h('span', { className: 'rssh-furnace-pending-label' }, t('furnace.pendingReadingLead'), h('b', { className: 'rssh-furnace-pending-count' }, snapshot.pending), t('furnace.pendingReadingTrail')),
+        h('span', { className: 'rssh-furnace-pending-separator', 'aria-hidden': true }, ' · '),
+        h('span', { className: 'rssh-furnace-pending-excluded' }, t('furnace.pendingReadingExcluded')))) : null;
     const names = hostNames(snapshot);
     // What an action failed with, as words — an error object's own message when it has one.
     const report = (host, patch) => setActions(current => ({ ...current, [host.id]: { ...(current[host.id] || {}), ...patch,
@@ -768,6 +781,7 @@ export function createFurnacePage(ctx) {
           counts ? h('div', { className: 'rssh-furnace-counts' },
             h('span', { className: 'rssh-furnace-count', 'data-tone': 'running', 'data-zero': counts.running === 0 ? 'true' : undefined }, h('b', null, counts.running), ' ', t('furnace.header.running')),
             h('span', { className: 'rssh-furnace-count', 'data-tone': counts.online ? 'done' : undefined, 'data-zero': counts.online === 0 ? 'true' : undefined }, h('b', null, counts.online), ' ', t('furnace.header.online'))) : null,
+          pending,
           h('span', { className: 'rssh-furnace-spacer' }),
           h(RangeControl, { range, onChange: setRange, t }),
           snapshot ? h('span', { className: 'rssh-furnace-updated', 'aria-live': 'polite' }, switching ? t('furnace.refreshing') : t('furnace.updated', { time: timeText(snapshot.generatedAt) })) : null),
@@ -777,7 +791,6 @@ export function createFurnacePage(ctx) {
           failure ? h(ui.Button, { size: 'sm', variant: 'ghost', onClick: () => setAttempt(value => value + 1) }, t('furnace.retry')) : null,
           failure ? null : h(Skeleton))
           : h(React.Fragment, null,
-            snapshot.pending ? h('p', { className: 'rssh-furnace-note', role: 'status' }, t('furnace.pendingReading', { n: snapshot.pending })) : null,
             snapshot.stats?.unavailable ? h('p', { className: 'rssh-furnace-note' }, t('furnace.unavailable', { n: snapshot.stats.unavailable })) : null,
             h(Section, { title: t('furnace.hosts.title') },
               snapshot.hosts.length ? h('div', { className: 'rssh-furnace-hosts' }, snapshot.hosts.map(host => h(HostCard, { key: host.id, host, held: held.current[host.id], t, onRefresh: refresh,
