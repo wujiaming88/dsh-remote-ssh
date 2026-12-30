@@ -63,7 +63,8 @@ export function AcpSubagentCard(props) {
   var sub=props.subagent||{},t=props.t,item=payloadItem(props,'subagent',sub);
   var state=acpNativeState(sub.state??sub.status),summary=acpContentText(sub.summary||sub.content||sub.message||'');
   var failed=state.key==='acp.toolFailed';
-  return h(React.Fragment,null,h(Disclosure,{className:'rssh-subagent-flow',icon:h(FlowIcon,{kind:'agent'}),
+  var identity=String(item.identity||sub.taskId||sub.toolUseId||sub.agentId||sub.sessionId||item._key||'');
+  return h(React.Fragment,null,h(Disclosure,{className:'rssh-subagent-flow',attributes:identity?{'data-rssh-subagent':identity}:undefined,icon:h(FlowIcon,{kind:'agent'}),
     title:String(sub.title||t('acp.subagent')),summary:processRowSummary(sub.description||summary,props.showProcessSummary,failed,acpContentText(sub.errorMessage||sub.error||(failed?summary:''))),
     running:state.dot==='ongoing',failed,status:state.dot==='done'?undefined:t(state.key),children:()=>h(React.Fragment,null,
       h(AcpSubagentMeta,props),summary?h(AcpMarkdown,{text:summary,labels:props.labels.markdown}):null,

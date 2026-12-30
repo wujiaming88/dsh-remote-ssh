@@ -1,5 +1,5 @@
 
-import {useEffect} from 'react';
+import {useEffect, useState} from 'react';
 import {guarded} from './guard.js';
 import { api, h, ui, useT, locale, NAMESPACE, NativeIcon } from './shared.js';
 import { isAccepted, formatError } from './api.js';
@@ -14,6 +14,8 @@ import {installSessionStatus,messages as sessionStatusMessages} from './session-
 import { SessionSetup, messages as setupMessages } from './session-setup.js';
 import { NewRemoteSession } from './new-session.js';
 import { ConversationBar, messages as headerMessages } from './conversation-header.js';
+import { SessionPanel } from './session-panel.js';
+import panelCss from './session-panel.css';
 import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } from './files.js';
 import filesCss from './files.css';
 import { messages as searchMessages, css as searchCss } from './files-search.js';
@@ -71,6 +73,10 @@ function RemoteConversation(props) {
   const conversationPreferences=props.useConversationPreferences(snapshot=>snapshot.value);
   const conversationSelected=props.usePanelInfo(info=>info.activePanelId===null);
   const viewing=conversationSelected&&routing.phase==='remote'&&routing.sessionId===props.sessionId;
+  const [panelSession, setPanelSession] = useState(null);
+  const remote = routing.phase === 'remote' && routing.sessionId === props.sessionId;
+  const panelOpen = remote && panelSession === props.sessionId;
+  const togglePanel = () => setPanelSession(current => current === props.sessionId ? null : props.sessionId);
   useEffect(()=>viewing?props.trackSessionView(props.sessionId):undefined,[viewing,props.sessionId,props.trackSessionView]);
   // Told by the view itself which Session the app is showing through it, for as long as it is on screen.
   useEffect(() => { props.viewShown?.(props.sessionId); return () => props.viewHidden?.(props.sessionId); }, [props.sessionId]);
@@ -81,14 +87,17 @@ function RemoteConversation(props) {
     h(ConversationBar, { key: props.sessionId, title: title || t('acp.hero'), sessionId: props.sessionId, active: viewing,
       backend: routing.phase === 'remote' ? routing.value : null, clients: props.clients, useRemoteSessionStatuses: props.useRemoteSessionStatuses, useSessions: props.useSessions,
       onTerminal: props.openTerminal, onFiles: props.toggleFiles, renderFactorySlot: props.renderFactorySlot, openMenu: props.openMenu,
+      panelOpen, onTogglePanel: remote ? togglePanel : undefined,
       newSession: routing.value?.workspace?.shellWorkspaceId && routing.value.backend ? h(NewRemoteSession, { workspaceId: routing.value.workspace.shellWorkspaceId,
         createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null }),
     // What the conversation could not do is said briefly by the app's own notice, handed down from the plugin's context (apply, below).
-    routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat, notify: props.notify })
-      : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
-      : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
-        title: t(routing.phase === 'loading' ? 'session.setup.loading' : 'session.setup.loadFailed'),
-        description: routing.error || '', meta: t('session.setup.loadingHint'), onRetry: props.refreshBackend }));
+    h('div', { className: 'rssh-conversation-body' },
+      routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat, notify: props.notify })
+        : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
+        : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
+          title: t(routing.phase === 'loading' ? 'session.setup.loading' : 'session.setup.loadFailed'),
+          description: routing.error || '', meta: t('session.setup.loadingHint'), onRetry: props.refreshBackend }),
+      panelOpen ? h(SessionPanel, { key: props.sessionId, sessionId: props.sessionId, backend: routing.value, clients: props.clients, onClose: () => setPanelSession(null) }) : null));
 }
 
 export function apply(ctx) {
@@ -122,7 +131,7 @@ export function apply(ctx) {
   installSessionStatus(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + panelCss + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 

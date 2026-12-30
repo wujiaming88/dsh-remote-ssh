@@ -136,6 +136,33 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
   const turnPresentations=new Map([...turnSummaries].map(([scope,summary])=>[scope,
     settledTurnPresentation(summary,entries,policy,readingManual,turnOpen[scope],focused?.scope===scope)]));
   const foldedScopes=new Set([...turnPresentations].filter(([,value])=>value.collapsible&&!value.open).map(([scope])=>scope));
+  // The Session panel asks for one sub-agent's card; open the turn and process group that hold it, reveal its own
+  // body, and bring it into view. A card that is not in the loaded transcript (history not paged in, or nested under a
+  // closed card) is left alone: nothing is invented to stand for it.
+  React.useEffect(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const revealIdentity = item => String(item?.identity || item?.subagent?.taskId || item?.subagent?.toolUseId || item?.subagent?.agentId || item?.subagent?.sessionId || item?._key || '');
+    const onReveal = event => {
+      const identity = String(event?.detail?.identity || '');
+      if (!identity) return;
+      const target = items.find(item => item?.type === 'subagent' && revealIdentity(item) === identity);
+      if (!target) return;
+      const holder = entries.find(entry => (entry.kind === 'process' && entry.items.includes(target)) || entry.item === target);
+      if (holder?.kind === 'process') setManual(previous => ({ ...previous, [holder.key]: { open: true, readingFlat: true } }));
+      if (holder?.scope) setTurnOpen(previous => ({ ...previous, [holder.scope]: true }));
+      const reveal = () => {
+        const card = [...document.querySelectorAll('[data-rssh-subagent]')].find(node => node.getAttribute('data-rssh-subagent') === identity);
+        if (!card) return;
+        const toggle = card.querySelector('.rssh-flow-toggle');
+        if (toggle && toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+        if (typeof card.scrollIntoView === 'function') card.scrollIntoView({ block: 'center' });
+        requestReadingIntent(toggle || card);
+      };
+      setTimeout(reveal, 0);
+    };
+    document.addEventListener('rssh:reveal-subagent', onReveal);
+    return () => document.removeEventListener('rssh:reveal-subagent', onReveal);
+  }, [items, entries]);
   // Completion must not hide a focused or explicitly-read process. Freeze that
   // protection before paint; merely leaving focus later is not a collapse action.
   React.useLayoutEffect(()=>{

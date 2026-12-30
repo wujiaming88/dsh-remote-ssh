@@ -27,6 +27,13 @@ export function useSessionSnapshot(client) {
   return React.useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
 }
 
+/** The flat-list glyph of the app's Session panel toggle (DSH 0.4.0-rc.2 primitives, IconFlatListOutlineRegular). */
+export function PanelToggleIcon() {
+  return h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeWidth: 1.2, 'aria-hidden': true },
+    h('path', { d: 'M6 3.5h7.5M6 8h7.5M6 12.5h7.5' }),
+    h('path', { d: 'M2.6 3.5h.01M2.6 8h.01M2.6 12.5h.01' }));
+}
+
 /** What each Session's host last said while its conversation was looked at; shown again at once while it is fresh. */
 const readings = createReadingsMemory();
 
@@ -56,7 +63,7 @@ export function useHostMetrics({ sessionId, active, timing = {} }) {
 }
 
 /** What the conversation reads of a Session, looked at without holding it: the pool tells when it comes to be or is retired. */
-function usePooledClient(clients, backend) {
+export function usePooledClient(clients, backend) {
   const peek = React.useCallback(() => backend?.sessionId ? clients?.peek(backend) || null : null, [clients, backend]);
   const subscribe = React.useCallback(notify => (clients?.subscribe ? clients.subscribe(notify) : () => {}), [clients]);
   return React.useSyncExternalStore(subscribe, peek, peek);
@@ -67,13 +74,13 @@ function usePooledClient(clients, backend) {
  * gathered for it. `active` is whether the conversation is on screen: the host
  * is read only then.
  */
-export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu }) {
+export function ConversationBar({ title, sessionId, active, backend, clients, useRemoteSessionStatuses, useSessions, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu, panelOpen, onTogglePanel }) {
   const client = usePooledClient(clients, backend);
   const snapshot = useSessionSnapshot(client);
   const statusEntry = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]) || null;
   const updatedAt = useSessions(value => value.byId[sessionId]?.updatedAt) || 0;
   const metrics = useHostMetrics({ sessionId, active: !!(active && backend), timing });
-  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu });
+  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu, panelOpen, onTogglePanel });
 }
 
 /** One thing reported about the Session: its icon, its value, the details on hover, and its name for what cannot see the icon. */
@@ -123,7 +130,7 @@ export function BackgroundTasksFact({ rows, label, title, t }) {
  * @param renderFactorySlot  the app's component factories, by name; `contextMenu.button` is asked for the Session's menu control
  * @param openMenu        where the app's button is not had, opens a menu for a target below an element (the app's context-menu service)
  */
-export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing = {}, renderFactorySlot, openMenu }) {
+export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing = {}, renderFactorySlot, openMenu, panelOpen = false, onTogglePanel }) {
   const t = useT();
   // The header looks again at what it states every quarter minute, so that the words of a moment keep up, and once more at
   // the moment a reading of the host grows too old. Each look reads the clock as it is then (`now` below): the time is never
@@ -192,6 +199,9 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
     // then the Session's own menu, last.
     h('div', { className: 'rssh-header-actions' },
       terminalFailure ? h('span', { role: 'alert', className: 'rssh-header-notice' }, terminalFailure) : null,
+      typeof onTogglePanel === 'function' ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control rssh-header-panel-toggle', 'data-rssh-panel-toggle': '',
+        'aria-label': t(panelOpen ? 'header.hideSessionPanel' : 'header.showSessionPanel'), title: t(panelOpen ? 'header.hideSessionPanel' : 'header.showSessionPanel'),
+        'aria-expanded': !!panelOpen, 'aria-controls': panelOpen ? 'rssh-session-panel' : undefined, onClick: onTogglePanel }, h(PanelToggleIcon)) : null,
       onTerminal ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.terminal'), title: t('header.terminal'), loading: openingTerminal,
         onClick: async () => {
           setTerminalFailure(''); setOpeningTerminal(true);

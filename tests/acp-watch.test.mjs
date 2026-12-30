@@ -139,6 +139,7 @@ test('connectAcp declares the v2 capabilities and gives permission handlers the 
     await controller.prompt('hello');
     const initialize = raw.join('').split('\n').filter(Boolean).map(line => JSON.parse(line)).find(message => message.method === 'initialize');
     assert.equal(initialize.params.capabilities.session.tokenUsage != null, true);
+    assert.deepEqual(initialize.params.capabilities.subagents, {}, 'the standard ACP subagent-session opt-in');
     assert.deepEqual(initialize.params.capabilities._meta.jetbrains.air, {version: 1, capabilities: ['sessionIndex']});
     assert.equal(seenInit.capabilities.session.promptSuggestions != null, true);
     assert.equal(seenSignal instanceof AbortSignal, true);

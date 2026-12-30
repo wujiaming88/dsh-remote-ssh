@@ -384,8 +384,45 @@ if (!installed || !uiDeps) {
       const names = page.headerButtons().map(button => button.getAttribute('aria-label'));
       assert.equal(names.filter(label => label === word('zh', 'header.terminal')).length, 1, 'one control, named for the terminal');
       assert.equal(names.filter(label => label === word('zh', 'header.files')).length, 1, 'beside the one for the files');
+      assert.equal(names.filter(label => label === word('zh', 'header.showSessionPanel')).length, 1, 'and the Session panel toggle');
       // and the Session's menu, last (the app\u2019s control, stood in for here by a button without a name).
-      assert.equal(page.headerButtons().length, 4, 'the header has these three controls, the Session\u2019s menu, and no other');
+      assert.equal(page.headerButtons().length, 5, 'the header has the Session panel, the three controls, the Session\u2019s menu, and no other');
+    } finally { await page.unmount(); }
+  });
+
+  test('the Session panel opens from the header and shows the reported subagents and background work, and a subagent row reveals its card', async () => {
+    host({ s1: bound('s1') });
+    const app = boot(); app.rows.set(sessions(row('s1')));
+    const attach = channel(); answer('acpAttach', attach);
+    const page = await openConversation(app);
+    try {
+      const toggle = $('[data-rssh-panel-toggle]', page.container);
+      assert.ok(toggle, 'the header offers the Session panel');
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+      assert.equal($('[data-rssh-session-panel]', page.container), null, 'and the panel is closed to begin with');
+      const now = Date.now();
+      await act(async () => {
+        attach.send({generation: 'g1', seq: 1, type: 'subagent', taskId: 'worker-1', title: 'Review the change', description: 'Read the patch', state: 'running', ts: now, sessionId: 'acp-s1', dshSessionId: 's1'});
+        attach.send({generation: 'g1', seq: 2, type: 'state', state: 'running', background: [{type: 'terminal', terminalId: 't1', status: 'running', title: 'make test'}], ts: now, sessionId: 'acp-s1', dshSessionId: 's1'});
+        await sleep(30);
+      });
+      await clickOn(toggle); await settle();
+      assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+      const panel = $('[data-rssh-session-panel]', page.container); assert.ok(panel, 'the panel opens beside the transcript');
+      assert.deepEqual($$('[data-rssh-panel-section]', panel).map(section => section.getAttribute('data-rssh-panel-section')), ['subagents', 'background']);
+      assert.equal(text('[data-rssh-panel-section="subagents"] [data-rssh-panel-row="subagents"] .rssh-session-panel-text', panel), 'Review the change');
+      assert.equal(text('[data-rssh-panel-section="background"] [data-rssh-panel-row="background"] .rssh-session-panel-text', panel), 'make test');
+      assert.equal(text('[data-rssh-panel-section="subagents"] .rssh-session-panel-count', panel), '1');
+      assert.equal(text('[data-rssh-panel-section="background"] .rssh-session-panel-count', panel), '1');
+      assert.match($('[data-rssh-panel-row="subagents"]', panel).getAttribute('title'), /^Review the change\n运行中\nRead the patch$/);
+      await clickOn($('[data-rssh-panel-row="subagents"]', panel)); await settle();
+      const card = $('[data-rssh-subagent="worker-1"]', page.container);
+      assert.ok(card, 'the sub-agent card is in the transcript');
+      assert.equal(card.getAttribute('data-open'), '', 'and the panel opens its card for reading');
+      await act(async () => { document.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); });
+      await settle();
+      assert.equal($('[data-rssh-session-panel]', page.container), null, 'Escape closes the Session panel');
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false');
     } finally { await page.unmount(); }
   });
 
@@ -426,7 +463,8 @@ if (!installed || !uiDeps) {
       // The app of this page offers no terminal service, so there is no control for a terminal: a capability the app
       // does not have is left out, never drawn as if it were there.
       assert.equal(page.headerButtons().some(button => button.getAttribute('aria-label') === word('zh', 'header.terminal')), false, 'and no control for a terminal');
-      assert.equal(page.headerButtons().length, 3, 'the header has these two controls, the Session\u2019s menu, and no other');
+      assert.ok(named(word('zh', 'header.showSessionPanel')), 'with the Session panel toggle');
+      assert.equal(page.headerButtons().length, 4, 'the header has the Session panel, these two controls, the Session\u2019s menu, and no other');
       await clickOn(folder);
       assert.deepEqual(app.calls.openTab.at(-1), ['remote-files', {}], 'the sidebar being folded, it opens the files of the conversation there');
       // With the sidebar open and the files showing — and no side chat beside them — the same button folds the sidebar.

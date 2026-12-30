@@ -25,6 +25,15 @@ digest of each file is kept in the module (`NATIVE_ICON_SOURCE_SHA256`).
 
 Upstream: https://github.com/deepseek-ai/deepseek-harness
 
+The flat-list glyph of the Session panel toggle in
+[conversation-header.js](src/client/conversation-header.js) is adapted from
+`IconFlatListOutlineRegular` (`flat-list-outline` in
+`src/client/icons/artwork.ts`) in the installed
+`@deepseek-ai/dsh-client-ui-primitives` 0.4.0-rc.2. The remote Session panel's
+layout and row treatment in [session-panel.css](src/client/session-panel.css)
+follow the installed `@deepseek-ai/dsh-client-ui-session-panel` 0.4.0-rc.2 and
+its activity rows; they are local adaptations using the app's theme tokens.
+
 These are local adaptations, not an endorsement or a supported import of DSH's
 internal Client modules. Source identification and adaptation boundaries are
 recorded in the [native UI adaptation notes](docs/NATIVE_UI.md).
