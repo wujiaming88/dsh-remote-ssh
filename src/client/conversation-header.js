@@ -103,10 +103,11 @@ export function BackgroundTasksFact({ rows, label, title, t }) {
   const trigger = h('button', { type: 'button', className: 'rssh-header-fact rssh-header-background-trigger', 'data-item': 'background', title, 'aria-label': label, onKeyDown,
     onClick: () => setOpen(value => !value) }, h(NativeIcon, { name: 'queue-outline', size: 14 }), label);
   const list = h('ul', { className: 'rssh-header-background-list' },
-    rows.map(row => h('li', { key: row.key, className: 'rssh-header-background-row', 'data-type': row.type || undefined },
+    rows.map(row => h('li', { key: row.key, className: 'rssh-header-background-row', 'data-type': row.type || undefined,
+      title: [row.detail || row.title, row.cwd ? t('acp.backgroundWorkingDirectory') + ': ' + row.cwd : null].filter(Boolean).join('\n') },
       h(ui.StateDot, { state: row.dot }),
       h('span', { className: 'rssh-header-background-row-text' },
-        h('span', { className: 'rssh-header-background-row-title', title: row.title }, row.title),
+        h('span', { className: 'rssh-header-background-row-title', title: row.detail || row.title }, row.title),
         h('span', { className: 'rssh-header-background-row-status' }, row.status)))));
   return h(ui.Menu, { open, onClose: () => setOpen(false), autoFocus: false, role: 'dialog', align: 'end', className: 'rssh-header-background-panel', 'aria-label': label, anchor: trigger },
     h('div', { className: 'rssh-header-background-card' },

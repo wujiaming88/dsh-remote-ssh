@@ -18,7 +18,12 @@ function subagentDetails(row, t) {
 
 /** The details of a background entry: its full name and what kind of work it is, with its state. */
 function backgroundDetails(row, t) {
-  return [row.title, row.typeLabel + ' · ' + row.status].join('\n');
+  const lines = [];
+  if (row.detail && row.title && !row.detail.startsWith(row.title)) lines.push(row.title);
+  lines.push(row.detail || row.title);
+  lines.push(row.typeLabel + ' · ' + row.status);
+  if (row.cwd) lines.push(t('acp.backgroundWorkingDirectory') + ': ' + row.cwd);
+  return lines.filter(Boolean).join('\n');
 }
 
 /** Tell the conversation's transcript to bring one sub-agent's card into view. */

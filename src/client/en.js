@@ -223,6 +223,7 @@ export default {
   "acp.backgroundTypeSubagent": "Subagent",
   "acp.backgroundTypeToolCall": "Tool call",
   "acp.backgroundTypeTerminal": "Terminal",
+  "acp.backgroundWorkingDirectory": "Working directory",
   "acp.backgroundStatusRunning": "Running",
   "acp.backgroundStatusStopping": "Stopping",
   "acp.backgroundStatusWaiting": "Waiting",

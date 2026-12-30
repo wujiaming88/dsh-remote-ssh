@@ -189,6 +189,7 @@ export function sessionPanelRows(items, sessionId, t = key => key, now = Date.no
     key: row.key, type: row.type, typeLabel: backgroundTypeName(row.type, translate),
     title: row.title, status: row.status, dot: row.dot,
     running: row.dot === 'ongoing' || row.dot === 'warning',
+    ...(row.detail ? { detail: row.detail } : {}), ...(row.cwd ? { cwd: row.cwd } : {}),
   }));
   return { subagents: ordered.length ? ordered : legacySubagents(source, translate, now), background };
 }

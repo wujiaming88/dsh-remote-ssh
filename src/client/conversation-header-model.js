@@ -68,6 +68,42 @@ function backgroundStatus(status, t) {
   return known ? { dot: known[0], status: t(known[1]) } : { dot: acpNativeState(value).dot, status: value };
 }
 
+const backgroundFirstLine = value => trimmed(value).split(/\r?\n/).map(line => line.trim()).find(Boolean) || '';
+
+/** A terminal's own exit report, when it gave one, as a background status word. */
+function terminalBackgroundStatus(terminal) {
+  const exit = terminal && terminal.exitStatus && typeof terminal.exitStatus === 'object' ? terminal.exitStatus : null;
+  if (!exit) return '';
+  if (typeof exit.exitCode === 'number' && Number.isFinite(exit.exitCode)) return exit.exitCode === 0 ? 'completed' : 'failed';
+  if (trimmed(exit.signal)) return 'stopped';
+  return '';
+}
+
+/**
+ * What the transcript already reported about a background entry. Codex's `state_update.background`
+ * names a terminal/tool by id only; the matching terminal and tool events in the same Session carry
+ * the command, cwd, exit status and tool state. Explicit fields on the background entry win later.
+ */
+function backgroundEvidence(entry, items, sessionId) {
+  const ids = [trimmed(entry.terminalId), trimmed(entry.toolCallId)].filter(Boolean);
+  if (!ids.length || !Array.isArray(items)) return {};
+  let terminal = null, tool = null;
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const own = item.type === 'tool' ? ((item.tool && item.tool.sessionId) || item.sessionId) : item.sessionId;
+    if (sessionId && own && trimmed(own) !== sessionId) continue;
+    if (!terminal && item.type === 'terminal_event' && ids.includes(trimmed(item.terminalId))) terminal = item;
+    if (!tool && item.type === 'tool' && item.tool && ids.includes(trimmed(item.tool.toolCallId))) tool = item;
+    if (terminal && tool) break;
+  }
+  if (!terminal && !tool) return {};
+  const raw = tool && tool.tool && tool.tool.rawInput && typeof tool.tool.rawInput === 'object' ? tool.tool.rawInput : null;
+  const command = trimmed(terminal && terminal.command) || trimmed(tool && tool.tool && tool.tool.title) || (raw && trimmed(raw.command)) || '';
+  return { title: backgroundFirstLine(command), detail: command,
+    cwd: trimmed(terminal && terminal.cwd) || (raw && trimmed(raw.cwd)) || '',
+    status: terminalBackgroundStatus(terminal) || trimmed(tool && tool.tool && tool.tool.status) };
+}
+
 /** A row's stable key: a tool_call by its toolCallId, a terminal by its terminalId, a sub-agent by its sessionId. */
 function backgroundEntryKey(entry, type, index) {
   const id = type === 'tool_call' ? trimmed(entry.toolCallId)
@@ -78,10 +114,14 @@ function backgroundEntryKey(entry, type, index) {
 }
 
 /** One row from an item of a reported background list. Nothing is invented: a missing title is the type's name, a missing status is the unknown state. */
-function backgroundEntryRow(entry, t, index) {
+function backgroundEntryRow(entry, t, index, evidence = {}) {
   const type = trimmed(entry.type);
-  const status = backgroundStatus(entry.status, t);
-  return { key: backgroundEntryKey(entry, type, index), type, title: trimmed(entry.title) || backgroundTypeName(type, t), status: status.status, dot: status.dot };
+  const title = trimmed(entry.title) || evidence.title || backgroundTypeName(type, t);
+  const status = backgroundStatus(trimmed(entry.status) || evidence.status, t);
+  const detail = evidence.detail && evidence.detail !== title ? evidence.detail : '';
+  const cwd = trimmed(entry.cwd) || evidence.cwd || '';
+  return { key: backgroundEntryKey(entry, type, index), type, title, status: status.status, dot: status.dot,
+    ...(detail ? { detail } : {}), ...(cwd ? { cwd } : {}) };
 }
 
 /** What a sub-agent item is called and what its own state reported, for its row and for matching the state list's entry by sessionId. */
@@ -170,7 +210,7 @@ export function backgroundTasks(items, sessionId, t) {
         return;
       }
     }
-    const row = backgroundEntryRow(entry, translate, index);
+    const row = backgroundEntryRow(entry, translate, index, backgroundEvidence(entry, list, trimmed(state?.sessionId)));
     if (seen.has(row.key)) return;
     seen.add(row.key);
     rows.push(row);
@@ -452,7 +492,7 @@ export const headerMessages = {
     'header.status.unknown': '状态未知',
     'header.subagents': '{count} 个子 Agent', 'header.subagentsOne': '1 个子 Agent',
     'header.backgroundTasks': '{count} 个后台任务', 'header.backgroundTasksOne': '1 个后台任务',
-    'acp.backgroundTitle': '后台任务', 'acp.backgroundTypeSubagent': '子 Agent', 'acp.backgroundTypeToolCall': '工具调用', 'acp.backgroundTypeTerminal': '终端',
+    'acp.backgroundTitle': '后台任务', 'acp.backgroundTypeSubagent': '子 Agent', 'acp.backgroundTypeToolCall': '工具调用', 'acp.backgroundTypeTerminal': '终端', 'acp.backgroundWorkingDirectory': '工作目录',
     'acp.backgroundStatusRunning': '运行中', 'acp.backgroundStatusStopping': '正在停止', 'acp.backgroundStatusWaiting': '等待中', 'acp.backgroundStatusQueued': '排队中',
     'acp.backgroundStatusCompleted': '已完成', 'acp.backgroundStatusFailed': '已失败', 'acp.backgroundStatusCancelled': '已取消', 'acp.backgroundStatusStopped': '已停止',
     'header.runningList': '运行中：{names}', 'header.nameSeparator': '、',
@@ -474,7 +514,7 @@ export const headerMessages = {
     'header.status.unknown': 'Status unknown',
     'header.subagents': '{count} sub-agents', 'header.subagentsOne': '1 sub-agent',
     'header.backgroundTasks': '{count} background tasks', 'header.backgroundTasksOne': '1 background task',
-    'acp.backgroundTitle': 'Background tasks', 'acp.backgroundTypeSubagent': 'Subagent', 'acp.backgroundTypeToolCall': 'Tool call', 'acp.backgroundTypeTerminal': 'Terminal',
+    'acp.backgroundTitle': 'Background tasks', 'acp.backgroundTypeSubagent': 'Subagent', 'acp.backgroundTypeToolCall': 'Tool call', 'acp.backgroundTypeTerminal': 'Terminal', 'acp.backgroundWorkingDirectory': 'Working directory',
     'acp.backgroundStatusRunning': 'Running', 'acp.backgroundStatusStopping': 'Stopping', 'acp.backgroundStatusWaiting': 'Waiting', 'acp.backgroundStatusQueued': 'Queued',
     'acp.backgroundStatusCompleted': 'Completed', 'acp.backgroundStatusFailed': 'Failed', 'acp.backgroundStatusCancelled': 'Cancelled', 'acp.backgroundStatusStopped': 'Stopped',
     'header.runningList': 'Running: {names}', 'header.nameSeparator': ', ',

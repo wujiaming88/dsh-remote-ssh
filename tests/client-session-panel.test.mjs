@@ -188,6 +188,20 @@ test('the panel draws only the sections with rows, with their counts, status dot
   assert.equal(nodes(unread, node => typeof node.props?.className === 'string' && node.props.className.includes('rssh-session-panel-empty')).length, 0, 'no empty claim before the conversation has loaded');
 });
 
+test('a background task named only by its terminal id shows the command and state the transcript reported, with cwd in its hover details', () => {
+  const items = [
+    {type: 'state', key: 'state-s1', sessionId: 's1', background: [{type: 'terminal', terminalId: 'call_1'}]},
+    {type: 'terminal_event', key: 'term', sessionId: 's1', terminalId: 'call_1', command: 'cd /repo && npm run dev\nsecond line', cwd: '/repo', exitStatus: null},
+    {type: 'tool', key: 'tool', sessionId: 's1', tool: {toolCallId: 'call_1', sessionId: 's1', title: 'cd /repo && npm run dev\nsecond line', status: 'in_progress'}},
+  ];
+  const tree = mount(SessionPanel, {sessionId: 's1', backend, ...conversation(items), onClose: () => {}});
+  const row = rowsOf(tree, 'background')[0];
+  assert.equal(row.type, 'div');
+  assert.equal(text(row), 'cd /repo && npm run dev运行中');
+  assert.equal(row.props.title, 'cd /repo && npm run dev\nsecond line\n终端 · 运行中\n工作目录: /repo');
+  assert.equal(nodes(row, node => node.type === ui.StateDot)[0].props.state, 'ongoing');
+});
+
 test('a section folds and opens, a long list shows five rows at first, and a sub-agent row asks the transcript to reveal its card', () => {
   const {clients} = conversation(fixtureItems());
   const hooks = newHooks(), props = {sessionId: 's1', backend, clients, onClose: () => {}};

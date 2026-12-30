@@ -223,6 +223,7 @@ export default {
   "acp.backgroundTypeSubagent": "子 Agent",
   "acp.backgroundTypeToolCall": "工具调用",
   "acp.backgroundTypeTerminal": "终端",
+  "acp.backgroundWorkingDirectory": "工作目录",
   "acp.backgroundStatusRunning": "运行中",
   "acp.backgroundStatusStopping": "正在停止",
   "acp.backgroundStatusWaiting": "等待中",
