@@ -51,6 +51,7 @@ export default {
   "acp.state": "状态",
   "acp.toolDetails": "工具详情",
   "acp.suggestions": "后续建议",
+  "acp.suggestionFill": "填入输入框",
   "acp.previewTooLarge": "文件超过 4 MiB 预览上限，可直接下载。",
   "agents.refresh": "刷新",
     "agents.filesTitle": "远端文件",

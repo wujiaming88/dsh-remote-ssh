@@ -51,6 +51,7 @@ export default {
   "acp.state": "State",
   "acp.toolDetails": "Tool details",
   "acp.suggestions": "Suggested follow-ups",
+  "acp.suggestionFill": "Fill the composer",
   "acp.previewTooLarge": "This file exceeds the 4 MiB preview limit. You can download it instead.",
   "agents.refresh": "Refresh",
     "agents.filesTitle": "Remote files",
