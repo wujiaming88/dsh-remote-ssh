@@ -17,6 +17,8 @@ const STATUS = {
   starting: ['ongoing', 'acp.backgroundStatusRunning', true, false],
   stopping: ['ongoing', 'acp.backgroundStatusStopping', true, false],
   pending: ['warning', 'acp.backgroundStatusWaiting', true, false],
+  pendinginit: ['warning', 'acp.backgroundStatusWaiting', true, false],
+  pending_init: ['warning', 'acp.backgroundStatusWaiting', true, false],
   waiting: ['warning', 'acp.backgroundStatusWaiting', true, false],
   requires_action: ['warning', 'acp.backgroundStatusWaiting', true, false],
   'requires-action': ['warning', 'acp.backgroundStatusWaiting', true, false],
@@ -28,11 +30,14 @@ const STATUS = {
   success: ['done', 'acp.backgroundStatusCompleted', false, false],
   failed: ['error', 'acp.backgroundStatusFailed', false, true],
   error: ['error', 'acp.backgroundStatusFailed', false, true],
+  errored: ['error', 'acp.backgroundStatusFailed', false, true],
   killed: ['idle', 'acp.backgroundStatusCancelled', false, false],
   cancelled: ['idle', 'acp.backgroundStatusCancelled', false, false],
   canceled: ['idle', 'acp.backgroundStatusCancelled', false, false],
   stopped: ['idle', 'acp.backgroundStatusStopped', false, false],
   aborted: ['idle', 'acp.backgroundStatusStopped', false, false],
+  interrupted: ['idle', 'acp.backgroundStatusCancelled', false, false],
+  shutdown: ['idle', 'acp.backgroundStatusStopped', false, false],
   idle: ['idle', 'acp.stateIdle', false, false],
 };
 
@@ -43,9 +48,19 @@ const STATUS = {
  * @returns `{ dot, label, running, failed }`.
  */
 export function panelStatus(state, t = key => key) {
-  const raw = state && typeof state === 'object' ? state.state ?? state.status ?? state.type : state;
+  const object = state && typeof state === 'object' ? state : null;
+  const raw = object ? object.state ?? object.status ?? object.type : state;
   const value = trimmed(raw);
-  const known = value ? STATUS[value.toLowerCase().replace(/\s+/g, '_')] : undefined;
+  const normalized = value.toLowerCase().replace(/\s+/g, '_');
+  // A settled sub-agent often reports `idle` with the reason it stopped; that reason is what says whether it finished,
+  // failed or was cancelled. Only the states without one keep the plain `idle` reading.
+  if (object && normalized === 'idle') {
+    const reason = trimmed(object.stopReason).toLowerCase();
+    if (reason === 'end_turn' || reason === 'completed') return { dot: 'done', label: t('acp.backgroundStatusCompleted'), running: false, failed: false };
+    if (reason === 'error' || reason === 'failed') return { dot: 'error', label: t('acp.backgroundStatusFailed'), running: false, failed: true };
+    if (reason === 'cancelled' || reason === 'canceled' || reason === 'interrupted') return { dot: 'idle', label: t('acp.backgroundStatusCancelled'), running: false, failed: false };
+  }
+  const known = value ? STATUS[normalized] : undefined;
   if (known) return { dot: known[0], label: t(known[1]), running: known[2], failed: known[3] };
   return { dot: 'idle', label: value || t('acp.stateUnknown'), running: false, failed: false };
 }
@@ -73,6 +88,57 @@ function backgroundTypeName(type, t) {
 /** The stable name of one sub-agent item: the same identity the transcript reducer uses. */
 function subagentId(item, sub) {
   return String(item.identity ?? sub.taskId ?? sub.toolUseId ?? sub.agentId ?? sub.sessionId ?? item._key ?? '');
+}
+
+/** The first non-empty line of a prompt, as a fallback sub-agent's short name. */
+function firstLine(text) {
+  return trimmed(text).split(/\r?\n/).map(line => line.trim()).find(Boolean) || '';
+}
+
+/**
+ * Old Codex sessions negotiated ACP v1, where the collaboration tools are ordinary
+ * `spawnAgent`/`wait`/`closeAgent` calls carrying receiver thread ids, agent states
+ * and prompts. When no ACP `subagent_update` was reported for such a session, these
+ * reported calls are the panel's only evidence of its sub-agents: one row per
+ * receiver thread id, with the prompt as its title/description and the reported
+ * agent state as its state. The rows are read-only and are never mixed into a v2
+ * session that already has structured sub-agent items.
+ */
+function legacySubagents(items, t, now) {
+  const found = new Map();
+  for (const item of list(items)) {
+    if (item?.type !== 'tool') continue;
+    const tool = item.tool && typeof item.tool === 'object' ? item.tool : {};
+    const raw = tool.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : {};
+    const ids = list(raw.receiverThreadIds).map(trimmed).filter(Boolean);
+    if (!ids.length) continue;
+    const name = trimmed(tool.title) || trimmed(tool.name);
+    const prompt = trimmed(raw.prompt);
+    const states = raw.agentsStates && typeof raw.agentsStates === 'object' ? raw.agentsStates : {};
+    const ts = Number.isFinite(tool.ts) ? tool.ts : (Number.isFinite(item.ts) ? item.ts : null);
+    for (const id of ids) {
+      const entry = states[id] && typeof states[id] === 'object' ? states[id] : {};
+      const current = found.get(id);
+      const state = entry.status !== undefined ? entry.status : entry.state;
+      const spawn = /^spawn_?agent$/i.test(name);
+      const title = spawn && prompt ? firstLine(prompt) : (current?.title || '');
+      found.set(id, {
+        key: 'legacy:' + id, title,
+        description: prompt || current?.description || '',
+        state: state !== undefined && state !== null && state !== '' ? state : current?.state,
+        startedAt: current?.startedAt ?? ts,
+        updatedAt: ts ?? current?.updatedAt ?? null,
+      });
+    }
+  }
+  return [...found.values()].map(entry => {
+    const status = panelStatus(entry.state, t);
+    const time = status.running
+      ? (entry.startedAt === null ? null : elapsedLabel(Math.max(0, now - entry.startedAt)))
+      : (entry.updatedAt === null ? null : timeAgo(entry.updatedAt, now, t));
+    return { key: entry.key, title: entry.title || t('acp.subagent'), description: entry.description, status: status.label, statusDot: status.dot,
+      running: status.running, failed: status.failed, background: false, time, startedAt: entry.startedAt, updatedAt: entry.updatedAt, outputFile: '', source: 'tool' };
+  }).sort((left, right) => Number(right.running) - Number(left.running) || (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
 }
 
 /**
@@ -122,5 +188,5 @@ export function sessionPanelRows(items, sessionId, t = key => key, now = Date.no
     title: row.title, status: row.status, dot: row.dot,
     running: row.dot === 'ongoing' || row.dot === 'warning',
   }));
-  return { subagents: ordered, background };
+  return { subagents: ordered.length ? ordered : legacySubagents(source, translate, now), background };
 }

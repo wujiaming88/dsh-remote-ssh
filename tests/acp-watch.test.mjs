@@ -147,6 +147,24 @@ test('connectAcp declares the v2 capabilities and gives permission handlers the 
   } finally { await controller.close(); }
 });
 
+test('connectAcp chooses ACP v2 from the Agent named on the connection when the embedded launch has no payload', async t => {
+  const child = fakeProcess(), raw = [];
+  child.stdin.on('data', chunk => raw.push(String(chunk)));
+  const agent = agentV2({name: 'agent-option-test'})
+    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: 'agent-option-test', version: '1'}, capabilities: {session: {prompt: {}}}}))
+    .onRequest(methodsV2.agent.session.new, () => ({sessionId: 's1', configOptions: [], availableCommands: []}));
+  const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+  t.after(() => connection.close());
+  queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+  const controller = await connectAcp({profile, agent: 'codex', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, env: {}, launchSpec: {command: 'node', args: [], payload: {}}, startTimeoutMs: 1000});
+  try {
+    await controller.ready;
+    const initialize = raw.join('').split('\n').filter(Boolean).map(line => JSON.parse(line)).find(message => message.method === 'initialize');
+    assert.equal(initialize.params.protocolVersion, 2);
+    assert.deepEqual(initialize.params.capabilities.subagents, {});
+  } finally { await controller.close(); }
+});
+
 test('PermissionBroker resolves pending and already-aborted signals and clears its listener', async () => {
   const broker = new PermissionBroker({timeoutMs: 1000});
   const controller = new AbortController();

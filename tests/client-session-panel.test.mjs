@@ -51,11 +51,19 @@ test('a state is read as its dot, its word, whether it still runs and whether it
   assert.deepEqual(panelStatus({status: 'in progress'}, t), {dot: 'ongoing', label: '运行中', running: true, failed: false});
   assert.deepEqual(panelStatus({state: 'requires_action'}, t), {dot: 'warning', label: '等待中', running: true, failed: false});
   assert.deepEqual(panelStatus('queued', t), {dot: 'idle', label: '排队中', running: false, failed: false});
+  assert.deepEqual(panelStatus('pendingInit', t), {dot: 'warning', label: '等待中', running: true, failed: false});
   assert.deepEqual(panelStatus('completed', t), {dot: 'done', label: '已完成', running: false, failed: false});
   assert.deepEqual(panelStatus('failed', t), {dot: 'error', label: '已失败', running: false, failed: true});
+  assert.deepEqual(panelStatus('errored', t), {dot: 'error', label: '已失败', running: false, failed: true});
+  assert.deepEqual(panelStatus('interrupted', t), {dot: 'idle', label: '已取消', running: false, failed: false});
+  assert.deepEqual(panelStatus('shutdown', t), {dot: 'idle', label: '已停止', running: false, failed: false});
   assert.deepEqual(panelStatus('cancelled', t), {dot: 'idle', label: '已取消', running: false, failed: false});
   assert.deepEqual(panelStatus('stopped', t), {dot: 'idle', label: '已停止', running: false, failed: false});
   assert.deepEqual(panelStatus('idle', t), {dot: 'idle', label: '空闲', running: false, failed: false});
+  assert.deepEqual(panelStatus({state: 'idle', stopReason: 'end_turn'}, t), {dot: 'done', label: '已完成', running: false, failed: false});
+  assert.deepEqual(panelStatus({state: 'idle', stopReason: 'error'}, t), {dot: 'error', label: '已失败', running: false, failed: true});
+  assert.deepEqual(panelStatus({state: 'idle', stopReason: 'cancelled'}, t), {dot: 'idle', label: '已取消', running: false, failed: false});
+  assert.deepEqual(panelStatus({state: 'idle'}, t), {dot: 'idle', label: '空闲', running: false, failed: false});
   assert.deepEqual(panelStatus('mystery', t), {dot: 'idle', label: 'mystery', running: false, failed: false});
   assert.deepEqual(panelStatus(undefined, t), {dot: 'idle', label: '未知状态', running: false, failed: false});
   assert.deepEqual(panelStatus({}, key => key), {dot: 'idle', label: 'acp.stateUnknown', running: false, failed: false});
@@ -113,6 +121,34 @@ test('a later report of the same sub-agent replaces the earlier row in place', (
   assert.equal(rows.subagents[0].title, 'Second');
   assert.equal(rows.subagents[0].status, '已完成');
   assert.equal(rows.subagents[0].time, '刚刚');
+});
+
+test('an old Codex session with no sub-agent updates gets read-only rows from its spawnAgent/wait/closeAgent tool reports', () => {
+  const items = [
+    {type: 'text', text: 'not a tool'},
+    {type: 'tool', tool: {title: 'spawnAgent'}},
+    {type: 'tool', tool: {title: 'wait', rawInput: {receiverThreadIds: []}}},
+    {type: 'tool', tool: {title: 'spawnAgent', ts: NOW - 180000, rawInput: {prompt: 'Worker one\nsecond line', receiverThreadIds: ['c1', 'c2', 'c3', 'c4'], agentsStates: {c1: {status: 'pendingInit'}, c2: {status: 'pendingInit'}, c3: {status: 'running'}}}}},
+    {type: 'tool', tool: {title: 'wait', ts: NOW - 90000, rawInput: {prompt: null, receiverThreadIds: ['c1'], agentsStates: {c1: {status: 'completed'}}}}},
+    {type: 'tool', tool: {name: 'closeAgent', ts: NOW - 60000, rawInput: {receiverThreadIds: ['c2'], agentsStates: {c2: {status: 'errored'}}}}},
+  ];
+  const rows = sessionPanelRows(items, 's1', t, NOW);
+  assert.deepEqual(rows.subagents.map(row => [row.key, row.title, row.status, row.statusDot, row.running, row.time, row.source]), [
+    ['legacy:c3', 'Worker one', '运行中', 'ongoing', true, '3m 00s', 'tool'],
+    ['legacy:c2', 'Worker one', '已失败', 'error', false, '1 分钟前', 'tool'],
+    ['legacy:c1', 'Worker one', '已完成', 'done', false, '1 分钟前', 'tool'],
+    ['legacy:c4', 'Worker one', '未知状态', 'idle', false, '3 分钟前', 'tool'],
+  ]);
+  assert.equal(rows.subagents[0].description, 'Worker one\nsecond line');
+  assert.equal(rows.subagents[0].background, false);
+  assert.equal(rows.subagents[0].outputFile, '');
+  assert.deepEqual(rows.background, []);
+  // Without a spawnAgent prompt the row still names itself with the plugin's word, and with no reported time it says only its state.
+  const unnamed = sessionPanelRows([{type: 'tool', tool: {title: 'wait', rawInput: {receiverThreadIds: ['c9']}}}], 's1', t, NOW);
+  assert.deepEqual(unnamed.subagents.map(row => [row.key, row.title, row.status, row.time, row.description]), [['legacy:c9', '子 Agent', '未知状态', null, '']]);
+  // A session with structured sub-agent updates never mixes in tool-derived rows for the same or other children.
+  const structured = sessionPanelRows([subagent('c1', {title: 'Structured', state: 'running', ts: NOW}), ...items], 's1', t, NOW);
+  assert.deepEqual(structured.subagents.map(row => [row.key, row.title, row.source]), [['c1', 'Structured', undefined]]);
 });
 
 const backend = {sessionId: 's1'};
@@ -177,6 +213,21 @@ test('a section folds and opens, a long list shows five rows at first, and a sub
   const foldAgain = nodes(tree, node => typeof node.props?.className === 'string' && node.props.className.includes('rssh-session-panel-more'))[0];
   assert.equal(text(foldAgain), '收起');
   assert.equal(foldAgain.props['aria-expanded'], true);
+});
+
+test('a legacy sub-agent row is read-only, owns no reveal handler, and keeps the tool-reported state and prompt', () => {
+  const items = [
+    {type: 'tool', tool: {title: 'spawnAgent', ts: NOW - 180000, rawInput: {prompt: 'Reply hi', receiverThreadIds: ['c1'], agentsStates: {c1: {status: 'running'}}}}},
+    {type: 'tool', tool: {title: 'wait', ts: NOW - 120000, rawInput: {receiverThreadIds: ['c1'], agentsStates: {c1: {status: 'completed'}}}}},
+  ];
+  const {clients} = conversation(items);
+  const tree = mount(SessionPanel, {sessionId: 's1', backend, clients, onClose: () => {}});
+  const row = rowsOf(tree, 'subagents')[0];
+  assert.equal(row.type, 'div'); assert.equal(row.props.onClick, undefined); assert.equal(row.props['data-source'], 'tool');
+  assert.equal(row.props['aria-label'], undefined); assert.match(row.props.title, /^Reply hi\n已完成$/);
+  assert.equal(text(row), 'Reply hi2 分钟前');
+  const status = nodes(row, node => node.type === ui.StateDot)[0];
+  assert.equal(status.props.state, 'done');
 });
 
 test('Escape closes the panel and unmounting takes its key listener and timer away', () => {

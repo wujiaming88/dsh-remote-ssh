@@ -131,6 +131,21 @@ test('two tasks do not collide through the same decorated root sessionId, and ea
   state=reduceEvent(state,event(5,{type:'subagent',taskId:'c',title:'C'}));
   assert.equal(state.items[2].startedAt,null);
 });
+test('a child Session\'s state report updates its sub-agent, while root and unknown child states leave it alone', () => {
+  let state=reduceEvent(initialState(),event(1,{type:'subagent_update',sessionId:'root:subagent:c1',rootSessionId:'root',title:'Worker',state:{state:'running'},ts:1000}));
+  state=reduceEvent(state,event(2,{type:'state',sessionId:'root:subagent:c1',rootSessionId:'root',state:'idle',background:[],stopReason:'end_turn',ts:2000}));
+  let sub=state.items.find(item=>item.type==='subagent');
+  assert.equal(sub.subagent.state.state,'idle');assert.deepEqual(sub.subagent.state.background,[]);assert.equal(sub.subagent.state.stopReason,'end_turn');
+  assert.equal(sub.subagent.ts,2000,'the child\'s last report time rides with the sub-agent');
+  assert.ok(state.items.some(item=>item.type==='state'&&item.sessionId==='root:subagent:c1'),'the child state item is still projected as before');
+  state=reduceEvent(state,event(3,{type:'state',sessionId:'root:subagent:c1',rootSessionId:'root',state:'running',background:[{type:'terminal',terminalId:'t1'}],error:{message:'boom'},ts:3000}));
+  sub=state.items.find(item=>item.type==='subagent');
+  assert.deepEqual(sub.subagent.state,{state:'running',background:[{type:'terminal',terminalId:'t1'}],error:{message:'boom'}});
+  state=reduceEvent(state,event(4,{type:'state',sessionId:'root',rootSessionId:'root',state:'idle',ts:4000}));
+  assert.equal(state.items.find(item=>item.type==='subagent').subagent.state.state,'running','a root state is not a sub-agent state');
+  state=reduceEvent(state,event(5,{type:'state',sessionId:'root:subagent:other',rootSessionId:'root',state:'idle',ts:5000}));
+  assert.equal(state.items.find(item=>item.type==='subagent').subagent.state.state,'running','a state of another child is not this child\'s');
+});
 test('terminal chunks retain command and exit metadata', () => {
   let state=reduceEvent(initialState(),event(1,{type:'terminal',terminalId:'t',command:'echo',output:'a',exitStatus:0}));
   state=reduceEvent(state,event(2,{type:'terminal',terminalId:'t',chunk:true,output:'b'}));
