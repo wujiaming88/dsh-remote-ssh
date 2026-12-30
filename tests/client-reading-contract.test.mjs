@@ -77,7 +77,10 @@ test('only bounded groups introduce a scroll region; raw diagnostics do not nest
   assert.match(css,/\.rssh-process-disclosure\[data-scroll-body\] \.rssh-flow-raw-text \{ max-height: none; overflow: visible;/);
 });
 test('affordances, activity and focus are visible without hover or animation',()=>{
-  assert.match(css,/\.rssh-disclosure-chevron \{[^}]*transform: rotate\(-90deg\)/);
+  // rc.237 follows DSH 0.4.0-rc.2: a closed row keeps its activity icon, and the
+  // chevron revealed on hover/focus/touch points up once the row is open.
+  assert.doesNotMatch(css,/\.rssh-disclosure-chevron \{[^}]*transform: rotate\(-90deg\)/);
+  assert.match(css,/:is\(\.rssh-flow-toggle,\.rssh-thought-toggle\)\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-chevron \{ opacity: 1; transform: rotate\(180deg\); \}/);
   // Native DisclosureRow swaps one leading glyph with a chevron; it does not
   // hide the entire affordance. Keyboard and touch cannot depend on hover.
   assert.match(css,/\.rssh-disclosure-icon \{[^}]*opacity: 1/);

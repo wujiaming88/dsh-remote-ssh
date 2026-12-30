@@ -72,5 +72,8 @@ test('native view styles are loaded once after the previous shared layout and re
     const result=await transform(read(name+'.css'),{loader:'css'});
     assert.equal(result.warnings.length,0,name);
   }
-  assert.match(entry,/\+ css \+ "\\n" \+ nativeMessageCss/);
+  // The shared base layout and the Session-panel stylesheet come before the native
+  // message view's own styles; the order, not one exact neighbour, is the contract.
+  const baseLayout=entry.indexOf('+ css + "'),panelLayout=entry.indexOf('+ panelCss + "'),nativeStyles=entry.indexOf('+ nativeMessageCss');
+  assert.ok(baseLayout>=0&&panelLayout>baseLayout&&nativeStyles>panelLayout,'native view styles load after the shared layouts');
 });

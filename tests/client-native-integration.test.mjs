@@ -23,7 +23,8 @@ test('every direct native icon role exists and handmade SVGs stay confined to ex
       }
       if(['svg','path','rect','circle','ellipse'].includes(node.arguments[0]?.value))
         // furnace.js carries the statistics rings and the duration gauge: explicit data views, not interface icons (those are NativeIcon).
-        assert.ok(['native-controls.js','usage.js','file-type-icon.js','furnace.js'].includes(file),`untracked handmade SVG in ${file}`);
+        // conversation-header.js's PanelToggleIcon is the app's copied flat-list glyph (DSH 0.4.0-rc.2), which the 0.3.0-rc.1 icon table does not name.
+        assert.ok(['native-controls.js','usage.js','file-type-icon.js','furnace.js','conversation-header.js'].includes(file),`untracked handmade SVG in ${file}`);
     });
   }
   assert.ok(calls>=14,'actual page callsites, not just a manually curated icon list');
