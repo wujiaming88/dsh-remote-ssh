@@ -10,7 +10,7 @@ import {initialState,reduceEvent} from '../src/client/events.js';
 const policy=(mode,timing='completion')=>transcriptPolicy({transcriptView:mode,collapseTiming:timing});
 const live={settled:false,laterInput:false},ended={settled:true,laterInput:false};
 const dictionaries={
-  zh:{'flow.processDone.thinking':'已完成分析','flow.processDone.read':'已读取文件','flow.processDone.readImage':'已读取图片','flow.processDone.write':'已写入文件','flow.processDone.search':'已搜索代码','flow.processDone.edit':'修改了文件','flow.processDone.commands':'执行了命令','flow.processDone.webSearch':'已搜索网页','flow.processDone.subagents':'已协调子智能体','flow.processDone.plan':'更新了计划','flow.processDone.tools':'已调用工具',
+  zh:{'flow.processDone.thinking':'已完成分析','flow.processDone.read':'已读取文件','flow.processDone.readImage':'已读取图片','flow.processDone.write':'已写入文件','flow.processDone.search':'已搜索代码','flow.processDone.edit':'修改了文件','flow.processDone.commands':'执行了命令','flow.processDone.webSearch':'已搜索网页','flow.processDone.webFetch':'已访问网页','flow.processDone.subagents':'已协调子智能体','flow.processDone.plan':'更新了计划','flow.processDone.questions':'向用户提出了问题','flow.processDone.tools':'已调用工具',
     'flow.processJoinTwo':'{first}并{second}','flow.processComma':'，','flow.processSharedPrefix':'已','flow.processMore':'{title}等'},
   en:{'flow.processDone.thinking':'Analysis completed','flow.processDone.read':'Read files','flow.processDone.search':'Searched code','flow.processDone.edit':'Edited files','flow.processDone.commands':'Ran commands',
     'flow.processJoinTwo':'{first} and {second}','flow.processComma':', ','flow.processSharedPrefix':'','flow.processMore':'{title}, etc.'},
@@ -111,6 +111,35 @@ test('Claude Code, Codex and Pi share exact structured-name fallbacks when ACP k
   ];
   for(const [agent,tool,expected] of cases)assert.equal(processCategorySummary({items:[{type:'tool',tool:{kind:'other',...tool}}]},zhT),expected,agent);
 });
+test('exact structured names refine broader ACP kinds into native DSH activities', () => {
+  const cases = [
+    [{kind: 'edit', name: 'Write'}, '已写入文件'],
+    [{kind: 'edit', name: 'write'}, '已写入文件'],
+    [{kind: 'read', name: 'view_image'}, '已读取图片'],
+    [{kind: 'read', name: 'read_image'}, '已读取图片'],
+    [{kind: 'fetch', name: 'WebSearch'}, '已搜索网页'],
+    [{kind: 'other', name: 'Agent'}, '已协调子智能体'],
+    [{kind: 'think', name: 'Agent'}, '已协调子智能体'],
+    [{kind: 'other', name: 'AskUserQuestion'}, '向用户提出了问题'],
+    [{kind: 'switch_mode'}, '已调用工具'],
+  ];
+  for (const [tool, expected] of cases) {
+    assert.equal(processCategorySummary({items: [{type: 'tool', tool}]}, zhT), expected, JSON.stringify(tool));
+  }
+});
+
+test('a terminal folded into its tool row is one command in the process summary', () => {
+  let state = reduceEvent(initialState(), {type: 'terminal', terminalId: 'c1', sessionId: 'root', generation: 'g', seq: 1,
+    command: 'pnpm test', output: 'x'});
+  state = reduceEvent(state, {type: 'tool_call', toolCallId: 'c1', sessionId: 'root', generation: 'g', seq: 2, kind: 'execute',
+    status: 'completed', title: 'Run tests', name: 'exec_command', content: [{type: 'terminal', terminalId: 'c1'}]});
+  const entries = transcriptEntries(state.items);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].items.map(item => item.type), ['tool']);
+  assert.deepEqual(processActivityCounts(entries[0]), [{kind: 'commands', count: 1}]);
+  assert.equal(processCategorySummary(entries[0], zhT), '执行了命令');
+});
+
 
 test('ACP normalization preserves Claude, Codex and Pi activity evidence through to the title',()=>{
   const cases=[

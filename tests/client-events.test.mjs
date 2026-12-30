@@ -151,6 +151,60 @@ test('terminal chunks retain command and exit metadata', () => {
   state=reduceEvent(state,event(2,{type:'terminal',terminalId:'t',chunk:true,output:'b'}));
   assert.equal(state.items[0].output,'ab');assert.equal(state.items[0].command,'echo');assert.equal(state.items[0].exitStatus,0);
 });
+test('a terminal stream that belongs to a tool call is folded into its single tool row', () => {
+  let state=reduceEvent(initialState(),event(1,{type:'terminal',terminalId:'call_1',command:'npm test',cwd:'/repo',output:'first',exitStatus:null}));
+  state=reduceEvent(state,event(2,{type:'tool_call',toolCallId:'call_1',title:'Run tests',name:'exec_command',kind:'execute',status:'in_progress',
+    content:[{type:'terminal',terminalId:'call_1'}],terminals:[{type:'terminal',terminalId:'call_1'}]}));
+  assert.deepEqual(state.items.map(item=>item.type),['tool'],'the terminal that arrived first is not a second row');
+  state=reduceEvent(state,event(3,{type:'terminal',terminalId:'call_1',chunk:true,output:' + more'}));
+  assert.equal(state.items[0].tool.terminals[0].output,'first + more');
+  state=reduceEvent(state,event(4,{type:'terminal',terminalId:'call_1',output:'final output',exitStatus:{exitCode:2,signal:null}}));
+  // A later update that re-sends only the terminal reference must not erase the folded evidence.
+  state=reduceEvent(state,event(5,{type:'tool_call_update',toolCallId:'call_1',status:'completed',
+    content:[{type:'terminal',terminalId:'call_1'}],terminals:[{type:'terminal',terminalId:'call_1'}]}));
+  const tool=state.items[0].tool, terminal=tool.terminals[0];
+  assert.equal(state.items.length,1);
+  assert.equal(terminal.terminalId,'call_1');assert.equal(terminal.command,'npm test');assert.equal(terminal.cwd,'/repo');
+  assert.equal(terminal.output,'final output');assert.deepEqual(terminal.exitStatus,{exitCode:2,signal:null});
+});
+test('a tool that references a separately named terminal receives its later chunks without another row', () => {
+  let state=reduceEvent(initialState(),event(1,{type:'tool_call',toolCallId:'call_2',title:'List files',kind:'execute',status:'in_progress',
+    content:[{type:'terminal',terminalId:'term_2'}],terminals:[{type:'terminal',terminalId:'term_2'}]}));
+  state=reduceEvent(state,event(2,{type:'terminal',terminalId:'term_2',command:'ls',cwd:'/repo',output:'a',exitStatus:null}));
+  state=reduceEvent(state,event(3,{type:'terminal',terminalId:'term_2',chunk:true,output:'b'}));
+  assert.deepEqual(state.items.map(item=>item.type),['tool']);
+  assert.deepEqual([state.items[0].tool.terminals[0].command,state.items[0].tool.terminals[0].output],['ls','ab']);
+  // A terminal update that reported no output text leaves an explicit empty output.
+  let silent=reduceEvent(initialState(),event(1,{type:'tool_call',toolCallId:'call_4',kind:'execute',status:'in_progress',
+    content:[{type:'terminal',terminalId:'term_4'}],terminals:[{type:'terminal',terminalId:'term_4'}]}));
+  silent=reduceEvent(silent,event(2,{type:'terminal',terminalId:'term_4',command:'true',cwd:'/repo'}));
+  assert.equal(silent.items[0].tool.terminals[0].output,'');
+});
+test('a terminal in another Session or with no owning tool stays a standalone item', () => {
+  let state=reduceEvent(initialState(),event(1,{type:'tool_call',toolCallId:'call_3',kind:'execute',status:'in_progress'}));
+  state=reduceEvent(state,event(2,{type:'terminal',terminalId:'call_3',sessionId:'other',command:'echo',output:'x'}));
+  state=reduceEvent(state,event(3,{type:'terminal',terminalId:'loose',command:'echo',output:'y'}));
+  assert.deepEqual(state.items.map(item=>item.type),['tool','terminal_event','terminal_event']);
+  assert.equal(state.items[1].sessionId,'other');
+});
+test('history replay folds terminal rows and keeps later tool updates addressed', () => {
+  const state=replay([
+    event(1,{type:'terminal',terminalId:'a',command:'echo',output:'x'}),
+    event(2,{type:'tool_call',toolCallId:'a',kind:'execute',status:'in_progress',content:[{type:'terminal',terminalId:'a'}]}),
+    event(3,{type:'tool_call',toolCallId:'b',kind:'read',status:'in_progress'}),
+    event(4,{type:'tool_call_update',toolCallId:'b',status:'completed',title:'Read file'}),
+  ],{});
+  assert.deepEqual(state.items.map(item=>item.type),['tool','tool']);
+  assert.equal(state.items[0].tool.terminals[0].output,'x');
+  assert.equal(state.items[1].tool.title,'Read file');
+});
+test('internal steering, title and lifecycle notices never become transcript rows', () => {
+  let state=initialState();
+  state=reduceEvent(state,event(1,{type:'steering_result',outcome:'injected'}));
+  state=reduceEvent(state,event(2,{type:'title',title:'A title'}));
+  state=reduceEvent(state,event(3,{type:'lifecycle',status:'detached'}));
+  assert.deepEqual(state.items,[]);
+});
 test('titled native choice forms support omitted type and multi-select anyOf', () => {
   assert.equal(acpQuestionField({oneOf:[{const:'a',title:'A'}]}).type,'string');
   assert.deepEqual(acpQuestionField({type:'array',items:{anyOf:[{const:'a'},{const:'b'}]}}).items.enum,['a','b']);

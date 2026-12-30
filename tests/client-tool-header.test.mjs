@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {toolFlowModel, toolBodyParts} from '../src/client/tool-model.js';
 import {toolHeaderPresentation} from '../src/client/tool-header-model.js';
 
@@ -9,8 +10,8 @@ const header = (tool, options) => toolHeaderPresentation({...toolFlowModel(tool)
 test('every ACP kind has a deliberate localized label and semantic icon', () => {
   const expected = {
     read: ['Read', 'read'], edit: ['Edit', 'edit'], search: ['Search', 'search'],
-    execute: ['Execute', 'terminal'], fetch: ['Fetch', 'link'], delete: ['Delete', 'trash'],
-    move: ['Move', 'tool'], think: ['Think', 'thought'], other: ['Other', 'tool'],
+    execute: ['Execute', 'terminal'], fetch: ['Fetch', 'read'], delete: ['Delete', 'trash'],
+    move: ['Move', 'tool'], think: ['Think', 'thought'], switch_mode: ['SwitchMode', 'tool'], other: ['Other', 'tool'],
   };
   for (const [kind, [label, icon]] of Object.entries(expected)) {
     const result = header({kind, title: 'Actual supplied title'});
@@ -149,4 +150,47 @@ test('long paths and exact search whitespace are not truncated or normalized', (
   const path = `/remote/${'a'.repeat(120)}/file.js`;
   assert.equal(header({kind: 'read', locations: [{path}]}).summary, path);
   assert.equal(header({kind: 'search', rawInput: {pattern: '  literal spaces  '}}).summary, '  literal spaces  ');
+});
+
+test('exact structured tool names from each agent refine compatible ACP kinds to native DSH types', () => {
+  const cases = [
+    [{kind: 'edit', name: 'Write', title: 'Preparing file…', rawInput: {file_path: '/remote/a.ts'}}, 'flow.toolWrite', 'edit', '/remote/a.ts'],
+    [{kind: 'edit', name: 'write', title: 'edit: /remote/a.ts', rawInput: {file_path: '/remote/a.ts'}}, 'flow.toolWrite', 'edit', '/remote/a.ts'],
+    [{kind: 'read', name: 'view_image', title: 'view image', rawInput: {path: '/remote/a.png'}}, 'flow.toolReadImage', 'read', '/remote/a.png'],
+    [{kind: 'read', name: 'read_image', title: 'Read image', rawInput: {path: '/remote/a.png'}}, 'flow.toolReadImage', 'read', '/remote/a.png'],
+    [{kind: 'fetch', name: 'WebSearch', title: 'Web search', rawInput: {query: 'dsh events'}}, 'flow.toolWebSearch', 'search', 'dsh events'],
+    [{kind: 'fetch', name: 'WebFetch', title: 'Fetch', rawInput: {url: 'https://example.test/page'}}, 'flow.toolFetch', 'read', 'https://example.test/page'],
+    [{kind: 'other', name: 'AskUserQuestion', title: 'Asking for your input'}, 'flow.toolAskQuestion', 'tool', 'Asking for your input'],
+    [{kind: 'other', name: 'Agent', title: 'Task'}, 'flow.toolSubagent', 'agent', 'Task'],
+    [{kind: 'think', name: 'Agent', title: 'Task'}, 'flow.toolSubagent', 'agent', 'Task'],
+    [{kind: 'other', name: 'TodoWrite', title: 'Update to-do list'}, 'flow.toolTodo', 'tool', 'Update to-do list'],
+    [{kind: 'other', name: 'Skill', title: 'Load skill'}, 'flow.toolOther', 'tool', 'Load skill'],
+    [{kind: 'other', name: 'ToolSearch', title: 'ToolSearch'}, 'flow.toolOther', 'tool', 'ToolSearch'],
+  ];
+  for (const [tool, labelKey, icon, summary] of cases) {
+    const result = header(tool);
+    assert.equal(result.labelKey, labelKey, JSON.stringify([tool.kind, tool.name]));
+    assert.equal(result.icon, icon, JSON.stringify([tool.kind, tool.name]));
+    assert.equal(result.summary, summary, JSON.stringify([tool.kind, tool.name]));
+  }
+  // A structured name never overrides an incompatible explicit ACP category.
+  const execute = header({kind: 'execute', name: 'Write', title: 'Run script'});
+  assert.equal(execute.labelKey, 'flow.toolExecute');
+  assert.equal(execute.icon, 'terminal');
+  assert.equal(execute.summary, 'Run script');
+});
+
+test('agent tool titles use the production locale tables in both languages', () => {
+  const source = readFileSync(new URL('../src/client/transcript.js', import.meta.url), 'utf8');
+  const literal = source.match(/export const messages=(\{[\s\S]*?\n\});/)?.[1];
+  assert.ok(literal);
+  const messages = new Function(`return ${literal};`)();
+  for (const key of ['flow.toolReadImage','flow.toolWrite','flow.toolWebSearch','flow.toolAskQuestion','flow.toolTodo','flow.toolSubagent','flow.toolSwitchMode','flow.toolFetch','flow.toolOther']) {
+    assert.equal(typeof messages.zh[key], 'string', key);
+    assert.equal(typeof messages.en[key], 'string', key);
+  }
+  assert.equal(messages.zh['flow.toolWebSearch'], '网页搜索');
+  assert.equal(messages.zh['flow.toolFetch'], '网页获取');
+  assert.equal(messages.zh['flow.toolAskQuestion'], '提问');
+  assert.equal(messages.zh['flow.toolOther'], '工具调用');
 });

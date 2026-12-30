@@ -81,7 +81,7 @@ export function toolFlowModel(tool={}) {
   // ACP adapters often use the command/path as the title too. Show it only once.
   const summary=preview===firstLine(title)?'':preview;
   return {title,summary,description,body,diffs,terminals,locations,command:resolvedCommand,cwd:String(terminal.cwd||tool.cwd||''),
-    output:resolvedOutput,textOutput:output,textOutputs,kind,exit,failureExit,failed,running,name,
+    output:resolvedOutput,textOutput:output,textOutputs,kind,exit,failureExit,failed,running,name,toolName:String(tool.name||""),
     error:firstLine(tool.errorMessage||tool.error||terminalFailure?.output|| (failed?resolvedOutput:''))};
 }
 

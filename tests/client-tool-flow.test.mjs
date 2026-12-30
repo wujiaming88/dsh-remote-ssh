@@ -169,6 +169,8 @@ test('owned disclosure bodies are lazy, keys stable, native details unified and 
   assert.match(cards,/summary=processRowSummary\(header\.summary,props\.showProcessSummary,model\.failed,model\.error,exitLabel\)/);
   assert.match(cards,/toolHeaderPresentation\(\{\.\.\.model,rawInput:tool\.rawInput\},\{subagent:!!sub\}\)/);
   assert.match(cards,/compact\?model\.title:header\.labelKey\?t\(header\.labelKey\):header\.title/);
+  // A standalone terminal row uses the app's command glyph, never the generic sparkle.
+  assert.match(cards,/AcpTerminalEventCard[\s\S]*?icon:h\(FlowIcon,\{kind:'terminal'\}\),title:t\('acp\.terminalEvent'\)/);
   assert.match(cards,/summary:processRowSummary\(sub\.description\|\|summary,props\.showProcessSummary,failed/);
   assert.match(css,/min-height: calc\(24px \+ var\(--dsh-content-font-delta/);
   assert.match(css,/prefers-reduced-motion: reduce/);

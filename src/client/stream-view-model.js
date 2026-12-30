@@ -27,9 +27,9 @@ const ACP_ACTIVITIES={
 };
 function namedActivity(value) {
   const name=String(value||'').trim().toLowerCase();if(!name)return null;
-  if(name==='read_image')return 'readImage';
+  if(['read_image','view_image','viewimage','readimage'].includes(name))return 'readImage';
   if(['read','read_file'].includes(name))return 'read';
-  if(['write','write_file'].includes(name))return 'write';
+  if(['write','write_file','writefile'].includes(name))return 'write';
   if(['edit','multiedit','notebookedit','edit_file','apply_patch'].includes(name))return 'edit';
   if(['grep','glob','find','search','search_code'].includes(name)||name.endsWith('_inspect'))return 'search';
   if(['bash','pwsh','shell','exec_command','write_stdin'].includes(name)||name.startsWith('terminal_'))return 'commands';
@@ -45,9 +45,15 @@ export function processItemActivity(item) {
   if(item?.type==='tool'){
     const tool=item.tool||{},kind=String(tool.kind||'').toLowerCase();
     const named=namedActivity(tool.name)||namedActivity(tool.nativeMeta?.claudeCode?.toolName);
-    // Pi can report web_search under the broader ACP fetch kind. An exact
-    // structured name may refine that one broad category, never arbitrary kinds.
+    // Agents report a narrower exact structured name under a broader ACP kind:
+    // Pi's web_search is fetch, Claude's Write and Codex's view_image are edit/read.
+    // A structured name refines only these compatible kinds, never an arbitrary
+    // ACP category or free-form title.
     if(kind==='fetch'&&named==='webSearch')return 'webSearch';
+    if(kind==='read'&&named==='readImage')return 'readImage';
+    if(kind==='edit'&&named==='write')return 'write';
+    // Claude Code reports its Agent/Task subagent tool as ACP think.
+    if(kind==='think'&&named==='subagents')return 'subagents';
     if(kind&&kind!=='other')return Object.hasOwn(ACP_ACTIVITIES,kind)?ACP_ACTIVITIES[kind]:'tools';
     return named||'tools';
   }
