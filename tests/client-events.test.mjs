@@ -314,6 +314,48 @@ test('usage is summed over the turns that reported it, and is absent when none d
   assert.equal(usageRollup({turns:{a:tokens(100,0,50)}}).cacheHit,0);
   assert.equal(usageRollup({turns:{a:{tokens:{output:7}}}}).cacheHit,null);
 });
+// ACP v2 reports usage as `token_usage` notifications for each model call, and
+// its prompt response carries only messageId/stopReason. The turn footer and the
+// Session pill therefore read those calls at stop, without inventing a total.
+test('ACP v2 token_usage calls are summed into the turn when the stop response carries no usage',()=>{
+  const scope=JSON.stringify(['root','v2-turn']);
+  let state=initialState();
+  state=reduceEvent(state,event(1,{type:'config',config:{models:{currentValue:'provider/model'}}}));
+  state=reduceEvent(state,event(2,{type:'turn_start',turnId:'v2-turn'}));
+  state=reduceEvent(state,event(3,{type:'token_usage',turnId:'v2-turn',model:'reported/model',usage:{totalTokens:23056,inputTokens:22805,outputTokens:251,cachedReadTokens:0,cachedWriteTokens:0}}));
+  assert.equal(state.turns[scope].tokens,undefined,'a running turn has no footer yet');
+  // A child session's call carries the parent's turnId and belongs to this turn.
+  state=reduceEvent(state,event(4,{type:'token_usage',sessionId:'child',rootSessionId:'root',turnId:'v2-turn',model:'reported/model',usage:{totalTokens:24109,inputTokens:24022,outputTokens:87,cachedReadTokens:23040,cachedWriteTokens:0}}));
+  state=reduceEvent(state,event(5,{type:'stop',turnId:'v2-turn',stopReason:'end_turn',busy:false,pendingTurns:0,response:{messageId:'m',stopReason:'end_turn'}}));
+  assert.deepEqual(state.turns[scope].tokens,
+    {total:47165,input:23787,cacheRead:23040,cacheWrite:0,output:338,cacheHit:23040/(23787+23040)*100,model:'provider/model'});
+  const rollup=usageRollup(state);
+  assert.equal(rollup.total,47165);assert.equal(rollup.input,23787);assert.equal(rollup.cacheRead,23040);
+  assert.equal(rollup.reportedTurns,1);
+  assert.deepEqual(usageReading(rollup,t),['47.2K tok','缓存命中 49%']);
+});
+test('a stop response usage stays authoritative and late token_usage fills only an unreported turn',()=>{
+  const v1Scope=JSON.stringify(['root','v1-turn']),v2Scope=JSON.stringify(['root','v2-turn']);
+  let state=initialState();
+  state=reduceEvent(state,event(1,{type:'turn_start',turnId:'v1-turn'}));
+  state=reduceEvent(state,event(2,{type:'token_usage',turnId:'v1-turn',model:'m',usage:{totalTokens:999,inputTokens:900,outputTokens:99,cachedReadTokens:0,cachedWriteTokens:0}}));
+  state=reduceEvent(state,event(3,{type:'stop',turnId:'v1-turn',stopReason:'end_turn',busy:false,pendingTurns:0,response:{usage:{inputTokens:10,cachedReadTokens:90,cachedWriteTokens:0,outputTokens:5,totalTokens:105}}}));
+  state=reduceEvent(state,event(4,{type:'token_usage',turnId:'v1-turn',model:'m',usage:{totalTokens:999,inputTokens:900,outputTokens:99,cachedReadTokens:0,cachedWriteTokens:0}}));
+  assert.deepEqual(state.turns[v1Scope].tokens,{total:105,input:10,cacheRead:90,cacheWrite:0,output:5,cacheHit:90,model:null});
+  assert.equal(usageRollup(state).total,105,'the late event is not added to the response usage');
+  state=reduceEvent(state,event(5,{type:'turn_start',turnId:'v2-turn'}));
+  state=reduceEvent(state,event(6,{type:'stop',turnId:'v2-turn',stopReason:'end_turn',busy:false,pendingTurns:0,response:{messageId:'m',stopReason:'end_turn'}}));
+  assert.equal(state.turns[v2Scope].tokens,null);
+  state=reduceEvent(state,event(7,{type:'token_usage',turnId:'v2-turn',model:'m',usage:{totalTokens:105,inputTokens:100,outputTokens:5,cachedReadTokens:10,cachedWriteTokens:0}}));
+  assert.deepEqual(state.turns[v2Scope].tokens,{total:105,input:90,cacheRead:10,cacheWrite:0,output:5,cacheHit:10,model:'m'});
+  assert.equal(usageRollup(state).total,210);
+  // Malformed or unattributed updates cannot add a partial number to a turn.
+  state=reduceEvent(state,event(8,{type:'token_usage',usage:{totalTokens:5}}));
+  assert.equal(usageRollup(state).total,210);
+  state=reduceEvent(state,event(9,{type:'token_usage',turnId:'v2-turn',usage:{inputTokens:4}}));
+  assert.equal(state.turns[v2Scope].tokens,null);
+  assert.equal(usageRollup(state).total,105);
+});
 // A real pi Session (2026-12-04), stop.response verbatim: snake_case detail under
 // _meta.quota.token_count and no `usage` object at all. An earlier Session of the
 // same agent had reported nothing, and the dock was wrongly described as "pi

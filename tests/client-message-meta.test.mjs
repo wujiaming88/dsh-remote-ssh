@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {initialState,reduceEvent} from '../src/client/events.js';
-import {formatTurnTime,turnMessageMeta,normalizeTurnUsage,turnUsageRows,turnUsageText} from '../src/client/message-meta-model.js';
+import {formatTurnTime,turnMessageMeta,normalizeTurnUsage,normalizeAcpTokenUsage,emptyAcpTokenUsage,accumulateAcpTokenUsage,summarizeAcpTokenUsage,turnUsageRows,turnUsageText} from '../src/client/message-meta-model.js';
 import {formatPercentage} from '../src/client/usage-model.js';
 
 const event=(seq,type,extra={})=>({generation:'g',seq,type,sessionId:'root',turnId:'turn-1',...extra});
@@ -72,4 +72,36 @@ test('assistant footer carries exactly copy, usage and completion time with a de
   assert.match(css,/font-variant-numeric: tabular-nums/);
   assert.match(css,/\.rssh-turn-usage-panel/);
   assert.match(css,/\.rssh-turn-usage-row/);
+});
+
+test('ACP v2 token_usage treats cached tokens as part of inputTokens and leaves missing counters unknown', () => {
+  // A real Claude v2 call from the 2026-12-30 session: 24022 input includes 23040 cache read.
+  assert.deepEqual(normalizeAcpTokenUsage({totalTokens:24109,inputTokens:24022,outputTokens:87,cachedReadTokens:23040,cachedWriteTokens:0},'m'),
+    {total:24109,input:982,cacheRead:23040,cacheWrite:0,output:87,cacheHit:23040/24022*100,model:'m'});
+  // A total the Agent omitted is still the sum of its reported input and output.
+  assert.deepEqual(normalizeAcpTokenUsage({inputTokens:100,outputTokens:5,cachedReadTokens:10,cachedWriteTokens:0}),
+    {total:105,input:90,cacheRead:10,cacheWrite:0,output:5,cacheHit:10,model:null});
+  // Without the cache write count, uncached input and the cache-hit share are unknown, not zero.
+  assert.deepEqual(normalizeAcpTokenUsage({totalTokens:105,inputTokens:100,outputTokens:5,cachedReadTokens:10}),
+    {total:105,input:null,cacheRead:10,cacheWrite:null,output:5,cacheHit:null,model:null});
+  assert.deepEqual(normalizeAcpTokenUsage({totalTokens:0,inputTokens:0,outputTokens:0,cachedReadTokens:0,cachedWriteTokens:0}),
+    {total:0,input:0,cacheRead:0,cacheWrite:0,output:0,cacheHit:null,model:null});
+  // A cached count larger than its input is inconsistent and contributes nothing.
+  assert.equal(normalizeAcpTokenUsage({totalTokens:10,inputTokens:5,outputTokens:5,cachedReadTokens:10,cachedWriteTokens:0}),null);
+  assert.equal(normalizeAcpTokenUsage(null),null);
+});
+
+test('ACP v2 usage accumulation sums calls and one incomplete call hides only its unknown fields', () => {
+  let entry=accumulateAcpTokenUsage(undefined,{totalTokens:100,inputTokens:90,outputTokens:10,cachedReadTokens:40,cachedWriteTokens:0},'first');
+  entry=accumulateAcpTokenUsage(entry,{totalTokens:120,inputTokens:100,outputTokens:20,cachedReadTokens:50,cachedWriteTokens:0},'second');
+  assert.deepEqual(summarizeAcpTokenUsage(entry,'config/model'),
+    {total:220,input:100,cacheRead:90,cacheWrite:0,output:30,cacheHit:90/(100+90)*100,model:'config/model'});
+  assert.equal(summarizeAcpTokenUsage(entry).model,'first','without a configured label the first reported model is kept');
+  const partial=accumulateAcpTokenUsage(entry,{totalTokens:1,inputTokens:1,outputTokens:0},'third');
+  assert.deepEqual(summarizeAcpTokenUsage(partial),
+    {total:221,input:null,cacheRead:null,cacheWrite:null,output:30,cacheHit:null,model:'first'});
+  assert.equal(summarizeAcpTokenUsage(emptyAcpTokenUsage()),null);
+  assert.equal(summarizeAcpTokenUsage(null),null);
+  assert.equal(summarizeAcpTokenUsage(accumulateAcpTokenUsage(entry,{inputTokens:5},'x')),null,'an unusable call invalidates the turn total');
+  assert.equal(summarizeAcpTokenUsage({calls:1,complete:{total:true},sums:{},model:null}),null);
 });

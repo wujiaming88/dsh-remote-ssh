@@ -28,6 +28,59 @@ export function normalizeTurnUsage(response, model = null) {
   return { total, input, cacheRead, cacheWrite, output, cacheHit, model: model || quotaModel };
 }
 
+// ACP v2's `token_usage` update reports one model call. Its inputTokens
+// includes the two cache counters, where the footer's input row is uncached
+// input. A missing counter stays unknown instead of being counted as zero;
+// one incomplete call makes that field unknown for the whole turn.
+const ACP_COUNTER_FIELDS = ['total', 'input', 'cacheRead', 'cacheWrite', 'output'];
+function acpCounter(usage) {
+  const u = usage && typeof usage === 'object' ? usage : {};
+  return {
+    total: firstNumber(u.totalTokens, u.total_tokens),
+    input: firstNumber(u.inputTokens, u.input_tokens),
+    cacheRead: firstNumber(u.cachedReadTokens, u.cached_read_input_tokens, u.cachedInputTokens, u.cached_input_tokens),
+    cacheWrite: firstNumber(u.cachedWriteTokens, u.cache_creation_input_tokens, u.cached_write_tokens),
+    output: firstNumber(u.outputTokens, u.output_tokens)
+  };
+}
+export function normalizeAcpTokenUsage(usage, model = null) {
+  const raw = acpCounter(usage);
+  const total = raw.total ?? (raw.input !== null && raw.output !== null ? raw.input + raw.output : null);
+  if (total === null) return null;
+  const complete = raw.input !== null && raw.cacheRead !== null && raw.cacheWrite !== null;
+  const input = complete ? raw.input - raw.cacheRead - raw.cacheWrite : null;
+  if (input !== null && input < 0) return null;
+  const denominator = (input ?? 0) + (raw.cacheRead ?? 0) + (raw.cacheWrite ?? 0);
+  const cacheHit = complete && denominator > 0 ? raw.cacheRead / denominator * 100 : null;
+  return { total, input, cacheRead: raw.cacheRead, cacheWrite: raw.cacheWrite, output: raw.output, cacheHit, model: typeof model === 'string' && model.trim() ? model : null };
+}
+export function emptyAcpTokenUsage() {
+  return { calls: 0, sums: { total: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+    complete: { total: true, input: true, cacheRead: true, cacheWrite: true, output: true }, model: null };
+}
+export function accumulateAcpTokenUsage(previous, usage, model = null) {
+  const base = previous && typeof previous === 'object' ? previous : emptyAcpTokenUsage();
+  const next = { ...base, calls: (base.calls || 0) + 1, sums: { ...base.sums }, complete: { ...base.complete } };
+  if (typeof model === 'string' && model.trim() && !next.model) next.model = model;
+  const call = normalizeAcpTokenUsage(usage, model);
+  for (const field of ACP_COUNTER_FIELDS) {
+    if (call && call[field] !== null) next.sums[field] += call[field];
+    else next.complete[field] = false;
+  }
+  return next;
+}
+export function summarizeAcpTokenUsage(accumulator, model = null) {
+  if (!accumulator || !(accumulator.calls > 0) || !accumulator.complete?.total) return null;
+  const sum = field => accumulator.complete?.[field] ? finiteNonnegative(accumulator.sums?.[field]) : null;
+  const total = sum('total');
+  if (total === null) return null;
+  const input = sum('input'), cacheRead = sum('cacheRead'), cacheWrite = sum('cacheWrite'), output = sum('output');
+  const denominator = (input ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0);
+  const cacheHit = input !== null && cacheRead !== null && cacheWrite !== null && denominator > 0 ? cacheRead / denominator * 100 : null;
+  const named = typeof model === 'string' && model.trim() ? model : (typeof accumulator.model === 'string' && accumulator.model.trim() ? accumulator.model : null);
+  return { total, input, cacheRead, cacheWrite, output, cacheHit, model: named };
+}
+
 export function turnUsageText(usage) {
   if (!usage || usage.total === null) return null;
   return `${formatTokens(usage.total)} tok`;
