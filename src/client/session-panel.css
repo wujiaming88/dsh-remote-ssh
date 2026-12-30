@@ -1,10 +1,9 @@
 /* The remote conversation's Session panel, after the app's Session panel: a
- * compact surface beside the transcript, section headings in secondary ink with
- * a count badge, and rows led by the app's own state glyph. */
-.rssh-conversation-body { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.rssh-conversation-body > .ra-acp-view { flex: 1; height: auto; min-height: 0; min-width: 0; }
+ * compact surface floating over the transcript's end, section headings in
+ * secondary ink with a count badge, and rows led by the app's own state glyph.
+ * It takes no layout space: the transcript stays as wide as it was. */
 .rssh-header-panel-toggle[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.rssh-session-panel { flex: 0 0 300px; align-self: flex-start; box-sizing: border-box; width: 300px; min-width: 0; max-height: calc(100% - 24px); margin: 12px 8px 12px 0; padding: 6px 6px; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-panel); color: var(--dsw-alias-label-primary); }
+.rssh-session-panel { position: absolute; top: 12px; right: 8px; z-index: 30; box-sizing: border-box; width: min(300px, calc(100% - 16px)); max-height: calc(100% - 24px); padding: 6px 8px; overflow-y: auto; overscroll-behavior: contain; border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); }
 .rssh-session-panel-section { padding: 4px 0 6px; }
 .rssh-session-panel-section + .rssh-session-panel-section { margin-top: 2px; padding-top: 8px; border-top: .5px solid var(--dsw-alias-border-l2); }
 .rssh-session-panel-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 0 6px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
@@ -23,4 +22,3 @@ button.rssh-session-panel-row { cursor: pointer; }
 .rssh-session-panel-more { display: flex; align-items: center; width: 100%; min-height: 24px; padding: 2px 6px 2px 30px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 12px; line-height: 18px; text-align: start; cursor: pointer; }
 .rssh-session-panel-empty { margin: 0; padding: 8px 6px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
 @media (hover: hover) { .rssh-session-panel-head:hover, .rssh-session-panel-row:hover, .rssh-session-panel-more:hover { background: var(--dsw-alias-interactive-bg-hover); } }
-@media (max-width: 760px) { .rssh-session-panel { flex-basis: 260px; width: 260px; } }

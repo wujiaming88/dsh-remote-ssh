@@ -60,7 +60,7 @@ export function ChatPane({backend,clients,...props}) {
   return client?h(ConnectedChatPane,{...props,key:client.viewKey,backend,client}):h(ConversationStatus,{kind:binding.error?'error':'loading',
     title:t(binding.error?'session.setup.loadFailed':'session.setup.loading'),description:binding.error?.message,onRetry:binding.error?binding.retry:undefined});
 }
-function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions, askInSideChat, notify }) {
+function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyEnter, renderFactorySlot, inputActions, askInSideChat, notify, aside }) {
   const t = useT(), sid = backend.sessionId;
   const labels=React.useMemo(()=>acpBlockLabels(t),[t]);
   const attachmentContext=React.useMemo(()=>({id:client.state.binding?.id,dshSessionId:sid,loadImage:client.imageLoader}),[client,sid,client.state.binding?.id]);
@@ -489,7 +489,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         // (DSH 0.3.0-rc.1 dsh-client-ui-chat/src/client/chat/ChatView.tsx:317-328, .toBottom) — not an outlined button with words on hover.
         scroll.showLatest?h('button',{type:'button',className:'rssh-jump-latest','aria-label':t('flow.latest'),onClick:()=>{
           scroll.latest();scroll.viewportRef.current?.focus({preventScroll:true});
-        }},h(NativeIcon,{name:'chevron-down',size:16})):null),
+        }},h(NativeIcon,{name:'chevron-down',size:16})):null,aside),
       // A permission request or a question the Agent puts takes the composer's place, as an approval takes over the app's composer
       // (DSH 0.3.0-rc.1 dsh-client-ui-conversation/src/client/skeleton/ConversationContent.tsx:199-213): the composer is kept mounted and
       // hidden under the seat, so a draft being written is where it was once the request is settled. A generic form (not readable as the

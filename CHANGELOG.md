@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.231 — Float the remote Session panel over the transcript
+
+**Symptom.** In 3.0.0-rc.230 the remote Session panel opened as a column beside the transcript and took layout width from the conversation. The app's own Session panel is instead a compact floating panel over the transcript's end: it does not narrow the transcript or move the composer.
+
+**What changed.** The temporary `.rssh-conversation-body` flex wrapper is gone, restoring the conversation's single-column layout. `ChatPane` now takes an optional `aside` element and renders it inside `.rssh-transcript-frame` beside the message viewport, after the jump-to-latest button. The panel itself is absolutely positioned at `top: 12px; right: 8px; z-index: 30; width: min(300px, calc(100% - 16px)); max-height: calc(100% - 24px);` with `overflow-y: auto`, the app's large radius, `--dsw-alias-bg-layer-1` surface and `--dsw-elevation-prominent` shadow. Because its containing block is the transcript frame, it floats over the messages only, stops above the composer, and has no effect on transcript width. Its sections, rows, folding, reveal-card behavior and Escape close are unchanged. The client bundle was rebuilt and the package version is `3.0.0-rc.231`.
+
+**Validation.** Targeted tests passed: `client-session-panel` **13/13** (including CSS assertions for the absolute overlay and source checks for the `aside` placement); `coverage-client-views-r` **12/12**, whose full-page integration test now asserts the panel is a child of `.rssh-transcript-frame` and that no `.rssh-conversation-body` column exists; `coverage-client-views-f` **28/28**, `coverage-client-views-d` **58/58**, `coverage-client-views-s` **8/8**, `page-start-cost` **5/5**; additional pure suites covering header, guard, tool flow, chat connection wiring, session ledger and tool image passed. `npm run build` rebuilt 21 remote and 154 client modules. The full gate was not run, so this change has no full-gate result. Not separately verified: the panel in a real GUI window after this fix; the DOM tests verify its placement in the transcript frame and the stylesheet assertions cover the floating geometry.
+
 ## 3.0.0-rc.230 — Show subagents and background tasks in a remote Session panel
 
 **Symptom.** A remote conversation reported running sub-agents and background tasks only as header counts and sub-agent cards in the transcript; unlike the app's own Session panel, there was no single place to see every reported sub-agent and background item with its state and time, or to jump from a sub-agent to its card. The app's native panel is not mounted for remote conversations because the plugin replaces `main.conversation` with its own remote view.

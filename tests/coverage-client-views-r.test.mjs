@@ -408,7 +408,9 @@ if (!installed || !uiDeps) {
       });
       await clickOn(toggle); await settle();
       assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-      const panel = $('[data-rssh-session-panel]', page.container); assert.ok(panel, 'the panel opens beside the transcript');
+      const panel = $('[data-rssh-session-panel]', page.container); assert.ok(panel, 'the panel opens over the transcript');
+      assert.equal(panel.parentElement.classList.contains('rssh-transcript-frame'), true, 'it floats in the transcript frame, not in a side column');
+      assert.equal(page.container.querySelector('.rssh-conversation-body'), null, 'the transcript keeps its full width');
       assert.deepEqual($$('[data-rssh-panel-section]', panel).map(section => section.getAttribute('data-rssh-panel-section')), ['subagents', 'background']);
       assert.equal(text('[data-rssh-panel-section="subagents"] [data-rssh-panel-row="subagents"] .rssh-session-panel-text', panel), 'Review the change');
       assert.equal(text('[data-rssh-panel-section="background"] [data-rssh-panel-row="background"] .rssh-session-panel-text', panel), 'make test');
