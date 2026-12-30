@@ -4,7 +4,7 @@ import { h, ui, api, useT, FileGlyph, formatError ,NativeIcon} from './shared.js
 import {sessionClientKey} from './session-pool.js';
 import { pickerScrollTop } from './picker.js';
 import { UsageMeter, SessionStatsPill, UsagePill } from './usage.js';
-import { dockState, tailState } from './session-ledger-model.js';
+import { dockState, tailState, transcriptTurns } from './session-ledger-model.js';
 import { useTurnLedger } from './session-ledger.js';
 import { useSessionMetrics } from './session-metrics.js';
 import { ComposerControls, AttachmentButton } from './composer-controls.js';
@@ -76,6 +76,9 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const metrics=useSessionMetrics(state,sid);
   const dock=dockState(state,ledger);
   const tail=tailState(state,ledger);
+  // Per-turn footers read the whole-Session ledger's token detail where a
+  // history page splits a long turn; the transcript's other fields stay loaded.
+  const turns=React.useMemo(()=>transcriptTurns(state,ledger),[state.turns,state.hasEarlier,ledger]);
   // The items with the answers drawn into them change only when the items do: the transcript is not drawn again for another reason.
   const answeredItems=React.useMemo(() => withQuestionAnswers(state.items), [state.items]);
   // A silent grace window must not stay silent forever: when it lapses with the
@@ -500,7 +503,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
                 onClick:()=>{if(state.hasEarlier)scroll.loadEarlier();}},
                 [['more',t('acp.historyLoadOlder')],['loading',t('acp.historyLoadingOlder')],['error',t('acp.historyRetryOlder')],['start',t('acp.historyStart')]]
                   .map(([kind,label])=>h('span',{key:kind,'aria-hidden':kind===historyState?undefined:true,className:kind===historyState?undefined:'rssh-history-hidden'},label)))):null,
-            hasVisibleContent?h(Transcript,{guardItems:true,items:answeredItems,running:state.running,turns:state.turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
+            hasVisibleContent?h(Transcript,{guardItems:true,items:answeredItems,running:state.running,turns,preferences,t,labels,openFile:openFileStable,renderFactorySlot,rootSessionId:state.binding.sessionId,attachmentContext}):null,
             // A conversation without a message yet is not told what it could do (rc.150 and before wrote 「发送消息，或从命令面板…」 here): as the app's
             // new-session page has its hero in the middle of the page, what was settled when this conversation was started stands here — its Agent, its
             // directory and its permission, and nothing that was not (src/client/empty-hero.js). A Session that has ended runs nothing: the bar says so, and

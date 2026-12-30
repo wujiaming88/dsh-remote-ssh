@@ -25,7 +25,7 @@ import { ConversationStatus } from './status.js';
 import { ConnectionStatusBar, useConnectionGrace } from './connection-status.js';
 import { connectionPresentation } from './stream-view-model.js';
 import { followsTail, sideChatFailureText, createStartChoice, startConfiguration, sideChatStarters } from './side-chat-model.js';
-import { tailState } from './session-ledger-model.js';
+import { tailState, transcriptTurns } from './session-ledger-model.js';
 import { useTurnLedger } from './session-ledger.js';
 import { guarded } from './guard.js';
 
@@ -179,8 +179,9 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
   // Read on every render, whether or not a client exists yet: a hook is never called conditionally.
   const state = React.useSyncExternalStore(client ? client.subscribe : NO_CLIENT.subscribe, client ? client.getSnapshot : NO_CLIENT.getSnapshot, client ? client.getSnapshot : NO_CLIENT.getSnapshot);
   const draft = React.useSyncExternalStore(composer.subscribe, composer.getSnapshot, composer.getSnapshot);
-  // The Host's record of the side chat's turns, for its running line (session-ledger.js).
+  // The Host's record of the side chat's turns, for its running line and complete token detail (session-ledger.js).
   const ledger = useTurnLedger(state, dshSessionId);
+  const turns = React.useMemo(() => transcriptTurns(state, ledger), [state?.turns, state?.hasEarlier, ledger]);
   // A silent grace window is ended by a clock, not by a change of state: the bar appears when the window lapses.
   useConnectionGrace(state);
   const viewportRef = React.useRef(null), editorRef = React.useRef(null), atEnd = React.useRef(true);
@@ -304,7 +305,7 @@ function SideChatConversation({ dshSessionId, id, bridge, preferences, openRemot
               // One that ended elsewhere — with its main conversation — is not brought back: the panel starts over, empty.
               onRetry: ENDED.has(state.failure?.code) && restart ? restart : () => client?.connect() })
           : h(TranscriptBoundary, { t, resetKey: id },
-              hasVisibleContent && state ? h(Transcript, { items, running, turns: state.turns, preferences, t, labels, openFile, renderFactorySlot,
+              hasVisibleContent && state ? h(Transcript, { items, running, turns, preferences, t, labels, openFile, renderFactorySlot,
                 rootSessionId: state.binding.sessionId, attachmentContext: { id: state.binding.id, dshSessionId, loadImage: client.imageLoader } }) : null,
               // Before the first message: an invitation where the conversation will be, in one sentence, with questions to start from.
               !hasVisibleContent && !running ? h('div', { className: 'rssh-side-chat-start' },

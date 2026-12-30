@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'acorn';
 import { initialState, replay, applySnapshot, reduceEvent } from '../src/client/events.js';
-import { foldTurnBoundaries, mergeLedgerTurns, dockState, tailState, turnSignature } from '../src/client/session-ledger-model.js';
+import { foldTurnBoundaries, mergeLedgerTurns, dockState, tailState, transcriptTurns, turnSignature } from '../src/client/session-ledger-model.js';
 import { runningTailPresentation } from '../src/client/running-tail-model.js';
 import { longTurnJournal, tailPage } from './helpers/long-turn-journal.mjs';
 import { usageRollup, sessionStats } from '../src/client/usage-model.js';
@@ -92,6 +92,37 @@ test('the token figure is the sum over every reporting turn, and equals arithmet
   assert.equal(rollup.total, total + 50, 'the forty big turns, the last one, and the nested turn under snake_case');
   assert.equal(rollup.cacheRead, read + 40);
   assert.equal(rollup.reportedTurns, 42, 'the cancelled turn reported nothing and is not counted as if it had');
+});
+
+test('ACP v2 token_usage calls in the ledger give the dock and the loaded turn their complete tokens', () => {
+  const calls = [
+    { totalTokens: 23056, inputTokens: 22805, outputTokens: 251, cachedReadTokens: 0, cachedWriteTokens: 0 },
+    { totalTokens: 24109, inputTokens: 24022, outputTokens: 87, cachedReadTokens: 23040, cachedWriteTokens: 0 },
+  ];
+  const scope = JSON.stringify([ROOT, 'v2-1']);
+  const events = [
+    ev(1, 'turn_start', { turnId: 'v2-1', initiator: 'agent' }),
+    ev(2, 'token_usage', { turnId: 'v2-1', model: 'm', usage: calls[0] }),
+    ev(3, 'token_usage', { turnId: 'v2-1', model: 'm', usage: calls[1] }),
+    ev(4, 'stop', { turnId: 'v2-1', stopReason: 'end_turn', busy: false, pendingTurns: 0, response: { messageId: 'm', stopReason: 'end_turn' } }),
+  ];
+  const ledgerCore = foldTurnBoundaries(boundariesOf(events), {});
+  const whole = { total: 47165, input: 23787, cacheRead: 23040, cacheWrite: 0, output: 338, cacheHit: 23040 / (23787 + 23040) * 100, model: 'm' };
+  assert.deepEqual(ledgerCore.turns[scope].tokens, whole);
+  // The page loaded turn_start, the first call and the stop, but not the second call.
+  const page = { ...replay([events[0], events[1], events[3]], null, initialState()), hasEarlier: true, running: false };
+  assert.equal(page.turns[scope].tokens.total, 23056, 'the loaded page alone has only part of the turn');
+  const ledger = { status: 'ready', lastSeq: 4, ...ledgerCore };
+  assert.equal(usageRollup(dockState(page, ledger)).total, 47165, 'the whole-session pill reads the complete ledger');
+  const shown = transcriptTurns(page, ledger)[scope];
+  assert.equal(shown.tokens.total, 47165, 'the loaded reply footer takes the complete ledger tokens');
+  assert.equal(shown.initiator, 'agent', 'and keeps the loaded turn facts');
+  assert.equal(shown.startSeq, 1); assert.equal(shown.status, 'completed');
+  // A turn stopped after the ledger cut keeps its loaded tokens; a running turn has none to show yet.
+  const liveOnly = { ...replay([events[0], events[1], { ...events[3], seq: 6 }], null, initialState()), hasEarlier: true, running: false };
+  assert.equal(transcriptTurns(liveOnly, ledger)[scope].tokens.total, 23056);
+  const running = { ...replay([events[0], events[1]], null, initialState()), hasEarlier: true, running: true };
+  assert.equal(transcriptTurns(running, ledger)[scope].tokens, undefined);
 });
 
 test('a page of the stream is not the Session: six turns are a small share of the whole', () => {
@@ -211,12 +242,14 @@ test('the page asks only while the window is short, drops stale answers, and giv
   assert.match(side, /const ledger = useTurnLedger\(state, dshSessionId\);/, 'and the side chat, which draws the same line');
   assert.match(chat, /import \{ useTurnLedger \} from '\.\/session-ledger\.js';/);
   assert.doesNotMatch(chat, /acpTurnBoundaries|foldTurnBoundaries|turnSignature/, 'the page itself no longer asks: the rule is in one place');
-  // The running line is given the whole Session's turns (tailState), the dock the same (dockState); the transcript is given the page's own.
+  // The running line is given the whole Session's turns (tailState), the dock the same (dockState); the transcript keeps
+  // the page's own turns (whose initiator and start/end the ledger does not project) and takes only its complete token detail.
   assert.match(pane, /const dock=dockState\(state,ledger\);\s*const tail=tailState\(state,ledger\);/, 'the same ledger for the two');
+  assert.match(pane, /const turns=React\.useMemo\(\(\)=>transcriptTurns\(state,ledger\),\[state\.turns,state\.hasEarlier,ledger\]\);/);
   assert.match(pane, /h\(RunningTail,\{state:tail,t\}\)/, 'the running line reads the merged turns');
   assert.match(side, /h\(RunningTail, \{ state: tailState\(state, ledger\), t \}\)/, 'and so does the side chat\'s');
-  assert.match(pane, /h\(Transcript,\{guardItems:true,items:answeredItems,running:state\.running,turns:state\.turns,/, 'the conversation area keeps the turns the page itself loaded (see the test on why, below)');
-  assert.match(chat, /import \{ dockState, tailState \} from '\.\/session-ledger-model\.js';/);
+  assert.match(pane, /h\(Transcript,\{guardItems:true,items:answeredItems,running:state\.running,turns,/, 'the conversation area keeps the page\'s own turns with ledger token detail overlaid');
+  assert.match(chat, /import \{ dockState, tailState, transcriptTurns \} from '\.\/session-ledger-model\.js';/);
   // the two counting pills read the whole; the context meter reads now
   assert.match(pane, /h\(SessionStatsPill,\{state:dock,metrics\}\),h\(UsagePill,\{state:dock\}\),h\(UsageMeter,\{state\}\)/);
   assert.doesNotMatch(pane, /h\(SessionStatsPill,\{state\}\)|h\(UsagePill,\{state\}\)/, 'no pill is left counting the page');
