@@ -501,7 +501,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       plainSuggestions.length ? h('div', {className:'ra-acp-suggestions', role:'group', 'aria-label':t('acp.suggestions')},
         h('span', {className:'rssh-suggestions-label'}, h(NativeIcon, {name:'sparkle', size:14}), h('span', null, t('acp.suggestions'))),
         h('div', {className:'rssh-suggestions-list'}, plainSuggestions.map((value,index)=>
-          h(ui.Button, {key:index,variant:'outline',size:'sm',className:'rssh-suggestion',
+          h(ui.Button, {key:index,variant:'ghost',size:'sm',className:'rssh-suggestion',
             icon:h(NativeIcon, {name:'plus', size:12}), title:value.text + '\n' + t('acp.suggestionFill'),
             'aria-label':value.text + ' · ' + t('acp.suggestionFill'),
             onClick:()=>{input(value.text);backToEditor();}},
