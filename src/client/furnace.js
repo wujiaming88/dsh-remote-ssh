@@ -15,6 +15,8 @@ import { Chart, DoughnutController, ArcElement, BarController, BarElement, LineC
 import { MatrixController, MatrixElement } from 'chartjs-chart-matrix';
 import { api, h, ui, useT, locale, NativeIcon, formatError } from './shared.js';
 import { guarded } from './guard.js';
+import { AgentMark } from './agent-mark.js';
+import { AGENT_ICON_NAMES, agentMark } from './agent-icon.js';
 import { formatCompactTokens } from './usage-model.js';
 import { formatBytes } from './conversation-header-model.js';
 import { messages } from './furnace-messages.js';
@@ -34,6 +36,15 @@ const agentStyle = index => ({ '--fx-agent-color': agentColor(index) });
 const timeText = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const elapsedText = ms => { const total = Math.round(ms / 1000); return total < 60 ? `${total}s` : total < 3600 ? `${Math.floor(total / 60)}m ${total % 60}s` : `${Math.floor(total / 3600)}h ${Math.floor(total % 3600 / 60)}m`; };
 const stopReasonText = (reason, t) => ['end_turn', 'error', 'cancelled', 'aborted'].includes(reason) ? t(`furnace.stopReason.${reason}`) : typeof reason === 'string' && reason ? reason : t('furnace.stopReason.other');
+
+/** The Agent's mark where the dashboard would otherwise print its raw catalogue id. The name stays in the
+ * accessible label and the hover title, so the icons are never the only way to tell the Agents apart. */
+const agentDisplay = (agent, t) => !agent || agent === 'unknown' ? t('furnace.breakdown.unknown') : (AGENT_ICON_NAMES[agent] || agent);
+function AgentGlyph({ agent, label }) {
+  if (!agent || !agentMark(agent)) return h('span', { className: 'rssh-fx-agent-name' }, label);
+  return h('span', { className: 'rssh-fx-agent-icon', role: 'img', 'aria-label': label, title: label, 'data-agent': agent },
+    h(AgentMark, { agent }));
+}
 
 // One clock per page. Its value is handed to the few components that show moving relative times, so the tick does not
 // redraw the statistics, the tables and the chart once a second while the reading itself has not changed.
@@ -220,11 +231,13 @@ function ContextMeter({ context }) {
     h('span', { className: 'rssh-fx-bar' }, h('span', { style: { width: `${context.percent}%` } })), h('span', { className: 'rssh-furnace-cell-dim' }, `${context.percent}%`));
 }
 
-function HostCell({ row, names, withAgent }) {
-  const agent = row.agentLabel || row.agent || null;
+function HostCell({ row, names, withAgent, t }) {
+  const agent = withAgent ? row.agentLabel || (row.agent ? agentDisplay(row.agent, t) : null) : null;
+  const host = names.get(String(row.profileId)) || row.profileId || '—';
   return h('span', { className: 'rssh-furnace-agent' },
-    withAgent && agent ? h('span', { className: 'rssh-fx-agent-dot', style: agentStyle(agentOrder(row.agent)) }) : null,
-    `${names.get(String(row.profileId)) || row.profileId || '—'}${agent ? ` · ${agent}` : ''}`);
+    withAgent && agent ? h('span', { className: 'rssh-fx-agent-dot', 'aria-hidden': 'true', style: agentStyle(agentOrder(row.agent)) }) : null,
+    h('span', null, `${host}${agent ? ' ·' : ''}`),
+    agent ? h(AgentGlyph, { agent: row.agent, label: agent }) : null);
 }
 
 /** A Session's title: its whole text is in the page, kept to one line by the stylesheet; the app's tooltip shows the whole on hover. */
@@ -244,7 +257,7 @@ function RunningTable({ rows, names, t, open }) {
       const target = rowSessionId(row), waiting = row.bucket === 'waiting';
       return h('tr', { key: row.sessionId, 'data-openable': target ? 'true' : 'false', onClick: target ? () => open(target) : undefined },
         h('td', { className: 'rssh-furnace-cell-main' }, h(SessionTitle, { title: row.title, t })),
-        h('td', null, h(HostCell, { row, names, withAgent: true })),
+        h('td', null, h(HostCell, { row, names, withAgent: true, t })),
         h('td', null, h('span', { className: 'rssh-furnace-state', 'data-tone': waiting ? 'waiting' : 'running' }, h(ui.StateDot, { state: waiting ? 'warning' : 'ongoing' }), t(`furnace.running.status.${row.bucket}`))),
         h('td', { className: 'rssh-furnace-cell-main' }, waiting ? t('furnace.running.waitingFor', { tool: row.waitingFor || '—' }) : row.tool || h(Dash)),
         h('td', null, runningProgress(row, now).elapsed || h(Dash)),
@@ -403,7 +416,7 @@ function DonutLegend({ parts }) {
   return h('div', { className: 'rssh-fx-donut-legend' }, parts.map(part =>
     h('span', { key: part.key, className: 'rssh-fx-donut-key' },
       h('span', { className: 'rssh-fx-donut-dot', 'aria-hidden': 'true', style: { background: part.color } }),
-      h('span', { className: 'rssh-fx-donut-name' }, part.name),
+      part.agent ? h(AgentGlyph, { agent: part.agent, label: part.name }) : h('span', { className: 'rssh-fx-donut-name' }, part.name),
       h('span', { className: 'rssh-fx-donut-count' }, part.display))));
 }
 
@@ -415,7 +428,7 @@ function shareSummary(label, parts) {
 /** The slices a field has by Agent, from the same rows the breakdown table uses. Nothing to show means no ring. */
 function AgentShare({ rows, field, label, t }) {
   const parts = rows.filter(row => row[field] > 0).map(row => { const index = agentOrder(row.key); return { key: row.key, value: row[field], display: String(row[field]),
-    name: row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key, color: agentColor(index), index }; })
+    name: agentDisplay(row.key, t), agent: row.key, color: agentColor(index), index }; })
     .sort((left, right) => right.value - left.value || (left.key < right.key ? -1 : 1));
   if (!parts.length) return null;
   return h('div', { className: 'rssh-fx-donut-wrap' },
@@ -425,7 +438,7 @@ function AgentShare({ rows, field, label, t }) {
 /** One token part by Agent, on the other rings' Agent colours and a compact-token legend. */
 function TokenAgentShare({ rows, field, label, t }) {
   const parts = rows.map(row => { const index = agentOrder(row.key); return { key: row.key, value: row.tokens[field], display: formatCompactTokens(row.tokens[field]),
-    name: row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key, color: agentColor(index), index }; })
+    name: agentDisplay(row.key, t), agent: row.key, color: agentColor(index), index }; })
     .filter(part => part.value > 0)
     .sort((left, right) => right.value - left.value || (left.key < right.key ? -1 : 1));
   if (!parts.length) return null;
@@ -484,7 +497,7 @@ function DailyChart({ chart, t, range }) {
     h('div', { className: 'rssh-fx-daily-head' },
       h('h3', { className: 'rssh-fx-subtitle' }, t('furnace.chart.title')),
       h('div', { className: 'rssh-fx-legend', role: 'list' }, chart.agents.map(entry => h('span', { key: entry.agent, className: 'rssh-fx-legend-item', role: 'listitem', style: agentStyle(entry.index) },
-        h('span', { className: 'rssh-fx-agent-dot' }), entry.agent)))),
+        h('span', { className: 'rssh-fx-agent-dot', 'aria-hidden': 'true' }), h(AgentGlyph, { agent: entry.agent, label: agentDisplay(entry.agent, t) }))))),
     h(ChartCanvas, { className: 'rssh-fx-chart', label: chartLabel, chartKey, make: (canvas, onTooltip) => {
       const palette = chartPalette(canvas);
       const totals = chart.days.map(day => day.turns);
@@ -501,7 +514,7 @@ function DailyChart({ chart, t, range }) {
       };
       return {
         type: 'bar',
-        data: { labels, datasets: chart.agents.map(entry => ({ label: entry.agent,
+        data: { labels, datasets: chart.agents.map(entry => ({ label: agentDisplay(entry.agent, t),
           data: chart.days.map(day => (day.segments.find(segment => segment.agent === entry.agent)?.turns) || 0),
           backgroundColor: palette.agent(entry.index), borderWidth: 0, borderRadius: 3, borderSkipped: false,
           barPercentage: 0.62, categoryPercentage: 0.72 })) },
@@ -625,8 +638,8 @@ function Statistics({ stats, t, range, activity, since }) {
         h('thead', null, h('tr', null, [by === 'agent' ? 'agent' : 'model', 'sessions', 'turns', 'toolCalls', 'average', 'tokens'].map(name => h('th', { key: name, scope: 'col', className: name === 'tokens' || name === 'average' ? 'rssh-fx-num' : undefined }, t(`furnace.breakdown.${name}`))))),
         h('tbody', null, rows.map(row => h('tr', { key: row.key },
           h('td', { className: 'rssh-furnace-cell-main' }, h('span', { className: 'rssh-furnace-agent' },
-            by === 'agent' ? h('span', { className: 'rssh-fx-agent-dot', style: agentStyle(agentOrder(row.key)) }) : null,
-            row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key)),
+            by === 'agent' ? h('span', { className: 'rssh-fx-agent-dot', 'aria-hidden': 'true', style: agentStyle(agentOrder(row.key)) }) : null,
+            by === 'agent' ? h(AgentGlyph, { agent: row.key, label: agentDisplay(row.key, t) }) : (row.key === 'unknown' ? t('furnace.breakdown.unknown') : row.key))),
           h('td', { className: 'rssh-fx-num' }, row.sessions),
           h('td', { className: 'rssh-fx-num rssh-fx-turn-cell' },
             h('span', { className: 'rssh-fx-turn-fill', 'aria-hidden': 'true', style: { width: `${row.turns / mostTurns * 100}%`, ...(by === 'agent' ? agentStyle(agentOrder(row.key)) : null) } }),
@@ -651,7 +664,7 @@ function RecentTable({ rows, names, t, open }) {
       const target = rowSessionId(row);
       return h('tr', { key: row.sessionId, 'data-openable': target ? 'true' : 'false', onClick: target ? () => open(target) : undefined },
         h('td', { className: 'rssh-furnace-cell-main' }, h(SessionTitle, { title: row.title, t })),
-        h('td', null, h(HostCell, { row, names, withAgent: false })),
+        h('td', null, h(HostCell, { row, names, withAgent: false, t })),
         h('td', null, h('span', { className: 'rssh-furnace-state', 'data-tone': row.stopReason === 'error' ? 'error' : 'running' }, stopReasonText(row.stopReason, t))),
         h('td', null, `${t('furnace.recent.ended', { time: timeText(row.endedAt) })}${Number.isSafeInteger(row.durationMs) ? ` · ${t('furnace.recent.duration', { duration: elapsedText(row.durationMs) })}` : ''}`),
         h('td', { className: 'rssh-furnace-cell-dim' }, t('furnace.recent.turns', { n: row.turnsToday })));

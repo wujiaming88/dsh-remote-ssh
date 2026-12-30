@@ -561,7 +561,9 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     const promise=getMetadata(target,signal).finally(()=>{if(reading?.promise===promise)reading=null;});
     reading={sessionId:target.sessionId,promise};return promise;
   };
-  const observe=()=>[ctx.sessions.list,ctx.workspaces.list,ctx.locale];
+  // The native Session menu observes the workspace list, not the Session list: Session-list churn
+  // during a running turn would re-resolve both providers and abort every metadata request in flight.
+  const observe=()=>[ctx.workspaces.list,ctx.locale];
   ctx.effect(()=>ctx.contextMenus.register({id:'remote-session.actions',target:'sessionHeader',order:50,observe,
     resolve:async(target,signal)=>{
       const metadata=await metadataFor(target,signal);if(!metadata.remote)return[];
