@@ -20,7 +20,7 @@ import {MarkdownBody} from './native-body.js';
 import {reportedToolPaths} from './path-mentions.js';
 import {activeRootScope,responseCopyParts,processTreeSummary,processCategoryPresentation,processActivityCounts,processItemActivity,connectionPresentation} from './stream-view-model.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
-  commands:'terminal',code:'code',webSearch:'search',webFetch:'link',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
+  commands:'terminal',code:'code',webSearch:'search',webFetch:'read',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
 
 export const messages={
   zh:{'flow.you':'你的消息','flow.agent':'Agent 回复','flow.copy':'复制','flow.copied':'已复制','flow.copyFailed':'复制失败，请选中文字手动复制。',
@@ -30,7 +30,7 @@ export const messages={
     'flow.stepProcess.thinking':'正在分析请求','flow.stepProcess.thinkingNext':'{title}，正在思考下一步',
     'flow.stepProcess.read':'正在读取文件','flow.stepProcess.readImage':'正在读取图片','flow.stepProcess.write':'正在写入文件','flow.stepProcess.search':'正在搜索代码','flow.stepProcess.edit':'正在编辑文件','flow.stepProcess.commands':'正在运行命令','flow.stepProcess.code':'正在运行代码','flow.stepProcess.webSearch':'正在搜索网页','flow.stepProcess.webFetch':'正在访问网页','flow.stepProcess.subagents':'正在协调子智能体','flow.stepProcess.plan':'正在更新计划','flow.stepProcess.questions':'等待你的操作','flow.stepProcess.tools':'正在调用工具',
     'flow.processJoinTwo':'{first}并{second}','flow.processComma':'，','flow.processSharedPrefix':'已','flow.processMore':'{title}等',
-    'flow.toolRead':'读取','flow.toolEdit':'编辑','flow.toolSearch':'搜索','flow.toolExecute':'运行命令','flow.toolFetch':'获取内容','flow.toolDelete':'删除','flow.toolMove':'移动','flow.toolThink':'思考','flow.toolOther':'工具','flow.toolInput':'输入','flow.toolOutput':'输出',
+    'flow.toolRead':'读取','flow.toolReadImage':'读取图片','flow.toolEdit':'编辑','flow.toolWrite':'写入','flow.toolSearch':'搜索','flow.toolExecute':'运行命令','flow.toolFetch':'网页获取','flow.toolWebSearch':'网页搜索','flow.toolAskQuestion':'提问','flow.toolTodo':'更新任务清单','flow.toolSubagent':'创建子智能体','flow.toolSwitchMode':'切换模式','flow.toolDelete':'删除','flow.toolMove':'移动','flow.toolThink':'思考','flow.toolOther':'工具调用','flow.toolInput':'输入','flow.toolOutput':'输出',
     'flow.closedReadOnly':'远端会话已结束，历史记录为只读。',
     'flow.turnCompleted':'已完成','flow.turnTook':'已完成，用时 ','flow.turnFailed':'已失败','flow.durationGap':'','flow.turnProcessToggle':'展开或收起本轮执行过程',
     'flow.usage':'用量','flow.usageHint':'本轮 stop 时协议报告的 token 明细；缺失字段保持为空，不做估算。','flow.completedAt':'完成于',
@@ -53,7 +53,7 @@ export const messages={
     'flow.stepProcess.thinking':'Analyzing the request','flow.stepProcess.thinkingNext':'{title}, thinking about the next step',
     'flow.stepProcess.read':'Reading files','flow.stepProcess.readImage':'Reading images','flow.stepProcess.write':'Writing files','flow.stepProcess.search':'Searching code','flow.stepProcess.edit':'Editing files','flow.stepProcess.commands':'Running commands','flow.stepProcess.code':'Running code','flow.stepProcess.webSearch':'Searching the web','flow.stepProcess.webFetch':'Visiting web pages','flow.stepProcess.subagents':'Coordinating subagents','flow.stepProcess.plan':'Updating the plan','flow.stepProcess.questions':'Waiting for your action','flow.stepProcess.tools':'Calling tools',
     'flow.processJoinTwo':'{first} and {second}','flow.processComma':', ','flow.processSharedPrefix':'','flow.processMore':'{title}, etc.',
-    'flow.toolRead':'Read','flow.toolEdit':'Edit','flow.toolSearch':'Search','flow.toolExecute':'Run command','flow.toolFetch':'Fetch','flow.toolDelete':'Delete','flow.toolMove':'Move','flow.toolThink':'Reasoning','flow.toolOther':'Tool','flow.toolInput':'Input','flow.toolOutput':'Output',
+    'flow.toolRead':'Read','flow.toolReadImage':'Read image','flow.toolEdit':'Edit','flow.toolWrite':'Write','flow.toolSearch':'Search','flow.toolExecute':'Run command','flow.toolFetch':'Fetch','flow.toolWebSearch':'Search','flow.toolAskQuestion':'Ask question','flow.toolTodo':'Update to-do list','flow.toolSubagent':'Create subagent','flow.toolSwitchMode':'Switch mode','flow.toolDelete':'Delete','flow.toolMove':'Move','flow.toolThink':'Reasoning','flow.toolOther':'Tool call','flow.toolInput':'Input','flow.toolOutput':'Output',
     'flow.closedReadOnly':'This remote session has ended. Its history is read-only.',
     'flow.turnCompleted':'Completed','flow.turnTook':'Completed in ','flow.turnFailed':'Failed','flow.durationGap':' ','flow.turnProcessToggle':'Expand or collapse this turn’s activity',
     'flow.usage':'Usage','flow.usageHint':'Token details reported by the protocol when this turn stopped; missing fields stay empty rather than being estimated.','flow.completedAt':'Completed at',

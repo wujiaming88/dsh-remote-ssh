@@ -107,6 +107,86 @@ function upsertTool(items,event,next,context) {
   context.toolIndices.set(identity,index);
   const result=items.slice();result[index]=next(items[index]);return result;
 }
+// ACP v2 reports a shell call twice: the tool_call that names the operation, and a
+// terminal stream for the same terminal. Codex uses the tool call id as the terminal id.
+// Native DSH draws one tool row and keeps the terminal inside it, so the terminal's
+// command, cwd, output and exit are folded into that row. A terminal nobody claims
+// stays a standalone item, as before.
+function overlayFields(base={},patch={}) {
+  const next={...base};
+  for(const [key,value] of Object.entries(patch))if(value!==undefined&&value!==null)next[key]=value;
+  return next;
+}
+function toolTerminalBlocks(tool={}) {
+  const blocks=[];
+  for(const list of [tool.terminals,tool.content])for(const block of Array.isArray(list)?list:[]) {
+    if(!block||typeof block!=='object'||block.type!=='terminal')continue;
+    const id=String(block.terminalId||'');
+    const index=id?blocks.findIndex(value=>String(value.terminalId||'')===id):-1;
+    if(index<0)blocks.push({...block});else blocks[index]=overlayFields(blocks[index],block);
+  }
+  return blocks;
+}
+function terminalIdsOfTool(tool={}) {
+  const ids=new Set();
+  if(tool.toolCallId)ids.add(String(tool.toolCallId));
+  for(const block of toolTerminalBlocks(tool))if(block.terminalId)ids.add(String(block.terminalId));
+  return ids;
+}
+function toolOwnsTerminal(item,event) {
+  if(item?.type!=='tool'||!item.tool)return false;
+  const id=String(event.terminalId||'');
+  if(!id)return false;
+  const own=item.tool.sessionId??item.sessionId??'';
+  if(own!==(event.sessionId??''))return false;
+  return terminalIdsOfTool(item.tool).has(id);
+}
+function mergeTerminalRecord(tool,event) {
+  const id=String(event.terminalId||'');
+  const blocks=toolTerminalBlocks(tool).map(block=>({...block}));
+  let index=blocks.findIndex(block=>String(block.terminalId||'')===id);
+  if(index<0){blocks.push({type:'terminal',terminalId:id});index=blocks.length-1;}
+  const previous=blocks[index];
+  let output=previous.output;
+  if(event.chunk===true)output=String(previous.output||'')+String(event.output||'');
+  else if(event.output!==undefined&&event.output!==null)output=String(event.output);
+  else if(output===undefined)output='';
+  const next=overlayFields(previous,{command:event.command,cwd:event.cwd,exitStatus:event.exitStatus,size:event.size,outputBase64:event.outputBase64,
+    ...(event.native!==undefined?{native:event.native}:{})});
+  next.type='terminal';next.terminalId=id;next.output=output;
+  blocks[index]=next;
+  return {...tool,terminals:blocks};
+}
+// A later tool_call_update may re-send a bare terminal reference; never let that
+// erase the output and exit already folded into the same terminal.
+function preserveTerminalEvidence(previous,next) {
+  const before=toolTerminalBlocks(previous);
+  if(!before.length)return next;
+  const blocks=before.map(block=>({...block}));
+  for(const incoming of toolTerminalBlocks(next)) {
+    const id=String(incoming.terminalId||'');
+    const index=id?blocks.findIndex(block=>String(block.terminalId||'')===id):-1;
+    if(index<0)blocks.push({...incoming});else blocks[index]=overlayFields(blocks[index],incoming);
+  }
+  return {...next,terminals:blocks};
+}
+function joinToolTerminals(items,event,context) {
+  const index=items.findIndex(item=>item?.type==='tool'&&item.tool?.toolCallId===event.toolCallId&&
+    (item.tool.sessionId??item.sessionId??'')===(event.sessionId??''));
+  if(index<0)return items;
+  let merged=items[index].tool;
+  const ownSession=merged.sessionId??items[index].sessionId??'';
+  const dropped=new Set();
+  for(let position=0;position<items.length;position++) {
+    const item=items[position];
+    if(item?.type!=='terminal_event'||(item.sessionId??'')!==ownSession)continue;
+    if(!terminalIdsOfTool(merged).has(String(item.terminalId||'')))continue;
+    merged=mergeTerminalRecord(merged,item);dropped.add(position);
+  }
+  if(!dropped.size)return items;
+  if(context)context.toolIndices=null;
+  return items.flatMap((item,position)=>dropped.has(position)?[]:position===index?[{...item,tool:merged}]:[item]);
+}
 function appendText(items, event, type) {
   const last = items.at(-1), identity = origin(event);
   if (last?.type === type && last.identity === identity) {
@@ -216,8 +296,8 @@ function reduceReplayEvent(previous, event, context) {
         turns: event.turnId ? {...retirePreviousRunningTurn(state.turns,event.sessionId),[scope]:{...state.turns[scope],status:'running',startSeq:event.seq,startedAt:Number.isFinite(event.ts)?event.ts:null,...(event.initiator==='agent'?{initiator:'agent'}:{})}} : state.turns,
         items: remaining };
     }
-    case 'tool_call': case 'tool_call_update':
-      return { ...state, items: upsertTool(items,event,
+    case 'tool_call': case 'tool_call_update': {
+      const next=upsertTool(items,event,
         item => {
           // An image opened from a tool row is proven by the tool_call that
           // OPENED the call: keep that event's seq and generation before a
@@ -226,8 +306,10 @@ function reduceReplayEvent(previous, event, context) {
           // opening event to name until its tool_call is recorded.
           const call = item?.callSeq ? { callSeq: item.callSeq, callGeneration: item.callGeneration }
             : event.type === 'tool_call' ? { callSeq: event.seq, callGeneration: event.generation || '' } : {};
-          return { ...call, key: item?.key || key, type: 'tool', tool: defined(item?.tool, event) };
-        },context) };
+          return { ...call, key: item?.key || key, type: 'tool', tool: preserveTerminalEvidence(item?.tool, defined(item?.tool, event)) };
+        },context);
+      return { ...state, items: joinToolTerminals(next,event,context) };
+    }
     case 'permission': {
       if (event.autoResolved) return state;
       // A request that does not say where it acts is about a call the
@@ -370,16 +452,25 @@ function reduceReplayEvent(previous, event, context) {
         ? { ...item, subagent: { ...item.subagent, ...(Number.isFinite(event.ts) ? { ts: event.ts } : {}), state: childState } } : item) : stateItems;
       return { ...state, running: rootEvent&&event.inherited!==true ? running : state.running, items: nextItems };
     }
-    case 'terminal':
+    case 'terminal': {
+      let joined=false;
+      const next=items.map(item=>{
+        if(!toolOwnsTerminal(item,event))return item;
+        joined=true;return {...item,tool:mergeTerminalRecord(item.tool,event)};
+      });
+      if(joined)return {...state,items:next};
       return { ...state, items: upsert(items, item => item.type === 'terminal_event' && item.terminalId === event.terminalId && item.sessionId === event.sessionId,
         item => ({ ...defined(item, event), key: item?.key || key, type: 'terminal_event',
           output: event.chunk ? String(item?.output || '') + String(event.output || '') : String(event.output ?? item?.output ?? '') })) };
+    }
     case 'session_message': {
       const match = item => item.type === 'session_message' && item.messageId && item.messageId === event.messageId && item.sessionId === event.sessionId;
       return { ...state, items: upsert(items, match, item => ({ ...defined(item, event), key: item?.key || key, type: 'session_message',
         text: event.chunk ? String(item?.text || '') + String(event.text || '') : String(event.text || '') })) };
     }
-    case 'request_ack': return state;
+    // Internal acknowledgements and transport notices: the Host and queue
+    // snapshot already carry any visible effect. They are not transcript rows.
+    case 'request_ack': case 'steering_result': case 'title': case 'lifecycle': return state;
     default: return { ...state, items: [...items, { ...event, key, type: 'native_event', event }] };
   }
 }

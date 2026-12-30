@@ -88,7 +88,7 @@ export function AcpSessionMessageCard(props) {
 export function AcpTerminalEventCard(props) {
   var item=props.item||{},t=props.t,exit=acpNormalizeExit(item.exitStatus);
   var failed=exit.exitCode!==undefined&&exit.exitCode!==0||!!exit.signal;
-  return h(React.Fragment,null,h(Disclosure,{icon:h(FlowIcon),title:t('acp.terminalEvent'),summary:String(item.command||item.cwd||item.terminalId||''),
+  return h(React.Fragment,null,h(Disclosure,{icon:h(FlowIcon,{kind:'terminal'}),title:t('acp.terminalEvent'),summary:String(item.command||item.cwd||item.terminalId||''),
     running:exit.running,failed,status:failed?t('acp.failed'):exit.running?t('acp.running'):undefined,children:()=>h(React.Fragment,null,
       h(ui.TerminalBlock,{command:String(item.command||''),cwd:String(item.cwd||''),output:String(item.output??''),...exit,labels:props.labels.terminal,maxLines:20}),
       h(AcpNativeDetails,{t,payload:item}),nested(props,item))}),h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));

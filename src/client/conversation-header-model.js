@@ -79,10 +79,20 @@ function terminalBackgroundStatus(terminal) {
   return '';
 }
 
+/** Terminal blocks a tool row carries, from either its own list or its content blocks. */
+function toolTerminalBlocks(tool) {
+  const blocks = [];
+  for (const list of [tool?.terminals, tool?.content]) for (const block of Array.isArray(list) ? list : []) {
+    if (block && typeof block === 'object' && block.type === 'terminal') blocks.push(block);
+  }
+  return blocks;
+}
+
 /**
  * What the transcript already reported about a background entry. Codex's `state_update.background`
  * names a terminal/tool by id only; the matching terminal and tool events in the same Session carry
- * the command, cwd, exit status and tool state. Explicit fields on the background entry win later.
+ * the command, cwd, exit status and tool state. The client folds a terminal into its tool row, so
+ * the same evidence is also read from the tool's terminal blocks. Explicit fields win later.
  */
 function backgroundEvidence(entry, items, sessionId) {
   const ids = [trimmed(entry.terminalId), trimmed(entry.toolCallId)].filter(Boolean);
@@ -93,8 +103,16 @@ function backgroundEvidence(entry, items, sessionId) {
     const own = item.type === 'tool' ? ((item.tool && item.tool.sessionId) || item.sessionId) : item.sessionId;
     if (sessionId && own && trimmed(own) !== sessionId) continue;
     if (!terminal && item.type === 'terminal_event' && ids.includes(trimmed(item.terminalId))) terminal = item;
-    if (!tool && item.type === 'tool' && item.tool && ids.includes(trimmed(item.tool.toolCallId))) tool = item;
+    if (!tool && item.type === 'tool' && item.tool) {
+      const toolIds = [trimmed(item.tool.toolCallId), ...toolTerminalBlocks(item.tool).map(block => trimmed(block.terminalId))].filter(Boolean);
+      if (ids.some(id => toolIds.includes(id))) tool = item;
+    }
     if (terminal && tool) break;
+  }
+  if (!terminal && tool) {
+    const blocks = toolTerminalBlocks(tool.tool);
+    terminal = blocks.find(block => ids.includes(trimmed(block.terminalId)))
+      || (ids.includes(trimmed(tool.tool.toolCallId)) ? blocks[0] : null) || null;
   }
   if (!terminal && !tool) return {};
   const raw = tool && tool.tool && tool.tool.rawInput && typeof tool.tool.rawInput === 'object' ? tool.tool.rawInput : null;

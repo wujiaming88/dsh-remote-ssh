@@ -140,6 +140,26 @@ test('a background entry named only by id takes its command, cwd and status from
   assert.equal(text(labelled(itemsInDialog[0], 'rssh-header-background-row-title')), 'npm run dev');
   assert.equal(text(labelled(itemsInDialog[0], 'rssh-header-background-row-status')), '运行中');
 });
+test('a tool row that already carries its folded terminal supplies the same background evidence', () => {
+  const toolRow = (toolCallId, title, terminal) => ({
+    type: 'tool', key: 'tool-' + toolCallId, sessionId: 's1',
+    tool: {toolCallId, sessionId: 's1', title, status: 'completed', terminals: [terminal]},
+  });
+  const items = [
+    stateItem('s1', [
+      {type: 'terminal', terminalId: 't1'},
+      {type: 'tool_call', toolCallId: 'c2'},
+    ]),
+    toolRow('t1', 'ignored title', {type: 'terminal', terminalId: 't1', command: 'npm run dev\nsecond line', cwd: '/repo', exitStatus: {exitCode: 2, signal: null}}),
+    // The background entry names only the tool call; its terminal block has a different id.
+    toolRow('c2', '', {type: 'terminal', terminalId: 'term-2', command: 'sleep 10', cwd: '/tmp', exitStatus: {exitCode: 0, signal: null}}),
+  ];
+  const rows = backgroundTasks(items, 's1', t);
+  assert.deepEqual(rows.map(row => [row.key, row.title, row.status, row.dot, row.detail || '', row.cwd || '']), [
+    ['terminal:t1', 'npm run dev', '已失败', 'error', 'npm run dev\nsecond line', '/repo'],
+    ['tool_call:c2', 'sleep 10', '已完成', 'done', '', '/tmp'],
+  ]);
+});
 
 test('a reported status chooses the app\u2019s StateDot mark and its words; a status the plugin has no word for is kept as reported', () => {
   const statuses = ['running', 'in_progress', 'working', 'started', 'starting', 'stopping', 'pending', 'waiting', 'requires_action', 'requires-action', 'queued',

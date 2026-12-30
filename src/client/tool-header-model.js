@@ -5,14 +5,35 @@ const KIND_PRESENTATIONS = Object.freeze({
   edit: ['flow.toolEdit', 'edit'],
   search: ['flow.toolSearch', 'search'],
   execute: ['flow.toolExecute', 'terminal'],
-  fetch: ['flow.toolFetch', 'link'],
+  fetch: ['flow.toolFetch', 'read'],
   delete: ['flow.toolDelete', 'trash'],
   move: ['flow.toolMove', 'tool'],
   think: ['flow.toolThink', 'thought'],
+  switch_mode: ['flow.toolSwitchMode', 'tool'],
   other: ['flow.toolOther', 'tool'],
 });
 
 const text = value => typeof value === 'string' && value.trim() ? value : '';
+const canonicalName = value => text(value).toLowerCase().replace(/[\s_-]+/g, '');
+
+// Exact structured tool names across the agents the plugin drives. A name only
+// refines a compatible ACP kind, or Claude's exact subagent names that its
+// adapter reports as think; a provider that explicitly reports execute is never
+// relabelled from a name alone. These produce the native DSH row title, icon and
+// summary rule for the same act.
+const NAMED_PRESENTATIONS = Object.freeze({
+  write: {labelKey: 'flow.toolWrite', icon: 'edit', summaryKind: 'edit', kinds: ['edit', 'other']},
+  writefile: {labelKey: 'flow.toolWrite', icon: 'edit', summaryKind: 'edit', kinds: ['edit', 'other']},
+  readimage: {labelKey: 'flow.toolReadImage', icon: 'read', summaryKind: 'read', kinds: ['read', 'other']},
+  viewimage: {labelKey: 'flow.toolReadImage', icon: 'read', summaryKind: 'read', kinds: ['read', 'other']},
+  websearch: {labelKey: 'flow.toolWebSearch', icon: 'search', summaryKind: 'search', kinds: ['fetch', 'search', 'other']},
+  webfetch: {labelKey: 'flow.toolFetch', icon: 'read', summaryKind: 'fetch', kinds: ['fetch', 'read', 'other']},
+  askuserquestion: {labelKey: 'flow.toolAskQuestion', icon: 'tool', summaryKind: 'other', kinds: ['other']},
+  todowrite: {labelKey: 'flow.toolTodo', icon: 'tool', summaryKind: 'other', kinds: ['other']},
+  agent: {labelKey: 'flow.toolSubagent', icon: 'agent', summaryKind: 'other', kinds: ['other', 'think']},
+  task: {labelKey: 'flow.toolSubagent', icon: 'agent', summaryKind: 'other', kinds: ['other', 'think']},
+  subagent: {labelKey: 'flow.toolSubagent', icon: 'agent', summaryKind: 'other', kinds: ['other', 'think']},
+});
 const firstText = (...values) => values.map(text).find(Boolean) || '';
 const joinUnique = values => [...new Set(values.filter(Boolean))].join(' · ');
 
@@ -62,7 +83,11 @@ export function toolInputPath(model = {}) {
 
 export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
   const kind = text(model.kind).toLowerCase();
-  const presentation = Object.hasOwn(KIND_PRESENTATIONS, kind) ? KIND_PRESENTATIONS[kind] : undefined;
+  const named = NAMED_PRESENTATIONS[canonicalName(model.toolName)];
+  const namedKind = named && named.kinds.includes(kind) ? named : undefined;
+  const summaryKind = namedKind ? namedKind.summaryKind : kind;
+  const presentation = namedKind ? [namedKind.labelKey, namedKind.icon]
+    : Object.hasOwn(KIND_PRESENTATIONS, kind) ? KIND_PRESENTATIONS[kind] : undefined;
   const paths = locationPaths(model.locations);
   const location = paths[0];
   const raw = model.rawInput && typeof model.rawInput === 'object' && !Array.isArray(model.rawInput) && !model.rawInput.truncated
@@ -82,7 +107,7 @@ export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
     return {title, icon: subagent ? 'agent' : 'tool', summary, ...(location || {})};
   }
 
-  switch (kind) {
+  switch (summaryKind) {
     case 'read':
     case 'edit':
     case 'delete':
