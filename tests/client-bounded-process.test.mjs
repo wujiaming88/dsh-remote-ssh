@@ -170,6 +170,9 @@ test('tool titles have protected space and contrast while the group activity ret
   assert.match(css,/\.rssh-process-disclosure > \.rssh-flow-toggle \.rssh-flow-summary \{ flex: 1 1 0/);
   // The summary must give up its own width first; with `flex-basis:auto` a long command crushed the short title (终端 → a sliver).
   assert.doesNotMatch(css,/\.rssh-flow-summary \{ flex: 1 1 auto/);
-  assert.match(css,/\.rssh-disclosure-chevron \{[^}]*transform: rotate\(-90deg\)/);
+  assert.match(css,/\.rssh-disclosure-chevron \{[^}]*opacity: 0;/);
+  assert.doesNotMatch(css,/rotate\(-90deg\)/);
+  assert.match(css,/\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-icon \{ opacity: 0; \}/);
+  assert.match(css,/\[aria-expanded=true\] > \.rssh-disclosure-leading \.rssh-disclosure-chevron \{ opacity: 1; transform: rotate\(180deg\)/);
   assert.match(css,/\.rssh-flow-toggle:focus-visible/);assert.match(css,/@media \(pointer: coarse\)/);
 });

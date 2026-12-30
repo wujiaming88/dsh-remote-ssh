@@ -5,7 +5,7 @@ import {runInThisContext} from 'node:vm';
 import {transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals} from '../src/client/transcript-model.js';
 import {acpBuildChildMap,acpItemId,acpRootReply} from '../src/client/presentation.js';
 import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndText} from '../src/client/turn-summary-model.js';
-import {activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity} from '../src/client/stream-view-model.js';
+import {activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processActivityCounts,processItemActivity} from '../src/client/stream-view-model.js';
 import {thoughtIsStreaming} from '../src/client/thought-model.js';
 
 // Replace only the Host React hook boundary. The evaluated hook body is the
@@ -21,6 +21,7 @@ const React={
   useRef:initial=>active.useRef(initial),
   useMemo:(factory,deps)=>active.useMemo(factory,deps),
   useLayoutEffect:(effect,deps)=>active.useLayoutEffect(effect,deps),
+  useEffect:()=>{},
   useState:initial=>active.useState(initial),
   useId:()=>active.useId(),
   useCallback:fn=>active.useCallback(fn),
@@ -76,7 +77,7 @@ function renderLiveTranscript(items,turns,read,stateSlots=[],running=true){
   };
   const dependencies={React,h,transcriptEntries,transcriptPolicy,processGroupPresentation,completedResponseFinals,
     acpBuildChildMap,acpItemId,acpRootReply,settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndText,
-    activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processItemActivity,thoughtIsStreaming,
+    activeRootScope,actionLabel,processTreeSummary,processCategoryPresentation,processActivityCounts,processItemActivity,thoughtIsStreaming,
     Disclosure:'Disclosure',FlowIcon:'FlowIcon',NativeTurnSummary:'NativeTurnSummary',AcpToolCard:'AcpToolCard',historyAnchorAttributes:()=>({}),
     // No path of the conversation was reported by a tool in these renders, so the text of a reply is given no way to a file (path-mentions.js).
     reportedToolPaths:()=>new Set(),PathMention:'PathMention'};
@@ -123,7 +124,7 @@ test('standard process headers stay visible for completed, tool-running and thin
     assert.notEqual(disclosure.props.title,'flow.thinking');
     const [tool]=disclosure.props.children();const nested=tool.props.renderNested([child],[]);
     assert.equal(nested.type,NestedTranscriptEntries);assert.deepEqual(nested.props.children,[child]);
-    assert.equal(disclosure.props.running,false,'nothing runs in this group');assert.equal(disclosure.props.shimmer,false,'so its title does not shimmer');
+    assert.equal(disclosure.props.running,true,'the turn is still live between steps');assert.equal(disclosure.props.shimmer,true,'so its live summary keeps shimmering');
     assert.equal(disclosure.props.status,undefined);
   });
   const active={type:'tool',key:'g:4',sessionId:'root',turnId:'turn',tool:{toolCallId:'active',sessionId:'root',turnId:'turn',kind:'execute',status:'in_progress',title:'Run tests',seq:4}};
@@ -131,7 +132,7 @@ test('standard process headers stay visible for completed, tool-running and thin
     const disclosure=groupOf(tree);
     assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,false,'a step that runs does not open its group by itself, as in the app');
     assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
-    assert.equal(disclosure.props.title,'Run tests','the heading names the step that runs');
+    assert.equal(disclosure.props.title,'flow.stepProcess.commands','the heading names the running activity');
     assert.equal(disclosure.props.status,undefined,'the heading of a running step carries no state word');
     assert.equal(disclosure.props.running,true);assert.equal(disclosure.props.shimmer,true,'its live title is the activity, and shimmers');
   });
@@ -140,18 +141,18 @@ test('standard process headers stay visible for completed, tool-running and thin
     const disclosure=groupOf(tree);
     assert.equal(disclosure.props.hideTrigger,false);assert.equal(disclosure.props.open,false,'a thought being written does not open its group by itself');
     assert.equal(disclosure.props.flat,false);assert.equal(disclosure.props.scrollBody,true);
-    assert.equal(disclosure.props.title,'flow.thinking');assert.equal(disclosure.props.status,undefined);
+    assert.equal(disclosure.props.title,'flow.stepProcess.thinking');assert.equal(disclosure.props.status,undefined);
     assert.equal(disclosure.props.running,true);assert.equal(disclosure.props.shimmer,true);
   });
   // A step that failed earlier is not counted beside the live title; the count returns to the heading once no step runs.
   const failed={type:'tool',key:'g:6',sessionId:'root',turnId:'turn',tool:{toolCallId:'failed',sessionId:'root',turnId:'turn',kind:'read',status:'failed',title:'Read config',seq:6}};
   const finished={...active,tool:{...active.tool,status:'completed'}};
   renderLiveTranscript([failed,active],turns,tree=>{
-    assert.equal(groupOf(tree).props.title,'Run tests');assert.equal(groupOf(tree).props.summary,'','while a step runs the heading is the live title alone');
+    assert.equal(groupOf(tree).props.title,'flow.stepProcess.commands');assert.equal(groupOf(tree).props.summary,'','while a step runs the heading is the live title alone');
   });
   renderLiveTranscript([failed,finished],turns,tree=>{
-    assert.notEqual(groupOf(tree).props.title,'Run tests');assert.equal(groupOf(tree).props.summary,'flow.hadFailures 1','with no step running, the heading tells of the failure as before');
-    assert.equal(groupOf(tree).props.shimmer,false);
+    assert.equal(groupOf(tree).props.title,'flow.stepProcess.thinkingNext');assert.equal(groupOf(tree).props.summary,'flow.hadFailures 1','with no step running, the heading tells of the failure as before');
+    assert.equal(groupOf(tree).props.shimmer,true,'the group is still running, so the thinking title shimmers');
   });
 });
 
@@ -178,13 +179,13 @@ test('a running group keeps only what the person chose: opened it stays open, cl
   },stateSlots);
   renderLiveTranscript([done,next],turns,tree=>{
     const disclosure=groupOf(tree);
-    assert.equal(disclosure.props.open,true,'the next step began: still open');assert.equal(disclosure.props.title,'Run lint','and the heading follows it');change=disclosure.props.onOpenChange;
+    assert.equal(disclosure.props.open,true,'the next step began: still open');assert.equal(disclosure.props.title,'flow.stepProcess.commands','and the heading names the running activity');change=disclosure.props.onOpenChange;
   },stateSlots);
   change(false);
   renderLiveTranscript([done,next],turns,tree=>{
     const disclosure=groupOf(tree);
     assert.equal(disclosure.props.open,false,'the person closed it: it stays closed while the step runs');
-    assert.equal(disclosure.props.hideTrigger,false,'its heading is still there to open it again');assert.equal(disclosure.props.title,'Run lint');
+    assert.equal(disclosure.props.hideTrigger,false,'its heading is still there to open it again');assert.equal(disclosure.props.title,'flow.stepProcess.commands');
   },stateSlots);
 });
 
