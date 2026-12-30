@@ -163,11 +163,13 @@ test('tool titles have protected space and contrast while the group activity ret
   assert.match(css,/\.rssh-flow-title \{[^}]*color: inherit/);
   assert.match(css,/\.rssh-flow-toggle:hover \{ color: var\(--dsw-alias-label-secondary\)/);
   assert.match(css,/\.rssh-flow-title \{ flex: 0 1 auto; min-width: 0;/);
-  assert.match(css,/\.rssh-flow-summary \{ flex: 1 1 auto;/);
+  assert.match(css,/\.rssh-flow-summary \{ flex: 1 1 0; min-width: 0;/);
   assert.doesNotMatch(css,/flex: 1 1 60%|flex: 0 1 40%/);
   assert.match(css,/\.rssh-flow-summary \{[^}]*color: var\(--dsw-alias-label-tertiary\)/);
   assert.match(css,/\.rssh-process-disclosure\[data-summary\] > \.rssh-flow-toggle \.rssh-flow-title \{ flex: 0 0 auto/);
-  assert.match(css,/\.rssh-process-disclosure > \.rssh-flow-toggle \.rssh-flow-summary \{ flex: 1 1 auto/);
+  assert.match(css,/\.rssh-process-disclosure > \.rssh-flow-toggle \.rssh-flow-summary \{ flex: 1 1 0/);
+  // The summary must give up its own width first; with `flex-basis:auto` a long command crushed the short title (终端 → a sliver).
+  assert.doesNotMatch(css,/\.rssh-flow-summary \{ flex: 1 1 auto/);
   assert.match(css,/\.rssh-disclosure-chevron \{[^}]*transform: rotate\(-90deg\)/);
   assert.match(css,/\.rssh-flow-toggle:focus-visible/);assert.match(css,/@media \(pointer: coarse\)/);
 });

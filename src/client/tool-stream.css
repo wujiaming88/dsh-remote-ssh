@@ -6,10 +6,12 @@
 /* Disclosure titles take intrinsic width, never a 60/40 column allocation.
    Tool rows own the complete copied structure in native-tool-row.css. */
 .rssh-flow-title { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: inherit; }
-.rssh-flow-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--dsh-content-font-size-secondary, 13px); color: var(--dsw-alias-label-tertiary); }
+/* Zero basis: a long summary shrinks its own box instead of taking part of the title's basis;
+   with auto the flex shrink split by content width crushed a short label such as 终端 to a sliver. */
+.rssh-flow-summary { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--dsh-content-font-size-secondary, 13px); color: var(--dsw-alias-label-tertiary); }
 /* The group label is short; its current-activity summary needs the remaining space. */
 .rssh-process-disclosure[data-summary] > .rssh-flow-toggle .rssh-flow-title { flex: 0 0 auto; min-width: 0; max-width: 60%; }
-.rssh-process-disclosure > .rssh-flow-toggle .rssh-flow-summary { flex: 1 1 auto; }
+.rssh-process-disclosure > .rssh-flow-toggle .rssh-flow-summary { flex: 1 1 0; }
 .rssh-flow-separator { flex: none; width: 2px; height: 2px; margin: 0 8px; border-radius: 1px; background: var(--dsw-alias-label-caption); }
 /* COPY: DSH 0.3.0-rc.1 dsh-client-ui-primitives/src/client/DisclosureRow.module.css (.leading, .leading svg, .iconIdle, .chevronHover)
    and dsh-client-ui-chat/src/client/chat/ChatGroupSeat.module.css (.title[aria-expanded="true"]'s padding-bottom, .body's cap and gutter);
