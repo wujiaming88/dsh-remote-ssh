@@ -141,6 +141,9 @@ th.rssh-fx-num { text-align: right; }
 .rssh-fx-meter .rssh-fx-bar { flex: 1; height: 4px; }
 .rssh-furnace-agent { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .rssh-fx-agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fx-agent-color, var(--dsw-alias-state-idle-primary)); flex: none; }
+.rssh-fx-agent-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; color: var(--dsw-alias-label-secondary); }
+.rssh-fx-agent-icon .rssh-agent-mark { width: 14px; height: 14px; }
+.rssh-fx-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Statistics: six light metric cards with their own charts, the breakdown by Agent or by model, and the chart. */
 .rssh-furnace-stats { display: flex; flex-direction: column; gap: 20px; }
@@ -162,6 +165,9 @@ th.rssh-fx-num { text-align: right; }
 .rssh-fx-donut-key { display: flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; }
 .rssh-fx-donut-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
 .rssh-fx-donut-name { overflow: hidden; text-overflow: ellipsis; max-width: 88px; }
+.rssh-fx-donut-key .rssh-fx-agent-icon { width: 12px; height: 12px; }
+.rssh-fx-donut-key .rssh-fx-agent-icon .rssh-agent-mark { width: 12px; height: 12px; }
+.rssh-fx-donut-key .rssh-fx-agent-name { max-width: 88px; }
 .rssh-fx-donut-count { margin-left: auto; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
 
 .rssh-fx-breakdown { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 6px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--fx-shadow); }

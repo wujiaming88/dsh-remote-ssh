@@ -76,6 +76,19 @@ test('the conversation\u2019s menu is registered on the app\u2019s header menu t
  const count=f.calls.length;assert.equal(f.providers.get('session'),undefined);assert.equal(f.calls.length,count);
 });
 test('pin operates on the captured session, not whichever session is now selected',async t=>{
+test('the session header menu does not re-resolve on every Session-list update', async t => {
+ const f = fixture(t);
+ const sessionsList = {marker:'sessions'}, workspacesList = {marker:'workspaces'};
+ f.ctx.sessions.list = sessionsList; f.ctx.workspaces.list = workspacesList;
+ const actions = f.providers.get('sessionHeader/remote-session.actions');
+ const ending = f.providers.get('sessionHeader/remote-session.terminate');
+ const observed = actions.observe({sessionId:'remote'});
+ assert.equal(observed.includes(sessionsList), false, 'Session-list churn must not cancel the metadata request');
+ assert.equal(observed.includes(workspacesList), true, 'workspace pin/archive changes still refresh the menu');
+ assert.equal(observed.includes(f.ctx.locale), true, 'a language change still refreshes the labels');
+ assert.equal(ending.observe({sessionId:'remote'}).includes(sessionsList), false);
+});
+
  const f=fixture(t),actions=await header(f);f.select('other');await actions.find(action=>action.id==='pin').run();
  assert.deepEqual(f.calls.at(-1).args,{sessionId:'remote',pinned:true});
 });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.0.0-rc.228 — Polish Activity Dashboard Agent labels and session-menu requests
+
+**Symptom.** The Activity Dashboard printed raw agent catalogue ids such as `claude` and `codex` in the machine column of running sessions, the Agent-share donut legends, the daily-turn chart legend and the Agent breakdown table. Opening a remote conversation's header menu while a turn ran also produced repeated red `sessionActions` requests in DevTools: session-list updates re-resolved the menu providers and aborted each previous metadata request.
+
+**What changed.** Agent identities in the dashboard now use the same official Agent marks as the sidebar and new-session form, keeping each Agent's colour dot, counts and column alignment. The friendly Agent name stays in the icon's hover title, accessible label and chart tooltips; `unknown` agents and cache hit/miss rows keep text labels. The daily chart's dataset labels and the Agent-share chart labels now use the friendly Agent names, so hover tooltips no longer print raw lowercase ids. The session header menu now observes only the workspace list and locale, matching DSH's native Session menu, instead of the rapidly changing session list; its metadata request is no longer re-issued and cancelled on every session update. Raw agent ids remain only as grouping keys. The client bundle was rebuilt and the package version is `3.0.0-rc.228`.
+
+**Validation.** Targeted `coverage-client-views-furnace` passed **29/29**, `client-session-actions` **54/54**, `client-native-icons` **10/10**, and `npm run build` rebuilt the client bundle; `furnace.js` line coverage is **100%**. The default full gate was started and then stopped at the user's request, so this change has no completed full-gate result.
+
 ## 3.0.0-rc.227 — Collapse session setup options and make native records readable
 
 **Symptom.** The new remote session form showed every optional field at once — Agent mode, system prompt, additional directories, MCP JSON and resume session id — making the panel long, with line-per-path directory entry and no summary of what was configured. “View native session record” drew up to 300 raw `sessionUpdate` frames as a flat list of protocol identifiers and text inside a 380px dialog, leaving non-text frames as bare rows such as `tool_call`, `replay_complete` and `session_info_update`.

@@ -376,6 +376,8 @@ if (installed && uiDeps) {
     assert.equal($$('button', $('.rssh-furnace-host')).length, 1, 'the card has one button, to read the host again; no way into a new Session or its files');
     assert.deepEqual($$('.rssh-fx-value', $('.rssh-furnace-host')).map(node => node.textContent), ['—', '—', '—'], 'a host with a Session running shows no figure it did not read');
     assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td', row).textContent), ['Fix the login', '未命名会话'], 'what is running, oldest first');
+    assert.deepEqual($$('tbody tr', $('.rssh-furnace-table')).map(row => $('td:nth-child(2) .rssh-fx-agent-icon', row)?.getAttribute('aria-label')), ['Claude Code', 'Codex'], 'the machine column names the Agent with its mark');
+    assert.equal($$('tbody tr', $('.rssh-furnace-table')).filter(row => $('td:nth-child(2) .rssh-fx-agent-icon .rssh-agent-mark', row)).length, 2, 'the Agent names there are icons, not lowercase ids');
     assert.deepEqual($$('.rssh-furnace-tile').map(node => node.dataset.kind), ['sessions', 'turns', 'duration', 'toolCalls', 'failedTurns', 'ttft', 'inputTokens', 'outputTokens', 'cacheRead', 'cacheHit', 'toolsPerTurn', 'tps']);
     assert.deepEqual($$('.rssh-furnace-tile').map(node => $('.rssh-furnace-tile-value', node).textContent), ['4', '12', '1m 0s', '30', '1', '3s', '1.2K', '300', '900', '42.9%', '2.5', '48.6']);
     assert.deepEqual($$('.rssh-furnace-tile-label').map(node => node.textContent), ['会话', '对话轮次', 'Turn耗时', '工具调用', '失败轮次', 'TTFT', '输入 Token', '输出 Token', '缓存读取', '缓存命中率', '平均每轮工具调用', 'TPS'], 'the metric name is plain text, not an icon');
@@ -386,25 +388,27 @@ if (installed && uiDeps) {
       'TPS · 输出 Token ÷ 各步首 Token 到步结束的生成时长']);
     assert.equal($$('.rssh-furnace-tile-label svg').length, 0, 'no icon is drawn in a metric label');
     const tile = kind => $(`.rssh-furnace-tile[data-kind="${kind}"]`);
-    const legend = node => $$('.rssh-fx-donut-key', node).map(key => [$('.rssh-fx-donut-name', key).textContent, $('.rssh-fx-donut-count', key).textContent]);
+    const legend = node => $$('.rssh-fx-donut-key', node).map(key => [$('.rssh-fx-agent-icon', key)?.getAttribute('aria-label') || $('.rssh-fx-donut-name', key)?.textContent, $('.rssh-fx-donut-count', key).textContent]);
     assert.equal($$('.rssh-fx-stat-visual').length, 8, 'the share rings and the duration distribution have small charts');
     assert.equal($$('.rssh-fx-stat-visual canvas').every(canvas => Chart.getChart(canvas)), true, 'each metric visual is a live Chart.js chart');
-    assert.deepEqual(legend(tile('sessions')), [['claude', '3'], ['codex', '1']], 'sessions are a part-to-whole ring by Agent');
+    assert.deepEqual(legend(tile('sessions')), [['Claude Code', '3'], ['Codex', '1']], 'sessions are a part-to-whole ring by Agent, with icons instead of raw ids');
+    assert.equal($$('.rssh-fx-donut-key .rssh-fx-agent-icon .rssh-agent-mark', tile('sessions')).length, 2, 'Agent names in the legend are drawn as icons');
+    assert.equal($$('.rssh-fx-donut-key .rssh-fx-donut-name', tile('sessions')).length, 0, 'no lowercase Agent name text is printed there');
     const sessions = chartOf('.rssh-fx-donut', tile('sessions'));
     assert.equal(sessions.config.type, 'doughnut');
-    assert.deepEqual(sessions.data.labels, ['claude', 'codex']);
+    assert.deepEqual(sessions.data.labels, ['Claude Code', 'Codex']);
     assert.deepEqual(sessions.data.datasets[0].data, [3, 1], 'sessions split by Agent');
     assert.equal(sessions.options.responsive, true);
     assert.equal(sessions.options.animation, false);
-    assert.equal($('.rssh-fx-donut', tile('sessions')).getAttribute('aria-label'), '会话 · claude 75% · codex 25%');
-    assert.deepEqual(legend(tile('turns')), [['claude', '8'], ['codex', '4']]);
-    assert.deepEqual(legend(tile('toolCalls')), [['claude', '20'], ['codex', '10']]);
+    assert.equal($('.rssh-fx-donut', tile('sessions')).getAttribute('aria-label'), '会话 · Claude Code 75% · Codex 25%');
+    assert.deepEqual(legend(tile('turns')), [['Claude Code', '8'], ['Codex', '4']]);
+    assert.deepEqual(legend(tile('toolCalls')), [['Claude Code', '20'], ['Codex', '10']]);
     assert.deepEqual(['turns', 'toolCalls'].map(kind => chartOf('.rssh-fx-donut', tile(kind)).data.datasets[0].data), [[8, 4], [20, 10]], 'the remaining Agent rings carry the same shares as their legends');
-    assert.deepEqual(legend(tile('inputTokens')), [['claude', '1K'], ['codex', '200']], 'input tokens split by Agent');
-    assert.deepEqual(legend(tile('outputTokens')), [['claude', '250'], ['codex', '50']]);
-    assert.deepEqual(legend(tile('cacheRead')), [['claude', '900']], 'cache-read tokens split by Agent where they were reported');
+    assert.deepEqual(legend(tile('inputTokens')), [['Claude Code', '1K'], ['Codex', '200']], 'input tokens split by Agent');
+    assert.deepEqual(legend(tile('outputTokens')), [['Claude Code', '250'], ['Codex', '50']]);
+    assert.deepEqual(legend(tile('cacheRead')), [['Claude Code', '900']], 'cache-read tokens split by Agent where they were reported');
     assert.deepEqual(['inputTokens', 'outputTokens', 'cacheRead'].map(kind => chartOf('.rssh-fx-donut', tile(kind)).data.datasets[0].data), [[1000, 200], [250, 50], [900]]);
-    assert.equal($('.rssh-fx-donut', tile('cacheRead')).getAttribute('aria-label'), '缓存读取 · claude 100%');
+    assert.equal($('.rssh-fx-donut', tile('cacheRead')).getAttribute('aria-label'), '缓存读取 · Claude Code 100%');
     assert.deepEqual(legend(tile('cacheHit')), [['命中', '900'], ['未命中', '1.2K']], 'hits are cache reads; misses are uncached input + cache write');
     const hitChart = chartOf('.rssh-fx-donut', tile('cacheHit'));
     assert.deepEqual(hitChart.data.labels, ['命中', '未命中']);
@@ -434,7 +438,7 @@ if (installed && uiDeps) {
     const daily = chartOf('.rssh-fx-chart');
     assert.equal(daily?.config.type, 'bar', 'the daily turns are a Chart.js bar chart');
     assert.deepEqual(daily.data.labels, ['12/11', '12/12', '12/13', '12/14', '12/15', '12/16', '今天']);
-    assert.deepEqual(daily.data.datasets.map(dataset => dataset.label), ['claude', 'codex']);
+    assert.deepEqual(daily.data.datasets.map(dataset => dataset.label), ['Claude Code', 'Codex']);
     assert.deepEqual(daily.data.datasets.map(dataset => dataset.data), [[0, 0, 0, 0, 0, 5, 3], [0, 0, 0, 0, 0, 0, 4]], 'one stacked share per Agent and day');
     assert.equal(daily.options.scales.x.stacked, true, 'the Agents stack within each day');
     assert.equal(daily.options.scales.y.stacked, true, 'the Agents stack within each day');
@@ -472,8 +476,9 @@ if (installed && uiDeps) {
     assert.match(furnaceCss, /\.rssh-fx-tooltip-row \{[^}]*grid-template-columns: 8px minmax\(0, 1fr\) auto/, 'rows align swatch, label and value');
     assert.equal($('.rssh-fx-token-chart').getAttribute('aria-label'), 'Token 消耗 · 7 天');
     activity.resize(1100, 48); daily.resize(1100, 232); tokenChart.resize(1100, 232); // Chart.js needs a size to run its draw pass and canvas-label plugins
-    assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.textContent), ['claude', 'codex']);
-    assert.equal(text('.rssh-fx-legend-item'), 'claude');
+    assert.deepEqual($$('.rssh-fx-legend-item .rssh-fx-agent-icon').map(node => node.getAttribute('aria-label')), ['Claude Code', 'Codex']);
+    assert.ok($$('.rssh-fx-legend-item .rssh-fx-agent-icon .rssh-agent-mark').every(mark => mark.getAttribute('data-rssh-mark') === 'mask'), 'the Agent legend is drawn as the Agents\' own marks');
+    assert.equal($$('.rssh-fx-legend-item').map(node => node.textContent.trim()).join(''), '', 'the Agent legend prints no raw id');
     // Seen in the owner's window on 2026-12-17: the bars stood grey. A share is painted only by the colour its Agent lends it,
     // so each share and each legend mark must carry that colour, and the stylesheet must paint the share with it.
     assert.deepEqual($$('.rssh-fx-legend-item').map(node => node.style.getPropertyValue('--fx-agent-color').match(/--fx-agent-(\d)/)?.[1]), ['0', '1']);
@@ -628,7 +633,7 @@ if (installed && uiDeps) {
     assert.deepEqual(app.calls.at(-1), ['overviewHostMetrics', { profileId: 'p1', refresh: true }]);
     // The breakdown: by Agent first, and by model when asked.
     assert.equal(text('.rssh-fx-subtitle'), '明细');
-    assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr').map(row => $('td', row).textContent), ['claude', 'codex'], 'the most turns first');
+    assert.deepEqual($$('.rssh-fx-breakdown-table tbody tr').map(row => $('.rssh-fx-agent-icon', row)?.getAttribute('aria-label') || $('td', row).textContent), ['Claude Code', 'Codex'], 'the most turns first, with Agent icons in the Agent column');
     assert.equal(text('.rssh-fx-breakdown-table tbody tr .rssh-fx-tokens'), '1.3K 输入 1K · 输出 250 · 缓存读取 900', 'a row\x27s tokens with their parts, the cache where it was named');
     await click($$('.rssh-fx-breakdown-head .rssh-furnace-range button')[1]);
     await settle();
