@@ -328,34 +328,38 @@ if (!installed || !uiDeps) {
       assert.equal(text(one(page.section(), '.rssh-session-setup-advancedSummary')), '已配置 5 项', 'the main form summarizes configured advanced settings');
       await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
       assert.equal(page.dialog(), null, 'closing the dialog returns to the main form');
-      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
-      assert.deepEqual(asked('acpRemoteSessions').map(args => args.agent), ['claude'], 'opening the list asks for the selected Agent');
-      assert.ok(text(page.section()).includes('Older'), 'the remote session is shown with its title');
-      await clickOn(buttonNamed(page.section(), '查询状态')); await settle();
-      assert.ok(text(page.section()).includes('saved · idle'), 'the Agent-reported session status is shown');
-      await clickOn(buttonNamed(page.section(), '加载更多')); await settle();
-      assert.ok(text(page.section()).includes('Oldest'), 'the next page of remote sessions is appended');
-      await clickOn(buttonNamed(page.section(), '删除')); await settle();
-      assert.ok(buttonNamed(page.section(), '确认删除'), 'deleting asks for a second click');
-      assert.deepEqual(asked('acpDeleteRemoteSession'), [], 'and sends nothing on the first');
-      await clickOn(buttonNamed(page.section(), '确认删除')); await settle();
-      assert.deepEqual(asked('acpDeleteRemoteSession'), [{ sessionId: 'dsh-1', agent: 'claude', remoteSessionId: 'r1' }]);
-      assert.ok(!text(page.section()).includes('Older'), 'the deleted session leaves the list');
-      await clickOn(buttonNamed(page.section(), '打开')); await settle();
-      assert.equal(one(page.section(), 'input#rssh-session-resume-id'), null, 'the resume field lives in advanced settings');
+      assert.equal(buttonNamed(page.form(), '远端会话'), undefined, 'the main form no longer carries the remote-session entry');
+      assert.equal(buttonNamed(page.form(), '登录与配额'), undefined, 'nor the sign-in & quota entry');
+      assert.equal(one(page.section(), '.rssh-session-setup-tools'), null, 'and the tools row is not shown outside Advanced settings');
       await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
-      assert.equal(one(page.dialog(), 'input#rssh-session-resume-id').value, 'r2', 'opening a remote session fills its resume id');
+      assert.deepEqual(all(page.dialog(), '.rssh-session-setup-tools button').map(node => text(node).trim()), ['远端会话', '登录与配额'], 'both entries now live inside the Advanced settings dialog');
+      await clickOn(buttonNamed(page.dialog(), '远端会话')); await settle();
+      assert.deepEqual(asked('acpRemoteSessions').map(args => args.agent), ['claude'], 'opening the list asks for the selected Agent');
+      assert.ok(text(page.dialog()).includes('Older'), 'the remote session is shown with its title inside the dialog');
+      await clickOn(buttonNamed(page.dialog(), '查询状态')); await settle();
+      assert.ok(text(page.dialog()).includes('saved · idle'), 'the Agent-reported session status is shown');
+      await clickOn(buttonNamed(page.dialog(), '加载更多')); await settle();
+      assert.ok(text(page.dialog()).includes('Oldest'), 'the next page of remote sessions is appended');
+      await clickOn(buttonNamed(page.dialog(), '删除')); await settle();
+      assert.ok(buttonNamed(page.dialog(), '确认删除'), 'deleting asks for a second click');
+      assert.deepEqual(asked('acpDeleteRemoteSession'), [], 'and sends nothing on the first');
+      await clickOn(buttonNamed(page.dialog(), '确认删除')); await settle();
+      assert.deepEqual(asked('acpDeleteRemoteSession'), [{ sessionId: 'dsh-1', agent: 'claude', remoteSessionId: 'r1' }]);
+      assert.ok(!text(page.dialog()).includes('Older'), 'the deleted session leaves the list');
+      await clickOn(buttonNamed(page.dialog(), '打开')); await settle();
+      assert.equal(one(page.dialog(), 'input#rssh-session-resume-id').value, 'r2', 'opening a remote session fills its resume id while staying in the dialog');
+      assert.ok(one(page.dialog(), '.rssh-session-setup-remoteList'), 'and keeps the list open when it was opened from the tools row');
       await clickOn(buttonNamed(page.dialog(), '从远端会话列表选择')); await settle();
-      assert.equal(page.dialog(), null, 'choosing from the list closes the dialog');
-      assert.ok(one(page.section(), '.rssh-session-setup-remoteList'), 'the remote list stays in the main form');
-      await clickOn(buttonNamed(page.section(), '打开')); await settle();
-      assert.equal(one(page.section(), '.rssh-session-setup-remoteList'), null, 'picking a session closes the list');
-      assert.equal(one(page.dialog(), 'input#rssh-session-resume-id').value, 'r2', 'and returns to the dialog with the chosen id');
+      assert.ok(page.dialog(), 'choosing from the list no longer closes Advanced settings');
+      assert.ok(one(page.dialog(), '.rssh-session-setup-remoteList'), 'the remote list stays inside the dialog');
+      await clickOn(buttonNamed(page.dialog(), '打开')); await settle();
+      assert.equal(one(page.dialog(), '.rssh-session-setup-remoteList'), null, 'picking a session closes the list');
+      assert.equal(one(page.dialog(), 'input#rssh-session-resume-id').value, 'r2', 'and leaves the dialog open with the chosen id');
+      await clickOn(buttonNamed(page.dialog(), '登录与配额')); await settle();
+      assert.ok(text(page.dialog()).includes('已认证'), 'the Agent sign-in status is shown');
+      assert.ok(text(page.dialog()).includes('anthropic'), 'the provider status is shown');
+      assert.ok(text(page.dialog()).includes('Agent 未上报配额数据（不代表没有额度）'), 'an empty quota snapshot is stated');
       await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
-      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
-      assert.ok(text(page.section()).includes('已认证'), 'the Agent sign-in status is shown');
-      assert.ok(text(page.section()).includes('anthropic'), 'the provider status is shown');
-      assert.ok(text(page.section()).includes('Agent 未上报配额数据（不代表没有额度）'), 'an empty quota snapshot is stated');
       await clickOn(page.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'acceptEdits', model: 'm2', reasoningEffort: 'low', systemPrompt: 'Follow rules',
         modeId: 'auto', systemPromptMode: 'override', additionalDirectories: ['/one', '/two'], mcpServers: [{ name: 'm', type: 'http', url: 'https://example.test' }], resumeSessionId: 'r2' } }], 'the chosen configuration and system prompt travel with the selection');
@@ -370,10 +374,9 @@ if (!installed || !uiDeps) {
       assert.ok(one(v1.dialog(), 'input#rssh-session-additional-directory-input'), 'TRAE v1 keeps its advertised additionalDirectories field');
       assert.ok(one(v1.dialog(), 'textarea#rssh-session-mcp-servers'), 'TRAE v1 keeps its advertised MCP field');
       assert.ok(text(v1.dialog()).includes('该 Agent 的 ACP v1 仅支持 HTTP MCP servers'), 'TRAE v1 names its transport limit');
-      await clickOn(buttonNamed(v1.dialog(), '完成')); await settle();
-      await clickOn(buttonNamed(v1.section(), '远端会话')); await settle();
-      assert.ok(text(v1.section()).includes('TRAE older'), 'TRAE v1 lists its remote sessions');
-      assert.equal(buttonNamed(v1.section(), '删除'), undefined, 'TRAE v1 has no delete capability and no delete button');
+      await clickOn(buttonNamed(v1.dialog(), '远端会话')); await settle();
+      assert.ok(text(v1.dialog()).includes('TRAE older'), 'TRAE v1 lists its remote sessions inside the Advanced settings dialog');
+      assert.equal(buttonNamed(v1.dialog(), '删除'), undefined, 'TRAE v1 has no delete capability and no delete button');
     } finally { await v1.unmount(); }
   });
 
@@ -414,13 +417,15 @@ if (!installed || !uiDeps) {
       assert.ok(text(page.dialog()).includes('MCP servers 必须是非空 JSON 数组'), 'invalid MCP JSON is refused before submission');
       await typeInto(one(page.dialog(), 'textarea#rssh-session-mcp-servers'), '[{"name":"m","type":"http","url":"https://e"}]');
       await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
-      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
-      await clickOn(buttonNamed(page.section(), '查询状态')); await settle();
-      assert.ok(text(page.section()).includes('状态查询失败: no status'), 'a failed session status query is stated');
-      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
-      const content = text(page.section());
+      await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '远端会话')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '查询状态')); await settle();
+      assert.ok(text(page.dialog()).includes('状态查询失败: no status'), 'a failed session status query is stated');
+      await clickOn(buttonNamed(page.dialog(), '登录与配额')); await settle();
+      const content = text(page.dialog());
       assert.ok(content.includes('Plan · 可用 · 5-hour：已用 42%；m2：已用 3/10 tokens，剩余 7'), 'quota pools and meters are shown as reported');
       assert.ok(content.includes('部分信息不可用：配额：quota_partial'), 'partial status names what was unavailable');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
       await clickOn(page.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend').at(-1).backend, { type: 'claude', permission: 'acceptEdits', systemPrompt: 'Only this',
         systemPromptMode: 'override', additionalDirectories: ['/ok'], mcpServers: [{ name: 'm', type: 'http', url: 'https://e' }] });
@@ -642,6 +647,37 @@ if (!installed || !uiDeps) {
       await clickOn(other.start()); await settle();
       assert.deepEqual(asked('selectSessionBackend').at(-1), { sessionId: 'dsh-1', backend: { type: 'pi', permission: 'default' } }, 'and starting asks for that policy, and no mode of another Agent\'s');
     } finally { await other.unmount(); }
+  });
+
+  test('changing the model or thinking level keeps a confirmed Bypass, so Start stays available', async () => {
+    answer('acpSessionOptions', { ok: true, supported: true, features: {}, configOptions: [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1', options: [{ value: 'm1', name: 'Model 1' }, { value: 'm2', name: 'Model 2' }] },
+      { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
+    ], availableCommands: [] });
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'bypass' } });
+    const given = [];
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: result => given.push(result) }));
+    try {
+      await pick(page.agent(), 'claude');
+      await pick(page.permission(), 'bypass');
+      await clickOn(one(page.dialog(), 'input[type="checkbox"]'));
+      await clickOn(buttonNamed(page.dialog(), '确认启用'));
+      assert.equal(shown(page.permission()), 'Bypass · 跳过审批');
+      assert.equal(page.start().disabled, false, 'a confirmed Bypass can start');
+      // These are the user-visible fields that silently withdrew the confirmation before the fix.
+      await clickOn(buttonLabelled(page.section(), '思考级别: High'));
+      await clickOn(one(document, '[data-menu-item-id="low"]')); await settle();
+      assert.ok(buttonLabelled(page.section(), '思考级别: Low'));
+      assert.equal(page.dialog(), null, 'changing the thinking level does not reopen the confirmation');
+      assert.equal(page.start().disabled, false, 'nor withdraw the confirmed Bypass');
+      await clickOn(buttonLabelled(page.section(), '模型: Model 1'));
+      await clickOn(one(document, '[data-menu-item-id="m2"]')); await settle();
+      assert.ok(buttonLabelled(page.section(), '模型: Model 2'));
+      assert.equal(page.start().disabled, false, 'changing the model keeps it too');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-1', backend: { type: 'claude', permission: 'bypass', model: 'm2', reasoningEffort: 'low' }, confirmBypass: true }], 'the chosen settings and the confirmation travel together');
+      assert.deepEqual(given, [{ ok: true, session: { id: 'acp-1', agent: 'claude', permission: 'bypass' } }]);
+    } finally { await page.unmount(); }
   });
 
   test('what the Host refuses is said on the screen and cleared by the next change; while the Host has not answered nothing is sent twice; an archived Session is not given an Agent', async () => {
@@ -1223,33 +1259,41 @@ if (!installed || !uiDeps) {
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-live', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     try {
       await pick(page.agent(), 'claude');
-      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
+      await clickOn(one(page.section(), '.rssh-session-setup-advanced')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '登录与配额')); await settle();
       assert.equal(channels.length, 1);
       assert.deepEqual(channels[0].args, { sessionId: 'dsh-live', agent: 'claude', topics: ['status'] });
       channels[0].channel.push({ type: 'auth', auth: { state: 'unauthenticated', accounts: [] } }); await settle();
-      assert.ok(text(page.section()).includes('未认证'), 'a pushed sign-in change replaces the fetched state');
+      assert.ok(text(page.dialog()).includes('未认证'), 'a pushed sign-in change replaces the fetched state');
       channels[0].channel.push({ type: 'quota', quota: { pools: [{ poolId: 'p', label: 'Plan', state: 'available', meters: [{ meterId: 'm', label: '5-hour', usedPercent: 50 }] }] } }); await settle();
-      assert.ok(text(page.section()).includes('50%'), 'a pushed quota snapshot replaces the fetched quota');
+      assert.ok(text(page.dialog()).includes('50%'), 'a pushed quota snapshot replaces the fetched quota');
       channels[0].channel.push({ type: 'error', code: 'stream_error', error: 'offline' }); await settle();
-      assert.ok(text(page.section()).includes('实时更新已断开'), 'a broken stream says the result is the last one, not current');
+      assert.ok(text(page.dialog()).includes('实时更新已断开'), 'a broken stream says the result is the last one, not current');
       const statusSignal = requests.find(request => request.method === 'acpControlEvents').signal;
-      await clickOn(buttonNamed(page.section(), '登录与配额')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '登录与配额')); await settle();
       assert.equal(statusSignal.aborted, true, 'closing the panel releases its watch');
-      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '远端会话')); await settle();
       assert.equal(channels.length, 2);
       assert.deepEqual(channels[1].args, { sessionId: 'dsh-live', agent: 'claude', topics: ['sessions'] });
-      assert.ok(text(page.section()).includes('One'));
+      assert.ok(text(page.dialog()).includes('One'));
       channels[1].channel.push({ type: 'sessions', supported: true, sessions: [{ sessionId: 'r2', title: 'Live', updatedAt: '2026-01-02T00:00:00.000Z' }], nextCursor: null }); await settle();
-      assert.ok(text(page.section()).includes('Live'), 'the subscribed snapshot replaces the list');
+      assert.ok(text(page.dialog()).includes('Live'), 'the subscribed snapshot replaces the list');
       channels[1].channel.push({ type: 'sessions_changed', sessions: [{ sessionId: 'r2', title: 'Live 2', updatedAt: '2026-01-03T00:00:00.000Z' }], removed: [] }); await settle();
-      assert.ok(text(page.section()).includes('Live 2'), 'a pushed row change is shown in place');
+      assert.ok(text(page.dialog()).includes('Live 2'), 'a pushed row change is shown in place');
       channels[1].channel.push({ type: 'sessions', supported: false, reason: 'subscribe_unsupported' }); await settle();
-      assert.ok(text(page.section()).includes('Live 2'), 'an unsupported subscription keeps the list it already has');
+      assert.ok(text(page.dialog()).includes('Live 2'), 'an unsupported subscription keeps the list it already has');
       channels[1].channel.push({ type: 'error', code: 'stream_error', error: 'offline' }); await settle();
-      assert.ok(text(page.section()).includes('实时更新已断开'), 'a broken list stream says the shown list is the last one');
+      assert.ok(text(page.dialog()).includes('实时更新已断开'), 'a broken list stream says the shown list is the last one');
       const remoteSignal = requests.filter(request => request.method === 'acpControlEvents').at(-1).signal;
-      await clickOn(buttonNamed(page.section(), '远端会话')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '远端会话')); await settle();
       assert.equal(remoteSignal.aborted, true, 'closing the list releases its watch');
+      await clickOn(buttonNamed(page.dialog(), '远端会话')); await settle();
+      await clickOn(buttonNamed(page.dialog(), '登录与配额')); await settle();
+      const reopenedSignals = requests.filter(request => request.method === 'acpControlEvents').slice(-2).map(request => request.signal);
+      assert.equal(reopenedSignals.length, 2);
+      assert.ok(reopenedSignals.every(signal => signal.aborted === false), 'reopening the entries watches again');
+      await clickOn(buttonNamed(page.dialog(), '完成')); await settle();
+      assert.ok(reopenedSignals.every(signal => signal.aborted === true), 'closing Advanced settings releases both watches');
     } finally { await page.unmount(); }
   });
 }
