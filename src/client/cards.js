@@ -105,12 +105,18 @@ function compactionSummaryText(summary) {
 }
 export function AcpCompactionCard(props) {
   var item=props.item||{},t=props.t;
-  var summary=String(item.summaryText||compactionSummaryText(item.summary)||item.error||item.status||'');
-  var running=/running|in_progress|started/.test(String(item.status||''));
-  var failed=!!item.error||String(item.status||'')==='failed';
-  return h(React.Fragment,null,h(Disclosure,{secondary:true,icon:h(FlowIcon,{kind:'state'}),title:t('acp.compaction'),
-    summary:summary,running,failed,status:t(failed?'acp.toolFailed':running?'acp.running':undefined),
-    children:()=>h(React.Fragment,null,summary?h(AcpMarkdown,{text:summary,labels:props.labels.markdown}):null,
+  var body=String(item.summaryText||compactionSummaryText(item.summary)||'');
+  var error=String(item.error||'').trim();
+  var status=String(item.status||'').toLowerCase();
+  var failed=!!error||/failed|error/.test(status);
+  var running=!failed&&/running|in_progress|started|pending/.test(status);
+  var stopped=!failed&&!running&&/cancel|interrupt|abort/.test(status);
+  var completed=!failed&&!running&&!stopped&&(/completed|complete|done|ended|finished|success/.test(status)||(status===''&&!!body));
+  var summary=failed?(error||t('acp.toolFailed')):running?t('flow.compacting'):stopped?t('acp.compactionStopped'):completed?t('acp.compactionLanded'):'';
+  var statusLabel=failed?t('acp.toolFailed'):running?t('acp.running'):'';
+  return h(React.Fragment,null,h(Disclosure,{secondary:true,icon:h(FlowIcon,{kind:'terminal'}),title:t(completed?'acp.compactionDone':'acp.compaction'),
+    summary:summary,running,failed,status:statusLabel,
+    children:()=>h(React.Fragment,null,body?h(AcpMarkdown,{text:body,labels:props.labels.markdown}):null,
       h(AcpNativeDetails,{t,payload:item}),nested(props,item))}),h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));
 }
 export function AcpNoticeCard(props) {

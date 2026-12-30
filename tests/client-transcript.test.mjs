@@ -33,6 +33,13 @@ test('one process item still receives the completed-turn fold policy',()=>{
     assert.equal(processGroupOpen(group,transcriptPolicy({transcriptView:'standard'}),true),true);
   }
 });
+test('a compaction joins the process run around it instead of standing as a row of its own',()=>{
+  const items=[item('tool','read',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call'}}),
+    item('compaction','compact',{compactionId:'c',status:'completed'}),
+    item('tool','run',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call2'}}),item('assistant','after',{text:'After',seq:9})];
+  const entries=transcriptEntries(items,{turns:closed});
+  assert.deepEqual(entryShape(entries),['process:[read,compact,run]','after']);
+});
 test('accepted native presentation preferences cover all modes without old aliases',()=>{
   assert.equal(transcriptPolicy({transcriptView:'compact'}).showProcessSummary,false);
   assert.equal(transcriptPolicy({transcriptView:'compact'}).showSettledReasoning,false);

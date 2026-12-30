@@ -1,5 +1,5 @@
 import {acpNormalizeExit} from './presentation.js';
-const PROCESS_TYPES = new Set(['thought','tool','plan','subagent','terminal_event']);
+const PROCESS_TYPES = new Set(['thought','tool','plan','subagent','terminal_event','compaction']);
 const processValue = item => item?.type === 'tool' ? item.tool : item?.type === 'subagent' ? item.subagent : item;
 export function transcriptScope(item) {
   const value = processValue(item);
