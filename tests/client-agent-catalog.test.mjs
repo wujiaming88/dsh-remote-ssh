@@ -51,10 +51,13 @@ test('a selection is sent only with a permission the agent can honour', () => {
 test('every agent of the catalog has its own mark, and nothing else does', () => {
   assert.equal(AGENT_ICON_NAMES.traecli, 'TRAE');
   assert.equal(agentMask('nope'), '');
-  for (const agent of ['claude', 'codex', 'pi', 'traecli']) assert.match(agentMask(agent), /^url\("data:image\/svg\+xml,%3Csvg/);
+  for (const agent of ['codex', 'pi', 'traecli']) assert.match(agentMask(agent), /^url\("data:image\/svg\+xml,%3Csvg/);
   assert.match(agentMask('pi'), /viewBox%3D%220%200%20800%20800%22/);
   // The TRAE mark is drawn in one colour like the others, whatever colour the site gives it.
   assert.match(decodeURIComponent(agentMask('traecli')), /viewBox="0 0 28 21"><path fill="#000"/);
+  // Claude's mark is the official App icon picture, drawn by the stylesheet in its own orange and white — never a mask.
+  assert.equal(agentMark('claude'), 'image');
+  assert.equal(agentMask('claude'), '');
   assert.equal(AGENT_ICON_NAMES.hermes, 'Hermes');
   // Hermes' mark is the official picture of its logo, drawn by the stylesheet in its own colours — never a mask.
   assert.equal(agentMark('hermes'), 'image');

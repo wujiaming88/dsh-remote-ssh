@@ -6,10 +6,11 @@ import { resolve } from 'node:path';
 
 // Pictures the stylesheet names by their file under src/client/assets/. The running line's whale tail is the app's own
 // animation, copied as running-whale@2x.png (THIRD_PARTY_NOTICES.md); Hermes' mark is the official logo of Hermes'
-// own site, light and dark, copied as hermes-logo.png and hermes-logo-dark.png (src/client/agent-icon.js says where
-// from). Only lib/*.js is published, so the stylesheet keeps each picture's file reference and the build puts the
-// picture's bytes in its place: each file is read here, never a second copy.
-const pictures = ['running-whale@2x.png', 'hermes-logo.png', 'hermes-logo-dark.png'];
+// own site, light and dark, copied as hermes-logo.png and hermes-logo-dark.png; Claude's mark is the official Claude
+// desktop App icon, copied as claude-mark.png (src/client/agent-icon.js says where each is from). Only lib/*.js is
+// published, so the stylesheet keeps each picture's file reference and the build puts the picture's bytes in its place:
+// each file is read here, never a second copy.
+const pictures = ['running-whale@2x.png', 'hermes-logo.png', 'hermes-logo-dark.png', 'claude-mark.png'];
 const inlinePictures = {
   name: 'inline-pictures',
   setup(builder) {

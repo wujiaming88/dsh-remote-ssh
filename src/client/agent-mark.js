@@ -11,7 +11,7 @@ import {agentMark,agentMask} from './agent-icon.js';
  */
 export function AgentMark({agent}) {
   const kind=agentMark(agent);
-  if(kind==='image')return h('span',{className:'rssh-agent-mark','data-rssh-mark':'image','aria-hidden':'true'});
+  if(kind==='image')return h('span',{className:'rssh-agent-mark','data-rssh-mark':'image','data-rssh-agent':agent,'aria-hidden':'true'});
   if(kind!=='mask')return null;
   const mask=agentMask(agent);
   return h('span',{className:'rssh-agent-mark','data-rssh-mark':'mask','aria-hidden':'true',style:{maskImage:mask,WebkitMaskImage:mask}});

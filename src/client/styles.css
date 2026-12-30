@@ -1283,8 +1283,10 @@ button.rssh-stat-pill { cursor: pointer; }
 /* An agent's own mark where a control of the page names an agent — the trigger of the Agent choice of a new remote conversation, the start of each row of its open menu, and the leading cell of the Session's row in the Sidebar: the same mark everywhere, and, when it is a mask, in the colour of the text about it, which is the theme's own. In the trigger and in the Sidebar's cell it is the 16 px the app's icon had there; in a menu row it fills the 14 px box the app gives an icon. */
 .rssh-agent-mark { display: block; flex: none; width: 16px; height: 16px; background: currentColor; -webkit-mask-position: center; mask-position: center; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-size: contain; mask-size: contain; }
 .rssh-native-menu-item-icon > .rssh-agent-mark { width: 100%; height: 100%; }
-[data-rssh-mark="image"] { background: none; opacity: 1; background-image: url('./assets/hermes-logo.png'); background-size: contain; background-position: center; background-repeat: no-repeat; }
-@media (prefers-color-scheme: dark) { [data-rssh-mark="image"] { background-image: url('./assets/hermes-logo-dark.png'); } }
+[data-rssh-mark="image"] { background: none; opacity: 1; background-size: contain; background-position: center; background-repeat: no-repeat; }
+[data-rssh-mark="image"][data-rssh-agent="hermes"] { background-image: url('./assets/hermes-logo.png'); }
+[data-rssh-mark="image"][data-rssh-agent="claude"] { background-image: url('./assets/claude-mark.png'); }
+@media (prefers-color-scheme: dark) { [data-rssh-mark="image"][data-rssh-agent="hermes"] { background-image: url('./assets/hermes-logo-dark.png'); } }
 /* The leading cell the Sidebar gives a Session's row is 16 px wide and 20 px tall, its content centred, in the colour of the app's own leading glyphs (its tertiary label colour); nothing here is wider. The Agent's mark and the plugin's status mark are drawn in that one cell: the mark whole, and the status — the app's own dot or spinner, made small — on a disc of the Sidebar's own fill at the mark's corner, so it reads over the mark. */
 .rssh-session-agent { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 20px; }
 /* The mark there keeps the colour and the weight it had beside the title — the row's own text colour at 82 % — and does not take the cell's, which is lighter: installed, the owner found the marks lighter than before. The picture that is not a mask is as it was. */

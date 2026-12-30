@@ -20,7 +20,7 @@ const modes=(currentModeId,availableModes)=>({config:{modes:{currentModeId,avail
 test('the facts of a conversation without a message are the Agent, its directory and its permission — each from what was settled or reported, and null otherwise',()=>{
   // An Agent that reports its modes: the permission is the mode it says it is in, by the name it gave that mode — the words of the composer's seat.
   assert.deepEqual(heroFacts({backend:session(),state:{...modes('acceptEdits',[{id:'plan',name:'Plan'},{id:'acceptEdits',name:'Accept edits'}]),binding:{permission:'acceptEdits'}}},t),
-    { agent:'claude',agentLabel:'Claude Code',mark:'mask',remotePath:'/work/app',permissionLabel:'Accept edits' });
+    { agent:'claude',agentLabel:'Claude Code',mark:'image',remotePath:'/work/app',permissionLabel:'Accept edits' });
   // A mode without a name is named by its id, as the seat names it.
   assert.equal(heroFacts({backend:session(),state:modes('acceptEdits',[{id:'acceptEdits'}])},t).permissionLabel,'acceptEdits');
   // A mode the Agent did not list is not one it says it is in.
@@ -41,7 +41,7 @@ test('the facts of a conversation without a message are the Agent, its directory
   assert.deepEqual(heroFacts({},t),{ agent:null,agentLabel:null,mark:'',remotePath:null,permissionLabel:null });
   assert.deepEqual(heroFacts(undefined,t),{ agent:null,agentLabel:null,mark:'',remotePath:null,permissionLabel:null });
   // Every Agent of the catalog has a mark, and the block says which kind it is drawn as.
-  for(const [agent,mark] of [['claude','mask'],['codex','mask'],['pi','mask'],['traecli','mask'],['hermes','image']]) assert.equal(heroFacts({backend:session({backend:{type:agent}})},t).mark,mark,agent);
+  for(const [agent,mark] of [['claude','image'],['codex','mask'],['pi','mask'],['traecli','mask'],['hermes','image']]) assert.equal(heroFacts({backend:session({backend:{type:agent}})},t).mark,mark,agent);
 });
 
 test('the block draws only what is known, in the app\u2019s hero shape: the Agent\u2019s mark and name as the headline, the directory and the permission as chips',()=>{

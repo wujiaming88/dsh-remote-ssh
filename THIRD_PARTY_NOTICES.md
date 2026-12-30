@@ -80,6 +80,16 @@ which is published under the MIT License; it makes no separate statement about
 its logo or trademarks, which remain those of Nous Research. The logo is used
 here only to name the Agent it belongs to.
 
+## Claude app icon
+
+The Claude mark shown with the Claude Agent's name is the official Claude desktop
+application icon. It was extracted from the `electron.icns` inside the locally
+installed Claude application by Anthropic, cropped to its orange rounded square
+and resized to a 64 × 64 PNG at
+[claude-mark.png](src/client/assets/claude-mark.png). The icon and the Claude
+name are Anthropic's trademarks; the picture is used here only to name the Agent
+it belongs to.
+
 ## Radix Icons
 
 The slash menu's command-section glyph (`bolt-fill`, registered as the

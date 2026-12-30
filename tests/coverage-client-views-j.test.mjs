@@ -498,7 +498,7 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('the Agent choice shows each Agent\'s own mark — in its trigger, in place of the app\'s generic one, and at the start of every row of its open menu: one-colour masks for the four, Hermes\' picture — while the names, the tick, the keys and the names read aloud are as they were', async () => {
+  test('the Agent choice shows each Agent\'s own mark — in its trigger, in place of the app\'s generic one, and at the start of every row of its open menu: one-colour masks for Codex, Pi and TRAE, the official pictures for Claude and Hermes — while the names, the tick, the keys and the names read aloud are as they were', async () => {
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     // The trigger sets its icon straight in the button, before its name and its chevron.
     const markOfTrigger = () => one(page.agent(), ':scope > .rssh-agent-mark');
@@ -525,15 +525,18 @@ if (!installed || !uiDeps) {
       const rows = all(menu(), '[data-menu-item-id]');
       assert.deepEqual(rows.map(row => row.getAttribute('data-menu-item-id')), [...ACP_AGENT_IDS], 'a row for each Agent the catalog knows, in its order');
       assert.deepEqual(ACP_AGENT_IDS.map(itemLabel), ['Claude Code', 'Codex', 'Pi', 'TRAE', 'Hermes'], 'the Agents, each by name, as before');
-      for (const [id, kind] of [['claude', 'mask'], ['codex', 'mask'], ['pi', 'mask'], ['traecli', 'mask'], ['hermes', 'image']]) {
+      for (const [id, kind] of [['claude', 'image'], ['codex', 'mask'], ['pi', 'mask'], ['traecli', 'mask'], ['hermes', 'image']]) {
         const mark = markOf(id);
         assert.equal(mark?.getAttribute('data-rssh-mark'), kind, `${id}: its own mark at the start of its row`);
         assert.ok(following(mark, one(row(id), '.rssh-native-menu-item-label')), `${id}: before its name`);
         assert.equal(mark.parentNode.className, 'rssh-native-menu-item-icon', `${id}: in the box the app gives an icon in a menu row`);
         assert.equal(mark.textContent, '', `${id}: the row's words are the Agent's name alone`);
         if (kind === 'mask') assert.match(mark.style.maskImage, /^url\("data:image\/svg\+xml,/, `${id}: a one-colour mask of its own`);
+        else { assert.equal(mark.style.maskImage, '', `${id}: a picture, not a mask`); assert.equal(mark.getAttribute('data-rssh-agent'), id, `${id}: drawn by its own Agent's rule`); }
       }
-      assert.notEqual(markOf('claude').style.maskImage, markOf('codex').style.maskImage, 'each of the four has the mask of its own mark');
+      assert.notEqual(markOf('codex').style.maskImage, markOf('pi').style.maskImage, 'each of the three masks is its own mark');
+      assert.notEqual(markOf('codex').style.maskImage, markOf('traecli').style.maskImage, 'each of the three masks is its own mark');
+      assert.equal(markOf('claude').style.maskImage, '');
       assert.equal(markOf('hermes').style.maskImage, '');
       // The tick is on the chosen row alone, and the keys move from row to row as before.
       assert.equal(all(menu(), '.rssh-native-menu-check').length, 1); assert.equal(row('hermes').getAttribute('aria-checked'), 'true');
@@ -544,10 +547,10 @@ if (!installed || !uiDeps) {
       assert.ok(document.activeElement === row('hermes'), 'and the end key to the last');
       await clickOn(page.agent());
       assert.ok(menu()?.hidden === true, 'the menu is closed again');
-      // One of the four is chosen: its trigger carries its mask.
+      // Claude is chosen: its trigger carries the official App icon picture, never a mask.
       await pick(page.agent(), 'claude');
-      assert.equal(markOfTrigger().getAttribute('data-rssh-mark'), 'mask');
-      assert.match(markOfTrigger().style.maskImage, /^url\("data:image\/svg\+xml,/);
+      assert.equal(markOfTrigger().getAttribute('data-rssh-mark'), 'image'); assert.equal(markOfTrigger().getAttribute('data-rssh-agent'), 'claude');
+      assert.equal(markOfTrigger().style.maskImage, '');
       assert.equal(page.agent().getAttribute('aria-label'), 'Agent 后端: Claude Code');
       await clickOn(page.agent());
       assert.equal(row('claude').getAttribute('aria-checked'), 'true', 'the tick has moved with the choice'); assert.equal(all(menu(), '.rssh-native-menu-check').length, 1);
