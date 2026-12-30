@@ -214,20 +214,25 @@ test('the panel takes the app\'s compact surface, sits beside the transcript, an
   const css = readFileSync(new URL('../src/client/session-panel.css', import.meta.url), 'utf8');
   const rule = selector => { const found = css.match(new RegExp(selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' \\{([^}]*)\\}')); assert.ok(found, selector); return found[1].replace(/\s+/g, ' '); };
   const panel = rule('.rssh-session-panel');
-  assert.match(panel, /flex: 0 0 300px;/); assert.match(panel, /background: var\(--dsw-alias-bg-layer-1\);/);
-  assert.match(panel, /box-shadow: var\(--dsw-elevation-panel\);/); assert.match(panel, /border-radius: var\(--dsw-radius-lg\);/);
-  assert.match(panel, /overflow-y: auto;/);
+  assert.match(panel, /position: absolute;/); assert.match(panel, /top: 12px; right: 8px;/);
+  assert.match(panel, /width: min\(300px, calc\(100% - 16px\)\);/); assert.match(panel, /max-height: calc\(100% - 24px\);/);
+  assert.match(panel, /background: var\(--dsw-alias-bg-layer-1\);/); assert.match(panel, /box-shadow: var\(--dsw-elevation-prominent\);/);
+  assert.match(panel, /border-radius: var\(--dsw-radius-lg\);/); assert.match(panel, /overflow-y: auto;/);
+  assert.match(panel, /z-index: 30;/);
   const row = rule('.rssh-session-panel-row');
   assert.match(row, /gap: 8px;/); assert.match(row, /min-height: 28px;/); assert.match(row, /font-size: 13px;/);
   assert.match(rule('.rssh-session-panel-sectionTitle'), /color: var\(--dsw-alias-label-secondary\);/);
   assert.match(rule('.rssh-session-panel-count'), /border-radius: 999px;/);
   assert.match(rule('.rssh-header-panel-toggle[aria-expanded=\'true\']'), /background: var\(--dsw-alias-interactive-bg-hover\);/);
-  assert.match(css, /\.rssh-conversation-body \{ display: flex; flex: 1; min-height: 0; min-width: 0; \}/);
+  assert.doesNotMatch(css, /rssh-conversation-body/, 'a floating panel reserves no side column');
   const entry = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8');
   assert.match(entry, /import panelCss from '\.\/session-panel\.css';/);
-  assert.match(entry, /h\('div', \{ className: 'rssh-conversation-body' \},/);
-  assert.match(entry, /panelOpen \? h\(SessionPanel, \{ key: props\.sessionId, sessionId: props\.sessionId, backend: routing\.value, clients: props\.clients, onClose:/);
+  assert.doesNotMatch(entry, /rssh-conversation-body/);
+  assert.match(entry, /aside: panelOpen \? h\(SessionPanel, \{ key: props\.sessionId, sessionId: props\.sessionId, backend: routing\.value, clients: props\.clients, onClose:/);
   assert.match(entry, /panelOpen, onTogglePanel: remote \? togglePanel : undefined,/);
+  const chat = readFileSync(new URL('../src/client/chat.js', import.meta.url), 'utf8');
+  assert.match(chat, /function ConnectedChatPane\(\{[^}]*aside \}\)/);
+  assert.match(chat, /:null,aside\),/);
 });
 
 test('the transcript answers the panel\'s reveal by opening the card\'s group, its own body, and scrolling it into view', async () => {

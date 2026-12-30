@@ -91,13 +91,12 @@ function RemoteConversation(props) {
       newSession: routing.value?.workspace?.shellWorkspaceId && routing.value.backend ? h(NewRemoteSession, { workspaceId: routing.value.workspace.shellWorkspaceId,
         createSession: props.createRemoteSession, openSession: props.openSession, beginNavigation: props.beginNavigation }) : null }),
     // What the conversation could not do is said briefly by the app's own notice, handed down from the plugin's context (apply, below).
-    h('div', { className: 'rssh-conversation-body' },
-      routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat, notify: props.notify })
-        : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
-        : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
-          title: t(routing.phase === 'loading' ? 'session.setup.loading' : 'session.setup.loadFailed'),
-          description: routing.error || '', meta: t('session.setup.loadingHint'), onRetry: props.refreshBackend }),
-      panelOpen ? h(SessionPanel, { key: props.sessionId, sessionId: props.sessionId, backend: routing.value, clients: props.clients, onClose: () => setPanelSession(null) }) : null));
+    routing.phase === 'remote' ? h(ChatPane, { key: props.sessionId, backend: routing.value, clients:props.clients, preferences, busyEnter:conversationPreferences?.busyEnter, renderFactorySlot:props.renderFactorySlot, openRemoteFile: props.openRemoteFile, inputActions: props.inputActions, askInSideChat: props.askInSideChat, notify: props.notify,
+      aside: panelOpen ? h(SessionPanel, { key: props.sessionId, sessionId: props.sessionId, backend: routing.value, clients: props.clients, onClose: () => setPanelSession(null) }) : null })
+      : routing.phase === 'selection' ? h(SessionSetup, { key: props.sessionId, backend: routing.value, onSelected: props.refreshBackend })
+      : h(ConversationStatus, { kind: routing.phase === 'loading' ? 'loading' : 'error',
+        title: t(routing.phase === 'loading' ? 'session.setup.loading' : 'session.setup.loadFailed'),
+        description: routing.error || '', meta: t('session.setup.loadingHint'), onRetry: props.refreshBackend }));
 }
 
 export function apply(ctx) {
