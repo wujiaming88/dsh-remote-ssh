@@ -98,6 +98,49 @@ test('a background list is read on its own for a sub-agent card, with the same f
   assert.deepEqual(backgroundTaskRows([{type: 'terminal', terminalId: 'x'}]), [{key: 'terminal:x', type: 'terminal', title: 'acp.backgroundTypeTerminal', status: 'acp.stateUnknown', dot: 'idle'}]);
 });
 
+test('a background entry named only by id takes its command, cwd and status from the matching transcript events; explicit fields win', () => {
+  const tool = (toolCallId, title, status, sessionId = 's1', rawInput) => ({type: 'tool', key: 'tool-' + toolCallId, sessionId, tool: {toolCallId, sessionId, title, status, ...(rawInput ? {rawInput} : {})}});
+  const terminal = (terminalId, command, exitStatus, extra = {}) => ({type: 'terminal_event', key: 'term-' + terminalId, sessionId: 's1', terminalId, command, exitStatus, ...extra});
+  const items = [
+    stateItem('s1', [
+      {type: 'terminal', terminalId: 't1'},
+      {type: 'terminal', terminalId: 't2', title: 'Explicit title', status: 'completed'},
+      {type: 'terminal', terminalId: 't3'},
+      {type: 'tool_call', toolCallId: 'c4'},
+      {type: 'tool_call', toolCallId: 'c5'},
+      {type: 'terminal', terminalId: 't6'},
+      {type: 'tool_call', toolCallId: 'c7'},
+    ]),
+    terminal('t1', 'npm run dev\nsecond line', {exitCode: null, signal: null}, {cwd: '/repo'}),
+    tool('t1', 'npm run dev\nsecond line', 'in_progress'),
+    terminal('t2', 'npm run build', {exitCode: 0, signal: null}, {cwd: '/repo'}),
+    tool('t2', 'ignored title', 'in_progress'),
+    terminal('t3', 'false', {exitCode: 2, signal: null}, {cwd: '/repo'}),
+    tool('t3', 'false', 'in_progress'),
+    tool('c4', 'Build app', 'failed'),
+    tool('c5', 'child command', 'running', 'child'),
+    terminal('t6', 'sleep 10', {exitCode: null, signal: 'SIGTERM'}),
+    tool('c7', '', '', 's1', {command: 'make test', cwd: '/raw'}),
+  ];
+  const rows = backgroundTasks(items, 's1', t);
+  assert.deepEqual(rows.map(row => [row.key, row.title, row.status, row.dot, row.detail || '', row.cwd || '']), [
+    ['terminal:t1', 'npm run dev', '运行中', 'ongoing', 'npm run dev\nsecond line', '/repo'],
+    ['terminal:t2', 'Explicit title', '已完成', 'done', 'npm run build', '/repo'],
+    ['terminal:t3', 'false', '已失败', 'error', '', '/repo'],
+    ['tool_call:c4', 'Build app', '已失败', 'error', '', ''],
+    ['tool_call:c5', '工具调用', '未知状态', 'idle', '', ''],
+    ['terminal:t6', 'sleep 10', '已停止', 'idle', '', ''],
+    ['tool_call:c7', 'make test', '未知状态', 'idle', '', '/raw'],
+  ]);
+  // The same evidence enriches the header dialog without inventing a status it never reported.
+  const tree = mount(BackgroundTasksFact, {rows: rows.slice(0, 2), label: '2 个后台任务', title: 'Tasks', t});
+  const list = labelled(tree, 'rssh-header-background-list');
+  const itemsInDialog = classNamed(list, 'rssh-header-background-row');
+  assert.deepEqual(itemsInDialog.map(item => item.props.title), ['npm run dev\nsecond line\n工作目录: /repo', 'npm run build\n工作目录: /repo']);
+  assert.equal(text(labelled(itemsInDialog[0], 'rssh-header-background-row-title')), 'npm run dev');
+  assert.equal(text(labelled(itemsInDialog[0], 'rssh-header-background-row-status')), '运行中');
+});
+
 test('a reported status chooses the app\u2019s StateDot mark and its words; a status the plugin has no word for is kept as reported', () => {
   const statuses = ['running', 'in_progress', 'working', 'started', 'starting', 'stopping', 'pending', 'waiting', 'requires_action', 'requires-action', 'queued',
     'completed', 'done', 'finished', 'succeeded', 'success', 'failed', 'error', 'killed', 'cancelled', 'canceled', 'stopped', 'aborted', 'odd', ''];
@@ -286,6 +329,6 @@ test('the background panel and the sub-agent rows are styled with the header and
   assert.match(css, /\.rssh-header-background-trigger \{[^}]*cursor: pointer;/);
   assert.match(css, /\.rssh-native-menu\.rssh-header-background-panel \{[^}]*width: min\(320px, calc\(100vw - 24px\)\);/);
   for (const locale of [zh, en]) for (const key of ['acp.subagentBackground', 'acp.backgroundTitle', 'acp.backgroundTypeSubagent', 'acp.backgroundTypeToolCall',
-    'acp.backgroundTypeTerminal', 'acp.backgroundStatusRunning', 'acp.backgroundStatusStopping', 'acp.backgroundStatusWaiting', 'acp.backgroundStatusQueued',
+    'acp.backgroundTypeTerminal', 'acp.backgroundWorkingDirectory', 'acp.backgroundStatusRunning', 'acp.backgroundStatusStopping', 'acp.backgroundStatusWaiting', 'acp.backgroundStatusQueued',
     'acp.backgroundStatusCompleted', 'acp.backgroundStatusFailed', 'acp.backgroundStatusCancelled', 'acp.backgroundStatusStopped']) assert.equal(typeof locale[key], 'string', key);
 });

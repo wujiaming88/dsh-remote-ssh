@@ -416,8 +416,8 @@ if (!installed || !uiDeps) {
       assert.equal(text('[data-rssh-panel-section="background"] [data-rssh-panel-row="background"] .rssh-session-panel-text', panel), 'make test');
       assert.equal(text('[data-rssh-panel-section="subagents"] .rssh-session-panel-count', panel), '1');
       assert.equal(text('[data-rssh-panel-section="background"] .rssh-session-panel-count', panel), '1');
-      assert.match($('[data-rssh-panel-row="subagents"]', panel).getAttribute('title'), /^Review the change\n运行中\nRead the patch$/);
-      await clickOn($('[data-rssh-panel-row="subagents"]', panel)); await settle();
+      assert.match($('[data-rssh-panel-row="subagents"]', panel).getAttribute('title'), /^Review the change\n运行中\nRead the patch\n查看完整对话$/);
+      await clickOn($('[data-rssh-panel-reveal="worker-1"]', panel)); await settle();
       const card = $('[data-rssh-subagent="worker-1"]', page.container);
       assert.ok(card, 'the sub-agent card is in the transcript');
       assert.equal(card.getAttribute('data-open'), '', 'and the panel opens its card for reading');

@@ -35,6 +35,7 @@ export const messages={
     'session.deleteRemote':'删除远端会话','session.deleteRemoteTitle':'确认删除远端会话','session.deleteRemoteDescription':'这会永久删除 Agent 侧的远端会话记录。DSH 本地历史保留。活跃会话需先结束远端会话。',
     'session.deletingRemote':'正在删除远端会话…','session.deletedRemote':'远端会话已删除','session.deleteRemoteFailed':'删除远端会话失败','session.deleteRemoteActive':'远端会话仍在运行，请先“结束远端会话”，再删除。',
     'session.readNative':'查看原生会话记录','session.readNativeTitle':'Agent 原生会话记录','session.readNativeDescription':'读取 Agent 侧的原始会话帧，包括其原生子代理记录；不会修改当前 DSH 会话。',
+    'session.readSubagentTitle':'子智能体对话','session.readSubagentDescription':'读取该子智能体在 Agent 侧的原生会话记录；不会修改当前 DSH 会话。','session.readSubagentUnavailable':'当前会话无法读取该子智能体的原生记录。',
     'session.readNativeLoading':'正在读取原生会话记录…','session.readNativeFailed':'读取原生会话记录失败','session.readNativeEmpty':'没有读取到记录。',
     'session.readNativeFrames':'{count} 帧','session.readNativeMessages':'{count} 条消息','session.readNativeThoughts':'{count} 条思考',
     'session.readNativeTools':'{count} 个工具调用','session.readNativePlans':'{count} 个计划','session.readNativeUsage':'{count} 条用量',
@@ -43,6 +44,7 @@ export const messages={
     'session.readNativeThought':'思考过程','session.readNativeAssistant':'助手','session.readNativeUser':'用户',
     'session.readNativeTool':'工具调用','session.readNativePlan':'计划','session.readNativeUsageLabel':'用量',
     'session.readNativeSystemLabel':'系统记录','session.readNativeOtherLabel':'其他记录','session.readNativeSubagent':'子代理',
+    'session.readNativeSessionMessage':'会话消息',
     'session.readNativeNoText':'（无文本内容）','session.readNativeReplayComplete':'历史回放完成','session.readNativeSessionInfo':'会话信息',
     'session.readNativeCursorUpdate':'游标更新','session.readNativeSessionRewound':'会话已回退','session.readNativeModeUpdate':'模式更新',
     'session.readNativeConfigUpdate':'配置更新','session.readNativeCommandsUpdate':'命令列表更新','session.readNativeUnknown':'未知记录',
@@ -80,6 +82,7 @@ export const messages={
     'session.deleteRemote':'Delete remote session','session.deleteRemoteTitle':'Confirm deleting the remote session','session.deleteRemoteDescription':'This permanently deletes the Agent-side remote session record. DSH local history is retained. An active session must be ended first.',
     'session.deletingRemote':'Deleting remote session…','session.deletedRemote':'Remote session deleted','session.deleteRemoteFailed':'Remote session deletion failed','session.deleteRemoteActive':'The remote session is still running. End the remote session first, then delete it.',
     'session.readNative':'View native session record','session.readNativeTitle':'Agent native session record','session.readNativeDescription':'Reads raw session frames from the Agent, including native subagent records, without modifying the current DSH session.',
+    'session.readSubagentTitle':'Sub-agent conversation','session.readSubagentDescription':'Reads this sub-agent’s native conversation from the Agent without modifying the current DSH session.','session.readSubagentUnavailable':'This conversation cannot read the sub-agent’s native record.',
     'session.readNativeLoading':'Loading native session record…','session.readNativeFailed':'Could not read the native session record','session.readNativeEmpty':'No frames were returned.',
     'session.readNativeFrames':'{count} frames','session.readNativeMessages':'{count} messages','session.readNativeThoughts':'{count} thoughts',
     'session.readNativeTools':'{count} tool calls','session.readNativePlans':'{count} plans','session.readNativeUsage':'{count} usage updates',
@@ -88,6 +91,7 @@ export const messages={
     'session.readNativeThought':'Thought process','session.readNativeAssistant':'Assistant','session.readNativeUser':'User',
     'session.readNativeTool':'Tool call','session.readNativePlan':'Plan','session.readNativeUsageLabel':'Usage',
     'session.readNativeSystemLabel':'System','session.readNativeOtherLabel':'Other record','session.readNativeSubagent':'Subagent',
+    'session.readNativeSessionMessage':'Session message',
     'session.readNativeNoText':'(no text content)','session.readNativeReplayComplete':'Replay complete','session.readNativeSessionInfo':'Session info',
     'session.readNativeCursorUpdate':'Cursor update','session.readNativeSessionRewound':'Session rewound','session.readNativeModeUpdate':'Mode update',
     'session.readNativeConfigUpdate':'Configuration update','session.readNativeCommandsUpdate':'Commands updated','session.readNativeUnknown':'Unknown record',
@@ -147,7 +151,10 @@ function nativeUsageText(entry, t) {
 
 function NativeRecord({dialog, t}) {
   const view = nativeRecordView(dialog.native?.frames);
-  const primary = dialog.metadata?.remoteSessionId || view.entries.find(entry => entry.sessionId)?.sessionId || '';
+  const scoped = !!dialog.target;
+  const primary = scoped
+    ? (view.entries.find(entry => entry.sessionId)?.sessionId || '')
+    : (dialog.metadata?.remoteSessionId || view.entries.find(entry => entry.sessionId)?.sessionId || '');
   const status = value => NATIVE_STATUSES.has(value) ? t('session.readNativeStatus.' + value) : value;
   const label = (icon, text) => h('span', {className: 'rssh-native-entry-label'}, h(NativeIcon, {name: icon, size: 14}), text);
   const raw = entry => h('details', {className: 'rssh-native-entry-raw'},
@@ -171,8 +178,9 @@ function NativeRecord({dialog, t}) {
     }
     if (entry.kind === 'message') {
       const assistant = entry.role === 'assistant';
+      const message = entry.role === 'message';
       return h('article', {className: 'rssh-native-entry rssh-native-entry-message', 'data-kind': 'message', 'data-role': entry.role},
-        head(entry, label(assistant ? 'message' : 'users-outline', t(assistant ? 'session.readNativeAssistant' : 'session.readNativeUser'))),
+        head(entry, label(assistant || message ? 'message' : 'users-outline', t(assistant ? 'session.readNativeAssistant' : message ? 'session.readNativeSessionMessage' : 'session.readNativeUser'))),
         h('div', {className: entry.text ? 'rssh-native-entry-text' : 'rssh-native-entry-empty'}, entry.text || t('session.readNativeNoText')),
         raw(entry));
     }
@@ -223,7 +231,7 @@ function NativeRecord({dialog, t}) {
         dialog.title ? h('strong', {className: 'rssh-native-record-title'}, dialog.title) : null,
         primary ? h('span', {className: 'rssh-native-record-id', dir: 'ltr', title: primary}, primary) : null),
       stats.length ? h('div', {className: 'rssh-native-record-stats'}, stats.map(stat => h('span', {key: stat.key, className: 'rssh-native-stat'}, stat.text))) : null) : null,
-    h('p', {className: 'rssh-native-record-description'}, t('session.readNativeDescription')),
+    h('p', {className: 'rssh-native-record-description'}, t(scoped ? 'session.readSubagentDescription' : 'session.readNativeDescription')),
     dialog.loading ? h('p', {className: 'rssh-native-record-state', role: 'status'}, t('session.readNativeLoading')) : null,
     dialog.error ? h('p', {className: 'rssh-native-record-state ra-acp-error', role: 'alert'}, dialog.error) : null,
     !dialog.loading && !dialog.error && view.truncated
@@ -250,7 +258,7 @@ function ActionsDialog(props) {
     : !dialog.busy&&title.trim().length>0;
   const operationError=operation?.error?formatError(operation,String(operation.runState||operation.phase||'fork')):'';
   const agentStatusView=dialog.agentStatus?agentStatusSummary(dialog.agentStatus,t):null;
-  return h(ui.Modal,{open:true,className:native?'rssh-native-record-modal':undefined,title:t(agentStatus?'session.agentStatusTitle':native?'session.readNativeTitle':remove?'session.deleteRemoteTitle':terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
+  return h(ui.Modal,{open:true,className:native?'rssh-native-record-modal':undefined,title:t(agentStatus?'session.agentStatusTitle':native?(dialog.target?'session.readSubagentTitle':'session.readNativeTitle'):remove?'session.deleteRemoteTitle':terminate?'session.terminateTitle':fork?'session.forkTitle':'session.renameTitle'),closeLabel:t('session.close'),
     onClose:()=>props.dismissAction(),
     footer:h(React.Fragment,null,
       h(ui.Button,{variant:'outline',onClick:props.dismissAction},t('session.close')),
@@ -387,11 +395,13 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
     publish({key:crypto.randomUUID(),kind,sessionId:metadata.sessionId,title:metadata.title||'',metadata,
       operation:null,operationId:crypto.randomUUID(),allowNew:false,busy:false,syncStatus:metadata.titleSync?.status,error:kind==='rename'?syncMessage(metadata.titleSync):''});
   }
-  function openNativeRead(metadata) {
+  function openNativeRead(metadata, target) {
     stopAgentStatusWatch();
     const key=crypto.randomUUID();
-    publish({key,kind:'readNative',sessionId:metadata.sessionId,title:metadata.title||'',metadata,loading:true,error:'',native:null});
-    api('acpReadSession',{sessionId:metadata.sessionId,remoteSessionId:metadata.remoteSessionId}).then(result=>{
+    const subagentSessionId=target&&typeof target.subagentSessionId==='string'&&target.subagentSessionId?target.subagentSessionId:'';
+    const scoped=subagentSessionId?{title:target.title||metadata.title||'',subagentSessionId}:null;
+    publish({key,kind:'readNative',sessionId:metadata.sessionId,title:scoped?scoped.title:metadata.title||'',metadata,...(scoped?{target:scoped}:{}),loading:true,error:'',native:null});
+    api('acpReadSession',{sessionId:metadata.sessionId,remoteSessionId:metadata.remoteSessionId,...(scoped?{subagentSessionId}: {})}).then(result=>{
       if(disposed||current?.key!==key)return;
       if(!result?.ok){publish({...current,loading:false,error:t('session.readNativeFailed')+': '+formatError(result)});return;}
       publish({...current,loading:false,error:'',native:result});
@@ -688,6 +698,32 @@ export function installSessionActions(ctx, {watch=stream,onClosed=()=>{}} = {}) 
       const selected=selectedSession();
       for(const task of activeForks.values())if(task.sourceSessionId!==selected)task.autoOpen=false;
     });
+  });
+  // The floating Session panel asks for a sub-agent's own read-only transcript; the Session menu owns the
+  // native-record dialog, so resolve this Session's capabilities here and open the same dialog scoped to the child.
+  ctx.effect(()=>{
+    const doc=typeof document!=='undefined'&&typeof document.addEventListener==='function'?document:null;
+    if(!doc)return;
+    const onOpen=event=>{
+      const detail=event?.detail;
+      if(disposed||!detail||typeof detail.sessionId!=='string'||typeof detail.subagentSessionId!=='string'||!detail.subagentSessionId)return;
+      void (async()=>{
+        try {
+          const metadata=await getMetadata({sessionId:detail.sessionId});
+          if(disposed)return;
+          if(!metadata.remote||!metadata.remoteSessionId||metadata.canReadNative!==true){
+            ctx.contextMenus.notify(t('session.readSubagentUnavailable'),false,{label:t('session.readSubagentTitle'),failureLabel:t('session.readNativeFailed')});
+            return;
+          }
+          openNativeRead(metadata,{title:detail.title||metadata.title||'',subagentSessionId:detail.subagentSessionId});
+        } catch(error) {
+          if(disposed)return;
+          ctx.contextMenus.notify(t('session.readNativeFailed')+': '+String(error?.message||error),false,{label:t('session.readSubagentTitle'),failureLabel:t('session.readNativeFailed')});
+        }
+      })();
+    };
+    doc.addEventListener('rssh:open-subagent-transcript',onOpen);
+    return ()=>doc.removeEventListener('rssh:open-subagent-transcript',onOpen);
   });
   ctx.effect(()=>{watchActions();return()=>{disposed=true;eventController?.abort();stopAgentStatusWatch();clearTimeout(retryTimer);current=null;listeners.clear();titleSeen.clear();forkTasks.clear();activeForks.clear();forkStatusSnapshot={byId:{}};forkStatusListeners.clear();};});
 }

@@ -283,12 +283,62 @@ test('native record dialog shows loading, failure, empty and truncated states', 
  assert.ok(empty.includes('session.readNativeEmpty'));
  assert.ok(!empty.includes('rssh-native-frames'));
  const frames = Array.from({length:301}, () => ({sessionId:'r1',update:{sessionUpdate:'replay_complete'}}));
- const truncated = renderDialog(component, {kind:'readNative',title:'',loading:false,error:'',metadata:{remoteSessionId:'r1'},native:{frames}}).tree;
- const serialized = JSON.stringify(truncated);
- assert.ok(serialized.includes('session.readNativeTruncated'));
- const stats = findNodes(truncated, 'span').filter(node => node.props.className === 'rssh-native-stat');
- assert.equal(stats.length, 2, 'frames and system events are summarized');
+const truncated = renderDialog(component, {kind:'readNative',title:'',loading:false,error:'',metadata:{remoteSessionId:'r1'},native:{frames}}).tree;
+const serialized = JSON.stringify(truncated);
+assert.ok(serialized.includes('session.readNativeTruncated'));
+const stats = findNodes(truncated, 'span').filter(node => node.props.className === 'rssh-native-stat');
+assert.equal(stats.length, 2, 'frames and system events are summarized');
 });
+test('the Session panel opens one sub-agent native transcript through the read-only dialog and reports unsupported or failed reads', async t => {
+ const domListeners = new Map(), previousDocument = globalThis.document;
+ globalThis.document = {
+  addEventListener(type, listener) { domListeners.set(type, [...(domListeners.get(type) || []), listener]); },
+  removeEventListener(type, listener) { domListeners.set(type, (domListeners.get(type) || []).filter(value => value !== listener)); },
+ };
+ t.after(() => { if (previousDocument === undefined) delete globalThis.document; else globalThis.document = previousDocument; });
+ const emit = detail => { for (const listener of domListeners.get('rssh:open-subagent-transcript') || []) listener({detail}); };
+ const remain = async () => { await flush(); await flush(); };
+ const frames = [
+  {sessionId:'remote-1:subagent:child-1', update:{sessionUpdate:'session_message', messageId:'delegate-1', senderSessionId:'remote-1', recipientSessionId:'remote-1:subagent:child-1', content:[{type:'text', text:'Reply with 你好'}]}},
+  {sessionId:'remote-1:subagent:child-1', update:{sessionUpdate:'agent_thought', messageId:'t1', content:[]}},
+  {sessionId:'remote-1:subagent:child-1', update:{sessionUpdate:'agent_thought_chunk', messageId:'t1', content:{type:'text', text:'Thinking'}}},
+  {sessionId:'remote-1:subagent:child-1', update:{sessionUpdate:'agent_message', messageId:'m1', content:[]}},
+  {sessionId:'remote-1:subagent:child-1', update:{sessionUpdate:'agent_message_chunk', messageId:'m1', content:{type:'text', text:'你好'}}},
+  {sessionId:'remote-1:subagent:child-1', update:{sessionUpdate:'session_message', messageId:'receipt-1', recipientMessageId:'x'}},
+ ];
+ let readable = false, metadataError = false, f;
+ f = fixture(t, async (method) => {
+  if (method === 'sessionActions') {
+   if (metadataError) throw new Error('metadata unavailable');
+   return {...f.metadata, remoteSessionId:'remote-1', canReadNative:readable};
+  }
+  if (method === 'acpReadSession') return {ok:true, frames};
+  return undefined;
+ });
+ emit({sessionId:'remote', title:'Reply hi', subagentSessionId:'child-1'}); await remain();
+ assert.equal(f.dialog(), null); assert.equal(f.toasts.at(-1)[0], 'session.readSubagentUnavailable');
+ assert.equal(f.calls.filter(call => call.method === 'acpReadSession').length, 0, 'an unreadable Session is not asked for frames');
+ metadataError = true;
+ emit({sessionId:'remote', title:'Reply hi', subagentSessionId:'child-1'}); await remain();
+ assert.match(f.toasts.at(-1)[0], /metadata unavailable/); assert.equal(f.dialog(), null);
+ metadataError = false; readable = true;
+ emit({sessionId:'remote', title:'Reply hi', subagentSessionId:'child-1'}); await remain();
+ assert.equal(f.dialog().kind, 'readNative'); assert.equal(f.dialog().title, 'Reply hi');
+ assert.deepEqual(f.dialog().target, {title:'Reply hi', subagentSessionId:'child-1'});
+ assert.deepEqual(f.calls.find(call => call.method === 'acpReadSession').args, {sessionId:'remote', remoteSessionId:'remote-1', subagentSessionId:'child-1'});
+ const rendered = renderDialog(f.registration('shell.overlay').component, f.dialog()).tree;
+ const serialized = JSON.stringify(rendered);
+ assert.equal(findNodes(rendered, 'Modal')[0].props.title, 'session.readSubagentTitle');
+ for (const key of ['session.readSubagentDescription','session.readNativeSessionMessage','session.readNativeAssistant','session.readNativeThought']) assert.ok(serialized.includes(key), key);
+ assert.ok(serialized.includes('Reply with 你好')); assert.ok(serialized.includes('Thinking')); assert.ok(serialized.includes('你好'));
+ assert.ok(!serialized.includes('session.readNativeSubagent'), 'a scoped child transcript does not badge every frame as another sub-agent');
+ const messages = findNodes(rendered, 'article').filter(node => node.props.className.includes('rssh-native-entry-message'));
+ assert.deepEqual(messages.map(node => node.props['data-role']), ['message','assistant']);
+ emit({sessionId:'remote', title:'Reply hi'}); await remain();
+ assert.equal(f.dialog().kind, 'readNative', 'a malformed request does not replace the open dialog');
+assert.equal((domListeners.get('rssh:open-subagent-transcript') || []).length, 1, 'the listener is held for the plugin lifetime');
+});
+
 
 test('Agent status dialog follows its live stream, reports a broken stream, and releases the watch when dismissed',async t=>{
  const calls=[];

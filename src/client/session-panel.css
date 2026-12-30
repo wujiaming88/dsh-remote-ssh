@@ -7,18 +7,21 @@
 .rssh-session-panel-section { padding: 4px 0 6px; }
 .rssh-session-panel-section + .rssh-session-panel-section { margin-top: 2px; padding-top: 8px; border-top: .5px solid var(--dsw-alias-border-l2); }
 .rssh-session-panel-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 0 6px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.rssh-session-panel-head:focus-visible, .rssh-session-panel-row:focus-visible, .rssh-session-panel-more:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
+.rssh-session-panel-head:focus-visible, .rssh-session-panel-row:focus-visible, .rssh-session-panel-more:focus-visible, .rssh-session-panel-rowAction:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
 .rssh-session-panel-chevron { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--dsw-alias-label-tertiary); }
 .rssh-session-panel-sectionTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: var(--dsw-font-xxs-12, 12px); line-height: 18px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .rssh-session-panel-count { display: inline-flex; flex: none; align-items: center; justify-content: center; box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px; corner-shape: round; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 16px; }
 .rssh-session-panel-body[hidden] { display: none; }
 .rssh-session-panel-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .rssh-session-panel-item { display: flex; flex-direction: column; min-width: 0; }
+.rssh-session-panel-rowWrap { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.rssh-session-panel-rowWrap > .rssh-session-panel-rowButton { flex: 1 1 auto; min-width: 0; }
 .rssh-session-panel-row { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-width: 0; min-height: 28px; padding: 4px 6px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; text-align: start; }
 button.rssh-session-panel-row { cursor: pointer; }
+.rssh-session-panel-rowAction { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); cursor: pointer; }
 .rssh-session-panel-status { display: grid; flex: none; place-items: center; width: 16px; height: 20px; }
 .rssh-session-panel-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rssh-session-panel-trailing { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 20px; white-space: nowrap; }
 .rssh-session-panel-more { display: flex; align-items: center; width: 100%; min-height: 24px; padding: 2px 6px 2px 30px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 12px; line-height: 18px; text-align: start; cursor: pointer; }
 .rssh-session-panel-empty { margin: 0; padding: 8px 6px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
-@media (hover: hover) { .rssh-session-panel-head:hover, .rssh-session-panel-row:hover, .rssh-session-panel-more:hover { background: var(--dsw-alias-interactive-bg-hover); } }
+@media (hover: hover) { .rssh-session-panel-head:hover, .rssh-session-panel-row:hover, .rssh-session-panel-more:hover, .rssh-session-panel-rowAction:hover { background: var(--dsw-alias-interactive-bg-hover); } }

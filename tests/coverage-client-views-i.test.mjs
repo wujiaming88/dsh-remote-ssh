@@ -674,9 +674,18 @@ if (!installed || !uiDeps) {
       await page.the.live(event(1, { type: 'suggestions', suggestions }));
       const offered = () => all(page.view(), '.ra-acp-suggestions button');
       assert.equal(one(page.view(), '.ra-acp-suggestions').getAttribute('aria-label'), '后续建议');
+      assert.equal(one(page.view(), '.ra-acp-suggestions').getAttribute('role'), 'group');
+      const label = one(page.view(), '.ra-acp-suggestions .rssh-suggestions-label');
+      assert.equal(text(label), '后续建议', 'the row says what these follow-ups are instead of showing bare text above the composer');
+      assert.ok(one(label, 'svg'), 'with a visible suggestion mark');
       assert.deepEqual(offered().map(text), ['Run the tests'], 'a suggestion that is plain text is offered; one with no text, or with more than text, is not guessed at');
+      assert.ok(offered()[0].className.includes('rssh-suggestion'), 'the suggestion is a recognizable outlined chip');
+      assert.ok(one(offered()[0], 'svg'), 'with a leading plus mark');
+      assert.equal(offered()[0].title, 'Run the tests\n填入输入框', 'its hover text says the suggestion and that it fills the composer');
+      assert.equal(offered()[0].getAttribute('aria-label'), 'Run the tests · 填入输入框');
       await clickOn(offered()[0]);
       assert.equal(page.editor().value, 'Run the tests', 'choosing one writes it into the composer, to be sent or edited');
+      assert.equal(document.activeElement, page.editor(), 'focus lands in the editor so it can be edited or sent');
       await keyOn(page.editor(), 'Enter');
       assert.equal(page.the.sent('acpPrompt')[0].text, 'Run the tests', 'and sent as written');
       await answerTurn(page, 'Run the tests', 'All 12 pass');

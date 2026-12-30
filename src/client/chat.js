@@ -423,6 +423,8 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const agentLabel = ACP_AGENTS[backend.backend?.type]?.label || '';
   const remotePath = backend.workspace?.remotePath || backend.canonicalRemotePath || '';
   const startMeta = [agentLabel, remotePath].filter(Boolean).join(' · ');
+  // What the Agent suggests next, when the turn has stopped: plain-text follow-ups the person can put into the composer.
+  const plainSuggestions = !state.running ? state.suggestions.filter(value => value.text && Array.isArray(value.content) && value.content.every(block => block.type === 'text')) : [];
   // Not for a quoted one either: its words may be those of an earlier, unquoted ask, and that answer is not an answer to it.
   const conversationsAnswered = !quoted && conversations && conversations.query === fileQuery ? conversations : null;
   const sessionCandidates = conversationsAnswered?.candidates || [];
@@ -496,9 +498,14 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       // app's question flow) stays above the composer, where the plugin always drew it.
       formQuestions.length ? h('div', { className: 'ra-acp-perms' },
         formQuestions.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
-      !state.running && state.suggestions.length ? h('div', {className:'ra-acp-suggestions', 'aria-label':t('acp.suggestions')},
-        state.suggestions.filter(value=>value.text && Array.isArray(value.content) && value.content.every(block=>block.type==='text')).map((value,index)=>
-          h(ui.Button, {key:index,variant:'ghost',size:'sm',onClick:()=>input(value.text)}, value.text))) : null,
+      plainSuggestions.length ? h('div', {className:'ra-acp-suggestions', role:'group', 'aria-label':t('acp.suggestions')},
+        h('span', {className:'rssh-suggestions-label'}, h(NativeIcon, {name:'sparkle', size:14}), h('span', null, t('acp.suggestions'))),
+        h('div', {className:'rssh-suggestions-list'}, plainSuggestions.map((value,index)=>
+          h(ui.Button, {key:index,variant:'outline',size:'sm',className:'rssh-suggestion',
+            icon:h(NativeIcon, {name:'plus', size:12}), title:value.text + '\n' + t('acp.suggestionFill'),
+            'aria-label':value.text + ' · ' + t('acp.suggestionFill'),
+            onClick:()=>{input(value.text);backToEditor();}},
+            h('span', {className:'rssh-suggestion-text'}, value.text))))) : null,
       h(ConnectionStatusBar,{presentation:connection,onRetry:mode=>client.connect(mode),busy:state.connecting,
         // A successful retry unmounts the bar; hand focus back to the editor
         // rather than letting it fall to <body>.
