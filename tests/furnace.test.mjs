@@ -81,6 +81,30 @@ test('what one Session did inside a window: turns by when they ended, how long, 
     tokens: { input: null, output: null, cachedRead: null, cachedWrite: null }, tokenTurns: 0, days: {}, lastStop: null, lastActivityAt: null, runningSince: null, lastTool: null, lastError: null, context: null });
 });
 
+test('ACP v2 token_usage calls are summed into their Turn and hourly token series, while a stop usage still wins', () => {
+  const at = NOW - 60_000, today = rangeStart('today', NOW);
+  const events = [
+    event('turn_start', at, { turnId: 'v2', submitted: true }),
+    event('token_usage', at + 1000, { turnId: 'v2', usage: { input: 10, output: 10, cachedRead: 80, cachedWrite: 0 } }),
+    event('token_usage', at + 2000, { turnId: 'v2', usage: { input: 10, output: 5, cachedRead: 30, cachedWrite: 0 } }),
+    event('stop', at + 3000, { turnId: 'v2', stopReason: 'end_turn' }),
+    ...turn(at + 10_000, 'v1', { duration: 5000, usage: { input: 7, output: 3 } }),
+    event('token_usage', at + 12_000, { turnId: 'v1', usage: { input: 99, output: 99, cachedRead: 0, cachedWrite: 0 } }),
+    ...turn(at + 20_000, 'partial', { duration: 5000, usage: null }),
+    event('token_usage', at + 21_000, { turnId: 'partial', usage: { input: null, output: 4, cachedRead: null, cachedWrite: null } }),
+    event('token_usage', at + 22_000, { turnId: 'partial', usage: { input: 10, output: 6, cachedRead: 0, cachedWrite: 0 } }),
+    event('token_usage', at + 22_500, { usage: { input: 100, output: 100, cachedRead: 0, cachedWrite: 0 } }),
+  ];
+  const summary = summarizeActivity(events, { since: today, until: NOW });
+  assert.equal(summary.turns, 3, 'the v2 turn plus the v1 and partial turns; the token-only event adds no turn');
+  assert.equal(summary.tokenTurns, 3);
+  assert.deepEqual(summary.tokens, { input: 27, output: 28, cachedRead: 110, cachedWrite: 0 },
+    'uncached inputs 10+10, v1 stop usage 7, partial output 10; missing cache fields leave only their own parts unknown');
+  assert.deepEqual(summary.days['2026-12-17'].tokens, summary.tokens);
+  const buckets = hourlyTokens([events], { now: NOW, since: today });
+  assert.deepEqual(buckets.at(-1), summary.tokens, 'the token hour follows the stop and uses the same ACP v2 fallback');
+});
+
 test('TTFT and TPS come only from step records: every timed step counts, TPS only from turns whose every step was timed', () => {
   const since = rangeStart('today', NOW);
   const events = [
