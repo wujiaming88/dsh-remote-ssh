@@ -114,3 +114,8 @@ test('a Linux detached sleep poll failure stops and reports one typed record', a
     .find(entry => entry?.code === 'remote_autonomous_sleep_failed');
   assert.deepEqual(record, { code: 'remote_autonomous_sleep_failed', reason: 'fixture_sleep' });
 });
+
+test('the durable worker tells the transport which Agent it launches, so ACP v2 is negotiated', () => {
+  const source = readFileSync(new URL('../lib/durable-worker.js', import.meta.url), 'utf8');
+  assert.match(source, /connectImpl:args=>connectAcp\(\{\.\.\.args,agent:sessionOptions\.agent,/, 'the embedded launch has no payload, so the Agent rides the connection options');
+});

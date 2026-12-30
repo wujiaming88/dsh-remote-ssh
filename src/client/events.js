@@ -336,9 +336,19 @@ function reduceReplayEvent(previous, event, context) {
     case 'state': {
       const value = typeof event.state === 'object' ? event.state?.state : event.state;
       const running = ['running', 'working', 'requires_action', 'requires-action'].includes(value) ? true : ['idle', 'unknown'].includes(value) ? false : state.running;
-      return { ...state, running: rootEvent&&event.inherited!==true ? running : state.running,
-        items: upsert(value === 'idle' ? finishThoughts(items,event) : items, item => item.type === 'state' && item.sessionId === event.sessionId,
-          item => ({ ...event, key: item?.key || key, type: 'state' })) };
+      const stateItems = upsert(value === 'idle' ? finishThoughts(items,event) : items, item => item.type === 'state' && item.sessionId === event.sessionId,
+        item => ({ ...event, key: item?.key || key, type: 'state' }));
+      // Codex's ACP v2 child sessions report their own running/idle state as a `state_update`
+      // with the child's sessionId, while announcing the child with `subagent_update`. Carry
+      // that state into the matching sub-agent; without it a finished child stays 'running'.
+      const child = event.sessionId && stateItems.some(item => item.type === 'subagent' && item.subagent?.sessionId === event.sessionId);
+      const childState = child ? { ...(event.state && typeof event.state === 'object' ? event.state : { state: event.state }),
+        ...(Array.isArray(event.background) ? { background: event.background } : {}),
+        ...(event.stopReason !== undefined ? { stopReason: event.stopReason } : {}),
+        ...(event.error !== undefined ? { error: event.error } : {}) } : null;
+      const nextItems = child ? stateItems.map(item => item.type === 'subagent' && item.subagent?.sessionId === event.sessionId
+        ? { ...item, subagent: { ...item.subagent, ...(Number.isFinite(event.ts) ? { ts: event.ts } : {}), state: childState } } : item) : stateItems;
+      return { ...state, running: rootEvent&&event.inherited!==true ? running : state.running, items: nextItems };
     }
     case 'terminal':
       return { ...state, items: upsert(items, item => item.type === 'terminal_event' && item.terminalId === event.terminalId && item.sessionId === event.sessionId,

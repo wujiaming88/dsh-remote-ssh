@@ -402,7 +402,7 @@ if (!installed || !uiDeps) {
       assert.equal($('[data-rssh-session-panel]', page.container), null, 'and the panel is closed to begin with');
       const now = Date.now();
       await act(async () => {
-        attach.send({generation: 'g1', seq: 1, type: 'subagent', taskId: 'worker-1', title: 'Review the change', description: 'Read the patch', state: 'running', ts: now, sessionId: 'acp-s1', dshSessionId: 's1'});
+        attach.send({generation: 'g1', seq: 1, type: 'subagent', taskId: 'worker-1', title: 'Review the change', description: 'Read the patch', state: 'running', ts: now, sessionId: 'acp-s1:subagent:worker-1', rootSessionId: 'acp-s1', dshSessionId: 's1'});
         attach.send({generation: 'g1', seq: 2, type: 'state', state: 'running', background: [{type: 'terminal', terminalId: 't1', status: 'running', title: 'make test'}], ts: now, sessionId: 'acp-s1', dshSessionId: 's1'});
         await sleep(30);
       });

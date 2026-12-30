@@ -69,15 +69,21 @@ export function SessionPanel({ sessionId, backend, clients, onClose }) {
         h('span', { className: 'rssh-session-panel-sectionTitle' }, title),
         h('span', { className: 'rssh-session-panel-count' }, String(items.length))),
       h('div', { id: bodyId(id), className: 'rssh-session-panel-body', hidden: !open },
-        h('ul', { className: 'rssh-session-panel-list' }, shown.map(row => kind === 'subagents'
-          ? h('li', { key: row.key, className: 'rssh-session-panel-item' },
-            h('button', { type: 'button', className: 'rssh-session-panel-row rssh-session-panel-rowButton', 'data-rssh-panel-row': 'subagents', 'data-key': row.key,
-              title: subagentDetails(row, t), 'aria-label': row.title + ' · ' + row.status, onClick: () => revealSubagent(row.key) },
-              h('span', { className: 'rssh-session-panel-status', 'aria-hidden': true }, h(ui.StateDot, { state: row.statusDot })),
-              h('span', { className: 'rssh-session-panel-text' }, row.title),
-              h('span', { className: 'rssh-session-panel-trailing' }, row.time || row.status)))
-          : h('li', { key: row.key, className: 'rssh-session-panel-item' },
-            h('div', { className: 'rssh-session-panel-row', 'data-rssh-panel-row': 'background', 'data-key': row.key, title: backgroundDetails(row, t) },
+        h('ul', { className: 'rssh-session-panel-list' }, shown.map(row => h('li', { key: row.key, className: 'rssh-session-panel-item' },
+          kind === 'subagents'
+            ? row.source === 'tool'
+              // An old v1 Codex session has no structured sub-agent card to open; its row still shows what the tool
+              // calls reported, read-only.
+              ? h('div', { className: 'rssh-session-panel-row', 'data-rssh-panel-row': 'subagents', 'data-key': row.key, 'data-source': 'tool', title: subagentDetails(row, t) },
+                h('span', { className: 'rssh-session-panel-status', 'aria-hidden': true }, h(ui.StateDot, { state: row.statusDot })),
+                h('span', { className: 'rssh-session-panel-text' }, row.title),
+                h('span', { className: 'rssh-session-panel-trailing' }, row.time || row.status))
+              : h('button', { type: 'button', className: 'rssh-session-panel-row rssh-session-panel-rowButton', 'data-rssh-panel-row': 'subagents', 'data-key': row.key,
+                title: subagentDetails(row, t), 'aria-label': row.title + ' · ' + row.status, onClick: () => revealSubagent(row.key) },
+                h('span', { className: 'rssh-session-panel-status', 'aria-hidden': true }, h(ui.StateDot, { state: row.statusDot })),
+                h('span', { className: 'rssh-session-panel-text' }, row.title),
+                h('span', { className: 'rssh-session-panel-trailing' }, row.time || row.status))
+            : h('div', { className: 'rssh-session-panel-row', 'data-rssh-panel-row': 'background', 'data-key': row.key, title: backgroundDetails(row, t) },
               h('span', { className: 'rssh-session-panel-status', 'aria-hidden': true }, h(ui.StateDot, { state: row.dot })),
               h('span', { className: 'rssh-session-panel-text' }, row.title),
               h('span', { className: 'rssh-session-panel-trailing' }, row.status))))),
