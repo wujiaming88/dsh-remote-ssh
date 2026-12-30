@@ -152,12 +152,29 @@ test('composer quotes render the full quoted text across lines instead of a trun
   assert.match(quoteRule('rssh-native-composer-quoteText'),/max-height:\s*calc\(6 \* 1\.5em\)/);
   assert.match(quoteRule('rssh-native-composer-quoteText'),/overflow-y:\s*auto/);
 });
-test('follow-up suggestions are lightweight inline actions without a resting box',()=>{
+test('follow-up suggestions are soft capsules without a leading icon',()=>{
   assert.match(chat,/variant:'ghost',size:'sm',className:'rssh-suggestion'/);
   assert.match(chat,/className:'rssh-suggestions-label'/);
-  // No resting border or fill: the blue plus signals insertion and the hover provides the only surface.
-  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion \{[^}]*background: transparent;[^}]*box-shadow: none;/);
-  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion svg \{ color: var\(--dsw-alias-state-business-primary\)/);
-  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion:hover \{ background: var\(--dsw-alias-interactive-bg-hover\)/);
+  // The capsule itself is the affordance: no plus icon and no outline at rest.
+  assert.doesNotMatch(chat,/icon:h\(NativeIcon, \{name:'plus', size:12\}\), title:value\.text/);
+  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion \{[^}]*border-radius: 999px;[^}]*background: var\(--dsw-alias-interactive-bg-hover\);[^}]*box-shadow: none;/);
+  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion:hover:not\(:disabled\) \{[^}]*background: var\(--dsw-alias-interactive-bg-active\);[^}]*color: var\(--dsw-alias-label-primary\);/);
+  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion:focus-visible \{[^}]*outline-offset: -2px;[^}]*background: var\(--dsw-alias-interactive-bg-active\)/);
   assert.doesNotMatch(styles,/\.ra-acp-suggestions \.rssh-suggestion \{[^}]*box-shadow: inset/);
+  assert.doesNotMatch(styles,/\.ra-acp-suggestions \.rssh-suggestion svg/);
+});
+test('multiple follow-ups stay within two rows and long text ellipsizes inside the capsule',()=>{
+  assert.match(styles,/\.ra-acp-suggestions \{[^}]*margin: 8px auto 12px;/);
+  // More than two rows stay reachable by scrolling inside the tray instead of growing over the conversation.
+  assert.match(styles,/\.rssh-suggestions-list \{[^}]*max-height: calc\(2 \* 28px \+ 6px\);[^}]*overflow-x: hidden;[^}]*overflow-y: auto;[^}]*overscroll-behavior: contain;/);
+  assert.match(styles,/\.rssh-suggestion-text \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
+  assert.match(chat,/title:value\.text \+ '\\n' \+ t\('acp\.suggestionFill'\)/);
+  assert.match(chat,/'aria-label':value\.text \+ ' · ' \+ t\('acp\.suggestionFill'\)/);
+  // The overflow is explicit, and the revealed tray is still bounded before it scrolls.
+  assert.match(chat,/suggestionsOverflow \|\| suggestionsExpanded \? h\('button', \{type:'button', className:'rssh-suggestions-toggle', 'aria-expanded':suggestionsExpanded/);
+  assert.match(styles,/\.rssh-suggestions-lead \{[^}]*display: flex;[^}]*flex-direction: column;/);
+  assert.match(styles,/\.rssh-suggestions-toggle \{[^}]*height: 28px;[^}]*background: transparent;/);
+  assert.match(styles,/\.rssh-suggestions-list\[data-expanded="true"\] \{ max-height: min\(40vh, 260px\); \}/);
+  assert.equal(zh['acp.suggestionsShowAll'], '展开全部'); assert.equal(zh['acp.suggestionsShowLess'], '收起');
+  assert.equal(en['acp.suggestionsShowAll'], 'Show all'); assert.equal(en['acp.suggestionsShowLess'], 'Show less');
 });

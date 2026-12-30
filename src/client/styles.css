@@ -1279,9 +1279,11 @@ button.rssh-stat-pill { cursor: pointer; }
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 6px 8px;
+  /* Keep a clear band between the suggestion tray and the composer below it. */
+  margin: 8px auto 12px;
   padding: 0 4px;
 }
-/* A visible name for the Agent's follow-ups, then lightweight text actions that say what they will do: fill the composer, not send. */
+/* A visible name for the Agent's follow-ups, then soft capsules that say what they will do: fill the composer, not send. */
 .rssh-suggestions-label {
   display: inline-flex;
   flex: none;
@@ -1295,36 +1297,99 @@ button.rssh-stat-pill { cursor: pointer; }
   white-space: nowrap;
 }
 .rssh-suggestions-label > svg { flex: none; color: var(--dsw-alias-label-secondary); }
+/* The label keeps the first row; when suggestions overflow, its unused second-row space holds
+   the explicit show-all control, so the tray never grows taller just to reveal that control. */
+.rssh-suggestions-lead {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.rssh-suggestions-toggle {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rssh-suggestions-toggle > svg { flex: none; }
+@media (hover: hover) {
+  .rssh-suggestions-toggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-secondary);
+  }
+}
+.rssh-suggestions-toggle:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
 .rssh-suggestions-list {
   display: flex;
   flex: 1 1 240px;
   flex-wrap: wrap;
-  gap: 2px 4px;
+  align-items: flex-start;
+  align-content: flex-start;
+  gap: 6px;
   min-width: 0;
+  /* Two rows at most: more follow-ups do not grow the tray upward into the conversation above it. */
+  max-height: calc(2 * 28px + 6px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsw-alias-scrollbar-bg-l2) transparent;
 }
-/* No resting border or fill: a suggestion is an inline action, not a field. Its blue plus signals insertion and its hover provides the surface. */
+/* An explicit show-all still stays bounded: the revealed tray scrolls after this height. */
+.rssh-suggestions-list[data-expanded="true"] { max-height: min(40vh, 260px); }
+.rssh-suggestions-list::-webkit-scrollbar { width: 4px; }
+.rssh-suggestions-list::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--dsw-alias-scrollbar-bg-l2); }
+/* A resting capsule gives the suggestion one quiet surface; hover, focus and press deepen it. */
 .ra-acp-suggestions .rssh-suggestion {
   box-sizing: border-box;
   justify-content: flex-start;
   max-width: 100%;
   min-width: 0;
   height: 28px;
-  padding: 0 6px;
+  padding: 0 12px;
   border: 0;
-  border-radius: var(--dsw-radius-sm);
-  background: transparent;
+  border-radius: 999px;
+  background: var(--dsw-alias-interactive-bg-hover);
   box-shadow: none;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.ra-acp-suggestions .rssh-suggestion svg { color: var(--dsw-alias-state-business-primary); }
 @media (hover: hover) {
-  .ra-acp-suggestions .rssh-suggestion:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+  .ra-acp-suggestions .rssh-suggestion:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-active);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.ra-acp-suggestions .rssh-suggestion:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
 }
 .ra-acp-suggestions .rssh-suggestion:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
-  outline-offset: 2px;
+  /* The scrolling list clips its overflow, so the ring sits inside the capsule. */
+  outline-offset: -2px;
+  background: var(--dsw-alias-interactive-bg-active);
+  color: var(--dsw-alias-label-primary);
 }
 .rssh-suggestion-text {
   flex: 0 1 auto;
@@ -1332,6 +1397,9 @@ button.rssh-stat-pill { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ra-acp-suggestions .rssh-suggestion { transition: none; }
 }
 /* Sidebar glyphs are plugin-owned, using the shared theme and motion rules. */
 /* An agent's own mark where a control of the page names an agent — the trigger of the Agent choice of a new remote conversation, the start of each row of its open menu, and the leading cell of the Session's row in the Sidebar: the same mark everywhere, and, when it is a mask, in the colour of the text about it, which is the theme's own. In the trigger and in the Sidebar's cell it is the 16 px the app's icon had there; in a menu row it fills the 14 px box the app gives an icon. */
