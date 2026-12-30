@@ -846,16 +846,20 @@ if (!installed || !uiDeps) {
   const said = (statuses, byId) => act(async () => { statuses.set({ byId }); });
   const entry = (sessionId, status, extra = {}) => ({ sessionId, status, ...extra });
   test('a row shows the Agent\u2019s mark alone when the Host\u2019s entry for that Session names an Agent and gives no state — saying nothing to what reads the page — and nothing at all when the Host has said nothing for that Session', async () => {
-    const statuses = store({ byId: { claude: entry('claude', 'idle', { agent: 'claude' }), quiet: entry('quiet', 'idle'), stray: entry('elsewhere', 'running', { agent: 'claude' }) } });
+    const statuses = store({ byId: { claude: entry('claude', 'idle', { agent: 'claude' }), codex: entry('codex', 'idle', { agent: 'codex' }), quiet: entry('quiet', 'idle'), stray: entry('elsewhere', 'running', { agent: 'claude' }) } });
     const page = await mount(rowOf(statuses), { sessionId: 'claude' });
     try {
       const box = page.container.firstElementChild;
       assert.equal(box.tagName, 'SPAN'); assert.equal(box.className, 'rssh-session-agent', 'the mark\u2019s box, which the leading cell holds');
       for (const said of ['role', 'title', 'aria-label']) assert.equal(box.getAttribute(said), null, 'a mark alone is not named: ' + said);
       const mark = box.querySelector('.rssh-agent-mark');
-      assert.equal(mark.getAttribute('aria-hidden'), 'true'); assert.equal(mark.getAttribute('data-rssh-mark'), 'mask'); assert.match(mark.style.maskImage, /^url\("data:image\/svg\+xml,/, 'a one-colour mask in the colour of the cell');
+      assert.equal(mark.getAttribute('aria-hidden'), 'true'); assert.equal(mark.getAttribute('data-rssh-mark'), 'image', 'Claude\u2019s mark is the official App icon picture'); assert.equal(mark.getAttribute('data-rssh-agent'), 'claude'); assert.equal(mark.getAttribute('style'), null, 'drawn by its own rule, with no mask over it');
       assert.equal(box.querySelector('.rssh-native-dot, svg'), null, 'no status, and no empty place for one');
       assert.equal(statuses.reads > 0, true, 'the overview was read for this Session');
+      // The same seat draws a one-colour mask for an Agent whose mark is one.
+      await page.rerender(rowOf(statuses), { sessionId: 'codex' });
+      const masked = page.container.querySelector('.rssh-agent-mark');
+      assert.equal(masked.getAttribute('data-rssh-mark'), 'mask'); assert.match(masked.style.maskImage, /^url\("data:image\/svg\+xml,/, 'Codex keeps its one-colour mask in the colour of the cell');
       // The Host has said nothing of this Session: nothing is drawn — not even an empty element.
       await page.rerender(rowOf(statuses), { sessionId: 'quiet' });
       assert.equal(page.container.firstElementChild, null, 'no entry: the seat draws nothing');
@@ -905,15 +909,20 @@ if (!installed || !uiDeps) {
       assert.equal(page.container.querySelector('.rssh-session-agent, .rssh-agent-mark, .rssh-session-agent-dot'), null, 'no mark, and no box or corner for one');
     } finally { await page.unmount(); }
   });
-  test('a row of a Hermes conversation shows the mark as the official picture, which the stylesheet draws in its own colours — its dark picture in the dark theme — and never as a mask', async () => {
+  test('a row of a Hermes or Claude conversation shows the mark as the official picture, which the stylesheet draws in its own colours — Hermes\u2019 dark picture in the dark theme — and never as a mask', async () => {
     // What the stylesheet says, as a browser reads it.
     const style = document.createElement('style'); style.textContent = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8'); document.head.append(style);
-    const selector = '[data-rssh-mark="image"]', rules = [...style.sheet.cssRules];
-    const light = rules.find(rule => rule.selectorText === selector);
-    const dark = rules.flatMap(rule => rule.media ? [...rule.cssRules] : []).find(rule => rule.selectorText === selector);
+    const rules = [...style.sheet.cssRules];
+    const base = rules.find(rule => rule.selectorText === '[data-rssh-mark="image"]');
+    const hermesSelector = '[data-rssh-mark="image"][data-rssh-agent="hermes"]';
+    const light = rules.find(rule => rule.selectorText === hermesSelector);
+    const dark = rules.flatMap(rule => rule.media ? [...rule.cssRules] : []).find(rule => rule.selectorText === hermesSelector);
+    const claudeRule = rules.find(rule => rule.selectorText === '[data-rssh-mark="image"][data-rssh-agent="claude"]');
     const statuses = store({ byId: { s1: entry('s1', 'idle', { agent: 'hermes' }) } });
     let page;
     try {
+      assert.match(base.style.cssText, /background: none;/, 'a picture clears the mask box');
+      assert.match(claudeRule.style.cssText, /background-image: url\('\.\/assets\/claude-mark\.png'\)/, 'Claude\u2019s rule draws the official App icon picture');
       assert.match(light.style.cssText, /background-image: url\('\.\/assets\/hermes-logo\.png'\)/, 'in a light page the figure is the site\u2019s black one');
       assert.match(rules.find(rule => rule.media && rule.cssRules.includes(dark)).media.mediaText, /prefers-color-scheme: dark/, 'and only in a dark page is it the white one');
       assert.match(dark.style.cssText, /background-image: url\('\.\/assets\/hermes-logo-dark\.png'\)/);
@@ -925,9 +934,9 @@ if (!installed || !uiDeps) {
       assert.equal(page.container.firstElementChild.getAttribute('aria-label'), '远端已完成，尚未查看', 'the picture and the status at its corner are named for the status');
       assert.equal(page.container.querySelector('.rssh-session-agent-dot').getAttribute('data-state'), 'done');
       await said(statuses, { s1: entry('s1', 'idle', { agent: 'claude' }) });
-      const mask = page.container.querySelector('.rssh-agent-mark');
-      assert.equal(mask, picture, 'the same element, drawn again for the other Agent'); assert.equal(mask.getAttribute('data-rssh-mark'), 'mask', 'a one-colour mark is a mask, never the picture');
-      assert.match(mask.style.maskImage, /^url\("data:image\/svg\+xml,/, 'and is a mask');
+      const claude = page.container.querySelector('.rssh-agent-mark');
+      assert.equal(claude, picture, 'the same element, drawn again for another picture Agent'); assert.equal(claude.getAttribute('data-rssh-mark'), 'image', 'Claude is a picture too, never a mask'); assert.equal(claude.getAttribute('data-rssh-agent'), 'claude', 'drawn by the rule of its own Agent');
+      assert.equal(claude.getAttribute('style'), null, 'with no mask over it');
     } finally { if (page) await page.unmount(); style.remove(); }
   });
   test('the row\u2019s mark and status are offered to the app on the Sidebar\u2019s leading cell alone, once, with the one overview they read', () => {

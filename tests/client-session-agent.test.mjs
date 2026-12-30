@@ -40,14 +40,16 @@ test('an Agent\u2019s mark is shown for a row only when the Host\u2019s entry fo
 });
 
 test('with an Agent and no state, a row draws the Agent\u2019s mark alone, in its box, and says nothing to what reads the page',()=>{
-  const tree=row(entry('idle','claude'));
+  const tree=row(entry('idle','codex'));
   assert.equal(tree.type,'span');assert.equal(tree.props.className,'rssh-session-agent','the mark\u2019s box, which the leading cell holds');
   for(const said of ['role','title','aria-label'])assert.equal(tree.props[said],undefined,'the mark alone is not named: '+said);
   assert.equal(dots(tree).length,0,'no status, and no empty place for one');
   const [mark]=marks(tree);assert.equal(mark.type,'span');assert.equal(mark.props.className,'rssh-agent-mark');assert.equal(mark.props['aria-hidden'],'true');
   assert.equal(mark.props['data-rssh-mark'],'mask');assert.match(mark.props.style.maskImage,/^url\("data:image\/svg\+xml,/,'a one-colour mask in the colour of the cell');
+  const claude=marks(row(entry('idle','claude')))[0];
+  assert.equal(claude.props['data-rssh-mark'],'image','Claude\u2019s mark is the official App icon picture');assert.equal(claude.props['data-rssh-agent'],'claude','drawn by the rule of its own Agent');assert.equal(claude.props.style,undefined,'with no mask over it');
   const picture=marks(row(entry('unknown','hermes')))[0];
-  assert.equal(picture.props['data-rssh-mark'],'image','Hermes\u2019 mark is the official picture');assert.equal(picture.props.style,undefined,'with no mask over it');
+  assert.equal(picture.props['data-rssh-mark'],'image','Hermes\u2019 mark is the official picture');assert.equal(picture.props['data-rssh-agent'],'hermes');assert.equal(picture.props.style,undefined,'with no mask over it');
 });
 
 test('with an Agent and a state, a row draws both: the mark, and the status at its corner; the whole is named for the state',()=>{

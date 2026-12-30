@@ -252,13 +252,16 @@ test('Hermes\' mark is the official picture of the site\'s logo, small and in it
   }
   // What the stylesheet says: the light picture in the rule of the mark, the dark picture in the rule for the dark theme alone.
   const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
-  const selector = '[data-rssh-mark="image"]';
+  const baseSelector = '[data-rssh-mark="image"]';
+  const base = new RegExp(`(?:^|\\})(${baseSelector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\})`, 'm').exec(css);
+  assert.ok(base, 'the stylesheet has a rule for a mark that is a picture');
+  assert.match(base[1], /background: none;/, 'no colour of the page is painted under any picture');
+  assert.match(base[1], /opacity: 1;/, 'and every picture is shown as it is, not made faint');
+  const selector = '[data-rssh-mark="image"][data-rssh-agent="hermes"]';
   const rule = new RegExp(`(?:^|\\})(${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\})`, 'm').exec(css);
-  assert.ok(rule, 'the stylesheet has a rule for a mark that is a picture');
+  assert.ok(rule, 'Hermes has its own rule for its picture');
   const [, lightText] = rule;
   assert.match(lightText, /background-image: url\('\.\/assets\/hermes-logo\.png'\)/); assert.doesNotMatch(lightText, /logo-dark/);
-  assert.match(lightText, /background: none;/, 'no colour of the page is painted under the picture');
-  assert.match(lightText, /opacity: 1;/, 'and the picture is shown as it is, not made faint');
   const dark = new RegExp(`@media \\(prefers-color-scheme: dark\\) \\{ ${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{ background-image: url\\('\\.\\/assets\\/hermes-logo-dark\\.png'\\); \\} \\}`).exec(css);
   assert.ok(dark, 'and the dark picture only under the condition under which the app\'s own colours turn dark');
   assert.equal(css.split('hermes-logo-dark.png').length - 1, 1, 'the dark picture is named once, there');
@@ -271,18 +274,21 @@ test('Hermes\' mark is the official picture of the site\'s logo, small and in it
   }
 });
 
-test('the mark a control of the page draws for an Agent is the one the session list shows: a one-colour mask for each of the four, Hermes\' official picture for Hermes, and none for what is no Agent', async () => {
+test('the mark a control of the page draws for an Agent is the one the session list shows: a one-colour mask for Codex, Pi and TRAE, the official pictures for Claude and Hermes, and none for what is no Agent', async () => {
   const { AgentMark } = await import('../src/client/agent-mark.js');
   const { agentMask } = await import('../src/client/agent-icon.js');
-  for (const agent of ['claude', 'codex', 'pi', 'traecli']) {
+  for (const agent of ['codex', 'pi', 'traecli']) {
     const mark = mount(AgentMark, { agent });
     assert.equal(mark.type, 'span', agent); assert.equal(mark.props.className, 'rssh-agent-mark', agent);
     assert.equal(mark.props['data-rssh-mark'], 'mask', agent); assert.equal(mark.props['aria-hidden'], 'true', agent, 'the mark says nothing to what reads the page');
     assert.equal(mark.props.style.maskImage, agentMask(agent), agent); assert.equal(mark.props.style.WebkitMaskImage, agentMask(agent), agent);
   }
+  const claude = mount(AgentMark, { agent: 'claude' });
+  assert.equal(claude.type, 'span'); assert.equal(claude.props.className, 'rssh-agent-mark');
+  assert.equal(claude.props['data-rssh-mark'], 'image', 'Claude\'s mark is the official App icon picture, never a mask'); assert.equal(claude.props['data-rssh-agent'], 'claude', 'drawn by the rule of its own Agent'); assert.equal(claude.props.style, undefined); assert.equal(claude.props['aria-hidden'], 'true');
   const picture = mount(AgentMark, { agent: 'hermes' });
   assert.equal(picture.type, 'span'); assert.equal(picture.props.className, 'rssh-agent-mark');
-  assert.equal(picture.props['data-rssh-mark'], 'image', 'Hermes\' mark is the picture, never a mask'); assert.equal(picture.props.style, undefined); assert.equal(picture.props['aria-hidden'], 'true');
+  assert.equal(picture.props['data-rssh-mark'], 'image', 'Hermes\' mark is the picture, never a mask'); assert.equal(picture.props['data-rssh-agent'], 'hermes', 'drawn by the rule of its own Agent'); assert.equal(picture.props.style, undefined); assert.equal(picture.props['aria-hidden'], 'true');
   for (const none of ['', 'not-an-agent', undefined]) assert.equal(mount(AgentMark, { agent: none }), null, 'nothing is drawn in the place of a mark there is not');
   // Where the stylesheet gives the mark its box, it writes no colour of its own.
   const { readFileSync } = await import('node:fs');
@@ -294,6 +300,7 @@ test('the mark a control of the page draws for an Agent is the one the session l
   assert.match(css, /\.rssh-native-menu-item-icon > \.rssh-agent-mark \{ width: 100%; height: 100%; \}/, 'in a menu row it fills the box the app gives an icon');
   assert.equal(css.split('hermes-logo.png').length - 1, 1, 'the light picture is named once, for every place a mark is drawn');
   assert.equal(css.split('hermes-logo-dark.png').length - 1, 1, 'and the dark picture once');
+  assert.equal(css.split('claude-mark.png').length - 1, 1, 'the Claude App icon picture is named once too');
 });
 
 test('while a Hermes session is being created the page keeps waiting: nothing gives up or fails before the Host answers', async t => {

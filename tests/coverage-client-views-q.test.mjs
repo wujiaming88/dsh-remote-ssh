@@ -244,7 +244,7 @@ if (!installed || !uiDeps) {
   // ---- The Agent's mark, in the same seat ----
   const agentSession = (sessionId, status, agent, extra = {}) => ({ sessionId, status, agent, ...extra });
   test('a row whose Session the Host names an Agent for shows that Agent\u2019s mark alone while the Agent is quiet — saying nothing — and the status at the corner of the same mark once there is one, the whole named for the status', async () => {
-    const store = overview([agentSession('s', 'idle', 'claude')]);
+    const store = overview([agentSession('s', 'idle', 'codex')]);
     const { entry } = slotFor(store);
     const row = await showRow(entry, 's');
     try {
@@ -253,19 +253,19 @@ if (!installed || !uiDeps) {
       assert.equal(mark.getAttribute('aria-hidden'), 'true', 'the mark alone says nothing to what reads the page');
       assert.equal(row.mark(), null, 'nothing is named while the Agent is quiet'); assert.equal(row.corner(), null, 'and no status is drawn, nor an empty place for one');
       // The Agent starts a turn: the status appears at the corner of the same mark, and the whole is named for the status.
-      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'running', 'claude') }));
+      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'running', 'codex') }));
       assert.equal(row.agentMark(), mark, 'the same mark: nothing of it is drawn again');
       assert.equal(row.mark(), row.box(), 'the box of the mark is what is named'); assert.equal(row.box().getAttribute('aria-label'), words.running); assert.equal(row.box().getAttribute('title'), words.running);
       assert.equal(row.corner().getAttribute('data-state'), 'ongoing'); assert.equal(row.corner().getAttribute('aria-hidden'), 'true', 'the status is not named twice');
       assert.equal(row.box().querySelector('[onclick], button'), null, 'nothing to click: the row\u2019s mark only says');
       // Waiting for approval: said so, in words, with the app\u2019s warning mark at the corner.
-      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'waiting', 'claude', { waitingFor: 'permission' }) }));
+      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'waiting', 'codex', { waitingFor: 'permission' }) }));
       assert.equal(row.box().getAttribute('aria-label'), words.permission); assert.equal(row.corner().getAttribute('data-state'), 'warning');
       // A heartbeat changes nothing on the row: the same elements stay.
       const box = row.box(), corner = row.corner(); await said(() => store.receive({ type: 'heartbeat' }));
       assert.equal(row.box(), box); assert.equal(row.corner(), corner);
       // Quiet again: the status goes; the mark stays as it was, and nothing is named.
-      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'idle', 'claude') }));
+      await said(() => store.receive({ type: 'upsert', session: agentSession('s', 'idle', 'codex') }));
       assert.equal(row.corner(), null); assert.equal(row.mark(), null); assert.equal(row.agentMark(), mark);
       // The overview loses its connection: the Agent is still the one the Host named, so its mark stays; the state is stated as unknown.
       await said(() => store.unknown());

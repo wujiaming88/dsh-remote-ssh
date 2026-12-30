@@ -477,7 +477,7 @@ if (installed && uiDeps) {
     assert.equal($('.rssh-fx-token-chart').getAttribute('aria-label'), 'Token 消耗 · 7 天');
     activity.resize(1100, 48); daily.resize(1100, 232); tokenChart.resize(1100, 232); // Chart.js needs a size to run its draw pass and canvas-label plugins
     assert.deepEqual($$('.rssh-fx-legend-item .rssh-fx-agent-icon').map(node => node.getAttribute('aria-label')), ['Claude Code', 'Codex']);
-    assert.ok($$('.rssh-fx-legend-item .rssh-fx-agent-icon .rssh-agent-mark').every(mark => mark.getAttribute('data-rssh-mark') === 'mask'), 'the Agent legend is drawn as the Agents\' own marks');
+    assert.deepEqual($$('.rssh-fx-legend-item .rssh-fx-agent-icon .rssh-agent-mark').map(mark => [mark.getAttribute('data-rssh-mark'), mark.getAttribute('data-rssh-agent')]), [['image', 'claude'], ['mask', null]], 'the Agent legend is drawn as the Agents\' own marks');
     assert.equal($$('.rssh-fx-legend-item').map(node => node.textContent.trim()).join(''), '', 'the Agent legend prints no raw id');
     // Seen in the owner's window on 2026-12-17: the bars stood grey. A share is painted only by the colour its Agent lends it,
     // so each share and each legend mark must carry that colour, and the stylesheet must paint the share with it.
