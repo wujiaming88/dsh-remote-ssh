@@ -425,6 +425,26 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   const startMeta = [agentLabel, remotePath].filter(Boolean).join(' · ');
   // What the Agent suggests next, when the turn has stopped: plain-text follow-ups the person can put into the composer.
   const plainSuggestions = !state.running ? state.suggestions.filter(value => value.text && Array.isArray(value.content) && value.content.every(block => block.type === 'text')) : [];
+  // The list shows two rows at a time. Measuring the real DOM (and watching its size) tells us when more
+  // follow-ups are hidden, so the tray can offer an explicit show-all control instead of silently
+  // scrolling suggestions out of sight.
+  const suggestionSignature = JSON.stringify(plainSuggestions.map(value => value.text));
+  const suggestionListRef = React.useRef(null);
+  const [suggestionsExpanded, setSuggestionsExpanded] = React.useState(false);
+  const [suggestionsOverflow, setSuggestionsOverflow] = React.useState(false);
+  React.useEffect(() => { setSuggestionsExpanded(false); }, [suggestionSignature]);
+  React.useLayoutEffect(() => {
+    const list = suggestionListRef.current;
+    if (!list) { setSuggestionsOverflow(false); return undefined; }
+    if (suggestionsExpanded) return undefined;
+    // While collapsed the list is bounded to its two rows, so scrollHeight > clientHeight means more exist.
+    const measure = () => setSuggestionsOverflow(list.scrollHeight > list.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [suggestionSignature, suggestionsExpanded]);
   // Not for a quoted one either: its words may be those of an earlier, unquoted ask, and that answer is not an answer to it.
   const conversationsAnswered = !quoted && conversations && conversations.query === fileQuery ? conversations : null;
   const sessionCandidates = conversationsAnswered?.candidates || [];
@@ -499,10 +519,15 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
       formQuestions.length ? h('div', { className: 'ra-acp-perms' },
         formQuestions.map(request => h(AcpElicitationCard, { key: request.requestId, request, t, busy: inputUnavailable || pendingAnswers.has(request.requestId), onAnswer: (request, result) => answer(request, result, 'acpElicitation') }))) : null,
       plainSuggestions.length ? h('div', {className:'ra-acp-suggestions', role:'group', 'aria-label':t('acp.suggestions')},
-        h('span', {className:'rssh-suggestions-label'}, h(NativeIcon, {name:'sparkle', size:14}), h('span', null, t('acp.suggestions'))),
-        h('div', {className:'rssh-suggestions-list'}, plainSuggestions.map((value,index)=>
+        h('div', {className:'rssh-suggestions-lead'},
+          h('span', {className:'rssh-suggestions-label'}, h(NativeIcon, {name:'sparkle', size:14}), h('span', null, t('acp.suggestions'))),
+          suggestionsOverflow || suggestionsExpanded ? h('button', {type:'button', className:'rssh-suggestions-toggle', 'aria-expanded':suggestionsExpanded,
+            onClick:()=>setSuggestionsExpanded(expanded=>!expanded)},
+            h('span', null, t(suggestionsExpanded ? 'acp.suggestionsShowLess' : 'acp.suggestionsShowAll')),
+            h(NativeIcon, {name:suggestionsExpanded ? 'chevron-up' : 'chevron-down', size:12})) : null),
+        h('div', {className:'rssh-suggestions-list', ref:suggestionListRef, 'data-expanded':suggestionsExpanded ? 'true' : undefined}, plainSuggestions.map((value,index)=>
           h(ui.Button, {key:index,variant:'ghost',size:'sm',className:'rssh-suggestion',
-            icon:h(NativeIcon, {name:'plus', size:12}), title:value.text + '\n' + t('acp.suggestionFill'),
+            title:value.text + '\n' + t('acp.suggestionFill'),
             'aria-label':value.text + ' · ' + t('acp.suggestionFill'),
             onClick:()=>{input(value.text);backToEditor();}},
             h('span', {className:'rssh-suggestion-text'}, value.text))))) : null,

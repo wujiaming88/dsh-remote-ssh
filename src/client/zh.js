@@ -52,6 +52,8 @@ export default {
   "acp.toolDetails": "工具详情",
   "acp.suggestions": "接下来可以",
   "acp.suggestionFill": "填入输入框",
+  "acp.suggestionsShowAll": "展开全部",
+  "acp.suggestionsShowLess": "收起",
   "acp.previewTooLarge": "文件超过 4 MiB 预览上限，可直接下载。",
   "agents.refresh": "刷新",
     "agents.filesTitle": "远端文件",

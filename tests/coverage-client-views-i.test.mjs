@@ -90,6 +90,7 @@ if (!installed || !uiDeps) {
   const resizeObservers = [];
   globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; this.targets = new Set(); this.stopped = false; resizeObservers.push(this); }
     observe(target) { this.targets.add(target); } unobserve(target) { this.targets.delete(target); } disconnect() { this.stopped = true; this.targets.clear(); } };
+  const resized = element => { for (const observer of resizeObservers) if (!observer.stopped && observer.targets.has(element)) observer.callback([{ target: element }], observer); };
 
   // ---- The Host ----
   // Every request the page makes is kept, and answered from `answers` (its method → an answer, a function that gives one,
@@ -679,8 +680,8 @@ if (!installed || !uiDeps) {
       assert.equal(text(label), '接下来可以', 'the row says what these follow-ups are instead of showing bare text above the composer');
       assert.ok(one(label, 'svg'), 'with a visible suggestion mark');
       assert.deepEqual(offered().map(text), ['Run the tests'], 'a suggestion that is plain text is offered; one with no text, or with more than text, is not guessed at');
-      assert.ok(offered()[0].className.includes('rssh-suggestion'), 'the suggestion is a recognizable outlined chip');
-      assert.ok(one(offered()[0], 'svg'), 'with a leading plus mark');
+      assert.ok(offered()[0].className.includes('rssh-suggestion'), 'the suggestion is a recognizable capsule');
+      assert.equal(one(offered()[0], 'svg'), null, 'no leading icon: the capsule itself is the affordance');
       assert.equal(offered()[0].title, 'Run the tests\n填入输入框', 'its hover text says the suggestion and that it fills the composer');
       assert.equal(offered()[0].getAttribute('aria-label'), 'Run the tests · 填入输入框');
       await clickOn(offered()[0]);
@@ -691,6 +692,61 @@ if (!installed || !uiDeps) {
       await answerTurn(page, 'Run the tests', 'All 12 pass');
       await page.the.live(event(7, { type: 'turn_start' }));
       assert.ok(one(page.view(), '.ra-acp-suggestions') === null, 'while the Agent is working, none is offered');
+    } finally { await page.unmount(); }
+  });
+
+  test('several follow-ups render in order and a long one keeps its full text for hover and fill', async t => {
+    const long = '检查并说明这次改动中所有受影响的会话类型、工具调用、后台任务与后续建议的边界情况，并把结论写进提交说明和发布说明里，让下一次发布可以直接复用。';
+    const suggestions = [
+      { text: 'Run the tests', content: [{ type: 'text', text: 'Run the tests' }] },
+      { text: long, content: [{ type: 'text', text: long }] },
+      { text: 'Install dependencies', content: [{ type: 'text', text: 'Install dependencies' }] },
+    ];
+    const page = await up(t);
+    try {
+      await page.the.live(event(1, { type: 'suggestions', suggestions }));
+      const offered = all(page.view(), '.ra-acp-suggestions button');
+      assert.deepEqual(offered.map(text), ['Run the tests', long, 'Install dependencies'], 'every plain-text follow-up is offered, in the Agent\u2019s order');
+      assert.ok(offered.every(button => button.className.includes('rssh-suggestion')));
+      assert.equal(all(page.view(), '.ra-acp-suggestions button svg').length, 0, 'none has a leading plus icon');
+      assert.equal(offered[1].title, long + '\n填入输入框', 'the long suggestion keeps its full hover text');
+      assert.equal(offered[1].getAttribute('aria-label'), long + ' · 填入输入框', 'and its full accessible name');
+      await clickOn(offered[1]);
+      assert.equal(page.editor().value, long, 'the full suggestion, not its truncated capsule label, fills the composer');
+      assert.equal(document.activeElement, page.editor(), 'focus lands in the editor');
+    } finally { await page.unmount(); }
+  });
+
+  test('a tray whose follow-ups overflow two rows offers an explicit show-all and collapse control', async t => {
+    const suggestions = Array.from({ length: 6 }, (_, index) => {
+      const text = `Follow-up ${index + 1}: check the affected sessions and tools`;
+      return { text, content: [{ type: 'text', text }] };
+    });
+    const page = await up(t);
+    try {
+      await page.the.live(event(1, { type: 'suggestions', suggestions }));
+      const tray = () => one(page.view(), '.rssh-suggestions-list');
+      const toggle = () => one(page.view(), '.rssh-suggestions-toggle');
+      const offers = () => all(tray(), '.rssh-suggestion');
+      assert.equal(offers().length, suggestions.length, 'all follow-ups stay in the DOM, none are dropped');
+      assert.equal(toggle(), null, 'while everything fits, there is no expand control');
+      // The mock DOM has no layout; give the collapsed list two rows of visible height and more content below.
+      tray().clientHeight = 62; tray().scrollHeight = 140;
+      await act(async () => { resized(tray()); });
+      assert.ok(toggle(), 'overflowing suggestions announce a way to see the rest');
+      assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+      assert.equal(text(toggle()), '展开全部');
+      await clickOn(toggle());
+      assert.equal(tray().getAttribute('data-expanded'), 'true');
+      assert.equal(toggle().getAttribute('aria-expanded'), 'true');
+      assert.equal(text(toggle()), '收起');
+      await clickOn(toggle());
+      assert.equal(tray().getAttribute('data-expanded'), null);
+      assert.equal(toggle().getAttribute('aria-expanded'), 'false');
+      assert.equal(text(toggle()), '展开全部');
+      tray().scrollHeight = 50;
+      await act(async () => { resized(tray()); });
+      assert.equal(toggle(), null, 'when a wider tray fits them again, the control goes away');
     } finally { await page.unmount(); }
   });
 
