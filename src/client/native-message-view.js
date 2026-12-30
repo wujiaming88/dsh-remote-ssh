@@ -23,7 +23,7 @@ export function NativeMessageUsage({tokens,usage,label,title,hint,labels,t}) {
   // reported (TurnUsagePanel.tsx:68-94, message-meta-model.js turnUsageRows): with nothing reported there is no pill and no row with a dash.
   if(!usage||tokens===null)return null;
   const total=turnUsageText(usage);
-  const content=[h(NativeIcon,{key:'icon',name:'stats',size:14,'aria-hidden':true}),h('span',{key:'text'},`${label} ${tokens} tok`)];
+  const content=[h(NativeIcon,{key:'icon',name:'usage',size:15,'aria-hidden':true}),h('span',{key:'text'},`${label} ${tokens} tok`)];
   const rows=turnUsageRows(usage,labels);
   // Only the total was reported: the reading stands as it is, with no dialog of details to open (as a dock pill without a timed figure is, usage.js).
   if(!rows.length)return h('span',{className:'rssh-native-message-meta rssh-native-message-usage',title:hint,'aria-label':`${title}: ${total}`},content);
@@ -35,11 +35,12 @@ export function NativeMessageUsage({tokens,usage,label,title,hint,labels,t}) {
     className:'rssh-turn-usage-panel','aria-label':title,anchor:trigger},
     h('section',{className:'rssh-turn-usage-card'},
       h('div',{className:'rssh-turn-usage-header'},
-        h('span',{className:'rssh-turn-usage-icon'},h(NativeIcon,{name:'stats',size:16,'aria-hidden':true})),
+        h('span',{className:'rssh-turn-usage-icon'},h(NativeIcon,{name:'usage',size:14,'aria-hidden':true})),
         h('span',{className:'rssh-turn-usage-heading'},title),
         h('span',{className:'rssh-turn-usage-total'},total)),
+      h('div',{className:'rssh-turn-usage-rule','aria-hidden':true}),
       h('dl',{className:'rssh-turn-usage-rows'},rows.map(([name,value],index)=>h('div',{className:'rssh-turn-usage-row',key:index},
-        h('dt',null,name),h('dd',null,value))))));
+        h('dt',null,name),h('dd',{className:name===labels.model?'rssh-turn-usage-route':undefined},value))))));
 }
 export function NativeMessageTime({time,dateTime,label}) {
   if(!time)return null;

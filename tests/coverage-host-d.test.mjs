@@ -743,17 +743,17 @@ if (!installed) {
    * ------------------------------------------------------------------ */
 
   /** Lets a turn end the way a terminal Agent error ends one: an error, then the stop of the same turn. */
-  async function failTurn(f, base, session) {
+  async function failTurn(f, base, session, failure = new RequestError(-32603, 'API Error 429: rate limited')) {
     await f.post('acpQueue', { ...base, text: 'answered with an error', requestId: 'r-failed' });
     const gate = f.agent.latest().gates.at(-1);
-    gate.reject(new RequestError(-32603, 'API Error 429: rate limited'));
+    gate.reject(failure);
     await until(() => f.runtime.store.readEvents(base.id, { tail: true, limit: 1 }).events[0]?.type === 'stop', 'the failed turn to be journalled');
     const stop = f.runtime.store.readEvents(base.id, { tail: true, limit: 1 }).events[0];
     // A durable owner reports how its last turn ended; the facade carries that in its state.
     session.remoteExecution = { id: 'owner-failed-turn', epoch: 'epoch-1', taskStatus: 'error', busy: false, pendingTurns: 0 };
     const state = session.state.bind(session);
     session.state = () => ({ ...state(), remoteExecution: session.remoteExecution });
-    return { seq: stop.seq, turnId: stop.turnId, requestId: stop.requestId, code: -32603, closeOpId: 'terminal-recovery-close:owner-failed-turn:' + stop.seq };
+    return { seq: stop.seq, turnId: stop.turnId, requestId: stop.requestId, code: failure.code ?? 'prompt_failed', closeOpId: 'terminal-recovery-close:owner-failed-turn:' + stop.seq };
   }
 
   test('a resumed conversation whose last turn ended in a terminal error has that owner closed once, and is resumed with the proof of it', async t => {
@@ -769,6 +769,22 @@ if (!installed) {
       assert.deepEqual(f.runtime.get(base.id).opts.recover, proof, 'the resume that followed was given the proof of the failed turn');
       assert.deepEqual([proof.seq > 4, proof.requestId, proof.code, proof.closeOpId], [true, 'r-failed', -32603, 'terminal-recovery-close:owner-failed-turn:' + proof.seq]);
       assert.notEqual(f.runtime.get(base.id), session, 'the conversation is carried on by a new Session');
+    } finally { await f.close(); }
+  });
+
+  test('a resumed conversation whose last turn ended with an ACP v2 agent_error recovers the failed owner once', async t => {
+    const f = await fixture(t);
+    try {
+      const { base, session } = await f.start('terminal-agent-error-recovery');
+      const proof = await failTurn(f, base, session, Object.assign(new Error('exceeded retry limit, last status: 429 Too Many Requests'), { code: 'agent_error' }));
+      assert.equal(proof.code, 'agent_error');
+      const resumed = await f.post('acpResume', base);
+      assert.equal(resumed.ok, true, JSON.stringify(resumed));
+      assert.equal(resumed.session.status, 'ready');
+      const [failed, replacement] = f.agent.connections;
+      assert.deepEqual([failed.calls.closes, failed.calls.disposes], [1, 0], 'the old failed owner is replaced once');
+      assert.deepEqual(f.runtime.get(base.id).opts.recover, proof, 'the replacement receives the agent_error proof of the failed turn');
+      assert.notEqual(f.runtime.get(base.id), session, 'the conversation continues on a new Session');
     } finally { await f.close(); }
   });
 

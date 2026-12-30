@@ -17,6 +17,7 @@ test('turn footer snapshots per-turn token usage at stop and reuses it during hi
   const turn=state.turns[JSON.stringify(['root','turn-1'])];
   const meta=turnMessageMeta(turn);
   assert.equal(meta.tokens,'19.9M');
+  assert.equal(turnMessageMeta({tokens:{total:140673677}}).tokens,'141M','the per-turn pill uses the native K/M rounding');
   assert.equal(meta.usage.total,19851448);
   assert.equal(meta.usage.model,'deepseek-account/deepseek-flash');
   assert.match(String(meta.usage.cacheHit),/^99\.8/);
@@ -30,8 +31,8 @@ test('quota counters are accepted when the adapter exposes only token_count/mode
     model_usage:[{model:'provider/model'}]}}});
   assert.deepEqual(normalized,{total:105,input:10,cacheRead:90,cacheWrite:0,output:5,cacheHit:90,model:'provider/model'});
   const rows=turnUsageRows(normalized,{model:'Model',cacheHit:'Cache',input:'Input',cacheRead:'Read',cacheWrite:'Write',output:'Output'});
-  assert.deepEqual(rows.map(row=>row[0]),['Model','Cache','Input','Read','Write','Output']);
-  assert.equal(rows[4][1],'0 tok');
+  assert.deepEqual(rows.map(row=>row[0]),['Model','Cache','Input','Read','Output'],'a zero cache write is omitted, as the native DeepSeek dialog shows no such row');
+  assert.equal(rows.find(row=>row[0]==='Read')[1],'90 tok');
 });
 
 test('missing usage or completion time stays explicit instead of being invented', () => {
@@ -50,8 +51,8 @@ test('the usage dialog gives a row to a reported field only: no dash stands in f
   assert.deepEqual(turnUsageRows(partial,labels),[['Cache hit',formatPercentage(partial.cacheHit)],['Input','900 tok'],['Cache read','41,000 tok'],['Output','1,200 tok']]);
   // Only a total: the rows say nothing more than the headline does.
   assert.deepEqual(turnUsageRows(normalizeTurnUsage({usage:{total_tokens:500}}),labels),[]);
-  // A reported zero is a reported figure and keeps its row; an empty model name is no model.
-  assert.deepEqual(turnUsageRows({total:5,input:0,cacheRead:null,cacheWrite:0,output:5,cacheHit:null,model:''},labels),[['Input','0 tok'],['Cache write','0 tok'],['Output','5 tok']]);
+  // A reported zero input is a reported figure and keeps its row; a zero cache write is omitted like the dock; an empty model name is no model.
+  assert.deepEqual(turnUsageRows({total:5,input:0,cacheRead:null,cacheWrite:0,output:5,cacheHit:null,model:''},labels),[['Input','0 tok'],['Output','5 tok']]);
   assert.deepEqual(turnUsageRows({total:5,input:null,cacheRead:null,cacheWrite:null,output:null,cacheHit:null,model:null},labels),[]);
 });
 
@@ -65,13 +66,24 @@ test('assistant footer carries exactly copy, usage and completion time with a de
   assert.match(transcript,/time:meta\.time,dateTime:meta\.dateTime/);
   assert.match(view,/export function NativeMessageUsage/);
   assert.match(view,/export function NativeMessageTime/);
-  assert.match(view,/h\(NativeIcon,\{name:'stats'/);
+  assert.match(view,/h\(NativeIcon,\{name:'usage'/);
+  assert.doesNotMatch(view,/h\(NativeIcon,\{name:'stats'/,'the native per-turn dialog uses the plain database glyph, not the stats glyph');
+  assert.match(view,/rssh-turn-usage-rule/);
+  assert.match(view,/rssh-turn-usage-route/);
   assert.match(view,/h\(ui\.Menu,\{open,onClose:\(\)=>setOpen\(false\),autoFocus:false,role:'dialog',align:'end'/);
   assert.match(view,/rssh-turn-usage-total/);
   assert.match(css,/\.rssh-native-message-meta/);
   assert.match(css,/font-variant-numeric: tabular-nums/);
   assert.match(css,/\.rssh-turn-usage-panel/);
   assert.match(css,/\.rssh-turn-usage-row/);
+  // Native TurnUsagePanel geometry: 28px trigger with 8px side padding; 12px/18px
+  // stat-dialog panel, 76px label column and 16px gap; header/rule spacing.
+  assert.match(css,/\.rssh-turn-usage-trigger \{[^}]*height: calc\(28px \+ var\(--dsh-content-font-delta, 0px\)\);[^}]*padding: 6px 8px;[^}]*font-size: calc\(var\(--dsh-content-font-size-secondary, 13px\) - 1px\);/);
+  assert.match(css,/\.rssh-native-menu\.rssh-turn-usage-panel \{[^}]*width: max-content;[^}]*min-width: min\(300px, calc\(100vw - 24px\)\);[^}]*max-width: min\(440px, calc\(100vw - 24px\)\);[^}]*padding: 16px;[^}]*font-size: 12px;[^}]*line-height: 18px;/);
+  assert.match(css,/\.rssh-turn-usage-rows \{ display: grid; grid-template-columns: minmax\(76px, auto\) minmax\(0, 1fr\); gap: 6px 16px;/);
+  assert.match(css,/\.rssh-turn-usage-header \{ display: flex; align-items: center; gap: 6px; margin-bottom: 8px;/);
+  assert.match(css,/\.rssh-turn-usage-rule \{ margin-bottom: 10px; border-top: 0\.5px solid var\(--dsw-alias-border-l2\);/);
+  assert.match(css,/\.rssh-turn-usage-row dd \{ color: var\(--dsw-alias-label-secondary\);/);
 });
 
 test('ACP v2 token_usage treats cached tokens as part of inputTokens and leaves missing counters unknown', () => {

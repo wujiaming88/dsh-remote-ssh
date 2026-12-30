@@ -955,7 +955,7 @@ test('terminal recovery verifies the receipt of the closed owner, keeps a backup
     if (pattern) assert.match(shell.fatal().error.message, pattern);
   };
   for (const [patch, expected] of [[{ recover: { ...recover, seq: 0 } }, 'remote_recovery_invalid'], [{ recover: { ...recover, turnId: '' } }, 'remote_recovery_invalid'], [{ recover: { ...recover, requestId: '' } }, 'remote_recovery_invalid'],
-    [{ recover: { ...recover, code: -32600 } }, 'remote_recovery_invalid'], [{ recover: { ...recover, code: 1.5 } }, 'remote_recovery_invalid'], [{ recover: { ...recover, closeOpId: '' } }, 'remote_recovery_invalid'],
+    [{ recover: { ...recover, code: -32600 } }, 'remote_recovery_invalid'], [{ recover: { ...recover, code: 1.5 } }, 'remote_recovery_invalid'], [{ recover: { ...recover, code: 'other' } }, 'remote_recovery_invalid'], [{ recover: { ...recover, closeOpId: '' } }, 'remote_recovery_invalid'],
     [{ create: true }, 'remote_recovery_invalid'], [{ identity: { ...IDENTITY, epoch: undefined } }, 'remote_recovery_invalid'], [{ identity: { ...IDENTITY, epoch: '' } }, 'remote_recovery_invalid']]) {
     const shell = remoteShell(t);
     mkdirSync(shell.runs, { mode: 0o700 });
@@ -979,6 +979,12 @@ test('terminal recovery verifies the receipt of the closed owner, keeps a backup
   assert.equal(existsSync(join(good.runs, backup, 'terminal.json')), true);
   assert.equal(existsSync(join(good.directory, 'terminal.json')), false);
   assert.equal(existsSync(good.directory + '.recovery-lock'), false, 'the recovery lock is released once the owner listens');
+  const agentError = remoteShell(t);
+  prepare(agentError, { events: events.map(event => event.type === 'error' ? { ...event, code: 'agent_error' } : event) });
+  await agentError.feed(input(agentError, { recover: { ...recover, code: 'agent_error' } }));
+  (await agentError.attached()).emit('close');
+  assert.equal(await agentError.settle(), 0, agentError.fatal()?.error.message);
+  assert.equal(agentError.observed.spawned.length, 1, 'an ACP v2 agent_error receipt is valid terminal recovery evidence');
   // The owner record is missing: the archived terminal owner is found and moved back.
   const archived = remoteShell(t);
   prepare(archived);
