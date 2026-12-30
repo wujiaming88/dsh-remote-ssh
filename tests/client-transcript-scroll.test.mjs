@@ -206,6 +206,26 @@ test('queued frame measures pause intent at execution and cannot update after di
   const count = f.state.measurements; f.schedule(); f.environment.live.current = false; f.flush();
   assert.equal(f.state.measurements, count);
 });
+test('a turn finishing shrinks the transcript; a reader who was following stays at the new tail', () => {
+  const f = fixture();
+  f.writeScroll(f.viewport, 1000); // at the floor of the running Turn
+  // Its process groups fold at completion: content shrinks and the browser clamps
+  // the scrollport to the new floor, firing a scroll event of its own.
+  f.viewport.scrollHeight = 800; f.viewport.scrollTop = 400;
+  f.onScroll();
+  assert.equal(f.state.following, true);
+  assert.equal(f.state.showLatest, false);
+  // The final reply grows below; the queued frame keeps the reader at the tail.
+  f.viewport.scrollHeight = 950; f.schedule(); f.flush();
+  assert.equal(f.viewport.scrollTop, 550);
+});
+test('a layout shrink under a following reader still yields to an explicit upward gesture', () => {
+  const f = fixture();
+  f.viewport.scrollHeight = 800; f.viewport.scrollTop = 400;
+  f.onWheel({deltaY: -1, timeStamp: 1000});
+  f.onScroll();
+  assert.equal(f.state.following, false);
+});
 test('rendering uses measured visibility and observes resizes independent of follow intent', () => {
   const chat = readFileSync(new URL('../src/client/chat.js', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');

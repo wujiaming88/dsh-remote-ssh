@@ -194,7 +194,14 @@ export function useTranscriptScroll(identity,items,ready=true,history) {
     expectedScroll.current=null;lastScrollTop.current=viewport.scrollTop;
     if(user){
       readingAnchor.current=null;const atTail=measureTail(viewport);
-      if(upwards){setFollow(false);if(scrollIntent.current)requestHistory();}
+      if(upwards){
+        // A finished Turn folds its process rows, and the browser clamps a following
+        // reader to the new floor. That landing is layout, not an upward gesture;
+        // the queued frame re-pins the reply that grows below it.
+        const atFloor=viewport.scrollHeight-viewport.clientHeight-viewport.scrollTop<=1;
+        if(follow.current&&!scrollIntent.current&&atFloor)schedule();
+        else {setFollow(false);if(scrollIntent.current)requestHistory();}
+      }
       else {
         const now=Number.isFinite(event?.timeStamp)?event.timeStamp:Date.now();
         const downwardInput=wheelDirection.current>0&&now-lastWheelTime.current<=500||pointerScroll.current&&pointerDirection.current>0&&downwards;
