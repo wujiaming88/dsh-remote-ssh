@@ -1,5 +1,5 @@
 // Pure event projection shared by live delivery and durable history replay.
-import {normalizeTurnUsage} from './message-meta-model.js';
+import {normalizeTurnUsage,emptyAcpTokenUsage,accumulateAcpTokenUsage,summarizeAcpTokenUsage} from './message-meta-model.js';
 const list = value => Array.isArray(value) ? value : [];
 const defined = (before, patch) => Object.assign({}, before, Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined && value !== null)));
 const itemKey = event => `${event.generation || 'event'}:${event.seq}`;
@@ -15,7 +15,7 @@ export function initialState() {
   return { cursor: { generation: '', seq: 0 }, items: [], permissions: [], elicitations: [], elicitationSchemas: {}, commands: [],
     config: {}, capabilities: {}, usage: null, suggestions: [], cursors: {}, binding: null, queuedMessages: [], queueCursor: { generation: '', seq: 0 }, compactions: {},
     running: false, loading: true, resuming: false, connecting: false, connected: false, everConnected: false, transportError: '', subscriptionDiagnostic: null,
-    error: '', title: '', turns: {}, hasEarlier: false, oldestSeq: null };
+    error: '', title: '', turns: {}, turnTokenUsage: {}, hasEarlier: false, oldestSeq: null };
 }
 // An HTTP receipt can race newer SSE queue events. Never resurrect a consumed
 // or removed row from an older snapshot, including after history pagination.
@@ -272,7 +272,20 @@ function reduceReplayEvent(previous, event, context) {
       delete cursors[event.cursorId];
       return { ...state, cursors };
     }
-    case 'replay_complete': case 'token_usage': return state;
+    case 'replay_complete': return state;
+    case 'token_usage': {
+      if(!event.turnId||!event.usage||typeof event.usage!=='object')return state;
+      const previous=state.turnTokenUsage?.[event.turnId];
+      // A stop response's usage is authoritative; never add event totals to it.
+      if(previous?.locked)return state;
+      const entry={...accumulateAcpTokenUsage(previous,event.usage,event.model),...(previous?.scope?{scope:previous.scope}:{})};
+      const turnTokenUsage={...(state.turnTokenUsage||{}),[event.turnId]:entry};
+      const turn=entry.scope?state.turns?.[entry.scope]:null;
+      if(!turn||turn.status==='running')return {...state,turnTokenUsage};
+      // A late model call (for example a subagent settling after the prompt) still belongs to its turn.
+      const tokens=summarizeAcpTokenUsage(entry,state.config?.models?.currentValue||state.config?.model);
+      return {...state,turnTokenUsage,turns:{...state.turns,[entry.scope]:{...turn,tokens}}};
+    }
     case 'stop': {
       const finished = finishThoughts(items,event);
       const updated = event.submitted === false && requestKey(event)
@@ -280,13 +293,20 @@ function reduceReplayEvent(previous, event, context) {
       const scope=JSON.stringify([event.sessionId||'',event.turnId||'']);
       const status=event.stopReason==='cancelled'?'cancelled':event.stopReason==='end_turn'||event.stopReason==='completed'?'completed':'interrupted';
       const previousTurn=state.turns[scope];
-      const tokens=normalizeTurnUsage(event.response,state.config?.models?.currentValue||state.config?.model);
+      const model=state.config?.models?.currentValue||state.config?.model;
+      const responseTokens=normalizeTurnUsage(event.response,model);
+      const previousUsage=event.turnId?state.turnTokenUsage?.[event.turnId]:null;
+      // ACP v2 reports each model call with token_usage and its prompt response carries no usage.
+      const tokens=responseTokens||summarizeAcpTokenUsage(previousUsage,model);
+      const turnTokenUsage=event.turnId?{...(state.turnTokenUsage||{}),[event.turnId]:{
+        ...(previousUsage||emptyAcpTokenUsage()),scope,...(responseTokens?{locked:true}:{})}}:state.turnTokenUsage;
       // How a turn the Agent began ended is said by the Turn's own row (turn-summary-model.js), in words; a row
       // carrying the reason word is for a turn the person began.
       const reasonRow=event.stopReason&&event.stopReason!=='end_turn'&&event.initiator!=='agent';
       // The reason row's text is what the Agent said of the failure when it said something besides its message (kept with the turn by the error event), and otherwise the reason word as before.
       const reasonText=previousTurn?.reason||event.stopReason;
       return { ...state, running: rootEvent&&event.inherited!==true ? event.busy === true || event.pendingTurns > 0 : state.running,
+        turnTokenUsage,
         turns: event.turnId ? {...state.turns,[scope]:{...previousTurn,status,stopReason:event.stopReason,endSeq:event.seq,endedAt:Number.isFinite(event.ts)?event.ts:null,usage:previousTurn?.usage||null,tokens:tokens||previousTurn?.tokens||null}} : state.turns,
         items: reasonRow ? [...updated, { ...event, key, type: 'system', text: reasonText }] : updated };
     }
