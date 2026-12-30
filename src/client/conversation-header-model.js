@@ -463,6 +463,9 @@ export const headerMessages = {
     'header.updatedAt': '最近活动 {ago}', 'header.createdAtFull': '创建于 {time}', 'header.updatedAtFull': '最近一次活动：{time}',
     'header.justNow': '刚刚', 'header.minutesAgo': '{count} 分钟前', 'header.hoursAgo': '{count} 小时前', 'header.daysAgo': '{count} 天前',
     'header.terminal': '打开远端终端', 'header.files': '文件', 'header.more': '更多操作',
+    'header.showSessionPanel': '打开会话面板', 'header.hideSessionPanel': '关闭会话面板',
+    'sessionPanel.title': '会话面板', 'sessionPanel.subagents': '子智能体', 'sessionPanel.background': '后台任务',
+    'sessionPanel.empty': '暂无子智能体和后台任务', 'sessionPanel.showMore': '显示其余 {count} 个', 'sessionPanel.showLess': '收起',
   },
   en: {
     'header.status.running': 'Running', 'header.status.permission': 'Waiting for approval', 'header.status.input': 'Waiting for input', 'header.status.waiting': 'Waiting',
@@ -481,5 +484,8 @@ export const headerMessages = {
     'header.updatedAt': 'active {ago}', 'header.createdAtFull': 'Created {time}', 'header.updatedAtFull': 'Last activity {time}',
     'header.justNow': 'just now', 'header.minutesAgo': '{count} min ago', 'header.hoursAgo': '{count} h ago', 'header.daysAgo': '{count} days ago',
     'header.terminal': 'Open a remote terminal', 'header.files': 'Files', 'header.more': 'More actions',
+    'header.showSessionPanel': 'Open the session panel', 'header.hideSessionPanel': 'Close the session panel',
+    'sessionPanel.title': 'Session panel', 'sessionPanel.subagents': 'Subagents', 'sessionPanel.background': 'Background tasks',
+    'sessionPanel.empty': 'No subagents or background tasks', 'sessionPanel.showMore': 'Show {count} more', 'sessionPanel.showLess': 'Show less',
   },
 };

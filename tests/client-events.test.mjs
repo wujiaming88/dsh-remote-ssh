@@ -118,11 +118,18 @@ test('approval and form snapshots override stale historical requests', () => {
   const state=replay([event(1,{type:'permission',requestId:'p'}),event(2,{type:'elicitation',requestId:'e'})],{id:'a',busy:true,pendingPermissions:[],pendingElicitations:[]});
   assert.equal(state.running,true);assert.deepEqual(state.permissions,[]);assert.deepEqual(state.elicitations,[]);
 });
-test('two tasks do not collide through the same decorated root sessionId', () => {
-  let state=reduceEvent(initialState(),event(1,{type:'subagent',taskId:'a',title:'A'}));
-  state=reduceEvent(state,event(2,{type:'subagent',taskId:'b',title:'B'}));
-  state=reduceEvent(state,event(3,{type:'subagent_update',taskId:'a',status:'completed'}));
+test('two tasks do not collide through the same decorated root sessionId, and each keeps the moment it was first seen', () => {
+  let state=reduceEvent(initialState(),event(1,{type:'subagent',taskId:'a',title:'A',ts:1000}));
+  state=reduceEvent(state,event(2,{type:'subagent',taskId:'b',title:'B',ts:1500}));
+  state=reduceEvent(state,event(3,{type:'subagent_update',taskId:'a',status:'completed',ts:2000}));
   assert.equal(state.items.length,2);assert.equal(state.items[0].subagent.title,'A');assert.equal(state.items[0].subagent.status,'completed');
+  assert.equal(state.items[0].startedAt,1000,'the first report kept as the start');assert.equal(state.items[0].subagent.ts,2000);
+  assert.equal(state.items[1].startedAt,1500);
+  // A report carrying no time leaves a known start as it was, and one never timed keeps no invented start.
+  state=reduceEvent(state,event(4,{type:'subagent_update',taskId:'a',status:'failed'}));
+  assert.equal(state.items[0].startedAt,1000);
+  state=reduceEvent(state,event(5,{type:'subagent',taskId:'c',title:'C'}));
+  assert.equal(state.items[2].startedAt,null);
 });
 test('terminal chunks retain command and exit metadata', () => {
   let state=reduceEvent(initialState(),event(1,{type:'terminal',terminalId:'t',command:'echo',output:'a',exitStatus:0}));

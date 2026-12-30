@@ -50,7 +50,7 @@ export function processScrollUpdate(metrics,{following,intent=0,previousTop,poin
 // the owning group's stable container preserve child expansion and form state.
 // `shimmer`: the title is the live activity, as a process group's heading is in the app (ChatGroupSeat's
 // ProcessGroupHeader) — it shimmers while running and no separate running mark is drawn beside it.
-export function ownedDisclosure({title,summary,icon,running=false,failed=false,status,children,defaultOpen=false,open:controlledOpen,onOpenChange,onRead,className='',secondary=false,scrollBody=false,flat=false,hideTrigger=false,scrollRunning=running,nativeTool,shimmer=false}) {
+export function ownedDisclosure({title,summary,icon,running=false,failed=false,status,children,defaultOpen=false,open:controlledOpen,onOpenChange,onRead,className='',secondary=false,scrollBody=false,flat=false,hideTrigger=false,scrollRunning=running,nativeTool,shimmer=false,attributes}) {
   const [localOpen,setOpen]=React.useState(defaultOpen);
   const open=controlledOpen===undefined?localOpen:controlledOpen;
   const [mounted,setMounted]=React.useState(open);
@@ -147,7 +147,7 @@ export function ownedDisclosure({title,summary,icon,running=false,failed=false,s
     if(controlledOpen===undefined)setOpen(next);
     if(onOpenChange)onOpenChange(next);
   }
-  return h('section',{className:'rssh-flow '+className,'data-running':running?'':undefined,'data-failed':failed?'':undefined,'data-open':open?'':undefined,'data-summary':summary?'':undefined,'data-secondary':secondary?'':undefined,'data-flat':flat?'':undefined,'data-scroll-body':bounded?'':undefined,
+  return h('section',{...attributes,className:'rssh-flow '+className,'data-running':running?'':undefined,'data-failed':failed?'':undefined,'data-open':open?'':undefined,'data-summary':summary?'':undefined,'data-secondary':secondary?'':undefined,'data-flat':flat?'':undefined,'data-scroll-body':bounded?'':undefined,
     onKeyDown:event=>{if(open&&event.key==='Tab')read(event);}},
     nativeTool?h(NativeToolRow,{...nativeTool,title,summary,icon,running,failed,status,open,id,trigger,toggle,hidden:flat||hideTrigger}):h('button',{ref:trigger,hidden:flat||hideTrigger,type:'button',className:'rssh-flow-toggle','aria-expanded':open,'aria-controls':id,onClick:toggle},
       h(DisclosureLeading,{icon:icon||h(FlowIcon)}),

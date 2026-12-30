@@ -326,9 +326,11 @@ function reduceReplayEvent(previous, event, context) {
     }
     case 'subagent': case 'subagent_update': {
       const identity = event.taskId || event.toolUseId || event.agentId || event.sessionId || key;
+      const startedAt = Number.isFinite(event.ts) ? event.ts : null;
       return { ...state, items: upsert(items, item => item.type === 'subagent' && item.identity === identity,
         item => ({ key: item?.key || key, type: 'subagent', identity, _key: identity,
           parentToolCallId: event.parentToolCallId || item?.parentToolCallId,
+          startedAt: item?.startedAt ?? startedAt,
           subagent: defined(item?.subagent, event) })) };
     }
     case 'state': {
