@@ -94,6 +94,14 @@ export function nativeRecordView(frames, limit = NATIVE_RECORD_LIMIT) {
       toolEntry(entries, tools, sessionId, update, frame, type);
       continue;
     }
+    // ACP v2 session_message frames carry a message between a root session and its native child (the
+    // delegated prompt or a hand-back). Empty receipt frames are not messages and are left out.
+    if (type === 'session_message') {
+      const messageText = textOfUpdate(update);
+      if (!messageText) continue;
+      appendText(entries, { kind: 'message', role: 'message', sessionId, messageId, start: true, frame, type, text: messageText });
+      continue;
+    }
     if (type === 'plan') {
       const items = Array.isArray(update.entries) ? update.entries.filter(item => item && typeof item === 'object' && typeof item.content === 'string') : [];
       const last = entries[entries.length - 1];

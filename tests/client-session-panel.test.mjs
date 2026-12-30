@@ -89,6 +89,8 @@ test('the panel rows hold every known sub-agent, active first, and the backgroun
   assert.deepEqual(rows.subagents.map(row => row.background), [true, true, false, false]);
   assert.deepEqual(rows.subagents.map(row => row.description), ['', 'Review the patch', 'Fix tests', 'Explore the repo']);
   assert.equal(rows.subagents[1].outputFile, '/tmp/review.md');
+  assert.equal(rows.subagents[0].transcriptId, 'child', 'the announced child session id is kept for opening its transcript');
+  assert.equal(rows.subagents[1].transcriptId, null, 'a row without an announced child session has no transcript id');
   assert.deepEqual(rows.background.map(row => [row.key, row.type, row.typeLabel, row.title, row.status, row.dot, row.running]), [
     ['terminal:t1', 'terminal', '终端', 'make test', '运行中', 'ongoing', true],
     ['tool_call:c1', 'tool_call', '工具调用', 'Build', '已完成', 'done', false],
@@ -139,6 +141,7 @@ test('an old Codex session with no sub-agent updates gets read-only rows from it
     ['legacy:c1', 'Worker one', '已完成', 'done', false, '1 分钟前', 'tool'],
     ['legacy:c4', 'Worker one', '未知状态', 'idle', false, '3 分钟前', 'tool'],
   ]);
+  assert.deepEqual(rows.subagents.map(row => row.transcriptId), ['c3', 'c2', 'c1', 'c4'], 'legacy tool rows carry the reported child thread id');
   assert.equal(rows.subagents[0].description, 'Worker one\nsecond line');
   assert.equal(rows.subagents[0].background, false);
   assert.equal(rows.subagents[0].outputFile, '');
@@ -200,6 +203,7 @@ test('a section folds and opens, a long list shows five rows at first, and a sub
   rowsOf(tree, 'subagents')[1].props.onClick();
   assert.equal(dispatched.at(-1).type, 'rssh:reveal-subagent');
   assert.deepEqual(dispatched.at(-1).detail, {identity: 'a'});
+  assert.equal(nodes(tree, node => node.props?.['data-rssh-panel-reveal'] !== undefined).length, 1, 'only the row with a child session keeps a separate reveal control');
   const many = conversation(Array.from({length: 8}, (_, index) => subagent('s' + index, {title: 'Worker ' + index, state: 'completed', ts: NOW - index * 1000})));
   const longHooks = newHooks();
   tree = mount(SessionPanel, {sessionId: 's1', ...many, onClose: () => {}}, longHooks);
@@ -215,7 +219,7 @@ test('a section folds and opens, a long list shows five rows at first, and a sub
   assert.equal(foldAgain.props['aria-expanded'], true);
 });
 
-test('a legacy sub-agent row is read-only, owns no reveal handler, and keeps the tool-reported state and prompt', () => {
+test('a legacy sub-agent row opens its child thread transcript and keeps the tool-reported state and prompt', () => {
   const items = [
     {type: 'tool', tool: {title: 'spawnAgent', ts: NOW - 180000, rawInput: {prompt: 'Reply hi', receiverThreadIds: ['c1'], agentsStates: {c1: {status: 'running'}}}}},
     {type: 'tool', tool: {title: 'wait', ts: NOW - 120000, rawInput: {receiverThreadIds: ['c1'], agentsStates: {c1: {status: 'completed'}}}}},
@@ -223,11 +227,34 @@ test('a legacy sub-agent row is read-only, owns no reveal handler, and keeps the
   const {clients} = conversation(items);
   const tree = mount(SessionPanel, {sessionId: 's1', backend, clients, onClose: () => {}});
   const row = rowsOf(tree, 'subagents')[0];
-  assert.equal(row.type, 'div'); assert.equal(row.props.onClick, undefined); assert.equal(row.props['data-source'], 'tool');
-  assert.equal(row.props['aria-label'], undefined); assert.match(row.props.title, /^Reply hi\n已完成$/);
+  assert.equal(row.type, 'button'); assert.equal(row.props['data-source'], 'tool');
+  assert.equal(row.props['aria-label'], 'Reply hi · 已完成 · 查看完整对话'); assert.match(row.props.title, /^Reply hi\n已完成\n查看完整对话$/);
+  assert.equal(nodes(tree, node => node.props?.['data-rssh-panel-reveal'] !== undefined).length, 0, 'a legacy row has no card to reveal');
+  row.props.onClick();
+  assert.equal(dispatched.at(-1).type, 'rssh:open-subagent-transcript');
+  assert.deepEqual(dispatched.at(-1).detail, {sessionId: 's1', title: 'Reply hi', subagentSessionId: 'c1'});
   assert.equal(text(row), 'Reply hi2 分钟前');
   const status = nodes(row, node => node.type === ui.StateDot)[0];
   assert.equal(status.props.state, 'done');
+});
+
+test('a row with an announced child session opens its transcript from the row and its card from the trailing action', () => {
+  const items = [subagent('root:subagent:worker-1', {sessionId: 'root:subagent:worker-1', title: 'Worker', description: 'Read the patch', state: 'running', ts: NOW}, {startedAt: NOW - 1000})];
+  const {clients} = conversation(items);
+  const tree = mount(SessionPanel, {sessionId: 's1', backend, clients, onClose: () => {}});
+  const row = rowsOf(tree, 'subagents')[0];
+  assert.equal(row.type, 'button'); assert.equal(row.props['data-key'], 'root:subagent:worker-1');
+  assert.equal(row.props['aria-label'], 'Worker · 运行中 · 查看完整对话');
+  assert.match(row.props.title, /^Worker\n运行中\nRead the patch\n查看完整对话$/);
+  assert.equal(nodes(row, node => node.props?.['data-rssh-panel-reveal'] !== undefined).length, 0, 'the reveal action is its sibling, not nested inside the row button');
+  row.props.onClick();
+  assert.equal(dispatched.at(-1).type, 'rssh:open-subagent-transcript');
+  assert.deepEqual(dispatched.at(-1).detail, {sessionId: 's1', title: 'Worker', subagentSessionId: 'root:subagent:worker-1'});
+  const reveal = nodes(tree, node => node.props?.['data-rssh-panel-reveal'] === 'root:subagent:worker-1')[0];
+  assert.ok(reveal); assert.equal(reveal.props['aria-label'], '在对话中定位: Worker');
+  reveal.props.onClick();
+  assert.equal(dispatched.at(-1).type, 'rssh:reveal-subagent');
+  assert.deepEqual(dispatched.at(-1).detail, {identity: 'root:subagent:worker-1'});
 });
 
 test('Escape closes the panel and unmounting takes its key listener and timer away', () => {
@@ -325,7 +352,7 @@ test('a sub-agent card carries its identity as the attribute the transcript look
 });
 
 test('the panel\'s words exist in both languages of the plugin', () => {
-  for (const language of ['zh', 'en']) for (const key of ['header.showSessionPanel', 'header.hideSessionPanel', 'sessionPanel.title', 'sessionPanel.subagents', 'sessionPanel.background', 'sessionPanel.empty', 'sessionPanel.showMore', 'sessionPanel.showLess']) {
+  for (const language of ['zh', 'en']) for (const key of ['header.showSessionPanel', 'header.hideSessionPanel', 'sessionPanel.title', 'sessionPanel.subagents', 'sessionPanel.background', 'sessionPanel.empty', 'sessionPanel.showMore', 'sessionPanel.showLess', 'sessionPanel.openTranscript', 'sessionPanel.showInConversation']) {
     assert.equal(typeof headerMessages[language][key], 'string', language + ': ' + key);
     assert.ok(headerMessages[language][key].length > 0, language + ': ' + key);
   }

@@ -36,6 +36,21 @@ test('native records merge thoughts, streamed assistant messages and system mark
   assert.deepEqual(view.counts, {...zeroCounts, messages: 1, thoughts: 1, system: 2});
 });
 
+test('native records show session messages between a parent and its child and leave delivery receipts out', () => {
+  const view = nativeRecordView([
+    frame('session_message', {messageId: 'delegate-1', senderSessionId: 'root', recipientSessionId: 'child', content: [text('Reply with '), text('你好')]}),
+    frame('session_message', {messageId: 'delegate-1', recipientMessageId: 'receipt-1'}),
+    frame('session_message', {messageId: 'delegate-2', content: text('plain text update')}, 'child'),
+    frame('session_message', {messageId: 'empty-1', content: []}),
+  ]);
+  assert.deepEqual(view.entries.map(entry => [entry.kind, entry.role, entry.text, entry.sessionId, entry.messageId, entry.frames.length]), [
+    ['message', 'message', 'Reply with 你好', 's1', 'delegate-1', 1],
+    ['message', 'message', 'plain text update', 'child', 'delegate-2', 1],
+  ]);
+  assert.deepEqual(view.counts, {...zeroCounts, messages: 2});
+  assert.equal(view.total, 4, 'the raw frame count still includes the two contentless receipts');
+});
+
 test('native records keep user and assistant messages apart, split new message ids and join text content arrays', () => {
   const view = nativeRecordView([
     frame('user_message_chunk', {content: text('Hi')}),

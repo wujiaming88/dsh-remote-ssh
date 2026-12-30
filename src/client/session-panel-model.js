@@ -123,7 +123,7 @@ function legacySubagents(items, t, now) {
       const spawn = /^spawn_?agent$/i.test(name);
       const title = spawn && prompt ? firstLine(prompt) : (current?.title || '');
       found.set(id, {
-        key: 'legacy:' + id, title,
+        key: 'legacy:' + id, transcriptId: id, title,
         description: prompt || current?.description || '',
         state: state !== undefined && state !== null && state !== '' ? state : current?.state,
         startedAt: current?.startedAt ?? ts,
@@ -137,7 +137,7 @@ function legacySubagents(items, t, now) {
       ? (entry.startedAt === null ? null : elapsedLabel(Math.max(0, now - entry.startedAt)))
       : (entry.updatedAt === null ? null : timeAgo(entry.updatedAt, now, t));
     return { key: entry.key, title: entry.title || t('acp.subagent'), description: entry.description, status: status.label, statusDot: status.dot,
-      running: status.running, failed: status.failed, background: false, time, startedAt: entry.startedAt, updatedAt: entry.updatedAt, outputFile: '', source: 'tool' };
+      running: status.running, failed: status.failed, background: false, time, startedAt: entry.startedAt, updatedAt: entry.updatedAt, outputFile: '', source: 'tool', transcriptId: entry.transcriptId };
   }).sort((left, right) => Number(right.running) - Number(left.running) || (right.updatedAt ?? 0) - (left.updatedAt ?? 0));
 }
 
@@ -179,6 +179,8 @@ export function sessionPanelRows(items, sessionId, t = key => key, now = Date.no
       background: sub.background === true || list(sub.state?.background).length > 0,
       time, startedAt, updatedAt,
       outputFile: trimmed(sub.outputFile),
+      // The child session id the Agent announced; raw tool-fallback rows use their reported thread id instead.
+      transcriptId: trimmed(sub.sessionId) || null,
     });
   }
   const ordered = [...subagents.values()].sort((left, right) =>

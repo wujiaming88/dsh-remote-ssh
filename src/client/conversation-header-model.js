@@ -466,6 +466,7 @@ export const headerMessages = {
     'header.showSessionPanel': '打开会话面板', 'header.hideSessionPanel': '关闭会话面板',
     'sessionPanel.title': '会话面板', 'sessionPanel.subagents': '子智能体', 'sessionPanel.background': '后台任务',
     'sessionPanel.empty': '暂无子智能体和后台任务', 'sessionPanel.showMore': '显示其余 {count} 个', 'sessionPanel.showLess': '收起',
+    'sessionPanel.openTranscript': '查看完整对话', 'sessionPanel.showInConversation': '在对话中定位',
   },
   en: {
     'header.status.running': 'Running', 'header.status.permission': 'Waiting for approval', 'header.status.input': 'Waiting for input', 'header.status.waiting': 'Waiting',
@@ -487,5 +488,6 @@ export const headerMessages = {
     'header.showSessionPanel': 'Open the session panel', 'header.hideSessionPanel': 'Close the session panel',
     'sessionPanel.title': 'Session panel', 'sessionPanel.subagents': 'Subagents', 'sessionPanel.background': 'Background tasks',
     'sessionPanel.empty': 'No subagents or background tasks', 'sessionPanel.showMore': 'Show {count} more', 'sessionPanel.showLess': 'Show less',
+    'sessionPanel.openTranscript': 'View full conversation', 'sessionPanel.showInConversation': 'Show in conversation',
   },
 };

@@ -66,7 +66,7 @@ function runtimeFixture({ storeList = false } = {}) {
     authStatus: async () => { calls.authStatus++; return { state: 'authenticated', accounts: [{ label: 'Claude subscription', description: 'OAuth token', active: true }] }; },
     quotaStatus: async () => { calls.quotaStatus++; return { pools: [] }; },
     agentCapabilities: async () => { calls.agentCapabilities++; return { capabilities: control.capabilities }; },
-    readSession: async args => { calls.readSession++; control.read.push(args); return { frames: [{ sessionId: 'remote-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native hello' } } }], capabilities }; },
+    readSession: async args => { calls.readSession++; control.read.push(args); return { frames: [{ sessionId: 'remote-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native hello' } } }, { sessionId: 'remote-1:subagent:child-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child hello' } } }], capabilities }; },
     prepareRemote: async (_args, confirmation) => { assert.equal(confirmation.confirmed, true); calls.prepare++; return { ok: true }; },
     create: async options => {
       calls.create++;
@@ -551,7 +551,11 @@ test('options preview, remote session lifecycle, Agent status and native reads s
     assert.deepEqual({ supported: v1AgentStatus.supported, reason: v1AgentStatus.reason }, { supported: false, reason: 'acp_v1' });
     await assert.rejects(f.host.api.acpReadSession({ sessionId: native.id }), { code: 'bad_request' });
     const read = await f.host.api.acpReadSession({ sessionId: native.id, agent: 'claude', remoteSessionId: 'remote-1', filters: { subagents: 'full' }, subagentSessionId: 'child-1' });
-    assert.equal(read.frames[0].update.sessionUpdate, 'agent_message_chunk');
+    assert.equal(read.frames.length, 1, 'the Host returns only the requested child even if the Agent returned the root too');
+    assert.equal(read.frames[0].sessionId, 'remote-1:subagent:child-1');
+    assert.equal(read.frames[0].update.content.text, 'child hello');
+    const rootRead = await f.host.api.acpReadSession({ sessionId: native.id, agent: 'claude', remoteSessionId: 'remote-1' });
+    assert.equal(rootRead.frames.length, 2, 'a root read keeps every reported session frame');
     assert.deepEqual(f.control.read[0].filters, { subagents: 'full' });
     assert.equal(f.control.read[0].subagentSessionId, 'child-1');
     await assert.rejects(f.host.api.acpReadSession({ sessionId: native.id, agent: 'traecli', remoteSessionId: 'remote-1' }), { code: 'acp_v2_required' });
