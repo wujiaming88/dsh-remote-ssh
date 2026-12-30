@@ -673,10 +673,10 @@ if (!installed || !uiDeps) {
     try {
       await page.the.live(event(1, { type: 'suggestions', suggestions }));
       const offered = () => all(page.view(), '.ra-acp-suggestions button');
-      assert.equal(one(page.view(), '.ra-acp-suggestions').getAttribute('aria-label'), '后续建议');
+      assert.equal(one(page.view(), '.ra-acp-suggestions').getAttribute('aria-label'), '接下来可以');
       assert.equal(one(page.view(), '.ra-acp-suggestions').getAttribute('role'), 'group');
       const label = one(page.view(), '.ra-acp-suggestions .rssh-suggestions-label');
-      assert.equal(text(label), '后续建议', 'the row says what these follow-ups are instead of showing bare text above the composer');
+      assert.equal(text(label), '接下来可以', 'the row says what these follow-ups are instead of showing bare text above the composer');
       assert.ok(one(label, 'svg'), 'with a visible suggestion mark');
       assert.deepEqual(offered().map(text), ['Run the tests'], 'a suggestion that is plain text is offered; one with no text, or with more than text, is not guessed at');
       assert.ok(offered()[0].className.includes('rssh-suggestion'), 'the suggestion is a recognizable outlined chip');

@@ -1278,10 +1278,10 @@ button.rssh-stat-pill { cursor: pointer; }
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px 8px;
   padding: 0 4px;
 }
-/* A visible name for the Agent's follow-ups, then outlined chips that say what they will do: fill the composer, not send. */
+/* A visible name for the Agent's follow-ups, then lightweight text actions that say what they will do: fill the composer, not send. */
 .rssh-suggestions-label {
   display: inline-flex;
   flex: none;
@@ -1299,19 +1299,28 @@ button.rssh-stat-pill { cursor: pointer; }
   display: flex;
   flex: 1 1 240px;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 2px 4px;
   min-width: 0;
 }
+/* No resting border or fill: a suggestion is an inline action, not a field. Its blue plus signals insertion and its hover provides the surface. */
 .ra-acp-suggestions .rssh-suggestion {
   box-sizing: border-box;
   justify-content: flex-start;
   max-width: 100%;
   min-width: 0;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 6px;
+  border: 0;
   border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
+}
+.ra-acp-suggestions .rssh-suggestion svg { color: var(--dsw-alias-state-business-primary); }
+@media (hover: hover) {
+  .ra-acp-suggestions .rssh-suggestion:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 }
 .ra-acp-suggestions .rssh-suggestion:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));

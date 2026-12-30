@@ -50,7 +50,7 @@ export default {
   "acp.inputCancelled": "已取消 · 未发送给 Agent",
   "acp.state": "状态",
   "acp.toolDetails": "工具详情",
-  "acp.suggestions": "后续建议",
+  "acp.suggestions": "接下来可以",
   "acp.suggestionFill": "填入输入框",
   "acp.previewTooLarge": "文件超过 4 MiB 预览上限，可直接下载。",
   "agents.refresh": "刷新",

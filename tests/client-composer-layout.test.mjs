@@ -8,7 +8,7 @@ import {normalizeSessionConfig} from '../lib/acp-config.js';
 import zh from '../src/client/zh.js';
 import en from '../src/client/en.js';
 const read=name=>readFileSync(new URL('../src/client/'+name,import.meta.url),'utf8');
-const chat=read('chat.js'),seats=read('acp-model-select.js'),css=read('native-composer-view.css'),view=read('native-composer-view.js'),controls=read('composer-controls.js');
+const chat=read('chat.js'),seats=read('acp-model-select.js'),css=read('native-composer-view.css'),view=read('native-composer-view.js'),controls=read('composer-controls.js'),styles=read('styles.css');
 const rule=name=>[...css.matchAll(new RegExp('\\.rssh-native-composer-'+name+' \\{([^}]+)\\}','g'))].map(match=>match[1]).join('\n');
 
 test('InputBar and DraftEditor trees are copied as explicit props-only presentation seats',()=>{
@@ -151,4 +151,13 @@ test('composer quotes render the full quoted text across lines instead of a trun
   // Very long quotes stay bounded so they cannot push the editor out of the composer.
   assert.match(quoteRule('rssh-native-composer-quoteText'),/max-height:\s*calc\(6 \* 1\.5em\)/);
   assert.match(quoteRule('rssh-native-composer-quoteText'),/overflow-y:\s*auto/);
+});
+test('follow-up suggestions are lightweight inline actions without a resting box',()=>{
+  assert.match(chat,/variant:'ghost',size:'sm',className:'rssh-suggestion'/);
+  assert.match(chat,/className:'rssh-suggestions-label'/);
+  // No resting border or fill: the blue plus signals insertion and the hover provides the only surface.
+  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion \{[^}]*background: transparent;[^}]*box-shadow: none;/);
+  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion svg \{ color: var\(--dsw-alias-state-business-primary\)/);
+  assert.match(styles,/\.ra-acp-suggestions \.rssh-suggestion:hover \{ background: var\(--dsw-alias-interactive-bg-hover\)/);
+  assert.doesNotMatch(styles,/\.ra-acp-suggestions \.rssh-suggestion \{[^}]*box-shadow: inset/);
 });
