@@ -51,9 +51,9 @@ function fixture(t) {
 test('two observed steps: TTFT from each step boundary, decode from first token to step end, full coverage', () => {
   const s = stream();
   const stop = twoSteps(s, 't1');
-  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, complete: true });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, llmMs: 4000, toolMs: 1000, complete: true });
   const [record] = collectStepRecords(s.events);
-  assert.deepEqual(record, { seq: stop.seq, turnId: 't1', ts: stop.ts, submitted: true, steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, complete: true, output: 20 });
+  assert.deepEqual(record, { seq: stop.seq, turnId: 't1', ts: stop.ts, submitted: true, steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, llmMs: 4000, toolMs: 1000, complete: true, output: 20 });
 });
 
 test('a step that starts with a tool call has no first token: it counts as a step, not as TTFT, and makes TPS incomplete', () => {
@@ -63,8 +63,8 @@ test('a step that starts with a tool call has no first token: it counts as a ste
   s.add('tool_call_update', { turnId: 't1', toolCallId: 'early', status: 'failed' });
   s.add('text', { turnId: 't1', append: true, text: 'after tool' });
   s.add('stop', { turnId: 't1', stopReason: 'end_turn', response: { usage: { outputTokens: 30 } } });
-  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000], decodeMs: 1000, complete: false });
-  assert.deepEqual(collectStepRecords(s.events)[0], { seq: 5, turnId: 't1', ts: BASE + 5000, submitted: true, steps: 2, ttftMs: [1000], decodeMs: 1000, complete: false, output: 30 });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000], decodeMs: 1000, llmMs: 3000, toolMs: 1000, complete: false });
+  assert.deepEqual(collectStepRecords(s.events)[0], { seq: 5, turnId: 't1', ts: BASE + 5000, submitted: true, steps: 2, ttftMs: [1000], decodeMs: 1000, llmMs: 3000, toolMs: 1000, complete: false, output: 30 });
 });
 
 test('parallel tools hold the next step boundary until every announced call is terminal; a chunk while tools run is not a new step', () => {
@@ -78,7 +78,7 @@ test('parallel tools hold the next step boundary until every announced call is t
   s.add('tool_call_update', { turnId: 't1', toolCallId: 'c2', status: 'failed' });
   s.add('text', { turnId: 't1', append: true, text: 'after both' });
   s.add('stop', { turnId: 't1' });
-  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, complete: true });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, llmMs: 4000, toolMs: 5000, complete: true });
 });
 
 test('non-streamed messages, non-empty rules, and child-agent events do not move the first-token reading', () => {
@@ -89,7 +89,7 @@ test('non-streamed messages, non-empty rules, and child-agent events do not move
   s.add('thought', { turnId: 't1', append: true, text: 'child', parentToolCallId: 'p' });
   s.add('text', { turnId: 't1', append: true, text: 'first real token' });
   s.add('stop', { turnId: 't1' });
-  assert.deepEqual(summarizeStepTiming(s.events), { steps: 1, ttftMs: [4000], decodeMs: 1000, complete: true });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 1, ttftMs: [4000], decodeMs: 1000, llmMs: 5000, toolMs: 0, complete: true });
 });
 
 test('a stop with no text still counts a step and no TTFT; a turn without a stop has no record; unsubmitted turns remain records but no proof finishes', () => {
@@ -102,12 +102,39 @@ test('a stop with no text still counts a step and no TTFT; a turn without a stop
   s.add('stop', { turnId: 'side' });
   s.add('turn_start', { turnId: 'running', submitted: true });
   s.add('text', { turnId: 'running', append: true, text: 'still going' });
-  assert.deepEqual(summarizeStepTiming(s.events.slice(0, 3)), { steps: 1, ttftMs: [], decodeMs: 0, complete: false });
+  assert.deepEqual(summarizeStepTiming(s.events.slice(0, 3)), { steps: 1, ttftMs: [], decodeMs: 0, llmMs: 1000, toolMs: 0, complete: false });
   const records = collectStepRecords(s.events);
   assert.deepEqual(records.map(r => [r.turnId, r.submitted, r.steps, r.complete, r.ttftMs]), [['empty', true, 1, false, []], ['side', false, 1, true, [1000]]]);
   assert.equal(lastStopSequence(s.events), records[1].seq);
   assert.equal(lastStopSequence([]), 0);
   assert.equal(lastStopSequence([{ type: 'stop', seq: 'x' }]), 0);
+});
+
+test('ACP v2 token_usage calls supply the turn output when stop carries no usage; past-stop and incomplete calls are not invented', () => {
+  const s = stream();
+  s.add('turn_start', { turnId: 'v2', submitted: true });
+  s.add('text', { turnId: 'v2', append: true, text: 'one' });
+  s.add('token_usage', { turnId: 'v2', usage: { outputTokens: 3 } });
+  s.add('text', { turnId: 'v2', append: true, text: ' two' });
+  s.add('token_usage', { turnId: 'v2', usage: { outputTokens: 2 } });
+  s.add('stop', { turnId: 'v2', stopReason: 'end_turn' });
+  s.add('token_usage', { turnId: 'v2', usage: { outputTokens: 100 } });
+  assert.equal(collectStepRecords(s.events)[0].output, 5, 'both calls before the stop, never the late one after it');
+  assert.equal(collectStepRecords(s.events)[0].steps, 1);
+  // A child call or an unreadable counter makes the turn's output unknown, not a smaller number.
+  const child = stream();
+  child.add('turn_start', { turnId: 'v2', submitted: true });
+  child.add('token_usage', { turnId: 'v2', usage: { outputTokens: 4 } });
+  child.add('token_usage', { turnId: 'v2', parentToolCallId: 'p', usage: { outputTokens: 40 } });
+  child.add('stop', { turnId: 'v2' });
+  assert.equal(collectStepRecords(child.events)[0].output, 4);
+  const broken = stream();
+  broken.add('turn_start', { turnId: 'v2', submitted: true });
+  broken.add('token_usage', { turnId: 'v2', usage: { outputTokens: 4 } });
+  broken.add('token_usage', { turnId: 'v2', usage: {} });
+  broken.add('stop', { turnId: 'v2' });
+  assert.equal(collectStepRecords(broken.events)[0].output, null);
+  assert.equal(STEP_SUFFIX, 'steps-v2', 'a file without the new timing fields is not read as this version');
 });
 
 test('an event without a turnId is not put into any turn; a turn stopped twice takes its last stop', () => {

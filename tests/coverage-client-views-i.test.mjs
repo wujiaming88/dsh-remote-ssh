@@ -875,27 +875,24 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
-  test('the turn count under the composer is that of the whole Session, asked of the Host when only the newest page is loaded — and withheld until the Host has answered', async t => {
-    const boundaries = [];
-    for (const [turn, from, to] of [['t1', 1, 9], ['t2', 10, 20], ['t3', 21, 30]]) {
-      boundaries.push({ sessionId: 'native-acp', turnId: turn, type: 'turn_start', seq: from }, { sessionId: 'native-acp', turnId: turn, type: 'stop', seq: to, stopReason: 'end_turn' });
-    }
-    const loaded = [event(31, { type: 'turn_start', turnId: 't4' }), event(32, { type: 'user_message', requestId: 'r4', text: 'Latest', turnId: 't4' }), event(33, { type: 'text', messageId: 'm4', text: 'Latest answer', turnId: 't4' }), event(34, { type: 'stop', turnId: 't4', stopReason: 'end_turn', busy: false })];
+  test('the activity pill reads the Host’s observed step statistics, asked for when the page opens and withheld until the answer', async t => {
     const asked = deferred();
-    const page = await up(t, { answered: { acpTurnBoundaries: () => asked.promise,
+    const loaded = [event(31, { type: 'turn_start', turnId: 't4' }), event(32, { type: 'user_message', requestId: 'r4', text: 'Latest', turnId: 't4' }), event(33, { type: 'text', messageId: 'm4', text: 'Latest answer', turnId: 't4' }), event(34, { type: 'stop', turnId: 't4', stopReason: 'end_turn', busy: false })];
+    const page = await up(t, { answered: { acpSessionMetrics: () => asked.promise,
       acpEvents: { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } } });
     try {
       const pill = () => one(page.view(), '[data-composer-stat="activity"]');
-      assert.deepEqual(page.the.sent('acpTurnBoundaries'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'the Host is asked where the Session\'s turns begin and end');
+      assert.deepEqual(page.the.sent('acpSessionMetrics'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'the Host is asked for the whole Session’s step statistics');
       assert.ok(pill() === null, 'until it answers, no count is shown: a count of the loaded page would be a wrong one, not a smaller truth');
-      asked.resolve({ ok: true, boundaries, lastSeq: 30 }); await settle();
-      assert.match(pill().getAttribute('aria-label'), /4 轮/, 'then the whole Session is counted — the three before the page and the one on it');
-      // A turn starting or settling asks again.
+      asked.resolve({ ok: true, state: 'ready', metrics: { turns: 4, steps: 12, llmMs: 3000, toolMs: 2000, ttft: { count: 3, averageMs: 1000 }, tps: 42.25 } }); await settle();
+      assert.match(pill().getAttribute('aria-label'), /4 轮 12 步/, 'then the whole Session is counted in the native turns-and-steps form');
+      assert.match(pill().getAttribute('aria-label'), /42 tok\/s/, 'with the whole-Session speed when measured');
+      // A turn starting or settling asks for the new whole again.
       await page.the.live(event(35, { type: 'turn_start' }));
-      assert.equal(page.the.sent('acpTurnBoundaries').length, 2, 'and a turn beginning asks afresh');
+      assert.equal(page.the.sent('acpSessionMetrics').length, 2, 'and a turn beginning asks afresh');
     } finally { await page.unmount(); }
-    for (const answer of [refusal('asleep', 'the Host is busy'), { ok: true, boundaries: 'not a list', lastSeq: 30 }, { ok: true, boundaries, lastSeq: 0 }]) {
-      const failed = await up(t, { answered: { acpTurnBoundaries: answer, acpEvents: { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } } });
+    for (const answer of [refusal('asleep', 'the Host is busy'), { ok: true, state: 'ready', metrics: { turns: 4, steps: 12 } }, { ok: true, state: 'unavailable' }]) {
+      const failed = await up(t, { answered: { acpSessionMetrics: answer, acpEvents: { ok: true, events: loaded, cursor: { generation: 'g1', seq: 34 }, oldestSeq: 31, hasEarlier: true, session: agent({ cursor: { generation: 'g1', seq: 34 } }) } } });
       try { assert.ok(one(failed.view(), '[data-composer-stat="activity"]') === null, 'an answer that cannot be read leaves the count out, rather than partly right'); }
       finally { await failed.unmount(); }
     }
@@ -934,12 +931,9 @@ if (!installed || !uiDeps) {
         assert.deepEqual(page.the.sent('acpTurnBoundaries'), [{ id: 'acp-1', dshSessionId: 'dsh-1' }], 'the Host is asked where the Session’s turns begin and end');
         assert.equal(said(page), '深度求索中', 'until it answers: the app’s sentence — no time, and not the kind of the call that runs');
         assert.equal(one(page.view(), '.rssh-running-tail time'), null);
-        // The count under the composer is the dock's own rule, unchanged: until the whole is known, no turn is counted — only that the Session runs.
-        assert.equal(one(page.view(), '[data-composer-stat="activity"]').getAttribute('aria-label'), '会话统计: 进行中', 'and no turn is counted under the composer before the record answers, as before');
         asked.resolve({ ok: true, boundaries: running.boundaries, lastSeq: running.last }); await settle();
         assert.equal(said(page), '正在运行命令，本轮用时 1 小时 30 分 22 秒 ···', 'then the kind of the running call, and the time since the start the Host recorded — an hour and a half before');
         assert.equal(one(page.view(), '.rssh-running-tail time').getAttribute('datetime'), 'PT5422S');
-        assert.equal(one(page.view(), '[data-composer-stat="activity"]').getAttribute('aria-label'), '会话统计: 3 轮 · 进行中', 'and the count under the composer is that of the whole Session — three turns ended, the fourth running — as before');
         clock.advance(1000); await clock.strike();
         assert.equal(said(page), '正在运行命令，本轮用时 1 小时 30 分 23 秒 ···', 'it moves on each tick');
         // The turn ends: its stop reaches the page, and no running line is left.
@@ -953,7 +947,6 @@ if (!installed || !uiDeps) {
         try {
           assert.equal(said(unreadable), '深度求索中', 'no time is shown that the Host did not report');
           assert.equal(one(unreadable.view(), '.rssh-running-tail time'), null);
-          assert.equal(one(unreadable.view(), '[data-composer-stat="activity"]').getAttribute('aria-label'), '会话统计: 进行中', 'and no turn is counted under the composer either, as before');
         } finally { await unreadable.unmount(); }
       }
       // Opened half an hour after that record was written, the turn still running: the time is still counted from the
@@ -965,22 +958,22 @@ if (!installed || !uiDeps) {
     });
   });
 
-  test('an answer about the Session’s turns that arrives after the page has asked again is dropped: while the newer answer is waited for, the older one puts no count under the composer', async t => {
+  test('a metrics answer for an older turn boundary is dropped: while the newer answer is waited for, the older one puts no count under the composer', async t => {
     const asks = [], answer = () => { const waiting = deferred(); asks.push(waiting); return waiting.promise; };
     const running = reopenedJournal();
-    const page = await up(t, { snapshot: agent({ busy: true }), answered: { acpTurnBoundaries: answer, acpEvents: running.page } });
+    const page = await up(t, { snapshot: agent({ busy: true }), answered: { acpSessionMetrics: answer, acpEvents: running.page } });
     try {
-      const count = () => one(page.view(), '[data-composer-stat="activity"]').getAttribute('aria-label');
+      const count = () => one(page.view(), '[data-composer-stat="activity"]')?.getAttribute('aria-label') ?? null;
       assert.equal(asks.length, 1, 'asked once, on opening');
-      // A turn begins while that answer is waited for: what the page knows of turns has changed, so it asks again.
+      // A turn begins while that answer is waited for: the turn boundary changed, so it asks again.
       await page.the.live(event(running.last + 1, { type: 'turn_start', turnId: 'turn-new' }));
       assert.equal(asks.length, 2, 'asked again when a turn begins');
-      // The older answer comes first. It spoke for the Session as it was before that turn.
-      asks[0].resolve({ ok: true, boundaries: running.boundaries, lastSeq: running.last }); await settle();
-      assert.equal(count(), '会话统计: 进行中', 'and nothing is counted from it: the page is waiting for the newer answer');
-      // The newer answer, read through the new turn's start.
-      asks[1].resolve({ ok: true, boundaries: [...running.boundaries, { sessionId: 'native-acp', turnId: 'turn-new', type: 'turn_start', seq: running.last + 1, submitted: true }], lastSeq: running.last + 1 }); await settle();
-      assert.equal(count(), '会话统计: 3 轮 · 进行中', 'then the count is that of the whole Session as the newer answer reports it');
+      // The older answer comes first. It spoke for the turns as they were before that boundary.
+      asks[0].resolve({ ok: true, state: 'ready', metrics: { turns: 3, steps: 7, llmMs: 1000, toolMs: 0, ttft: null, tps: null } }); await settle();
+      assert.equal(count(), null, 'nothing is counted from the older boundary answer: the page is waiting for the newer one');
+      // The newer answer, for the boundary that includes the new turn.
+      asks[1].resolve({ ok: true, state: 'ready', metrics: { turns: 4, steps: 9, llmMs: 1000, toolMs: 0, ttft: null, tps: null } }); await settle();
+      assert.match(count(), /4 轮 9 步/, 'then the count is that of the whole Session for the newer boundary');
     } finally { await page.unmount(); }
     assert.equal(asks.length, 2, 'and nothing more is asked once the page is gone');
   });
@@ -1350,6 +1343,7 @@ if (!installed || !uiDeps) {
       assert.equal(text(reasons[0]), 'admitted_turn_failed', 'and it says what the Agent said of the failure, in place of the bare reason word');
       assert.ok(message.compareDocumentPosition(reasons[0]) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'drawn beside the message, after it');
       assert.doesNotMatch(text(explained.view()), /(^|\s)error(\s|$)/, 'the bare reason word is no longer all that is said');
+      assert.equal(one(explained.view(), '.rssh-connection-bar'), null, 'a failed turn is not a connection failure and leaves the composer usable');
     } finally { await explained.unmount(); }
     // A failure the Agent did not explain: the rows read exactly as before.
     const bare = await failedTurn(undefined);

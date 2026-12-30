@@ -386,7 +386,7 @@ if (!installed) {
     } finally { await f.close(); }
   });
 
-  test('the Session statistics API is pending until the step ledger catches up, then answers step-level TTFT and TPS from the observed steps', async t => {
+  test('the Session statistics API is pending until the step ledger catches up, then answers observed turns, steps, model/tool time, TTFT and TPS', async t => {
     const f = await fixture(t);
     try {
       const { base, session } = await f.start('session-metrics');
@@ -410,6 +410,10 @@ if (!installed) {
       assert.equal(answer.state, 'pending', 'the first ask starts the journal scan and does not answer with a partial reading');
       for (let tries = 0; tries < 200 && answer.state === 'pending'; tries++) { await tick(); answer = await f.post('acpSessionMetrics', base); }
       assert.equal(answer.state, 'ready', JSON.stringify(answer));
+      assert.equal(answer.metrics.turns, 1, 'one observed turn drives the native counts');
+      assert.equal(answer.metrics.steps, 2, 'both observed steps are counted');
+      assert.ok(answer.metrics.llmMs > 0, 'the observed model time is carried for the native dialog');
+      assert.ok(answer.metrics.toolMs >= 0, 'tool time is present even when its measured wall is zero');
       assert.equal(answer.metrics.ttft.count, 2, 'both steps had a first streamed chunk');
       assert.ok(answer.metrics.ttft.averageMs > 0);
       assert.ok(answer.metrics.tps > 0, 'the decode window from the first token to each step end');

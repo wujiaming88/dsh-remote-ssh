@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { PassThrough, Readable, Writable } from 'node:stream'
-import { AcpSession, AcpStore, createAcpRuntime, mapSessionUpdate, mapToolCall, pickAutoPermissionOption } from '../lib/acp.js'
+import { AcpError, AcpSession, AcpStore, createAcpRuntime, mapSessionUpdate, mapToolCall, pickAutoPermissionOption } from '../lib/acp.js'
 import { RequestError } from '@agentclientprotocol/sdk'
 
 const defer = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b }); return {promise,resolve,reject} }
@@ -151,6 +151,20 @@ test('a definitive Agent error response ends only the failed Turn and the next p
   assert.equal(f.session.status,'ready')
 })
 
+test('an ACP v2 idle error ends only its Turn: the Session stays ready and the next prompt sends', async t => {
+  const f=fixture(t); await f.session.start()
+  const first=f.session.prompt('first',{requestId:'first'}); await tick()
+  f.prompts[0].reject(new AcpError('exceeded retry limit, last status: 429 Too Many Requests','agent_error'))
+  await assert.rejects(first,/429/); await tick()
+  assert.equal(f.session.status,'ready')
+  assert.notEqual(f.controller.disposed,true,'a failed Turn does not dispose the remote Agent')
+  assert.equal(f.session.bufferedEvents().find(event=>event.type==='stop'&&event.requestId==='first').stopReason,'error')
+  assert.equal(f.session.bufferedEvents().find(event=>event.type==='error'&&event.requestId==='first').fatal,false)
+  const second=f.session.prompt('second'); await tick()
+  assert.deepEqual(f.calls,['first','second'],'the next message reaches the same live Agent')
+  f.prompts[1].resolve({stopReason:'end_turn'}); await second
+  assert.equal(f.session.status,'ready')
+})
 test('steering uncertainty still freezes recovery even after a definitive Agent error response', async t => {
   const f=fixture(t); await f.session.start(); const active=f.session.prompt('active'); await tick()
   f.controller.steer=async()=>{throw Error('steering transport lost')}

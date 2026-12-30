@@ -1,4 +1,4 @@
-// The whole Session's step-level TTFT and TPS, asked for by the composer's statistics pill.
+// The whole Session's observed steps, model/tool time, TTFT and TPS, asked for by the composer's statistics pill.
 import React from 'react';
 import { api } from './shared.js';
 import { pendingRetryDelay } from './furnace-model.js';
@@ -8,10 +8,15 @@ import { turnSignature } from './session-ledger-model.js';
 export function readSessionMetrics(result) {
   if (!result?.ok || result.state !== 'ready') return null;
   const source = result.metrics;
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const duration = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+  const turns = count(source?.turns), steps = count(source?.steps);
+  const llmMs = duration(source?.llmMs), toolMs = duration(source?.toolMs);
+  if (turns === null || steps === null || llmMs === null || toolMs === null) return null;
   const ttft = source?.ttft && Number.isInteger(source.ttft.count) && source.ttft.count > 0 && Number.isFinite(source.ttft.averageMs) && source.ttft.averageMs >= 0
     ? { count: source.ttft.count, averageMs: source.ttft.averageMs } : null;
   const tps = typeof source?.tps === 'number' && Number.isFinite(source.tps) && source.tps >= 0 ? source.tps : null;
-  return ttft === null && tps === null ? null : { ttft, tps };
+  return { turns, steps, llmMs, toolMs, ttft, tps };
 }
 
 export function useSessionMetrics(state, dshSessionId) {

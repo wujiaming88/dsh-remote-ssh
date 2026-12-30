@@ -116,7 +116,7 @@ test('the scope notice is a plain last row of the open permission menu, not a ch
   await none();
 });
 
-test('a usage report with tokens and no cost shows no cost: no zero and no empty row', async t => {
+test('a usage pill lists its reported token buckets and never a cost row, with or without a reported cost', async t => {
   const { usageDetails } = await import('../src/client/usage-model.js');
   // What the Host records of Hermes' `usage_update`: how much of the context is used; no `cost`.
   const state = { usage: { used: 12340, size: 512000 }, config: HERMES_CONFIG, binding: { agent: 'hermes', agentLabel: 'Hermes' }, connected: true,
@@ -132,9 +132,9 @@ test('a usage report with tokens and no cost shows no cost: no zero and no empty
   const rowNames = value => mount(UsagePill, { state: value }, newHooks()).props.rows.map(([name]) => name);
   const names = rowNames(state);
   assert.ok(names.includes('stats.input'), `the tokens that were reported are listed among ${names.join(' | ')}`);
-  assert.ok(!names.includes('stats.sessionCost'), 'no row of cost');
-  // The same report with a cost does have the row: its absence above is the report's doing, not the pill's.
-  assert.ok(rowNames({ ...state, usage: { ...state.usage, cost: { amount: 0, currency: 'USD' } } }).includes('stats.sessionCost'));
+  assert.ok(!names.includes('stats.sessionCost'), 'the native usage dialog has no cost row');
+  // A cost in the usage report changes nothing: it is not one of the native usage-dialog rows.
+  assert.deepEqual(rowNames({ ...state, usage: { ...state.usage, cost: { amount: 0, currency: 'USD' } } }), names);
   await none();
 });
 

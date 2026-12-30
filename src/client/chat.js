@@ -651,7 +651,7 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
         primary: h(ComposerControls, {running:state.running,personRunning,draft,quotes,attachments,references,sending,readingFiles,busy,status:state.binding.status,
           mode:primaryMode,pendingKind,disabled:inputUnavailable,
           onStop:()=>action('acpCancel'),onSend:()=>send()}),
-        dock: h(React.Fragment,null,h(SessionStatsPill,{state:dock,metrics}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
+        dock: h(React.Fragment,null,h(SessionStatsPill,{metrics}),h(UsagePill,{state:dock}),h(UsageMeter,{state})),
       }))),
     // Two things can be done with selected text: quote it in this conversation,
     // or ask about it beside the conversation (docs/SIDE_CHAT.md). One floating
