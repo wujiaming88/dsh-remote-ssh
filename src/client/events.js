@@ -187,12 +187,35 @@ function joinToolTerminals(items,event,context) {
   if(context)context.toolIndices=null;
   return items.flatMap((item,position)=>dropped.has(position)?[]:position===index?[{...item,tool:merged}]:[item]);
 }
+// A model can leak its reasoning tags into an assistant message instead of a
+// thought event (seen in a Codex journal: a whole message was `<think>...`).
+// Only a message that is entirely think blocks is reclassified; prose or code
+// that merely mentions the tags stays as the Agent wrote it.
+const THINK_BLOCKS = /^\s*(?:<think>[\s\S]*?<\/think>\s*)+$/i;
+function thinkBlockText(text) {
+  if (!THINK_BLOCKS.test(text)) return null;
+  const parts = [];
+  text.replace(/<think>([\s\S]*?)<\/think>/gi, (_, inner) => {
+    const value = inner.trim();
+    if (value) parts.push(value);
+    return '';
+  });
+  return parts.join('\n\n');
+}
 function appendText(items, event, type) {
   const last = items.at(-1), identity = origin(event);
+  let item, rest = items;
   if (last?.type === type && last.identity === identity) {
-    return [...items.slice(0, -1), { ...last, lastSeq: event.seq, ...(type === 'thought' ? {streaming:true} : {}), text: event.append === false ? String(event.text || '') : last.text + String(event.text || '') }];
+    item = { ...last, lastSeq: event.seq, ...(type === 'thought' ? {streaming:true} : {}), text: event.append === false ? String(event.text || '') : last.text + String(event.text || '') };
+    rest = items.slice(0, -1);
+  } else {
+    item = { ...event, key: itemKey(event), type, identity, lastSeq: event.seq, ...(type === 'thought' ? {streaming:true} : {}), text: String(event.text || '') };
   }
-  return [...items, { ...event, key: itemKey(event), type, identity, lastSeq: event.seq, ...(type === 'thought' ? {streaming:true} : {}), text: String(event.text || '') }];
+  if (type === 'assistant') {
+    const thought = thinkBlockText(item.text);
+    if (thought !== null) item = { ...item, type: 'thought', streaming: false, text: thought };
+  }
+  return [...rest, item];
 }
 function finishThoughts(items, event) {
   return items.map(item => item.sessionId === event.sessionId && (!event.turnId || item.turnId === event.turnId)

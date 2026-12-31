@@ -13,6 +13,33 @@ function scalarReplay(events,snapshot,previous=initialState()) {
   return applySnapshot(state,snapshot||previous.binding||{});
 }
 
+
+test('a model-emitted think block is drawn as a thought, not raw assistant text', () => {
+  const chunks = ['<think', '>继续保持', '这个搜索结果', '说明。我们', '大约', ' ', '30', ' 个来源。</', 'think', '>'];
+  let state = initialState();
+  for (const [index, text] of chunks.entries()) {
+    state = reduceEvent(state, event(index + 1, { type: 'text', text, messageId: 'msg-think', turnId: 't1' }));
+  }
+  assert.equal(state.items.length, 1, 'the streamed chunks form one item');
+  assert.equal(state.items[0].type, 'thought', 'a message that is only think blocks is a thought');
+  assert.equal(state.items[0].text, '继续保持这个搜索结果说明。我们大约 30 个来源。', 'the raw tags are removed');
+  assert.equal(state.items[0].streaming, false, 'and the complete block is settled');
+  // Replay coalesces the same chunks into one text event and must make the same item.
+  const replayed = replay(chunks.map((text, index) => event(index + 1, { type: 'text', text, messageId: 'msg-think', turnId: 't1' })), {});
+  assert.equal(replayed.items[0].type, 'thought');
+  assert.equal(replayed.items[0].text, '继续保持这个搜索结果说明。我们大约 30 个来源。');
+  // Normal prose and code examples that mention the tags are left alone.
+  state = reduceEvent(state, event(11, { type: 'text', text: 'plain answer', messageId: 'msg-plain', turnId: 't1' }));
+  assert.equal(state.items.at(-1).type, 'assistant');
+  state = reduceEvent(state, event(12, { type: 'text', text: '\u0060\u0060\u0060html\n<think>x</think>\n\u0060\u0060\u0060', messageId: 'msg-code', turnId: 't1' }));
+  assert.equal(state.items.at(-1).type, 'assistant');
+  assert.match(state.items.at(-1).text, /<think>x<\/think>/);
+  // Several blocks and tag case do not matter; empty blocks are dropped.
+  state = reduceEvent(state, event(13, { type: 'text', text: ' \n<THINK>one</THINK>\n<think>two</think>\n<think> </think> ', messageId: 'msg-multi', turnId: 't1' }));
+  assert.equal(state.items.at(-1).type, 'thought');
+  assert.equal(state.items.at(-1).text, 'one\n\ntwo');
+});
+
 test('run-coalesced replay is deeply equivalent across text resets and authoritative boundaries',()=>{
   const values=[
     event(1,{type:'thought',text:'base',turnId:'one'}),
