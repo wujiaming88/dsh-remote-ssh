@@ -1,4 +1,4 @@
-import { ACP_AGENT_IDS, ACP_AGENTS } from '../../lib/acp-agents.js';
+import { ACP_AGENT_IDS, ACP_AGENTS, HOST_RUNTIME_AGENT_IDS } from '../../lib/acp-agents.js';
 import React from 'react';
 import { api, stream, useT, ui, formatError, NativeIcon, Select } from './shared.js';
 import { AgentMark } from './agent-mark.js';
@@ -470,7 +470,8 @@ export function SessionSetup({ backend, onSelected }) {
     clearError(); void controller.current?.submit(payload.value);
   }
   // Each Agent's row carries the Agent's own mark, as the session list shows it, and so does the trigger for the Agent chosen.
-  const agents = ACP_AGENT_IDS.map(id => ({ id, label: ACP_AGENTS[id].label, icon: h(AgentMark, { agent: id }) }));
+  const agentIds = backend.hostRuntime ? HOST_RUNTIME_AGENT_IDS : ACP_AGENT_IDS;
+  const agents = agentIds.map(id => ({ id, label: ACP_AGENTS[id].label, icon: h(AgentMark, { agent: id }) }));
   const permissions = permissionValuesForAgent(form.type).map(value => ({ id: value, label: t(permissionMessageKey(form.type, value)) }));
   const invalidPermission = !!form.type && !permissions.some(option => option.id === form.permission);
   const permissionControl = invalidPermission

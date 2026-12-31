@@ -12,8 +12,9 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 
 与设计草案的偏差与边界：
 
-- 同目录双模式：创建 Host Runtime 工作区时会确保该目录已有一个原生 DSH 工作区（不存在则自动创建一个），并保持原生工作区在前，因为 DSH 的 `create(path)` 返回第一个同目录工作区；删除 Host Runtime 工作区只删除它自己的 DSH 工作区。
+- 同目录双模式：创建 Host Runtime 工作区时**不会**自动创建原生 DSH 工作区；新目录只得到一个 Host Runtime 工作区（标题带 ` · Host Runtime`）。如果该目录已有原生工作区，则保留原生工作区在前并新增 Host Runtime 工作区，DSH 的 `create(path)` 仍返回原生工作区；只有 Host Runtime 工作区时，之后以原生方式添加同目录会返回这个 Host Runtime 工作区。旧版本自动创建的空原生副本会在 Host 启动时清理（只清理无会话、未被引用且与 Host Runtime 工作区同时创建的旧副本）。删除 Host Runtime 工作区只删除它自己的 DSH 工作区。
 - 远端 Agent 的原生工具未禁用（设计非目标）：通过 scratch cwd 与系统提示引导使用 Host 的 `dsh` MCP 工具，权限请求按所选模式校验。
+- Host Runtime 的 Agent 列表只提供 Claude Code 与 Codex；SessionSetup 只列出这两项，服务端的选择/控制/运行时解析也会拒绝 Pi、TRAE、Hermes。
 - Host 恢复后的自动继续默认关闭，可在设置中开启或恢复时指定；不安全的中断回合不自动继续，但提供手动「继续上一轮」。
 - 图片附件可经 Host 工具桥转换为 MCP image 内容返回；失败时降级为文本占位。
 - 锁屏保活复用现有 sleep inhibitor；系统强制睡眠、合盖、断电不在保证范围内，按恢复流程处理。
@@ -26,7 +27,8 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | 需求 / 能力 | 功能测试证据 |
 |---|---|
 | 工作区模式入口、本机目录选择、取消/拒绝不创建 | `coverage-client-views-d.test.mjs`（Host Runtime mode chooses…）、`modern-host.test.mjs`（a Host Runtime workspace is…） |
-| 同目录原生 + Host Runtime 双工作区、原生优先 | `modern-host.test.mjs`（a Host Runtime workspace is a distinct local DSH workspace…） |
+| 新目录只建一个 Host Runtime 工作区；已有原生工作区时并存且原生优先；旧版自动副本清理 | `modern-host.test.mjs`（a Host Runtime workspace is one local DSH workspace…）、`host-runtime-workspace-cleanup.test.mjs` |
+| Host Runtime Agent 列表仅 Claude Code / Codex，服务端拒绝其他 Agent | `coverage-client-views-j.test.mjs`（Host Runtime offers only Claude Code and Codex）、`modern-host.test.mjs`（Host Runtime Session chooses its Agent…） |
 | 删除工作区释放远端 Runtime、创建失败清理 | `modern-host.test.mjs`（deleting a Host Runtime workspace…、creation that fails…） |
 | 默认主机、锁屏保活、自动继续设置与持久化 | `config-host-runtime.test.mjs`、`modern-host.test.mjs`（Host preferences…）、`coverage-client-views-d.test.mjs`（settings） |
 | SessionSetup 选择/保留 Runtime 主机、无主机阻断 | `coverage-client-views-j.test.mjs`、`modern-host.test.mjs`（chooses its Agent and remote Runtime host…） |
@@ -45,7 +47,7 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | Host 工具相对路径按所选本机目录解析 | `host-runtime-real-host.test.mjs`（resolves Host tool relative paths in the selected local directory） |
 | devbox2 真机 Claude Code + Codex：工具调用、Host 重启恢复、中断自动继续、PTC 工具根、本机相对路径、Accept edits 与 Auto 审批/沙箱 | `host-runtime-real-host.test.mjs`（11 个用例一次全通过） |
 
-需求项统计：19/19 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
+需求项统计：21/21 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
 
 ## 0. 结论摘要
 

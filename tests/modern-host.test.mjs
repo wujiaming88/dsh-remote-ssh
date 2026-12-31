@@ -1039,9 +1039,10 @@ test('Agent metadata streams validate topics and admission, forward events, and 
   assert.equal(res2.frames[0].type, 'error'); assert.equal(res2.frames[0].code, 'watch_failed');
 });
 
-test('a Host Runtime workspace is a distinct local DSH workspace beside a native workspace for the same directory', async () => {
+test('a Host Runtime workspace is one local DSH workspace, and sits beside a native workspace that already exists', async () => {
   const f = await fixture();
   const target = await local();
+  const existing = await local();
   try {
     const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
     assert.equal(created.ok, true);
@@ -1052,18 +1053,23 @@ test('a Host Runtime workspace is a distinct local DSH workspace beside a native
     assert.equal(f.sleepCalls.at(-1), true, 'keepAwake holds the assertion for a Host Runtime workspace even when the global switch is off');
     await f.host.api.saveHostPreferences({ hostRuntime: { keepAwake: false } });
     assert.equal(f.sleepCalls.at(-1), false, 'turning keepAwake off releases it when the global switch is off');
-    const native = await f.root.workspaceRegistry.findByMainDirectory(target);
-    assert.ok(native.some(workspace => workspace.id === created.workspaceId), 'the Host Runtime workspace starts in the chosen local directory');
-    assert.ok(native.some(workspace => workspace.id !== created.workspaceId), 'a native DSH workspace for the same directory also exists');
-    assert.ok(native.findIndex(workspace => workspace.id !== created.workspaceId) < native.findIndex(workspace => workspace.id === created.workspaceId), 'the native workspace is first so DSH create(path) still returns it');
+    const atTarget = await f.root.workspaceRegistry.findByMainDirectory(target);
+    assert.deepEqual(atTarget.map(workspace => workspace.id), [created.workspaceId], 'a fresh directory gets only the Host Runtime workspace, with no auto-created native sibling');
+    assert.equal(atTarget[0].title, created.workspace.title, 'the DSH workspace carries the Host Runtime title');
+    assert.match(atTarget[0].title, / · Host Runtime$/);
     assert.equal(await f.root.workspaceRegistry.environments.mainDirectory(f.root.workspaceRegistry.get(created.workspaceId).defaultEnvironmentId), await realpath(target));
     assert.equal(f.raw.workspacesV3.filter(workspace => workspace.mode === 'host-runtime').length, 1);
     const again = await f.host.api.createHostRuntimeWorkspace({ path: target });
     assert.equal(again.reused, true);
     assert.equal(again.workspace.id, created.workspace.id);
-    const nativeAgain = await f.root.workspaceRegistry.create(target, 'another native');
-    assert.notEqual(nativeAgain.id, created.workspaceId, 'adding the directory natively again does not return the Host Runtime workspace');
-  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+    // A directory that already has a native workspace keeps it first and gains a separate Host Runtime workspace.
+    const nativeFirst = await f.root.workspaceRegistry.create(existing, 'existing native');
+    const beside = await f.host.api.createHostRuntimeWorkspace({ path: existing });
+    assert.equal(beside.ok, true);
+    const both = await f.root.workspaceRegistry.findByMainDirectory(existing);
+    assert.deepEqual(both.map(workspace => workspace.id), [nativeFirst.id, beside.workspaceId], 'the existing native workspace stays first beside the Host Runtime one');
+    assert.equal((await f.root.workspaceRegistry.create(existing, 'another native')).id, nativeFirst.id, 'DSH create(path) still returns the native workspace');
+  } finally { await rm(target, { recursive: true, force: true }); await rm(existing, { recursive: true, force: true }); await f.close(); }
 });
 
 test('a Host Runtime Session chooses its Agent and remote Runtime host, and no remote durable owner is created', async () => {
@@ -1076,6 +1082,7 @@ test('a Host Runtime Session chooses its Agent and remote Runtime host, and no r
     const before = await f.host.api.sessionBackend({ sessionId: native.id });
     assert.equal(before.remote, true); assert.equal(before.hostRuntime, true); assert.equal(before.selectionRequired, true);
     await assert.rejects(f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } }), { code: 'runtime_profile_required' });
+    await assert.rejects(f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'pi', permission: 'default', runtimeProfileId: 'p1' } }), { code: 'invalid_remote_backend' });
     const selected = await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan', runtimeProfileId: 'p1' } });
     assert.equal(selected.hostRuntime, true); assert.equal(selected.selectionRequired, false); assert.equal(selected.workspace.profileId, 'p1'); assert.equal(selected.backend.type, 'claude');
     assert.equal(selected.binding.runtimeMode, 'host'); assert.equal(selected.binding.workspaceId, created.workspace.id); assert.equal(selected.binding.profileId, 'p1');
@@ -1166,10 +1173,10 @@ test('a Host Runtime workspace creation that fails after making its DSH workspac
   const f = await fixture();
   const target = await local();
   try {
-    const insert = f.root.workspaceRegistry.insertBefore;
-    f.root.workspaceRegistry.insertBefore = async () => { throw new Error('insert failed'); };
-    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: target }), /insert failed/);
-    f.root.workspaceRegistry.insertBefore = insert;
+    const setResources = f.root.workspaceRegistry.environments.setResources;
+    f.root.workspaceRegistry.environments.setResources = async () => { throw new Error('setResources failed'); };
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: target }), /setResources failed/);
+    f.root.workspaceRegistry.environments.setResources = setResources;
     assert.equal(f.raw.workspacesV3.some(w => w.mode === 'host-runtime'), false, 'nothing is registered');
     assert.equal((await f.root.workspaceRegistry.findByMainDirectory(target)).length, 0, 'the DSH workspaces created for the attempt are removed');
   } finally { await rm(target, { recursive: true, force: true }); await f.close(); }

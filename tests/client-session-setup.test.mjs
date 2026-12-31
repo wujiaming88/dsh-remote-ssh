@@ -159,7 +159,8 @@ test('Pi uses only its disclosed autonomous policy instead of fake Claude permis
   const source = readFileSync(new URL('../src/client/session-setup.js', import.meta.url), 'utf8');
   // The agent list, Pi included, is read from the one catalog.
   // The names are still the catalog's own; what was added is each Agent's mark beside its name.
-  assert.match(source, /ACP_AGENT_IDS\.map\(id => \(\{ id, label: ACP_AGENTS\[id\]\.label, icon: h\(AgentMark, \{ agent: id \}\) \}\)\)/);
+  assert.match(source, /const agentIds = backend\.hostRuntime \? HOST_RUNTIME_AGENT_IDS : ACP_AGENT_IDS;/);
+  assert.match(source, /agentIds\.map\(id => \(\{ id, label: ACP_AGENTS\[id\]\.label, icon: h\(AgentMark, \{ agent: id \}\) \}\)\)/);
   assert.equal(ACP_AGENTS.pi.label, 'Pi');
   assert.match(source, /session\.setup\.piPermission/);
   assert.match(source, /form\.type === 'pi'/);

@@ -88,7 +88,7 @@ async function runAgent(agent) {
     assert.equal(existsSync(file), true, 'the Host write tool created the local file');
     assert.equal(readFileSync(file, 'utf8'), 'HOST_RUNTIME_OK');
     assert.ok(events.some(event => event.type === 'tool_call' && (event.name === 'mcp__dsh__write' || event.title === 'dsh: write' || event.name === 'write')), 'the remote Agent called the Host write tool');
-    assert.ok(events.some(event => event.type === 'text' && event.text.includes('HOST_RUNTIME_OK')), 'the remote Agent read the Host file');
+    assert.ok(events.filter(event => event.type === 'text').map(event => event.text).join('').includes('HOST_RUNTIME_OK'), 'the remote Agent read the Host file');
     await w.host.api.acpClose({ id, dshSessionId: session.sessionId, confirm: true });
   } finally {
     if (w) { try { await w.host.dispose(); } catch {} try { await w.root.fiber.dispose(); } catch {} }
@@ -122,7 +122,7 @@ async function runResume(agent) {
     const secondReceipt = await w.host.api.acpQueue({ id, dshSessionId: sessionId, text: second, requestId: 'resume-second', references: [] }, () => true);
     const events = await until(async () => { const page = await w.host.api.acpEvents({ id, dshSessionId: sessionId, tail: true, limit: 400 }); return (page.events || []).some(event => event.type === 'stop' && event.turnId === secondReceipt.turnId) ? page.events : null; }, 'the resumed remote turn to end');
     assert.equal(readFileSync(secondFile, 'utf8'), 'RESUME_OK', 'Host tools work after resume');
-    assert.ok(events.some(event => event.type === 'text' && event.text.includes('HOST_RUNTIME_OK')), 'the remote Agent remembered the first turn');
+    assert.ok(events.filter(event => event.type === 'text').map(event => event.text).join('').includes('HOST_RUNTIME_OK'), 'the remote Agent remembered the first turn');
     await w.host.api.acpClose({ id, dshSessionId: sessionId, confirm: true });
   } finally {
     if (w) { try { await w.host?.dispose(); } catch {} try { await w.root.fiber.dispose(); } catch {} }
