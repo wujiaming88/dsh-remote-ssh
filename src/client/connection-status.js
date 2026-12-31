@@ -1,6 +1,7 @@
 import React from 'react';
 import {h,ui,useT,NativeIcon} from './shared.js';
 import {connectionGraceRemaining} from './stream-view-model.js';
+import {transportErrorDetails} from './transport-error.js';
 
 // A silent grace window must not stay silent for good. State does not change
 // on its own when the window lapses, so the page is drawn once more at that
@@ -92,7 +93,7 @@ export function ConnectionStatusBar({presentation,onRetry,busy,onReturnFocus,t})
   const disclosure=showDetails?h('details',{className:'rssh-connection-more',ref:detailsRef},
       h('summary',null,t('flow.viewDetails')),
       causeLine?h('p',{className:'rssh-connection-cause'},causeLine):null,
-      detail?h('pre',{className:'rssh-connection-raw'},detail):null):null;
+      detail?h('pre',{className:'rssh-connection-raw'},transportErrorDetails(detail)):null):null;
   // Clicking Retry moves focus while the button still exists, so the retry
   // feels immediate rather than waiting for the bar to clear. The flag is
   // cleared first so the recovery render does not hand off a second time.
@@ -135,6 +136,10 @@ export const messages={
     'flow.failedDetail':'远端任务可能仍在运行。请检查网络或 SSH 配置后重试。',
     'flow.agentFailedTitle':'远端 Agent 已停止',
     'flow.agentFailedDetail':'连接正常，但远端 Agent 遇到错误。重试将重新接管该会话。',
+    'flow.connectionLostTitle':'与远端主机的连接已断开',
+    'flow.connectionLostDetail':'远端 Agent 已退出，当前会话记录已保留。请检查网络、VPN 或 Kerberos 连接后重试。',
+    'flow.adapterFailedTitle':'远端 Agent 已退出',
+    'flow.adapterFailedDetail':'远端 Agent 进程已停止，当前会话记录已保留。重试将尝试重新连接。',
     'flow.persistenceTitle':'远端会话已停止：历史无法继续保存',
     'flow.persistenceDetail':'远端写入会话历史失败，系统已主动停止以避免丢失记录。对话历史仍然完整，可以重建远端执行后继续。',
     'flow.persistenceJournalLimit':'历史日志已达到存储上限',
@@ -171,6 +176,10 @@ export const messages={
     'flow.failedDetail':'The remote task may still be running. Check the network or SSH configuration, then retry.',
     'flow.agentFailedTitle':'The remote agent stopped',
     'flow.agentFailedDetail':'The connection is fine, but the remote agent hit an error. Retrying reattaches to the session.',
+    'flow.connectionLostTitle':'Connection to the remote host was lost',
+    'flow.connectionLostDetail':'The remote Agent exited, and this conversation is preserved. Check your network, VPN, or Kerberos connection, then retry.',
+    'flow.adapterFailedTitle':'The remote Agent exited',
+    'flow.adapterFailedDetail':'The remote Agent process stopped, and this conversation is preserved. Retry to reconnect.',
     'flow.persistenceTitle':'The remote session stopped: history can no longer be saved',
     'flow.persistenceDetail':'Writing the session history failed, so the session was stopped to protect the record. The conversation is intact and continues once the remote execution is recreated.',
     'flow.persistenceJournalLimit':'The history journal reached its storage limit',

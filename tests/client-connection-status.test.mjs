@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInThisContext} from 'node:vm';
 import {connectionPresentation} from '../src/client/stream-view-model.js';
+import {transportErrorDetails} from '../src/client/transport-error.js';
 
 const createElement=(type,props,...children)=>({type,props:{...props,...(children.length?{children:children.length===1?children[0]:children}:{})}});
-Object.assign(globalThis,{h:createElement,ui:{Button:'Button'},NativeIcon:'NativeIcon'});
+Object.assign(globalThis,{h:createElement,ui:{Button:'Button'},NativeIcon:'NativeIcon',transportErrorDetails});
 function component(file,name){const url=new URL('../src/client/'+file,import.meta.url),source=readFileSync(url,'utf8');return runInThisContext(source.replace(/^import .*;$/gm,row=>' '.repeat(row.length)).replace(/^export /gm,'       ')+`\n${name};`,{filename:url.href});}
 const children=tree=>{const value=tree?.props?.children;return Array.isArray(value)?value.filter(Boolean):[value].filter(Boolean);}
 function find(node,predicate,found=[]){if(!node||typeof node!=='object')return found;if(predicate(node))found.push(node);for(const child of children(node))find(child,predicate,found);return found;}
@@ -131,6 +132,23 @@ test('a fatal agent error on a healthy link is a manual failure that does not bl
   const tree=runtime.render(ConnectionStatusBar,{presentation:fatal,onRetry:()=>clicks++,busy:false,t});
   const buttons=find(tree,n=>n.type==='Button');assert.equal(buttons.length,1,'Retry is restored for this state');
   buttons[0].props.onClick();assert.equal(clicks,1);
+  runtime.unmount();
+});
+
+test('a fatal transport failure names the lost connection, and an adapter exit names the Agent, with the shell noise removed',()=>{
+  const runtime=hookRuntime();
+  const message='ACP adapter 退出（code=255, signal=null） | stderr: bash: cannot set terminal process group (-1): Inappropriate ioctl for device\nbash: no job control in this shell\nRead from remote host 10.0.0.1: Broken pipe';
+  const lost=connectionPresentation(state({id:'a',status:'error',transportState:'connected',remoteExecution:{taskStatus:'error'}},{connected:true,error:message}));
+  assert.equal(lost.kind,'failed');assert.equal(lost.manual,true);
+  assert.equal(lost.titleKey,'flow.connectionLostTitle');
+  assert.equal(lost.detailKey,'flow.connectionLostDetail');
+  const tree=runtime.render(ConnectionStatusBar,{presentation:lost,onRetry:()=>{},busy:false,t});
+  const raw=text(find(tree,n=>n.type==='pre')[0]);
+  assert.match(raw,/Read from remote host/);
+  assert.doesNotMatch(raw,/cannot set terminal process group|no job control/);
+  const adapter=connectionPresentation(state({id:'a',status:'error',transportState:'connected',remoteExecution:{taskStatus:'error'}},{connected:true,error:'ACP adapter 退出（code=1, signal=null）'}));
+  assert.equal(adapter.titleKey,'flow.adapterFailedTitle');
+  assert.equal(adapter.detailKey,'flow.adapterFailedDetail');
   runtime.unmount();
 });
 

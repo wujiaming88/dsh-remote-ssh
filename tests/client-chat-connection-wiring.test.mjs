@@ -102,7 +102,7 @@ test('the bar, its styles and messages are registered once',()=>{
 test('both locales define every connection key the bar can render',()=>{
   const source=readFileSync(new URL('../src/client/connection-status.js',import.meta.url),'utf8');
   const zh=source.slice(source.indexOf('zh:{'),source.indexOf('en:{')),en=source.slice(source.indexOf('en:{'));
-  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.sleepingTitle','flow.wakingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.viewDetails'];
+  const keys=['flow.reconnectingTitle','flow.connectingTitle','flow.resumingTitle','flow.syncingTitle','flow.sleepingTitle','flow.wakingTitle','flow.failedTitle','flow.failedDetail','flow.agentFailedTitle','flow.agentFailedDetail','flow.connectionLostTitle','flow.connectionLostDetail','flow.adapterFailedTitle','flow.adapterFailedDetail','flow.viewDetails'];
   for(const key of keys){assert.match(zh,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' zh');assert.match(en,new RegExp("'"+key.replace(/\./g,'\\.')+"':"),key+' en');}
   assert.doesNotMatch(source,/hideDetails/,'collapsed details use the native disclosure, no toggle label');
   assert.doesNotMatch(source,/cancel/i.test('')?/never/:/onCancel|onAbort|stop\(/,'no cancel action by design');
