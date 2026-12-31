@@ -268,9 +268,8 @@ export function installWorkspaceEdit(ctx, { modeFor, modeStore, workspaceFor }) 
     let dispose = null;
     let off = null;
     let failed = false;
-    let ours = null;
     const findNative = () => slots.entries('shell.overlay').find(entry =>
-      entry.options?.id === 'workspace.edit-project' && entry.component !== ours && typeof entry.inject === 'function');
+      entry.options?.id === 'workspace.edit-project' && entry.module === '@deepseek-ai/dsh-client-ui-workspace' && typeof entry.inject === 'function');
     const attach = () => {
       if (failed || dispose) return;
       const entry = findNative();
@@ -284,7 +283,6 @@ export function installWorkspaceEdit(ctx, { modeFor, modeStore, workspaceFor }) 
         const current = dispose; dispose = null;
         try { current?.(); } catch {}
       };
-      ours = guarded(WorkspaceEditDialog, onFailure);
       const updateTitle = async (workspaceId, title) => {
         const record = typeof workspaceFor === 'function' ? workspaceFor(workspaceId) : undefined;
         if (!record) throw new Error('Workspace not found');
@@ -293,7 +291,7 @@ export function installWorkspaceEdit(ctx, { modeFor, modeStore, workspaceFor }) 
       };
       try {
         dispose = slots.register({ name: 'shell.overlay', id: 'workspace.edit-project', priority: -100,
-          inject: () => ({ native, modeFor, modeStore, workspaceFor, updateTitle, workspaces: ctx.workspaces.list }) }, ours);
+          inject: () => ({ native, modeFor, modeStore, workspaceFor, updateTitle, workspaces: ctx.workspaces.list }) }, guarded(WorkspaceEditDialog, onFailure));
       } catch (error) {
         failed = true; dispose = null;
         console.warn('[dsh-remote-ssh] workspace editor registration:', error?.message || error);

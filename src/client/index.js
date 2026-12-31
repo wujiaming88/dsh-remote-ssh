@@ -151,7 +151,7 @@ export function apply(ctx) {
   };
   const workspaceFor = workspaceId => catalog.find(workspace => workspace.shellWorkspaceId === workspaceId);
   installWorkspaceEdit(ctx, { modeFor: workspaceId => workspaceModeFor(catalog, workspaceId), modeStore: workspaceModes, workspaceFor });
-  slots.inject('conversation.header.leading', () => slots.register({ name: 'conversation.header.leading' }, NativeModeIcon));
+  slots.inject('conversation.header.leading', () => slots.register({ name: 'conversation.header.leading' }, guarded(NativeModeIcon)));
   const trackSessionView=sessionId=>watchSessionCompletion(sessionStatuses,sessionId,{canView:()=>
     ctx.uiSession.adapter.current.getSnapshot().key===sessionId&&ctx.layout.panelInfo.getSnapshot().activePanelId===null
     &&router?.getSnapshot().sessionId===sessionId&&router?.getSnapshot().phase==='remote'});

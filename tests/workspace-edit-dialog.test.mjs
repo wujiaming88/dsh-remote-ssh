@@ -264,7 +264,7 @@ if (!installed || !uiDeps) {
 
   test('the plugin shadows the native edit-project overlay and can follow a late native registration', async () => {
     const f = fixture();
-    const nativeEntry = { options: { id: 'workspace.edit-project' }, component: () => null, inject: () => f.native };
+    const nativeEntry = { options: { id: 'workspace.edit-project' }, module: '@deepseek-ai/dsh-client-ui-workspace', component: () => null, inject: () => f.native };
     const entries = [nativeEntry];
     const listeners = new Set();
     let registered = null;
@@ -304,7 +304,7 @@ if (!installed || !uiDeps) {
 
   test('the installer disposes its shadow, survives a refused registration, and falls back if rendering throws', async () => {
     const f = fixture();
-    const nativeEntry = { options: { id: 'workspace.edit-project' }, component: () => null, inject: () => f.native };
+    const nativeEntry = { options: { id: 'workspace.edit-project' }, module: '@deepseek-ai/dsh-client-ui-workspace', component: () => null, inject: () => f.native };
     const entries = [nativeEntry];
     const listeners = new Set();
     let registered = null;
@@ -335,7 +335,7 @@ if (!installed || !uiDeps) {
     assert.equal(subscribeCalls, 0, 'a refused registration leaves the native dialog in place');
 
     const broken = { hooks: { editProjectRequest: f.request }, saveProject: async () => {}, settleEditProject: () => {} };
-    const brokenEntry = { options: { id: 'workspace.edit-project' }, component: () => null, inject: () => broken };
+    const brokenEntry = { options: { id: 'workspace.edit-project' }, module: '@deepseek-ai/dsh-client-ui-workspace', component: () => null, inject: () => broken };
     const brokenEntries = [brokenEntry];
     let brokenCleanup = null;
     const brokenSlots = {

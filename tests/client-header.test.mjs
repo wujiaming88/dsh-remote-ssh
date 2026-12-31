@@ -23,7 +23,7 @@ test('remote header begins with its title and retains only the requested right-s
   assert.match(header,/const mode = backend \? \(hostRuntime \? 'host-runtime' : 'remote'\) : undefined;/);
   assert.match(header,/h\(NativeIcon, \{ name: modeIcon, size: 16 \}\)/);
   assert.match(header,/export function NativeModeIcon\(\)/);
-  assert.match(entry,/slots\.inject\('conversation\.header\.leading', \(\) => slots\.register\(\{ name: 'conversation\.header\.leading' \}, NativeModeIcon\)\)/);
+  assert.match(entry,/slots\.inject\('conversation\.header\.leading', \(\) => slots\.register\(\{ name: 'conversation\.header\.leading' \}, guarded\(NativeModeIcon\)\)\)/);
   assert.doesNotMatch(header,/toggleNavigation|IconSidebarOutlineRegular|acp\.navigation/);
   // The ways into the workspace, from the left: a terminal only where the app has one, the files, then what the entry gives — a new conversation in the same place.
   // Each is one of the app's own header controls: a compact button with an icon and its name, and no words.
