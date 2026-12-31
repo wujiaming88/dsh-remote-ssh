@@ -67,6 +67,52 @@ test('a step that starts with a tool call has no first token: it counts as a ste
   assert.deepEqual(collectStepRecords(s.events)[0], { seq: 5, turnId: 't1', ts: BASE + 5000, submitted: true, steps: 2, ttftMs: [1000], decodeMs: 1000, llmMs: 3000, toolMs: 1000, complete: false, output: 30 });
 });
 
+
+test('a terminal tool call announced without an update does not block later steps', () => {
+  const s = stream();
+  s.add('turn_start', { turnId: 't1', submitted: true });
+  s.add('text', { turnId: 't1', append: true, text: 'first' });
+  s.add('tool_call', { turnId: 't1', toolCallId: 'c1' });
+  s.add('tool_call_update', { turnId: 't1', toolCallId: 'c1', status: 'completed' });
+  s.add('tool_call', { turnId: 't1', toolCallId: 'plan-review', status: 'completed' });
+  s.add('text', { turnId: 't1', append: true, text: 'second' });
+  s.add('tool_call', { turnId: 't1', toolCallId: 'c2' });
+  s.add('tool_call_update', { turnId: 't1', toolCallId: 'c2', status: 'completed' });
+  s.add('text', { turnId: 't1', append: true, text: 'third' });
+  s.add('stop', { turnId: 't1' });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 3, ttftMs: [1000, 2000, 1000], decodeMs: 3000, llmMs: 7000, toolMs: 2000, complete: true });
+});
+
+test('elicitation and manual permission waits close the step and are excluded from model and decode time; automatic permissions do not', () => {
+  const s = stream();
+  s.add('turn_start', { turnId: 't1', submitted: true });
+  s.add('text', { turnId: 't1', append: true, text: 'a' });
+  s.add('elicitation', { turnId: 't1', requestId: 'e1' });
+  s.add('elicitation_resolved', { turnId: 't1', requestId: 'e1' });
+  s.add('text', { turnId: 't1', append: true, text: 'b' });
+  s.add('permission', { turnId: 't1', requestId: 'p1' });
+  s.add('permission_resolved', { turnId: 't1', requestId: 'p1' });
+  s.add('permission', { turnId: 't1', requestId: 'auto', autoResolved: true });
+  s.add('text', { turnId: 't1', append: true, text: 'c' });
+  s.add('stop', { turnId: 't1' });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 3, ttftMs: [1000, 1000, 2000], decodeMs: 3000, llmMs: 7000, toolMs: 0, complete: true });
+});
+
+test('sequential tool calls without model output share one step, and permission wait inside a tool keeps its wall time', () => {
+  const s = stream();
+  s.add('turn_start', { turnId: 't1', submitted: true });
+  s.add('text', { turnId: 't1', append: true, text: 'start' });
+  s.add('tool_call', { turnId: 't1', toolCallId: 'c1' });
+  s.add('tool_call_update', { turnId: 't1', toolCallId: 'c1', status: 'completed' });
+  s.add('tool_call', { turnId: 't1', toolCallId: 'c2' });
+  s.add('permission', { turnId: 't1', requestId: 'p1' });
+  s.add('permission_resolved', { turnId: 't1', requestId: 'p1' });
+  s.add('tool_call_update', { turnId: 't1', toolCallId: 'c2', status: 'completed' });
+  s.add('text', { turnId: 't1', append: true, text: 'after tools' });
+  s.add('stop', { turnId: 't1' });
+  assert.deepEqual(summarizeStepTiming(s.events), { steps: 2, ttftMs: [1000, 1000], decodeMs: 2000, llmMs: 4000, toolMs: 4000, complete: true });
+});
+
 test('parallel tools hold the next step boundary until every announced call is terminal; a chunk while tools run is not a new step', () => {
   const s = stream();
   s.add('turn_start', { turnId: 't1', submitted: true });
@@ -134,7 +180,7 @@ test('ACP v2 token_usage calls supply the turn output when stop carries no usage
   broken.add('token_usage', { turnId: 'v2', usage: {} });
   broken.add('stop', { turnId: 'v2' });
   assert.equal(collectStepRecords(broken.events)[0].output, null);
-  assert.equal(STEP_SUFFIX, 'steps-v2', 'a file without the new timing fields is not read as this version');
+  assert.equal(STEP_SUFFIX, 'steps-v3', 'a file with the old step boundaries is not read as this version');
 });
 
 test('an event without a turnId is not put into any turn; a turn stopped twice takes its last stop', () => {
