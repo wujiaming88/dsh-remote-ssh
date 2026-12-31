@@ -492,7 +492,7 @@ if (!installed || !uiDeps) {
       const alert = () => dialog()?.querySelector('[role="alert"]')?.textContent || '';
       await until(dialog, Boolean, 'the dialog');
       assert.ok(dialog().classList.contains('rssh-flow-dialog'), 'the dialog carries the width set for it alone');
-      assert.ok(page.textContent.includes('.rssh-flow-dialog{width:min(720px'), 'and that width is 720px at most');
+      assert.ok(page.textContent.includes('.rssh-flow-dialog{width:min(680px'), 'and that width is 680px at most');
 
       // It opens on the connection's own directory: nothing has to be asked for before the folders can be seen.
       await until(text, value => value.includes('services') && value.includes('src'), "the connection's directory", 5000, alert);

@@ -12,7 +12,7 @@ export const messages = {
     'rssh.flow.defaultAgent': '默认 Agent', 'rssh.flow.defaultPermission': '默认权限', 'rssh.flow.defaultRuntimeHost': '默认 Runtime 主机',
     'rssh.flow.defaultPermissionAcceptEdits': 'Accept edits', 'rssh.flow.defaultPermissionPlan': 'Plan',
     'rssh.flow.createHostRuntime': '创建 Host Runtime 工作区', 'rssh.flow.createNative': '创建本机工作区',
-    'rssh.flow.nativeModeNote': '会话和工具都在本机运行；Agent 和权限在新建会话时选择。',
+    'rssh.flow.nativeModeNote': 'Agent 和权限在新建会话时选择。',
     'rssh.flow.missingLocal': '请先选择本机目录。',
     'rssh.flow.remote': '远端 SSH 工作区', 'rssh.flow.profile': '连接配置', 'rssh.flow.chooseProfile': '选择连接配置',
     'rssh.flow.noProfiles': '尚无连接配置，请先在「设置 → 炼丹炉」中新建 SSH 密钥或 Kerberos 连接。',
@@ -39,7 +39,7 @@ export const messages = {
     'rssh.flow.defaultAgent': 'Default Agent', 'rssh.flow.defaultPermission': 'Default permission', 'rssh.flow.defaultRuntimeHost': 'Default Runtime host',
     'rssh.flow.defaultPermissionAcceptEdits': 'Accept edits', 'rssh.flow.defaultPermissionPlan': 'Plan',
     'rssh.flow.createHostRuntime': 'Create Host Runtime workspace', 'rssh.flow.createNative': 'Create local workspace',
-    'rssh.flow.nativeModeNote': 'Sessions and tools run locally; choose the Agent and permissions in each new session.',
+    'rssh.flow.nativeModeNote': 'Choose the Agent and permissions in each new session.',
     'rssh.flow.missingLocal': 'Choose a local directory first.',
     'rssh.flow.remote': 'Remote SSH workspace', 'rssh.flow.profile': 'Connection profile', 'rssh.flow.chooseProfile': 'Choose a connection profile',
     'rssh.flow.noProfiles': 'No connections yet. Create an SSH key or Kerberos profile in Settings → The Crucible first.',
@@ -61,33 +61,40 @@ export const css = `
 .rssh-flow{display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5;min-width:0}
 .rssh-flow-modeSwitch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:3px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
 .rssh-flow-modeOption{display:flex;align-items:center;justify-content:center;gap:6px;appearance:none;border:0;border-radius:7px;padding:7px 8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;cursor:pointer;text-align:center;white-space:nowrap}
-.rssh-flow-modeOption:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
+.rssh-flow-modeOption:hover:not(:disabled):not([aria-pressed="true"]){color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}
 .rssh-flow-modeOption[aria-pressed="true"]{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-2);font-weight:600}
 .rssh-flow-modeOption:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .rssh-flow-modeOption:disabled{cursor:default;opacity:.6}
 .rssh-flow-localPane{display:flex;flex-direction:column;gap:14px;min-width:0}
-.rssh-flow-directory{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;padding:13px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;appearance:none}
+.rssh-flow-directory{display:flex;align-items:center;gap:12px;width:100%;box-sizing:border-box;padding:12px;border:1px dashed var(--dsw-alias-border-l2);border-radius:12px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;text-align:left;cursor:pointer;appearance:none;transition:border-color .15s ease,background .15s ease}
 .rssh-flow-directory:hover:not(:disabled){border-color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-module-platform)}
 .rssh-flow-directory:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
 .rssh-flow-directory:disabled{cursor:default;opacity:.6}
-.rssh-flow-directory[data-selected]{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-module-platform)}
-.rssh-flow-directoryIcon{display:inline-flex;flex:none;color:var(--dsw-alias-label-secondary)}
+.rssh-flow-directory[data-selected]{border-style:solid;border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+.rssh-flow-directory[data-selected]:hover:not(:disabled){border-color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-bg-module-platform)}
+.rssh-flow-directoryIcon{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;flex:none;border-radius:9px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary)}
+.rssh-flow-directory[data-selected] .rssh-flow-directoryIcon{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
 .rssh-flow-directoryText{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.rssh-flow-directoryLabel{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.rssh-flow-directoryValue{font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rssh-flow-directory:not([data-selected]) .rssh-flow-directoryValue{color:var(--dsw-alias-label-secondary)}
-.rssh-flow-directoryAction{flex:none;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-.rssh-flow-defaults{display:flex;flex-direction:column;gap:10px;padding-top:2px}
+.rssh-flow-directoryLabel{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.rssh-flow-directoryValue{font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rssh-flow-directory[data-selected] .rssh-flow-directoryValue{color:var(--dsw-alias-label-primary);font-family:var(--ds-font-family-code, ui-monospace, monospace);font-size:12px;line-height:18px}
+.rssh-flow-directoryAction{display:inline-flex;align-items:center;gap:4px;flex:none;padding:5px 9px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-size:12px;font-weight:500;line-height:18px}
+.rssh-flow-directoryAction svg{flex:none;color:var(--dsw-alias-label-tertiary)}
+.rssh-flow-defaults{display:flex;flex-direction:column;gap:10px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l1)}
 .rssh-flow-defaultsHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .rssh-flow-defaultsTitle{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .rssh-flow-defaultsGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.rssh-flow-defaults .rssh-flow-field > span:first-child{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.rssh-flow-defaults .rssh-native-input-wrap{height:38px;border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
+.rssh-flow-defaults .rssh-native-select{padding:0 30px 0 10px;font-size:13px;line-height:20px}
+.rssh-flow-defaults .rssh-native-select-chevron{right:10px}
 .rssh-flow-modeNote{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .rssh-flow-remoteFields{display:flex;flex-direction:column;gap:14px}
 .rssh-flow-field{display:flex;flex-direction:column;gap:5px}.rssh-flow-line{display:flex;align-items:center;gap:8px}.rssh-flow-line > .rssh-native-input-wrap{flex:1;min-width:0}
 .rssh-flow-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rssh-flow-select{width:100%;min-width:0}
 .rssh-flow-muted{color:var(--dsw-alias-label-secondary);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.rssh-flow-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
 .rssh-flow-warning{padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;color:var(--dsw-alias-state-warn-label);white-space:pre-wrap}
-.rssh-flow-dialog{width:min(720px,calc(100vw - 32px))}
+.rssh-flow-dialog{width:min(680px,calc(100vw - 32px))}
 .rssh-flow-browser{border:1px solid var(--dsw-alias-border-l1);border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:8px;min-height:96px}
 .rssh-flow-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:2px 4px 8px;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .rssh-flow-crumb-sep{color:var(--dsw-alias-label-tertiary);font-size:12px;padding:0 2px}
@@ -96,7 +103,7 @@ export const css = `
 .rssh-flow-folder-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rssh-flow-reading{grid-column:1/-1;padding:6px 4px}
 .rssh-flow-path{font-family:monospace;overflow-wrap:anywhere}.rssh-flow-worktree{display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-@media(max-width:500px){.rssh-flow-grid,.rssh-flow-defaultsGrid{grid-template-columns:1fr}.rssh-flow-line{align-items:stretch;flex-direction:column}.rssh-flow-modeOption{font-size:12px;padding:6px 4px}}
+@media(max-width:500px){.rssh-flow-grid,.rssh-flow-defaultsGrid{grid-template-columns:1fr}.rssh-flow-line{align-items:stretch;flex-direction:column}.rssh-flow-modeOption{font-size:12px;padding:6px 4px}.rssh-flow-directoryAction{display:none}}
 `;
 
 /** Each open owns an epoch; a closed/replaced flow can never adopt a late path. */
@@ -299,7 +306,7 @@ function OpenRemoteWorkspaceFlow(props) {
     h('span', { className: 'rssh-flow-directoryText' },
       h('span', { className: 'rssh-flow-directoryLabel' }, t('rssh.flow.localDirectory')),
       h('span', { className: 'rssh-flow-directoryValue', title: localPath || undefined }, localPath || t('rssh.flow.localDirectoryEmpty'))),
-    h('span', { className: 'rssh-flow-directoryAction' }, t(localPath ? 'rssh.flow.changeLocal' : 'rssh.flow.chooseLocal')));
+    h('span', { className: 'rssh-flow-directoryAction' }, t(localPath ? 'rssh.flow.changeLocal' : 'rssh.flow.chooseLocal'), h(NativeIcon, { name: 'chevron-right', size: 12, 'aria-hidden': true })));
   const hostRuntimeDefaults = h('div', { className: 'rssh-flow-defaults' },
     h('div', { className: 'rssh-flow-defaultsHead' },
       h('span', { className: 'rssh-flow-defaultsTitle' }, t('rssh.flow.defaults')),

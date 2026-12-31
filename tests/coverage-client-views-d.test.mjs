@@ -1216,7 +1216,8 @@ if (!installed || !uiDeps) {
       const card = dialog.querySelector('.rssh-flow-directory');
       assert.ok(card, 'the local directory card fills the middle');
       assert.match(card.textContent, /工作区目录/); assert.match(card.textContent, /尚未选择目录/); assert.match(card.textContent, /选择本机目录…/);
-      assert.equal(card.querySelectorAll('svg').length, 1, 'the card carries the folder icon');
+      assert.equal(card.querySelectorAll('svg').length, 2, 'the card carries the folder and action icons');
+      assert.ok(card.querySelector('.rssh-flow-directoryAction svg'), 'the action reads as a button');
       const defaults = dialog.querySelector('.rssh-flow-defaults');
       assert.match(defaults.textContent, /新会话默认设置/); assert.match(defaults.textContent, /可在新建会话时修改/);
       const selects = [...dialog.querySelectorAll('select')];
@@ -1232,8 +1233,8 @@ if (!installed || !uiDeps) {
       assert.equal(modes[2].getAttribute('aria-pressed'), 'true');
       assert.equal(dialog.querySelector('.rssh-flow-defaults'), null, 'local DSH has no Host Runtime defaults');
       assert.equal(dialog.querySelectorAll('select').length, 0);
-      assert.match(dialog.querySelector('.rssh-flow-modeNote').textContent, /会话和工具都在本机运行/);
-      assert.match(dialog.querySelector('.rssh-flow-modeNote').textContent, /Agent 和权限在新建会话时选择/);
+      assert.equal(dialog.querySelector('.rssh-flow-modeNote').textContent, 'Agent 和权限在新建会话时选择。');
+      assert.doesNotMatch(dialog.querySelector('.rssh-flow-modeNote').textContent, /会话和工具都在本机运行/);
       assert.ok(dialog.querySelector('.rssh-flow-directory'), 'the same local directory card remains');
       assert.equal(page.button('创建本机工作区').disabled, true, 'the local workspace cannot be created before a directory is chosen');
       await clickOn(modes[1]);
