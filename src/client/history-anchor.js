@@ -9,7 +9,7 @@ const validRange = range => range && key(range.generation) && textType(range.typ
 // ranges: [{generation: string, firstSeq: number, lastSeq: number,
 //           type: 'assistant' | 'thought'}]. Both bounds are observed event seqs.
 export function historyAnchorAttributes(entry) {
-  const items = entry?.kind === 'process' ? list(entry.items) : entry?.item ? [entry.item] : [];
+  const items = entry?.kind === 'process' || entry?.kind === 'plans' ? list(entry.items) : entry?.item ? [entry.item] : [];
   const members = [...new Set(items.map(item => item?.key).filter(key))];
   const ranges = items.flatMap(item => {
     const range = { generation: item?.generation, firstSeq: item?.seq, lastSeq: item?.lastSeq, type: item?.type };

@@ -58,6 +58,8 @@ if (!installed || !uiDeps) {
   // `act` comes from React itself (DSH 0.3.0 runs React 19, under which react-dom/test-utils is deprecated; React 18.3 exports it too).
   const { act } = await import('react');
   const cards = await import('../src/client/cards.js');
+  const { PlanPreviewSidebar } = await import('../src/client/plan-preview-sidebar.js');
+  const { syncPlanPreviews, installPlanPreviewOpener, planPreviewKey } = await import('../src/client/plan-preview.js');
   const { h, locale } = await import('../src/client/shared.js');
   const { acpBlockLabels, acpItemId } = await import('../src/client/presentation.js');
 
@@ -361,7 +363,7 @@ if (!installed || !uiDeps) {
     const children = $('.rssh-flow-children', view.container);
     assert.equal(children.childElementCount, 16, 'every type of nested item draws its card; a thought and a text message each bring their raw-details disclosure beside them');
     const titles = [...texts('.rssh-flow-title', children), ...texts('.rssh-native-tool-title', children)];
-    for (const title of ['Read a.ts', 'Sub', t('acp.state'), t('acp.plan'), t('acp.sessionMessage'), t('acp.terminalEvent'), t('acp.nativeEventFallback'), t('acp.compactionDone')]) assert.ok(titles.includes(title), 'a nested ' + title);
+    for (const title of ['Read a.ts', 'Sub', t('acp.state'), t('plan.title'), t('acp.sessionMessage'), t('acp.terminalEvent'), t('acp.nativeEventFallback'), t('acp.compactionDone')]) assert.ok(titles.includes(title), 'a nested ' + title);
     assert.equal(texts('.rssh-flow-raw summary', children).filter(text => text === t('acp.sourceFallback')).length, 1, 'only the item that lost its source says so');
     assert.equal(textContent('summary', $('.rssh-tool-flow', children).nextElementSibling), t('acp.sourceFallback'), 'and that is the first item');
     assert.equal(textContent('.rssh-thought-title', children), t('acp.thought')); assert.ok($('.rssh-thought', children).hasAttribute('data-running'), 'the last thought of a running turn is streaming');
@@ -537,31 +539,69 @@ if (!installed || !uiDeps) {
 
   // ---- plan, receipts, questions, permissions -------------------------------------------------------------------
 
-  test('a plan shows the step in progress in its header and every step with its state; a settled or removed plan counts what was done', async () => {
-    const item = { type: 'plan', key: 'p', entries: [{ id: 1, status: 'completed', content: 'Read' }, { id: 2, status: 'in_progress', content: 'Write' }, { id: 3, status: 'pending', content: 'Check' }] };
-    const view = await mount(h(cards.AcpPlanCard, { ...item, t, labels }));
+  test('a plan card shows progress and the active step; its checklist expands with statuses, priority and cancellation', async () => {
+    const scope = JSON.stringify(['root', 'turn']);
+    const item = { type: 'plan', key: 'p', sessionId: 'root', turnId: 'turn', planId: 'p1', planType: 'items',
+      entries: [{ status: 'completed', content: 'Read' }, { status: 'in_progress', content: 'Write', priority: 'high' },
+        { status: 'pending', content: 'Check' }, { status: 'cancelled', content: 'Skip' }] };
+    const view = await mount(h(cards.AcpPlanCard, { item, t, labels, turns: { [scope]: { status: 'running' } }, running: true }));
     let card = section(view);
-    assert.equal(textContent('.rssh-flow-title', card), t('acp.plan')); assert.equal(summarised(card), 'Write');
+    assert.equal(textContent('.rssh-flow-title', card), t('plan.title'));
+    assert.equal(summarised(card), '1/4 · 1 项已取消 · 正在执行：Write');
     assert.ok(card.hasAttribute('data-running')); assert.equal(announced(card), t('acp.running'));
     await open(view);
     card = section(view);
-    const states = () => $$('.rssh-flow-plan-row', card).map(row => row.firstElementChild.getAttribute('data-state'));
-    assert.deepEqual(states(), ['done', 'ongoing', 'idle']);
-    assert.deepEqual(texts('.rssh-flow-plan-row span', card).filter(text => text), ['Read', 'Write', 'Check']);
-    for (const [ended, status] of [['settled', t('flow.ended')], ['removed', '']]) {
-      await view.rerender(h(cards.AcpPlanCard, { ...item, [ended]: true, t, labels }));
-      card = section(view);
-      assert.equal(summarised(card), '1/3', ended + ': what is done, of all there is'); assert.equal(card.hasAttribute('data-running'), false);
-      assert.equal(announced(card), status, ended + ': ' + (status ? 'a plan that ran its course is said to have ended' : 'a plan taken away is not said to have ended'));
-      assert.deepEqual(states(), ['done', 'idle', 'idle'], ended + ': nothing is in progress any more');
-    }
-    await view.rerender(h(cards.AcpPlanCard, { type: 'plan', key: 'p', content: 'Nothing planned', t, labels }));
+    assert.deepEqual($$('.rssh-plan-entry', card).map(row => row.getAttribute('data-status')), ['completed', 'in_progress', 'pending', 'cancelled']);
+    assert.deepEqual($$('.rssh-plan-entry [data-state]', card).map(node => node.getAttribute('data-state')), ['done', 'ongoing', 'idle', 'idle']);
+    assert.ok($$('.rssh-plan-entry', card)[1].querySelector('.rssh-plan-priority'), 'high priority is marked');
+    assert.deepEqual(texts('.rssh-plan-entry-content', card), ['Read', 'Write', 'Check', 'Skip']);
+    await view.rerender(h(cards.AcpPlanCard, { item, t, labels, turns: { [scope]: { status: 'completed' } }, running: false }));
     card = section(view);
-    assert.equal(summarised(card), 'Nothing planned'); assert.equal(announced(card), '');
-    // The item\u2019s key is the element\u2019s key here, as the dispatcher sets it: kept the same, the card is not remounted.
-    await view.rerender(h(cards.AcpPlanCard, { type: 'plan', key: 'p', entries: [{ status: 'in_progress', content: 'Only' }], content: 'x', t, labels }));
-    card = section(view);
-    assert.equal(summarised(card), 'Only', 'without an item, the plan is what the caller passed'); assert.deepEqual(states(), ['ongoing']);
+    assert.equal(summarised(card), '1/4 · 1 项已取消 · 本轮已结束');
+    assert.equal(card.hasAttribute('data-running'), false); assert.equal(announced(card), '');
+    assert.deepEqual($$('.rssh-plan-entry [data-state]', card).map(node => node.getAttribute('data-state')), ['done', 'idle', 'idle', 'idle']);
+    await view.rerender(h(cards.AcpPlanCard, { item: { ...item, planType: 'markdown', content: '# Refactor plan\n\nSteps', entries: undefined }, t, labels, running: false }));
+    card = $('.rssh-plan-card', view.container);
+    assert.equal(textContent('.rssh-plan-title', card), 'Refactor plan');
+    assert.equal(textContent('.rssh-plan-subtitle', card), t('plan.markdown'));
+    assert.equal(textContent('.rssh-plan-view', card), t('plan.view'));
+    await view.rerender(h(cards.AcpPlanCard, { item: { ...item, entries: [] }, t, labels }));
+    assert.equal(section(view), null, 'an empty plan is not drawn');
+    await view.unmount();
+  });
+
+  test('the plan preview follows live updates, switches to items, reports removal and file-open failure', async ctx => {
+    const plan = { type: 'plan', key: 'p', sessionId: 'root', turnId: 'turn', planId: 'p1', planType: 'markdown', content: '# Plan\n\nBody', path: '/remote/PLAN.md' };
+    const key = planPreviewKey(plan);
+    syncPlanPreviews([plan]);
+    const opened = [];
+    const dispose = installPlanPreviewOpener((previewKey, item) => opened.push([previewKey, item.planId]));
+    ctx.after(dispose);
+    const view = await mount(h(PlanPreviewSidebar, { t, labels, useTabInfo: () => ({ tab: { navigation: { params: { previewKey: key } } } }), openPlanFile: async () => false }));
+    let preview = $('.rssh-plan-preview', view.container);
+    assert.equal(textContent('.rssh-plan-preview-title', preview), 'Plan');
+    assert.match(textContent('.rssh-plan-preview-body', preview), /Body/);
+    await act(async () => { syncPlanPreviews([{ ...plan, content: '# Plan\n\nUpdated' }]); });
+    preview = $('.rssh-plan-preview', view.container);
+    assert.match(textContent('.rssh-plan-preview-body', preview), /Updated/, 'an open preview follows the plan update');
+    await act(async () => { syncPlanPreviews([{ ...plan, planType: 'items', content: undefined, entries: [{ content: 'Done', status: 'completed' }, { content: 'Step', status: 'in_progress' }, { content: 'Next', status: 'pending' }] }]); });
+    assert.equal(texts('.rssh-plan-preview-entry-content', preview).join('|'), 'Done|Step|Next', 'a type switch replaces the preview content');
+    await click($('.rssh-plan-preview-openFile', preview));
+    await act(async () => {});
+    assert.equal(textContent('.rssh-plan-preview-error', preview), t('plan.openFileFailed'));
+    await view.rerender(h(PlanPreviewSidebar, { t, labels, useTabInfo: () => ({ tab: { navigation: { params: { previewKey: key } } } }), openPlanFile: async () => { throw new Error('boom'); } }));
+    await click($('.rssh-plan-preview-openFile', preview));
+    await act(async () => {});
+    assert.equal(textContent('.rssh-plan-preview-error', preview), t('plan.openFileFailed'), 'a rejected file open is reported');
+    await act(async () => { syncPlanPreviews([{ ...plan, removed: true }]); });
+    assert.equal(textContent('.rssh-plan-preview-removed', preview), t('plan.previewRemoved'));
+    await view.rerender(h(PlanPreviewSidebar, { t, labels, useTabInfo: () => ({ tab: { navigation: { params: { previewKey: 'missing' } } } }) }));
+    assert.equal(textContent('.rssh-plan-preview-empty', view.container), t('plan.previewUnavailable'));
+    const markdown = { type: 'plan', key: 'm', sessionId: 'root', turnId: 'turn', planId: 'm1', planType: 'markdown', content: '# Doc' };
+    const cardView = await mount(h(cards.AcpPlanCard, { item: markdown, t, labels, running: false }));
+    await click($('.rssh-plan-markdown-open', cardView.container));
+    assert.deepEqual(opened.at(-1), [planPreviewKey(markdown), 'm1'], 'the Markdown card asks the sidebar to open its preview');
+    await cardView.unmount();
     await view.unmount();
   });
 

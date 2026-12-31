@@ -28,7 +28,7 @@ test('owned attributes contain item keys and factual text bounds, never transcri
 });
 
 test('process attributes include all normal member keys but ranges only for factual text', () => {
-  const entry = entries([event(2, { type: 'thought' }), event(3, { type: 'thought' }), event(4, { type: 'tool_call', toolCallId: 'tool' }), event(5, { type: 'plan' })])[0];
+  const entry = entries([event(2, { type: 'thought' }), event(3, { type: 'thought' }), event(4, { type: 'tool_call', toolCallId: 'tool' }), event(5, { type: 'compaction', compactionId: 'c' })])[0];
   assert.equal(entry.kind, 'process');
   assert.equal(entry.key, 'process:["root","turn"]:item:g:2');
   assert.deepEqual(historyAnchorAttributes(entry), {
@@ -80,7 +80,7 @@ test('stable process keys use top offsets only for unchanged versioned membershi
   for (const nextEvents of [
     [...events, event(9, { type: 'thought' })],
     [...events, event(9, { type: 'tool_call_update', toolCallId: 'tool', output: 'new' })],
-    [event(2, { type: 'plan' }), events[1]],
+    [event(2, { type: 'compaction', compactionId: 'c' }), events[1]],
   ]) {
     const changed = measure(entries(nextEvents, beforeEntries)[0], 40, 900);
     assert.equal(changed.key, before.key);
@@ -104,7 +104,7 @@ test('stable process prepend yields to a separate unchanged event anchor before 
 });
 
 test('process first item shifting preserves a surviving member using group bottoms', () => {
-  const events = [event(2, { type: 'thought' }), event(8, { type: 'tool_call', toolCallId: 'tool' }), event(9, { type: 'plan' })];
+  const events = [event(2, { type: 'thought' }), event(8, { type: 'tool_call', toolCallId: 'tool' }), event(9, { type: 'compaction', compactionId: 'c' })];
   const beforeEntries = entries(events.slice(1));
   const before = measure(beforeEntries[0], -25, 100);
   const after = measure(entries(events, beforeEntries)[0], -25, 270);
@@ -259,7 +259,7 @@ test('both real transcript wrapper props spread owned metadata without changing 
     for (const value of Object.values(node)) if (Array.isArray(value)) value.forEach(visit); else if (value && typeof value === 'object') visit(value);
   };
   visit(ast);
-  assert.equal(wrappers.length, 2);
+  assert.equal(wrappers.length, 3);
   for (const props of wrappers) {
     const anchor = props.find(prop => prop.key?.value === 'data-transcript-anchor');
     assert.equal(source.slice(anchor.value.start, anchor.value.end), 'entry.key');

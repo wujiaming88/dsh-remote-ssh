@@ -43,9 +43,9 @@ export function settledTurnSummaries(entries,turns,rootSessionId) {
     // Anchor the summary to process or reply content, not to a status item: a
     // Session-level state can arrive after the user input but is not the Turn's
     // first visible work. Keep a status-only Turn anchored to that status.
-    const owner=group.entries.find(entry=>entry.kind!=='item'||!['user','state'].includes(entry.item?.type))
-      ||group.entries.find(entry=>entry.kind!=='item'||entry.item?.type!=='user');
-    const fallback=group.entries.at(-1);
+    const owner=group.entries.find(entry=>entry.kind!=='plans'&&(entry.kind!=='item'||!['user','state'].includes(entry.item?.type)))
+      ||group.entries.find(entry=>entry.kind!=='plans'&&(entry.kind!=='item'||entry.item?.type!=='user'));
+    const fallback=group.entries.filter(entry=>entry.kind!=='plans').at(-1)||group.entries.at(-1);
     let seenProcess=false,interleaved=false;
     for(const entry of group.entries){
       if(entry.kind==='process'){seenProcess=true;continue;}

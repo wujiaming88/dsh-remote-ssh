@@ -7,7 +7,8 @@ import {ownedDisclosure as Disclosure,FlowIcon,requestReadingIntent,RunningText}
 import {settledTurnSummaries,settledTurnPresentation,processFocusProtection,processRunOpen,turnEndBadge} from './turn-summary-model.js';
 import {NativeTurnSummary} from './turn-summary-view.js';
 import {AcpQuestionAnswerBubble} from './question-answer.js';
-import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
+import {AcpToolCard,AcpSubagentCard,AcpPlanCard,AcpPlanStack,AcpStateCard,AcpSessionMessageCard,AcpTerminalEventCard,AcpNativeEventCard,AcpCompactionCard,AcpNoticeCard,AcpSourceFallback,AcpInteractionReceipt} from './cards.js';
+import {syncPlanPreviews} from './plan-preview.js';
 import {AcpThought} from './thought.js';
 import {thoughtIsStreaming} from './thought-model.js';
 import {historyAnchorAttributes} from './history-anchor.js';
@@ -128,6 +129,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
   // of a reply that are ways to a file (src/client/path-mentions.js): never a path that merely ends like one, nor one in a guessed folder.
   const reported=React.useMemo(()=>reportedToolPaths(items),[items]);
   const entries=useTranscriptEntries(top,turns,finalResponses);
+  React.useEffect(()=>{syncPlanPreviews(items);},[items]);
   const latestUser=entries.findLast(entry=>entry.item?.type==='user')?.item;
   // The reply that closes the last Turn, when the transcript ends with it: under it the row of actions is always in reach, as the app's is
   // (TurnTailNodeView.tsx:36-42,62 `endsWithResponse`); under every earlier reply the row waits for hover or focus.
@@ -208,6 +210,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
   // The parent already supplies a disclosure; do not add another process shell.
   function renderNested(children,ancestors) {
     return h(NestedTranscriptEntries,{children:children.filter(item=>!acpRootReply(item)),turns,ancestors,finalResponses,renderEntry(entry,ancestors){
+      if(entry.kind==='plans')return h(AcpPlanStack,{key:entry.key,plans:entry.items,t,labels,turns,running,childMap:built.map,fallbacks:built.fallbacks,renderNested});
       return entry.kind==='process'?h('div',{key:entry.key,className:'rssh-process-rows'},entry.items.map(item=>render(item,entry.responses.get(item.key),ancestors))):render(entry.item,entry,ancestors);
     }});
   }
@@ -292,6 +295,8 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
     if(turns[entry.scope]?.initiator==='agent')agentTurnLeads.add(entry.key);
   }
   return entries.map(entry=>{
+    if(entry.kind==='plans')return h('div',{key:entry.key,className:'rssh-transcript-item rssh-plan-item','data-transcript-anchor':entry.key,...historyAnchorAttributes(entry),'data-flow-kind':'plans'},
+      h(AcpPlanStack,{plans:entry.items,t,labels,turns,running,childMap:built.map,fallbacks:built.fallbacks,renderNested}));
     const turnSummary=renderTurnSummary(entry),turnData=turnSummaries.get(entry.scope);
     const agentTurnStart=agentTurnLeads.has(entry.key)?h(AgentTurnStart,{key:'agent-turn-start',turn:turns[entry.scope],t}):null;
     const lead=summary=>agentTurnStart?h(React.Fragment,null,agentTurnStart,summary):summary;

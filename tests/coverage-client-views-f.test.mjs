@@ -425,6 +425,30 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('a plan is drawn as a Turn-level stack above the process, updates in place and disappears on removal', async () => {
+    const plan = (entries, extra = {}) => item('plan', 'p', { seq: 2, planId: 'p1', planType: 'items', entries, ...extra });
+    const page = await openTranscript({ items: [question(), plan([{ content: 'Read', status: 'completed' }, { content: 'Write', status: 'in_progress' }])], turns: running, running: true });
+    try {
+      assert.equal(groupsOf(page).length, 0, 'a plan is not a process group');
+      const stack = page.container.querySelector('.rssh-plan-item .rssh-plan-stack');
+      assert.ok(stack, 'the plan stack is in the transcript');
+      let card = stack.querySelector('.rssh-plan-card');
+      assert.equal(card.querySelector('.rssh-flow-title').textContent, t('plan.title'));
+      assert.equal(card.querySelector('.rssh-flow-summary').textContent, '1/2 · 正在执行：Write');
+      const user = page.container.querySelector('[data-flow-kind="user"]');
+      assert.ok(user.compareDocumentPosition(stack) & Node.DOCUMENT_POSITION_FOLLOWING, 'the plan sits after the user message');
+      await clickOn(card.querySelector('.rssh-flow-toggle')); await settle();
+      assert.equal(card.querySelectorAll('.rssh-plan-entry').length, 2);
+      await page.rerender(Transcript, transcriptProps([question(), plan([{ content: 'Read', status: 'completed' }, { content: 'Write', status: 'completed' }], { lastSeq: 3 })], running, true)); await settle();
+      assert.equal(page.container.querySelectorAll('.rssh-plan-card').length, 1, 'an update changes the same card');
+      assert.equal(page.container.querySelector('.rssh-flow-summary').textContent, '2/2 已完成');
+      await page.rerender(Transcript, transcriptProps([question(), doneTool('k1', 3), plan([{ content: 'Read', status: 'completed' }])], running, true)); await settle();
+      assert.equal(groupsOf(page).length, 1, 'the plan does not split the process run');
+      await page.rerender(Transcript, transcriptProps([question(), plan([{ content: 'Read', status: 'completed' }], { removed: true })], running, true)); await settle();
+      assert.equal(page.container.querySelector('.rssh-plan-item'), null, 'a removed plan is no longer drawn');
+    } finally { await page.unmount(); }
+  });
+
   test('a group follows only what the person chose while its turn runs: opened, it stays open and follows its new rows until they leave the foot; closed, it stays closed', async () => {
     const page = await openTranscript({ items: [question(), thought('t1', 2), liveTool('k1', 3)], turns: running, running: true });
     try {

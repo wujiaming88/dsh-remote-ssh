@@ -81,12 +81,12 @@ test('completion changes final-copy metadata without moving assistant or process
 test('process groups contain only contiguous process items from one scope',()=>{
   const thought=(key,seq,sessionId='s',turnId='one')=>({type:'thought',key,seq,sessionId,turnId,text:key});
   const tool=(key,seq,sessionId='s',turnId='one')=>({type:'tool',key,seq,tool:{sessionId,turnId}});
-  const plan={type:'plan',key:'plan',seq:5,sessionId:'s',turnId:'one',entries:[]};
-  const items=[thought('thought-a',2),tool('tool-a',3),message('intermediate',4),plan,
+  const agent={type:'subagent',key:'agent',seq:5,sessionId:'s',turnId:'one',subagent:{sessionId:'s',turnId:'one'}};
+  const items=[thought('thought-a',2),tool('tool-a',3),message('intermediate',4),agent,
     thought('thought-b',6,'s','two'),tool('tool-b',7,'s','two'),message('final',8,{turnId:'two'})];
   const entries=transcriptEntries(items,{turns:{}});
   assert.deepEqual(entries.map(entry=>entry.kind==='process'?entry.items.map(item=>item.key):entry.key),
-    [['thought-a','tool-a'],'intermediate',['plan'],['thought-b','tool-b'],'final']);
+    [['thought-a','tool-a'],'intermediate',['agent'],['thought-b','tool-b'],'final']);
   assert.deepEqual(entries.flatMap(entry=>entry.items||[entry.item]),items);
   assert.ok(entries.filter(entry=>entry.kind==='process').every(entry=>entry.items.every(item=>item.type!=='assistant')));
 });
