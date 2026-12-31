@@ -1194,6 +1194,36 @@ if (!installed || !uiDeps) {
       assert.equal(asked('createRemoteWorkspace').length, 1, 'nor by submitting the form');
     } finally { await page.unmount(); }
   });
+  test('the add workspace dialog offers three modes, explains the selected one, and keeps one primary action in the footer', async () => {
+    answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', remoteRoot: '~' }] });
+    answer('listDir', { ok: true, path: '~', entries: [] });
+    const page = await openFlow();
+    try {
+      await act(async () => { await sleep(5); });
+      const dialog = page.dialog();
+      const modes = [...dialog.querySelectorAll('.rssh-flow-modeOption')];
+      assert.deepEqual(modes.map(button => button.textContent), ['远端 SSH', 'Host Runtime', '本机 DSH']);
+      assert.ok(modes.every(button => button.querySelector('svg')), 'each mode has its own icon');
+      assert.deepEqual(modes.map(button => button.getAttribute('aria-pressed')), ['true', 'false', 'false']);
+      assert.match(dialog.querySelector('.rssh-flow-modeDescription').textContent, /Agent 在远端运行/);
+      assert.equal(page.button('选择本机目录…'), undefined, 'the remote form does not mix in the local-only picker');
+      assert.ok(dialog.querySelector('.rssh-native-modal-footer .rssh-native-button-primary'), 'the primary action lives in the footer');
+      assert.ok(page.button('创建远端工作区'));
+      await clickOn(modes[1]);
+      assert.equal(modes[1].getAttribute('aria-pressed'), 'true');
+      assert.match(dialog.querySelector('.rssh-flow-modeDescription').textContent, /文件与命令通过本机 DSH 执行/);
+      assert.deepEqual([...dialog.querySelectorAll('.rssh-flow-facts li')].map(row => row.textContent), ['工作区目录本机目录（创建时选择）', '可选 Agent远端 Claude Code / Codex', '工具执行本机 DSH']);
+      assert.equal(dialog.querySelector('select'), null);
+      assert.equal(page.button('创建远端工作区'), undefined);
+      assert.ok(page.button('选择本机目录并创建'));
+      await clickOn(modes[2]);
+      assert.equal(modes[2].getAttribute('aria-pressed'), 'true');
+      assert.match(dialog.querySelector('.rssh-flow-modeDescription').textContent, /会话和工具都在本机运行/);
+      assert.match(dialog.querySelector('.rssh-flow-modeNote').textContent, /不会连接 SSH/);
+      assert.equal(dialog.querySelector('select'), null);
+      assert.ok(page.button('选择本机目录…'));
+    } finally { await page.unmount(); }
+  });
   test('a worktree is created from the branch named, a branch git could not create is refused before anything is sent, and a worktree created but not registered is said with what was kept', async () => {
     answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', remoteRoot: '~' }] }); answer('listDir', args => listing(args.path === '~' ? '/home/me' : args.path, []));
     const page = await openFlow();
@@ -1240,21 +1270,23 @@ if (!installed || !uiDeps) {
       assert.deepEqual(asked('listDir').length, 1, 'so nothing was');
       // The system\'s own dialog picks a directory of this machine.
       answer('directoryPicker', { ok: true, path: null });
+      await clickOn(listed.button('本机 DSH'));
       await clickOn(listed.button('选择本机目录…')); await act(async () => { await sleep(5); });
       assert.deepEqual(listed.cancelled, [true], 'a picker closed without a choice cancels the dialog');
     } finally { await page.unmount(); }
     const picked = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: { ok: true, path: '/local/chosen' } });
-    try { await clickOn(picked.button('选择本机目录…')); await act(async () => { await sleep(5); }); assert.deepEqual(picked.picked, ['/local/chosen'], 'the chosen directory is given to the page'); } finally { await picked.unmount(); }
+    try { await clickOn(picked.button('本机 DSH')); await clickOn(picked.button('选择本机目录…')); await act(async () => { await sleep(5); }); assert.deepEqual(picked.picked, ['/local/chosen'], 'the chosen directory is given to the page'); } finally { await picked.unmount(); }
     const missing = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: { ok: true, path: 42 } });
-    try { await clickOn(missing.button('选择本机目录…')); await act(async () => { await sleep(5); }); assert.deepEqual(missing.errors, ['Host 未返回可供 DSH 采用的工作区路径。已创建的文件保持不变。'], 'an answer without a path is reported, not guessed'); } finally { await missing.unmount(); }
+    try { await clickOn(missing.button('本机 DSH')); await clickOn(missing.button('选择本机目录…')); await act(async () => { await sleep(5); }); assert.deepEqual(missing.errors, ['Host 未返回可供 DSH 采用的工作区路径。已创建的文件保持不变。'], 'an answer without a path is reported, not guessed'); } finally { await missing.unmount(); }
     const unsupported = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: { ok: false, error: { code: 'directory_picker_unavailable', message: 'no picker' } } });
     try {
+      await clickOn(unsupported.button('本机 DSH'));
       await clickOn(unsupported.button('选择本机目录…')); await act(async () => { await sleep(5); });
       assert.equal(unsupported.alert(), '当前 DSH 未提供原生目录选择器。请检查本机目录选择器的配置；不会替换成本机文件浏览器。', 'a missing picker is named as such');
       assert.ok(unsupported.dialog(), 'and the dialog stays, as the remote choice is still available');
     } finally { await unsupported.unmount(); }
     const thrown = await openFlow({ busy: true }, { listProfiles: () => { throw new Error('offline'); } });
-    try { await act(async () => { await sleep(5); }); assert.ok(thrown.dialog().querySelector('.rssh-flow-error').textContent.startsWith('offline'), 'a request that fails outright is said'); assert.equal(thrown.button('创建远端工作区').disabled, true, 'and while the page is busy nothing is created'); } finally { await thrown.unmount(); }
+    try { await act(async () => { await sleep(5); }); assert.ok(thrown.dialog().querySelector('.rssh-flow-error').textContent.startsWith('offline'), 'a request that fails outright is said'); assert.equal(thrown.button('创建远端工作区').disabled, true, 'and while the page is busy nothing is created'); assert.ok([...thrown.dialog().querySelectorAll('.rssh-flow-modeOption')].every(button => button.disabled), 'the mode choice is held as well'); } finally { await thrown.unmount(); }
   });
   test('an answer that comes back after the dialog was closed changes nothing, and a workspace without a path for DSH is not adopted', async () => {
     let finish = () => {};
@@ -1288,11 +1320,13 @@ if (!installed || !uiDeps) {
     const page = await openFlow({ openWorkspace: id => opened.push(id) });
     try {
       await act(async () => { await sleep(5); });
-      await clickOn(page.button('本机 DSH 工作区 + 远端 Runtime'));
+      await clickOn(page.button('Host Runtime'));
       assert.equal(page.dialog().querySelector('select'), null, 'no remote connection is needed for the local mode');
-      assert.ok(page.text().includes('工具在本机 DSH 执行'));
+      assert.match(page.text(), /文件与命令通过本机 DSH 执行/);
+      assert.match(page.text(), /远端 Claude Code \/ Codex/);
+      assert.match(page.text(), /工具执行/);
       assert.equal(page.button('创建远端工作区'), undefined, 'the remote submit button is not offered');
-      await clickOn(page.button('选择本机目录并创建远端 Runtime 工作区')); await act(async () => { await sleep(5); });
+      await clickOn(page.button('选择本机目录并创建')); await act(async () => { await sleep(5); });
       assert.deepEqual(asked('directoryPicker'), [{ action: 'pick' }]);
       assert.deepEqual(asked('createHostRuntimeWorkspace'), [{ path: '/local/project' }]);
       assert.deepEqual(opened, ['native-1'], 'the new DSH workspace is opened');
@@ -1304,8 +1338,8 @@ if (!installed || !uiDeps) {
     const cancelled = await openFlow();
     try {
       await act(async () => { await sleep(5); });
-      await clickOn(cancelled.button('本机 DSH 工作区 + 远端 Runtime'));
-      await clickOn(cancelled.button('选择本机目录并创建远端 Runtime 工作区')); await act(async () => { await sleep(5); });
+      await clickOn(cancelled.button('Host Runtime'));
+      await clickOn(cancelled.button('选择本机目录并创建')); await act(async () => { await sleep(5); });
       assert.equal(asked('createHostRuntimeWorkspace').length, createdBeforeCancel, 'a cancelled picker creates nothing');
       assert.deepEqual(cancelled.cancelled, [true]);
     } finally { await cancelled.unmount(); }
@@ -1314,8 +1348,8 @@ if (!installed || !uiDeps) {
     const refused = await openFlow();
     try {
       await act(async () => { await sleep(5); });
-      await clickOn(refused.button('本机 DSH 工作区 + 远端 Runtime'));
-      await clickOn(refused.button('选择本机目录并创建远端 Runtime 工作区')); await act(async () => { await sleep(5); });
+      await clickOn(refused.button('Host Runtime'));
+      await clickOn(refused.button('选择本机目录并创建')); await act(async () => { await sleep(5); });
       assert.equal(refused.alert(), 'not a directory');
       assert.deepEqual(refused.changed, []); assert.deepEqual(refused.cancelled, []);
     } finally { await refused.unmount(); }

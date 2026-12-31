@@ -32,6 +32,20 @@ const dotState = (tree) => nodes(tree, node => node.type === ui.StateDot)[0]?.pr
 const renderHeader = (props, context = newHooks()) => ({context, tree: mount(ConversationHeader, {title: 'A remote conversation', sessionId: 's1', ...props}, context),
   render: next => mount(ConversationHeader, {title: 'A remote conversation', sessionId: 's1', ...next}, context)});
 
+test('the header marks Host Runtime and remote conversations with their own mode icon', () => {
+  const host = renderHeader({ mode: 'host-runtime' }).tree;
+  const hostMode = labelled(host, 'rssh-conversation-mode');
+  assert.equal(hostMode.props['aria-label'], 'Host Runtime');
+  assert.equal(hostMode.props.title, 'Host Runtime');
+  assert.equal(nodes(hostMode, node => node.props?.name === 'sparkle').length, 1, 'Host Runtime uses the runtime icon');
+  const remote = renderHeader({ mode: 'remote' }).tree;
+  const remoteMode = labelled(remote, 'rssh-conversation-mode');
+  assert.equal(remoteMode.props['aria-label'], '远端 SSH');
+  assert.equal(remoteMode.props.title, '远端 SSH');
+  assert.equal(nodes(remoteMode, node => node.props?.name === 'external-link').length, 1, 'remote SSH uses the remote-link icon');
+  assert.equal(labelled(renderHeader({ mode: undefined }).tree, 'rssh-conversation-mode'), undefined, 'a conversation with no mode yet has no icon');
+});
+
 test('the latest state item of the Session and its running background sub-agents make the rows, deduplicated by their reported identifiers', () => {
   const items = [
     {type: 'text', text: 'an answer'},

@@ -149,7 +149,8 @@ export function apply(ctx) {
     getSnapshot: () => workspaceModes.version,
     notify: () => { workspaceModes.version++; for (const listener of [...workspaceModes.listeners]) listener(); },
   };
-  installWorkspaceEdit(ctx, { modeFor: workspaceId => workspaceModeFor(catalog, workspaceId), modeStore: workspaceModes });
+  const workspaceFor = workspaceId => catalog.find(workspace => workspace.shellWorkspaceId === workspaceId);
+  installWorkspaceEdit(ctx, { modeFor: workspaceId => workspaceModeFor(catalog, workspaceId), modeStore: workspaceModes, workspaceFor });
   const trackSessionView=sessionId=>watchSessionCompletion(sessionStatuses,sessionId,{canView:()=>
     ctx.uiSession.adapter.current.getSnapshot().key===sessionId&&ctx.layout.panelInfo.getSnapshot().activePanelId===null
     &&router?.getSnapshot().sessionId===sessionId&&router?.getSnapshot().phase==='remote'});

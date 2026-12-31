@@ -60,19 +60,20 @@ if (!installed || !uiDeps) {
       set(next) { value = next; for (const listener of [...listeners]) listener(); },
     };
   }
-  function fixture({ save } = {}) {
+  function fixture({ save, updateTitle } = {}) {
     const request = createStore('w-host');
     const environments = createStore([{ environmentId: 'env-1', resources: [{ kind: 'dir', path: '/Users/alice/project' }, { kind: 'dir', path: '/Users/alice/other' }] }]);
     const hostInfo = createStore({ home: '/Users/alice' });
     const unavailable = createStore(new Set());
     const directoryFlow = createStore(true);
     const workspaces = createStore({ items: [
-      { workspaceId: 'w-host', defaultEnvironmentId: 'env-1', title: 'project · Host Runtime', path: '/Users/alice/project' },
-      { workspaceId: 'w-remote', defaultEnvironmentId: 'env-2', title: 'remote', path: '/Users/alice/remote' },
+      { workspaceId: 'w-host', defaultEnvironmentId: 'env-1', title: '✦ project', path: '/Users/alice/project' },
+      { workspaceId: 'w-remote', defaultEnvironmentId: 'env-2', title: '↗ remote', path: '/Users/alice/remote' },
       { workspaceId: 'w-native', defaultEnvironmentId: 'env-3', title: 'native', path: '/Users/alice/native' },
     ] });
     const modes = { 'w-host': 'host-runtime', 'w-remote': 'remote', 'w-native': 'native' };
-    const calls = { save: [], settle: 0, check: [], factories: [] };
+    const calls = { save: [], titles: [], settle: 0, check: [], factories: [] };
+    const records = { 'w-host': { id: 'plugin-host', shellWorkspaceId: 'w-host' }, 'w-remote': { id: 'plugin-remote', shellWorkspaceId: 'w-remote' } };
     const native = {
       hooks: { editProjectRequest: request, environments, hostInfo, unavailableDirectories: unavailable, directoryFlow },
       saveProject: async (project, change) => { calls.save.push([project, change]); if (save) return save(project, change); },
@@ -81,6 +82,7 @@ if (!installed || !uiDeps) {
     };
     const props = {
       native, workspaces, modeStore: createStore(0), modeFor: id => modes[id] || 'native',
+      workspaceFor: id => records[id], updateTitle: async (id, title) => { calls.titles.push([id, title]); if (updateTitle) return updateTitle(id, title); },
       useRemoteAccess: () => true,
       renderFactorySlot: (name, owner, options) => { calls.factories.push({ name, owner, options }); return h('div', { 'data-directory-flow': name }); },
     };
@@ -121,7 +123,8 @@ if (!installed || !uiDeps) {
       assert.match(mode.textContent, /本机目录 \+ 远端 Agent Runtime/);
       assert.match(mode.textContent, /模式创建后不可修改/);
       assert.equal(root.querySelector('.rssh-workspace-edit-modeTag').getAttribute('data-tone'), 'info');
-      assert.equal(root.querySelector('input[aria-label="工作区名称"]').value, 'project · Host Runtime');
+      assert.ok(root.querySelector('.rssh-workspace-edit-modeTag svg'), 'the mode tag carries its icon');
+      assert.equal(root.querySelector('input[aria-label="工作区名称"]').value, 'project', 'the title field shows the name without the mode glyph');
       assert.deepEqual(Array.from(root.querySelectorAll('.rssh-workspace-edit-folderName')).map(node => node.textContent), ['project', 'other']);
       assert.deepEqual(Array.from(root.querySelectorAll('.rssh-workspace-edit-folderParent')).map(node => node.textContent), ['~', '~']);
       assert.equal(textOf(root, '.rssh-workspace-edit-mainTag'), '主目录');
@@ -140,9 +143,11 @@ if (!installed || !uiDeps) {
     try {
       await act(async () => { f.request.set('w-remote'); });
       assert.match(textOf(view.container, '.rssh-workspace-edit-mode'), /远端 SSH/);
+      assert.equal(view.container.querySelector('input[aria-label="工作区名称"]').value, 'remote', 'the remote mode glyph is stripped from the name field');
       assert.match(textOf(view.container, '.rssh-workspace-edit-mode'), /模式创建后不可修改/);
       await act(async () => { f.request.set('w-native'); });
       assert.match(textOf(view.container, '.rssh-workspace-edit-mode'), /本机 DSH/);
+      assert.equal(view.container.querySelector('input[aria-label="工作区名称"]').value, 'native');
       assert.equal(view.container.querySelector('.rssh-workspace-edit-modeTag').getAttribute('data-tone'), 'neutral');
       await act(async () => { f.request.set('w-host'); });
       assert.match(textOf(view.container, '.rssh-workspace-edit-mode'), /Host Runtime/);
@@ -167,7 +172,7 @@ if (!installed || !uiDeps) {
   });
 
   test('a generic save failure is shown as a save failure', async () => {
-    const f = fixture({ save: async () => { throw new Error('boom'); } });
+    const f = fixture({ updateTitle: async () => { throw new Error('boom'); } });
     const view = await mount(h(WorkspaceEditDialog, f.props));
     try {
       await typeInto(view.container.querySelector('input[aria-label="工作区名称"]'), 'changed');
@@ -183,7 +188,8 @@ if (!installed || !uiDeps) {
       const root = view.container;
       await typeInto(root.querySelector('input[aria-label="工作区名称"]'), 'renamed');
       await click(buttonNamed(root, '保存'));
-      assert.deepEqual(f.calls.save, [[{ workspaceId: 'w-host', defaultEnvironmentId: 'env-1', title: 'project · Host Runtime', path: '/Users/alice/project' }, { title: 'renamed' }]]);
+      assert.deepEqual(f.calls.titles, [['w-host', 'renamed']], 'a plugin workspace title is saved through the plugin so its stored name stays in sync');
+      assert.deepEqual(f.calls.save, [], 'the native dialog does not rename the same workspace a second time');
       assert.equal(f.calls.settle, 1);
       assert.equal(root.querySelector('.rssh-workspace-edit-mode'), null, 'saving settles the edit request');
 
@@ -208,7 +214,7 @@ if (!installed || !uiDeps) {
   });
 
   test('unavailable folders are marked, save failures are shown, and Enter saves from the name field', async () => {
-    const f = fixture({ save: async () => { throw Object.assign(new Error('refused'), { rpcError: { code: 'workspace/environment-resources-invalid' } }); } });
+    const f = fixture({ updateTitle: async () => { throw Object.assign(new Error('refused'), { rpcError: { code: 'workspace/environment-resources-invalid' } }); } });
     f.unavailable.set(new Set(['/Users/alice/other']));
     const view = await mount(h(WorkspaceEditDialog, f.props));
     try {
@@ -220,11 +226,26 @@ if (!installed || !uiDeps) {
       const input = root.querySelector('input[aria-label="工作区名称"]');
       await typeInto(input, 'will-fail');
       await act(async () => { input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-      assert.equal(f.calls.save.length, 1);
+      assert.equal(f.calls.titles.length, 1, 'Enter saves from the name field');
       assert.equal(textOf(root, '.rssh-workspace-edit-error'), '标为「不可用」的文件夹不存在或不是文件夹，请移除后重试。');
       assert.equal(root.querySelector('.rssh-workspace-edit-error').getAttribute('role'), 'alert');
       assert.equal(f.calls.check.at(-1).length, 2, 'the folders are checked again after a refused list');
       assert.equal(root.querySelector('.rssh-workspace-edit-mode') !== null, true, 'the dialog stays open for a retry');
+    } finally { await view.unmount(); }
+  });
+
+  test('a remote or native workspace name is saved with the right mode glyph', async () => {
+    const f = fixture();
+    const view = await mount(h(WorkspaceEditDialog, f.props));
+    try {
+      await act(async () => { f.request.set('w-remote'); });
+      await typeInto(view.container.querySelector('input[aria-label="工作区名称"]'), 'renamed remote');
+      await click(buttonNamed(view.container, '保存'));
+      assert.deepEqual(f.calls.titles.at(-1), ['w-remote', 'renamed remote']);
+      await act(async () => { f.request.set('w-native'); });
+      await typeInto(view.container.querySelector('input[aria-label="工作区名称"]'), 'renamed native');
+      await click(buttonNamed(view.container, '保存'));
+      assert.equal(f.calls.save.at(-1)[1].title, 'renamed native', 'a native workspace has no plugin record and is renamed natively');
     } finally { await view.unmount(); }
   });
 
@@ -241,7 +262,7 @@ if (!installed || !uiDeps) {
     } finally { await view.unmount(); }
   });
 
-  test('the plugin shadows the native edit-project overlay and can follow a late native registration', () => {
+  test('the plugin shadows the native edit-project overlay and can follow a late native registration', async () => {
     const f = fixture();
     const nativeEntry = { options: { id: 'workspace.edit-project' }, component: () => null, inject: () => f.native };
     const entries = [nativeEntry];
@@ -253,7 +274,7 @@ if (!installed || !uiDeps) {
       subscribe(name, listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
       register(options, component) { registered = { options, component }; return () => { registered = null; }; },
     };
-    installWorkspaceEdit({ slots, workspaces: { list: f.workspaces } }, { modeFor: f.props.modeFor, modeStore: f.props.modeStore });
+    installWorkspaceEdit({ slots, workspaces: { list: f.workspaces } }, { modeFor: f.props.modeFor, modeStore: f.props.modeStore, workspaceFor: id => id === 'w-host' ? { id: 'plugin-host' } : undefined });
     assert.equal(registered.options.name, 'shell.overlay');
     assert.equal(registered.options.id, 'workspace.edit-project');
     assert.equal(registered.options.priority, -100);
@@ -261,6 +282,17 @@ if (!installed || !uiDeps) {
     const injected = registered.options.inject();
     assert.equal(injected.native, f.native);
     assert.equal(injected.workspaces, f.workspaces);
+    const originalFetch = globalThis.fetch;
+    const requests = [];
+    globalThis.fetch = async (url, init) => { requests.push([String(url), JSON.parse(init.body)]); return { ok: true, status: 200, json: async () => ({ ok: true }) }; };
+    try {
+      await injected.updateTitle('w-host', 'renamed');
+      assert.match(requests[0][0], /\/api\/updateWorkspace$/);
+      assert.deepEqual(requests[0][1], { id: 'plugin-host', title: 'renamed' });
+      await assert.rejects(injected.updateTitle('missing', 'x'), /Workspace not found/);
+      globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: false, error: { message: 'refused' } }) });
+      await assert.rejects(injected.updateTitle('w-host', 'x'), /refused/);
+    } finally { globalThis.fetch = originalFetch; }
 
     entries.length = 0; registered = null;
     installWorkspaceEdit({ slots, workspaces: { list: f.workspaces } }, { modeFor: f.props.modeFor, modeStore: f.props.modeStore });

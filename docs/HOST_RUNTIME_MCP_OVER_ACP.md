@@ -12,7 +12,7 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 
 与设计草案的偏差与边界：
 
-- 同目录双模式：创建 Host Runtime 工作区时**不会**自动创建原生 DSH 工作区；新目录只得到一个 Host Runtime 工作区（标题带 ` · Host Runtime`）。如果该目录已有原生工作区，则保留原生工作区在前并新增 Host Runtime 工作区，DSH 的 `create(path)` 仍返回原生工作区；只有 Host Runtime 工作区时，之后以原生方式添加同目录会返回这个 Host Runtime 工作区。旧版本自动创建的空原生副本会在 Host 启动时清理（只清理无会话、未被引用且与 Host Runtime 工作区同时创建的旧副本）。删除 Host Runtime 工作区只删除它自己的 DSH 工作区。
+- 同目录双模式：创建 Host Runtime 工作区时**不会**自动创建原生 DSH 工作区；新目录只得到一个 Host Runtime 工作区（标题以 `✦` 图标开头，不再追加 ` · Host Runtime` 文字）。如果该目录已有原生工作区，则保留原生工作区在前并新增 Host Runtime 工作区，DSH 的 `create(path)` 仍返回原生工作区；只有 Host Runtime 工作区时，之后以原生方式添加同目录会返回这个 Host Runtime 工作区。旧版本自动创建的空原生副本会在 Host 启动时清理（只清理无会话、未被引用且与 Host Runtime 工作区同时创建的旧副本）。删除 Host Runtime 工作区只删除它自己的 DSH 工作区。
 - 远端 Agent 的原生工具未禁用（设计非目标）：通过 scratch cwd 与系统提示引导使用 Host 的 `dsh` MCP 工具，权限请求按所选模式校验。
 - Host Runtime 的 Agent 列表只提供 Claude Code 与 Codex；SessionSetup 只列出这两项，服务端的选择/控制/运行时解析也会拒绝 Pi、TRAE、Hermes。
 - Host 恢复后的自动继续默认关闭，可在设置中开启或恢复时指定；不安全的中断回合不自动继续，但提供手动「继续上一轮」。
@@ -47,9 +47,11 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | Host 工具相对路径按所选本机目录解析 | `host-runtime-real-host.test.mjs`（resolves Host tool relative paths in the selected local directory） |
 | 审批卡对齐 DSH 原生：等待审批条、拒绝/允许（有持久选项时为允许/允许一次）、记住我的选择、Host 工具标题；不显示忽略与原始详情 | `coverage-client-views-b.test.mjs`（a permission request is the app’s waiting-for-approval card…）、`coverage-client-views-i.test.mjs`、`host-runtime-interruption.test.mjs`（Host MCP permission requests…） |
 | 编辑工作区时只读显示工作区模式（Host Runtime / 远端 SSH / 本机 DSH）及模式说明 | `workspace-edit-dialog.test.mjs`（the Edit workspace dialog says which mode…） |
+| 添加工作区：三种模式分段选择、一句模式说明、Host Runtime 三行摘要、底部唯一主操作 | `coverage-client-views-d.test.mjs`（the add workspace dialog offers three modes…） |
+| 工作区标题与模式图标：Host Runtime `✦`、远端 SSH `↗`、本机 DSH 无图标；旧 ` · Host Runtime` 后缀启动时迁移；会话顶部栏显示对应模式图标 | `host-runtime-workspace-cleanup.test.mjs`、`modern-host.test.mjs`、`client-header.test.mjs`、`client-background-tasks.test.mjs` |
 | devbox2 真机 Claude Code + Codex：工具调用、Host 重启恢复、中断自动继续、PTC 工具根、本机相对路径、Accept edits 与 Auto 审批/沙箱 | `host-runtime-real-host.test.mjs`（11 个用例一次全通过） |
 
-需求项统计：23/23 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
+需求项统计：25/25 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
 
 ## 0. 结论摘要
 
@@ -260,16 +262,15 @@ Host Provider 复用 DSH 当前会话可见的工具注册表（`ctx.tools` / `c
 
 ### 3.1 创建工作区（模式入口）
 
-在「添加工作区」流程中提供模式选择：
+在「添加工作区」流程中，顶部用三段式选择器提供三个互斥选项，选中项下方只有一句模式说明；底部始终只有一个主操作按钮，取消在左。远端表单不再混入本机目录选择。
 
-1. **远端工作区**（现有）：选择 SSH 连接和远端目录，行为不变。
-2. **本机 DSH 工作区 + 远端 Agent Runtime**（新增）：
-   - 选择本机目录（DSH 原生目录选择器）；
-   - 创建后该工作区标记为 Host Runtime 模式；
-   - 工作区下所有会话继承该模式；不在会话内提供模式切换；
-   - 同一本机目录允许同时创建原生 DSH 工作区和 Host Runtime 工作区：两者是独立的工作区记录/身份，分别显示模式标记；用户在该目录下按所选工作区决定模式（原生 DSH 或远端 Runtime）。
+1. **远端 SSH**（默认）：连接远端主机并选择目录；Agent 在远端运行，本机保留工作区镜像。只有此模式显示连接配置、远端目录浏览器和 worktree 选项。
+2. **Host Runtime**：选择本机目录作为工作区；模式说明下方用三行摘要列出工作区目录（本机目录，创建时选择）、可选 Agent（远端 Claude Code / Codex）、工具执行（本机 DSH）；主按钮为「选择本机目录并创建」。
+3. **本机 DSH**：选择本机目录作为 DSH 原生工作区；会话和工具都在本机运行；主按钮为「选择本机目录…」。不会连接 SSH 或创建远端会话。
 
-工作区列表/标题显示模式标记（例如「本机 · 远端 Agent Runtime」），与远端工作区区分。
+三种模式都保留底部说明「Agent 和权限在新建会话时选择；同一工作区可使用不同 Agent」。同一本机目录允许同时创建原生 DSH 工作区和 Host Runtime 工作区：两者是独立的工作区记录/身份；用户在该目录下按所选工作区决定模式（原生 DSH 或远端 Runtime）。
+
+工作区标题用模式图标而不是文字后缀：Host Runtime 以 `✦` 开头，远端 SSH 以 `↗` 开头，本机 DSH 保持无图标。旧版本写入的 ` · Host Runtime` 后缀在 Host 启动时迁移为 `✦`，插件配置里保存不带图标的名称。添加工作区的模式选择器、编辑工作区的模式块和会话顶部栏使用同一套图标（Host Runtime 为 sparkle，远端 SSH 为 external-link，本机 DSH 为 folder）；会话顶部栏的图标带模式名称的 tooltip 与 `aria-label`。
 
 编辑工作区时，对话框顶部以只读的「工作区模式」块显示 Host Runtime、远端 SSH 或本机 DSH，并说明模式在创建后不可修改；名称输入框仍可改名，模式块不随名称变化。
 

@@ -30,6 +30,11 @@
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
+.rssh-workspace-edit-modeTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .rssh-workspace-edit-name {
   box-sizing: border-box;
   width: 100%;

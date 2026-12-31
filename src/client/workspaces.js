@@ -4,10 +4,16 @@ import { api, useT, ui, formatError, NativeIcon, FileGlyph } from './shared.js';
 const h = React.createElement;
 export const messages = {
   zh: {
-    'rssh.flow.title': '添加工作区', 'rssh.flow.local': '选择本机目录…', 'rssh.flow.localHint': '本机目录用系统自带的目录选择器选择。',
-    'rssh.flow.mode': '工作区模式', 'rssh.flow.modeRemote': '远端工作区', 'rssh.flow.modeHostRuntime': '本机 DSH 工作区 + 远端 Runtime',
-    'rssh.flow.hostRuntimePick': '选择本机目录并创建远端 Runtime 工作区',
-    'rssh.flow.hostRuntimeHint': '该工作区下的会话使用远端 Claude Code / Codex，工具在本机 DSH 执行；同一目录仍可作为原生 DSH 工作区另行添加。',
+    'rssh.flow.title': '添加工作区',
+    'rssh.flow.mode': '工作区模式', 'rssh.flow.modeRemote': '远端 SSH', 'rssh.flow.modeHostRuntime': 'Host Runtime', 'rssh.flow.modeNative': '本机 DSH',
+    'rssh.flow.modeRemoteHint': '连接远端主机并选择目录；Agent 在远端运行，本机保留工作区镜像。',
+    'rssh.flow.modeHostRuntimeHint': '选择本机目录作为工作区；文件与命令通过本机 DSH 执行。',
+    'rssh.flow.modeNativeHint': '选择本机目录作为 DSH 原生工作区；会话和工具都在本机运行。',
+    'rssh.flow.modeNativeDetail': '不会连接 SSH 或创建远端会话；目录选择和创建都由 DSH 本机完成。',
+    'rssh.flow.factWorkspace': '工作区目录', 'rssh.flow.factWorkspaceHostRuntime': '本机目录（创建时选择）',
+    'rssh.flow.factAgent': '可选 Agent', 'rssh.flow.factAgentHostRuntime': '远端 Claude Code / Codex',
+    'rssh.flow.factTools': '工具执行', 'rssh.flow.factToolsHostRuntime': '本机 DSH',
+    'rssh.flow.chooseLocal': '选择本机目录…', 'rssh.flow.chooseLocalAndCreate': '选择本机目录并创建',
     'rssh.flow.sessionHint': 'Agent 和权限在新建会话时选择；同一工作区可使用不同 Agent。',
     'rssh.flow.remote': '远端 SSH 工作区', 'rssh.flow.profile': '连接配置', 'rssh.flow.chooseProfile': '选择连接配置',
     'rssh.flow.noProfiles': '尚无连接配置，请先在「设置 → 炼丹炉」中新建 SSH 密钥或 Kerberos 连接。',
@@ -26,10 +32,16 @@ export const messages = {
     'rssh.flow.createdUnregistered': '远端 worktree 已创建，但工作区注册失败。文件已保留，本次不会重试或清理。请先检查下方目录和分支，再决定后续操作；普通注册不能恢复 owned 归属记录。', 'rssh.flow.missingPath': 'Host 未返回可供 DSH 采用的工作区路径。已创建的文件保持不变。',
   },
   en: {
-    'rssh.flow.title': 'Add workspace', 'rssh.flow.local': 'Choose local directory…', 'rssh.flow.localHint': 'A directory of this machine is chosen with the system\'s own dialog.',
-    'rssh.flow.mode': 'Workspace mode', 'rssh.flow.modeRemote': 'Remote workspace', 'rssh.flow.modeHostRuntime': 'Local DSH workspace + remote runtime',
-    'rssh.flow.hostRuntimePick': 'Choose local directory and create remote-runtime workspace',
-    'rssh.flow.hostRuntimeHint': 'Sessions in this workspace use remote Claude Code / Codex while tools run on the local DSH host. The same directory can still be added separately as a native DSH workspace.',
+    'rssh.flow.title': 'Add workspace',
+    'rssh.flow.mode': 'Workspace mode', 'rssh.flow.modeRemote': 'Remote SSH', 'rssh.flow.modeHostRuntime': 'Host Runtime', 'rssh.flow.modeNative': 'Local DSH',
+    'rssh.flow.modeRemoteHint': 'Connect to a remote host and choose a directory; the Agent runs remotely and a workspace mirror stays on this machine.',
+    'rssh.flow.modeHostRuntimeHint': 'Choose a local directory as the workspace; files and commands run through the local DSH host.',
+    'rssh.flow.modeNativeHint': 'Choose a local directory as a native DSH workspace; sessions and tools run on this machine.',
+    'rssh.flow.modeNativeDetail': 'No SSH connection or remote session is created; DSH chooses the directory and creates the workspace locally.',
+    'rssh.flow.factWorkspace': 'Workspace directory', 'rssh.flow.factWorkspaceHostRuntime': 'Local directory (chosen when creating)',
+    'rssh.flow.factAgent': 'Available Agents', 'rssh.flow.factAgentHostRuntime': 'Remote Claude Code / Codex',
+    'rssh.flow.factTools': 'Tool execution', 'rssh.flow.factToolsHostRuntime': 'Local DSH',
+    'rssh.flow.chooseLocal': 'Choose local directory…', 'rssh.flow.chooseLocalAndCreate': 'Choose local directory and create',
     'rssh.flow.sessionHint': 'Choose the Agent and permissions in each new session. One workspace can use different Agents.',
     'rssh.flow.remote': 'Remote SSH workspace', 'rssh.flow.profile': 'Connection profile', 'rssh.flow.chooseProfile': 'Choose a connection profile',
     'rssh.flow.noProfiles': 'No connections yet. Create an SSH key or Kerberos profile in Settings → The Crucible first.',
@@ -49,8 +61,19 @@ export const messages = {
 };
 export const css = `
 .rssh-flow{display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5;min-width:0}
-.rssh-flow-modes{display:flex;gap:6px;flex-wrap:wrap}
-.rssh-flow h3{font-size:14px;margin:0;font-weight:600}.rssh-flow-local{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding-bottom:14px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.rssh-flow-modeSwitch{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:3px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}
+.rssh-flow-modeOption{display:flex;align-items:center;justify-content:center;gap:6px;appearance:none;border:0;border-radius:7px;padding:7px 8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;font-weight:500;line-height:20px;cursor:pointer;text-align:center;white-space:nowrap}
+.rssh-flow-modeOption:hover:not(:disabled){color:var(--dsw-alias-label-primary)}
+.rssh-flow-modeOption[aria-pressed="true"]{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-layer-2);font-weight:600}
+.rssh-flow-modeOption:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}
+.rssh-flow-modeOption:disabled{cursor:default;opacity:.6}
+.rssh-flow-modeDescription{margin:0;padding:10px 12px;border-radius:8px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.rssh-flow-facts{display:grid;gap:6px;margin:0;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);list-style:none}
+.rssh-flow-facts li{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;font-size:12px;line-height:18px}
+.rssh-flow-facts li > span{color:var(--dsw-alias-label-tertiary)}
+.rssh-flow-facts li > strong{color:var(--dsw-alias-label-primary);font-weight:500;overflow-wrap:anywhere}
+.rssh-flow-modeNote{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.rssh-flow-remoteFields{display:flex;flex-direction:column;gap:14px}
 .rssh-flow-field{display:flex;flex-direction:column;gap:5px}.rssh-flow-line{display:flex;align-items:center;gap:8px}.rssh-flow-line > .rssh-native-input-wrap{flex:1;min-width:0}
 .rssh-flow-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rssh-flow-select{width:100%;min-width:0}
 .rssh-flow-muted{color:var(--dsw-alias-label-secondary);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.rssh-flow-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
@@ -64,7 +87,7 @@ export const css = `
 .rssh-flow-folder-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rssh-flow-reading{grid-column:1/-1;padding:6px 4px}
 .rssh-flow-path{font-family:monospace;overflow-wrap:anywhere}.rssh-flow-worktree{display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-@media(max-width:500px){.rssh-flow-grid{grid-template-columns:1fr}.rssh-flow-line{align-items:stretch;flex-direction:column}}
+@media(max-width:500px){.rssh-flow-grid{grid-template-columns:1fr}.rssh-flow-line{align-items:stretch;flex-direction:column}.rssh-flow-modeOption{font-size:12px;padding:6px 4px}.rssh-flow-facts li{grid-template-columns:92px minmax(0,1fr)}}
 `;
 
 /** Each open owns an epoch; a closed/replaced flow can never adopt a late path. */
@@ -217,7 +240,7 @@ function OpenRemoteWorkspaceFlow(props) {
   const browse = (path = form.remotePath) => listDirectory(form.profileId, path);
   function create(event) {
     event?.preventDefault();
-    if (recovery) return;
+    if (mode !== 'remote' || recovery) return;
     const payload = remoteWorkspacePayload(form);
     if (payload.error) { setError(t('rssh.flow.' + payload.error)); return; }
     run('createRemoteWorkspace', payload.value, (result, token) => {
@@ -231,46 +254,66 @@ function OpenRemoteWorkspaceFlow(props) {
   const input = (key, placeholder, more = {}) => h(ui.Input, { value: form[key], placeholder, disabled, onChange: event => change(key, event.target.value), ...more });
   const crumbs = pathCrumbs(listing?.path);
   const up = parentPath(listing?.path);
+  const modeOptions = [
+    ['remote', 'rssh.flow.modeRemote', 'rssh.flow.modeRemoteHint', 'external-link'],
+    ['host-runtime', 'rssh.flow.modeHostRuntime', 'rssh.flow.modeHostRuntimeHint', 'sparkle'],
+    ['native', 'rssh.flow.modeNative', 'rssh.flow.modeNativeHint', 'folder'],
+  ];
+  const modeHint = modeOptions.find(([id]) => id === mode)?.[2] || 'rssh.flow.modeRemoteHint';
+  const primaryLabel = mode === 'remote' ? t('rssh.flow.create')
+    : mode === 'host-runtime' ? t('rssh.flow.chooseLocalAndCreate') : t('rssh.flow.chooseLocal');
+  const primaryDisabled = mode === 'remote'
+    ? disabled || loading || !form.profileId || !form.remotePath.trim() || !!recovery
+    : disabled;
+  const primaryAction = () => {
+    if (mode === 'remote') create();
+    else if (mode === 'host-runtime') void pickHostRuntime();
+    else pickLocal();
+  };
   return h(ui.Modal, { open: true, className: 'rssh-flow-dialog', title: t('rssh.flow.title'), closeLabel: t('rssh.flow.close'), onClose: cancel,
     footer: h(React.Fragment, null,
       h(ui.Button, { disabled: delivered || !!props.busy, onClick: cancel }, t('rssh.flow.cancel')),
-      mode === 'host-runtime' ? null : h(ui.Button, { variant: 'primary', loading: working || !!props.busy, disabled: disabled || loading || !form.profileId || !form.remotePath.trim() || !!recovery, onClick: create }, t('rssh.flow.create'))) },
+      h(ui.Button, { variant: 'primary', loading: working || !!props.busy, disabled: primaryDisabled, onClick: primaryAction }, primaryLabel)) },
     h('style', null, css),
     h('form', { className: 'rssh-flow', onSubmit: create },
-      h('div', { className: 'rssh-flow-modes', role: 'group', 'aria-label': t('rssh.flow.mode') },
-        h(ui.Button, { size: 'sm', variant: mode === 'remote' ? 'primary' : 'ghost', disabled, onClick: () => { setMode('remote'); setError(''); } }, t('rssh.flow.modeRemote')),
-        h(ui.Button, { size: 'sm', variant: mode === 'host-runtime' ? 'primary' : 'ghost', disabled, onClick: () => { setMode('host-runtime'); setError(''); } }, t('rssh.flow.modeHostRuntime'))),
-      mode === 'host-runtime' ? h('div', { className: 'rssh-flow-local' },
-        h(ui.Button, { disabled, onClick: pickHostRuntime }, t('rssh.flow.hostRuntimePick')),
-        h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.hostRuntimeHint'))) : h('div', { className: 'rssh-flow-local' }, h(ui.Button, { disabled, onClick: pickLocal }, t('rssh.flow.local')), h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.localHint'))),
-      mode === 'host-runtime' ? null : h('h3', null, t('rssh.flow.remote')),
-      mode === 'host-runtime' ? null : loading ? h('div', { role: 'status' }, t('rssh.flow.loading')) : null,
-      profileError ? h('div', { role: 'alert', className: 'rssh-flow-error' }, profileError, h(ui.Button, { disabled, onClick: loadProfiles }, t('rssh.flow.retry'))) : null,
-      mode === 'host-runtime' ? null : !loading && !profileError && profiles.length === 0 ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.noProfiles')) : null,
-      mode === 'host-runtime' ? null : field(t('rssh.flow.profile'), select(form.profileId, profileId => {
-        setListing(null); setError('');
-        setForm(current => ({ ...current, profileId, remotePath: profiles.find(profile => profile.id === profileId)?.remoteRoot || '~' }));
-      }, [['', t('rssh.flow.chooseProfile')], ...profiles.map(profile => [profile.id, profile.name || `${profile.user}@${profile.host}`])], disabled || loading)),
-      mode === 'host-runtime' ? null : field(t('rssh.flow.remoteDir'), h('span', { className: 'rssh-flow-line' },
-        input('remotePath', undefined, { 'aria-label': t('rssh.flow.remoteDir'), onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); browse(); } } }),
-        h(ui.Button, { disabled: disabled || !form.profileId, title: t('rssh.flow.browseHint'), onClick: () => browse() }, t('rssh.flow.browse')))),
-      // Where one is, as a line of steps: every directory above the current one is one click away.
-      mode === 'host-runtime' ? null : listing ? h('div', { className: 'rssh-flow-browser', 'aria-label': t('rssh.flow.remoteDir'), 'aria-busy': working },
-        h('div', { className: 'rssh-flow-crumbs' }, crumbs.map((crumb, index) => h(React.Fragment, { key: crumb.path },
-          index > 0 ? h('span', { className: 'rssh-flow-crumb-sep', 'aria-hidden': true }, '›') : null,
-          h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-flow-crumb', title: crumb.path, disabled: disabled || index === crumbs.length - 1,
-            'aria-current': index === crumbs.length - 1 ? 'location' : undefined, onClick: () => browse(crumb.path) }, crumb.name)))),
-        h('div', { className: 'rssh-flow-folders', role: 'list' },
-          working ? h('div', { className: 'rssh-flow-muted rssh-flow-reading', role: 'status' }, h(ui.StateDot, { state: 'ongoing' }), ' ', t('rssh.flow.reading')) : null,
-          up ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-flow-folder', role: 'listitem', disabled, onClick: () => browse(up) }, h(NativeIcon, { name: 'chevron-up', size: 14 }), t('rssh.flow.up')) : null,
-          listing.entries.map(entry => h(ui.Button, { key: entry.path, size: 'sm', variant: 'ghost', className: 'rssh-flow-folder', role: 'listitem', title: entry.path, disabled,
-            onClick: () => browse(entry.path) }, h(FileGlyph, { directory: true, name: entry.name }), h('span', { className: 'rssh-flow-folder-name' }, entry.name))),
-          listing.entries.length === 0 ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.empty')) : null),
-        listing.truncated ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.truncated')) : null) : null,
+      h('div', { className: 'rssh-flow-modeSwitch', role: 'group', 'aria-label': t('rssh.flow.mode') },
+        modeOptions.map(([id, label, , icon]) => h('button', { key: id, type: 'button', className: 'rssh-flow-modeOption',
+          'aria-pressed': mode === id, disabled, onClick: () => { setMode(id); setError(''); } },
+          h(NativeIcon, { name: icon, size: 14, 'aria-hidden': true }), h('span', null, t(label))))),
+      h('p', { className: 'rssh-flow-modeDescription', 'aria-live': 'polite' }, t(modeHint)),
+      mode === 'host-runtime' ? h('ul', { className: 'rssh-flow-facts', 'aria-label': t('rssh.flow.modeHostRuntime') },
+        h('li', null, h('span', null, t('rssh.flow.factWorkspace')), h('strong', null, t('rssh.flow.factWorkspaceHostRuntime'))),
+        h('li', null, h('span', null, t('rssh.flow.factAgent')), h('strong', null, t('rssh.flow.factAgentHostRuntime'))),
+        h('li', null, h('span', null, t('rssh.flow.factTools')), h('strong', null, t('rssh.flow.factToolsHostRuntime')))) : null,
+      mode === 'native' ? h('p', { className: 'rssh-flow-modeNote' }, t('rssh.flow.modeNativeDetail')) : null,
+      mode === 'remote' ? h('div', { className: 'rssh-flow-remoteFields' },
+        loading ? h('div', { role: 'status' }, t('rssh.flow.loading')) : null,
+        profileError ? h('div', { role: 'alert', className: 'rssh-flow-error' }, profileError, h(ui.Button, { disabled, onClick: loadProfiles }, t('rssh.flow.retry'))) : null,
+        !loading && !profileError && profiles.length === 0 ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.noProfiles')) : null,
+        field(t('rssh.flow.profile'), select(form.profileId, profileId => {
+          setListing(null); setError('');
+          setForm(current => ({ ...current, profileId, remotePath: profiles.find(profile => profile.id === profileId)?.remoteRoot || '~' }));
+        }, [['', t('rssh.flow.chooseProfile')], ...profiles.map(profile => [profile.id, profile.name || `${profile.user}@${profile.host}`])], disabled || loading)),
+        field(t('rssh.flow.remoteDir'), h('span', { className: 'rssh-flow-line' },
+          input('remotePath', undefined, { 'aria-label': t('rssh.flow.remoteDir'), onKeyDown: event => { if (event.key === 'Enter') { event.preventDefault(); browse(); } } }),
+          h(ui.Button, { disabled: disabled || !form.profileId, title: t('rssh.flow.browseHint'), onClick: () => browse() }, t('rssh.flow.browse')))),
+        // Where one is, as a line of steps: every directory above the current one is one click away.
+        listing ? h('div', { className: 'rssh-flow-browser', 'aria-label': t('rssh.flow.remoteDir'), 'aria-busy': working },
+          h('div', { className: 'rssh-flow-crumbs' }, crumbs.map((crumb, index) => h(React.Fragment, { key: crumb.path },
+            index > 0 ? h('span', { className: 'rssh-flow-crumb-sep', 'aria-hidden': true }, '›') : null,
+            h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-flow-crumb', title: crumb.path, disabled: disabled || index === crumbs.length - 1,
+              'aria-current': index === crumbs.length - 1 ? 'location' : undefined, onClick: () => browse(crumb.path) }, crumb.name)))),
+          h('div', { className: 'rssh-flow-folders', role: 'list' },
+            working ? h('div', { className: 'rssh-flow-muted rssh-flow-reading', role: 'status' }, h(ui.StateDot, { state: 'ongoing' }), ' ', t('rssh.flow.reading')) : null,
+            up ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-flow-folder', role: 'listitem', disabled, onClick: () => browse(up) }, h(NativeIcon, { name: 'chevron-up', size: 14 }), t('rssh.flow.up')) : null,
+            listing.entries.map(entry => h(ui.Button, { key: entry.path, size: 'sm', variant: 'ghost', className: 'rssh-flow-folder', role: 'listitem', title: entry.path, disabled,
+              onClick: () => browse(entry.path) }, h(FileGlyph, { directory: true, name: entry.name }), h('span', { className: 'rssh-flow-folder-name' }, entry.name))),
+            listing.entries.length === 0 ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.empty')) : null),
+          listing.truncated ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.truncated')) : null) : null,
+        h('div', { className: 'rssh-flow-worktree' }, h(ui.Checkbox, { checked: form.worktree, disabled: disabled || !!recovery, onChange: value => change('worktree', value), label: t('rssh.flow.worktree') }),
+          form.worktree ? h(React.Fragment, null, h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.worktreeHint')),
+            field(t('rssh.flow.branch'), input('branch')), field(t('rssh.flow.base'), input('base', t('rssh.flow.baseHint')))) : null)) : null,
       h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.sessionHint')),
-      mode === 'host-runtime' ? null : h('div', { className: 'rssh-flow-worktree' }, h(ui.Checkbox, { checked: form.worktree, disabled: disabled || !!recovery, onChange: value => change('worktree', value), label: t('rssh.flow.worktree') }),
-        form.worktree ? h(React.Fragment, null, h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.worktreeHint')),
-          field(t('rssh.flow.branch'), input('branch')), field(t('rssh.flow.base'), input('base', t('rssh.flow.baseHint')))) : null),
       recovery ? h('div', { className: 'rssh-flow-warning', role: 'status' }, t('rssh.flow.createdUnregistered'), h('p', { className: 'rssh-flow-path' }, recovery.path), h('p', { className: 'rssh-flow-path' }, recovery.branch)) : null,
       error ? h('div', { className: 'rssh-flow-error', role: 'alert' }, error) : null,
       working || props.busy ? h('div', { role: 'status' }, h(ui.StateDot, { state: 'ongoing' }), ' ', t('rssh.flow.working')) : null));

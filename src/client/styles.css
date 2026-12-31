@@ -181,6 +181,15 @@
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
+.rssh-conversation-mode {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dsw-alias-label-secondary);
+}
+.rssh-conversation-mode[data-mode="host-runtime"] {
+  color: var(--dsw-alias-state-business-primary);
+}
 /* What the Session reports: the app's secondary text, in figures that do not move as they change. It takes the room the title and the actions leave, and that room is its own measure (a size container): what does not fit is left out from the right by the rules below, never wrapped. The last 28 px hold the fade for whatever still overflows. */
 .rssh-header-facts {
   flex: 1 1 auto;

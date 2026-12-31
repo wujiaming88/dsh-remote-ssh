@@ -390,6 +390,8 @@ test('remote workspaces omit backend and reject workspace-level selection withou
     assert.equal(f.writes(), 0); assert.equal(f.calls.probe, 0); assert.equal(f.calls.create, 0);
     const created = await f.host.api.createRemoteWorkspace({ profileId: 'p1', remotePath: '/remote/default' });
     assert.equal(Object.hasOwn(created.workspace, 'backend'), false);
+    assert.equal(f.root.workspaceRegistry.get(created.workspaceId).title, '↗ ' + created.workspace.title, 'the DSH workspace carries the remote mode icon');
+    assert.doesNotMatch(f.root.workspaceRegistry.get(created.workspaceId).title, /Host Runtime/);
     assert.equal(Object.hasOwn(f.config.workspacesV3.get().find(w => w.id === created.workspace.id), 'backend'), false);
     const reused = await f.host.api.createRemoteWorkspace({ profileId: 'p1', remotePath: '/remote/repo' });
     assert.equal(reused.mirrorPath, await realpath(f.mirror));
@@ -1055,8 +1057,8 @@ test('a Host Runtime workspace is one local DSH workspace, and sits beside a nat
     assert.equal(f.sleepCalls.at(-1), false, 'turning keepAwake off releases it when the global switch is off');
     const atTarget = await f.root.workspaceRegistry.findByMainDirectory(target);
     assert.deepEqual(atTarget.map(workspace => workspace.id), [created.workspaceId], 'a fresh directory gets only the Host Runtime workspace, with no auto-created native sibling');
-    assert.equal(atTarget[0].title, created.workspace.title, 'the DSH workspace carries the Host Runtime title');
-    assert.match(atTarget[0].title, / · Host Runtime$/);
+    assert.equal(atTarget[0].title, '✦ ' + created.workspace.title, 'the DSH workspace carries the Host Runtime mode icon');
+    assert.doesNotMatch(atTarget[0].title, /Host Runtime/);
     assert.equal(await f.root.workspaceRegistry.environments.mainDirectory(f.root.workspaceRegistry.get(created.workspaceId).defaultEnvironmentId), await realpath(target));
     assert.equal(f.raw.workspacesV3.filter(workspace => workspace.mode === 'host-runtime').length, 1);
     const again = await f.host.api.createHostRuntimeWorkspace({ path: target });
@@ -1068,6 +1070,8 @@ test('a Host Runtime workspace is one local DSH workspace, and sits beside a nat
     assert.equal(beside.ok, true);
     const both = await f.root.workspaceRegistry.findByMainDirectory(existing);
     assert.deepEqual(both.map(workspace => workspace.id), [nativeFirst.id, beside.workspaceId], 'the existing native workspace stays first beside the Host Runtime one');
+    assert.equal(nativeFirst.title, 'existing native', 'the native workspace keeps its plain title');
+    assert.equal(f.root.workspaceRegistry.get(beside.workspaceId).title, '✦ ' + beside.workspace.title, 'the Host Runtime workspace has its own icon');
     assert.equal((await f.root.workspaceRegistry.create(existing, 'another native')).id, nativeFirst.id, 'DSH create(path) still returns the native workspace');
   } finally { await rm(target, { recursive: true, force: true }); await rm(existing, { recursive: true, force: true }); await f.close(); }
 });

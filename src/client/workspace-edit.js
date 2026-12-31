@@ -1,6 +1,7 @@
 import React from 'react';
-import { h, ui, useT, NativeIcon } from './shared.js';
+import { h, ui, useT, NativeIcon, api, formatError } from './shared.js';
 import { guarded } from './guard.js';
+import { workspaceBaseTitle, workspaceModeTitle } from '../../lib/workspace-mode.js';
 
 // The DSH Edit workspace dialog is owned by ui-workspace and has no slot inside it. A Host Runtime workspace
 // and a native workspace can point at the same local directory, so the dialog's name field alone cannot say
@@ -65,9 +66,9 @@ export const messages = {
 
 const ROOT = /^(?:[/\\]|[A-Za-z]:[/\\])$/;
 const MODES = {
-  'host-runtime': { label: 'workspace.edit.modeHostRuntime', hint: 'workspace.edit.modeHostRuntimeHint', tone: 'info' },
-  remote: { label: 'workspace.edit.modeRemote', hint: 'workspace.edit.modeRemoteHint', tone: 'outline' },
-  native: { label: 'workspace.edit.modeNative', hint: 'workspace.edit.modeNativeHint', tone: 'neutral' },
+  'host-runtime': { label: 'workspace.edit.modeHostRuntime', hint: 'workspace.edit.modeHostRuntimeHint', tone: 'info', icon: 'sparkle' },
+  remote: { label: 'workspace.edit.modeRemote', hint: 'workspace.edit.modeRemoteHint', tone: 'outline', icon: 'external-link' },
+  native: { label: 'workspace.edit.modeNative', hint: 'workspace.edit.modeNativeHint', tone: 'neutral', icon: 'folder' },
 };
 
 /** Which mode a DSH workspace id has: the plugin's Host Runtime or remote workspace, otherwise native. */
@@ -136,7 +137,7 @@ function FolderRow({ path, home, main, sole, editable, unavailable, busy, onMake
 }
 
 function WorkspaceEditForm(props) {
-  const { project, mode, native, renderFactorySlot, useRemoteAccess } = props;
+  const { project, mode, native, renderFactorySlot, useRemoteAccess, workspaceFor, updateTitle } = props;
   const t = useT();
   const environments = useObservable(native.hooks.environments);
   const hostInfo = useObservable(native.hooks.hostInfo);
@@ -149,7 +150,7 @@ function WorkspaceEditForm(props) {
   const listedFolders = React.useMemo(() => savedResources ?? [{ kind: 'dir', path: project.path }], [savedResources, project.path]);
   const home = hostInfo && typeof hostInfo.home === 'string' ? hostInfo.home : undefined;
   const unavailablePaths = unavailable && typeof unavailable.has === 'function' ? unavailable : new Set();
-  const shownTitle = project.title || t('workspace.edit.defaultName');
+  const shownTitle = workspaceBaseTitle(project.title) || t('workspace.edit.defaultName');
   const [editedName, setEditedName] = React.useState(null);
   const draft = editedName ?? shownTitle;
   const [editedFolders, setEditedFolders] = React.useState(null);
@@ -170,10 +171,15 @@ function WorkspaceEditForm(props) {
     if (blocked) return;
     if (!titleChanged && !foldersChanged) { native.settleEditProject(); return; }
     setSaving(true); setError(null);
-    Promise.resolve(native.saveProject(project, {
-      ...(titleChanged ? { title: trimmed } : {}),
-      ...(foldersChanged ? { resources: folders } : {}),
-    })).then(() => native.settleEditProject(), reason => {
+    const pluginWorkspace = typeof workspaceFor === 'function' ? workspaceFor(project.workspaceId) : undefined;
+    const savingProject = titleChanged && pluginWorkspace && typeof updateTitle === 'function'
+      ? Promise.resolve(updateTitle(project.workspaceId, trimmed)).then(() => (
+        foldersChanged ? native.saveProject(project, { resources: folders }) : undefined))
+      : Promise.resolve(native.saveProject(project, {
+        ...(titleChanged ? { title: workspaceModeTitle(mode, trimmed) } : {}),
+        ...(foldersChanged ? { resources: folders } : {}),
+      }));
+    savingProject.then(() => native.settleEditProject(), reason => {
       const failure = failureOf(reason);
       setSaving(false); setError(failure);
       if (failure.kind === 'foldersInvalid' && mayCheckFolders) native.checkFolders?.(folders);
@@ -217,7 +223,8 @@ function WorkspaceEditForm(props) {
       h('div', { className: 'rssh-workspace-edit-mode', role: 'group', 'aria-label': t('workspace.edit.mode') },
         h('div', { className: 'rssh-workspace-edit-modeHead' },
           h('span', { className: 'rssh-workspace-edit-modeLabel' }, t('workspace.edit.mode')),
-          h(ui.Tag, { tone: modeInfo.tone, className: 'rssh-workspace-edit-modeTag' }, t(modeInfo.label))),
+          h(ui.Tag, { tone: modeInfo.tone, className: 'rssh-workspace-edit-modeTag' },
+            h(NativeIcon, { name: modeInfo.icon, size: 12, 'aria-hidden': true }), h('span', null, t(modeInfo.label)))),
         h('p', { className: 'rssh-workspace-edit-modeHint' }, t(modeInfo.hint))),
       h('input', { className: 'rssh-workspace-edit-name', value: draft, 'aria-label': t('workspace.edit.name'),
         'data-modal-autofocus': true, disabled: saving, onFocus: selectName, onChange: changeName,
@@ -254,7 +261,7 @@ export function WorkspaceEditDialog(props) {
 }
 
 /** Shadow ui-workspace's Edit workspace dialog, reusing its own request store and save actions. */
-export function installWorkspaceEdit(ctx, { modeFor, modeStore }) {
+export function installWorkspaceEdit(ctx, { modeFor, modeStore, workspaceFor }) {
   const slots = ctx.slots;
   if (!slots || typeof slots.inject !== 'function' || typeof slots.entries !== 'function') return;
   slots.inject('shell.overlay', () => {
@@ -278,9 +285,15 @@ export function installWorkspaceEdit(ctx, { modeFor, modeStore }) {
         try { current?.(); } catch {}
       };
       ours = guarded(WorkspaceEditDialog, onFailure);
+      const updateTitle = async (workspaceId, title) => {
+        const record = typeof workspaceFor === 'function' ? workspaceFor(workspaceId) : undefined;
+        if (!record) throw new Error('Workspace not found');
+        const result = await api('updateWorkspace', { id: record.id, title });
+        if (!result?.ok) throw new Error(formatError(result));
+      };
       try {
         dispose = slots.register({ name: 'shell.overlay', id: 'workspace.edit-project', priority: -100,
-          inject: () => ({ native, modeFor, modeStore, workspaces: ctx.workspaces.list }) }, ours);
+          inject: () => ({ native, modeFor, modeStore, workspaceFor, updateTitle, workspaces: ctx.workspaces.list }) }, ours);
       } catch (error) {
         failed = true; dispose = null;
         console.warn('[dsh-remote-ssh] workspace editor registration:', error?.message || error);

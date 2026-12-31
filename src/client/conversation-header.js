@@ -81,7 +81,8 @@ export function ConversationBar({ title, sessionId, active, backend, clients, us
   const updatedAt = useSessions(value => value.byId[sessionId]?.updatedAt) || 0;
   const metrics = useHostMetrics({ sessionId, active: !!(active && backend), timing });
   const hostRuntime = backend?.hostRuntime === true;
-  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal: hostRuntime ? undefined : onTerminal, onFiles: hostRuntime ? undefined : onFiles, newSession, timing, renderFactorySlot, openMenu, panelOpen, onTogglePanel });
+  const mode = backend ? (hostRuntime ? 'host-runtime' : 'remote') : undefined;
+  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, mode, onTerminal: hostRuntime ? undefined : onTerminal, onFiles: hostRuntime ? undefined : onFiles, newSession, timing, renderFactorySlot, openMenu, panelOpen, onTogglePanel });
 }
 
 /** One thing reported about the Session: its icon, its value, the details on hover, and its name for what cannot see the icon. */
@@ -132,8 +133,10 @@ export function BackgroundTasksFact({ rows, label, title, t }) {
  * @param renderFactorySlot  the app's component factories, by name; `contextMenu.button` is asked for the Session's menu control
  * @param openMenu        where the app's button is not had, opens a menu for a target below an element (the app's context-menu service)
  */
-export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing = {}, renderFactorySlot, openMenu, panelOpen = false, onTogglePanel }) {
+export function ConversationHeader({ title, sessionId, statusEntry, snapshot, updatedAt, metrics, mode, onTerminal, onFiles, newSession, timing = {}, renderFactorySlot, openMenu, panelOpen = false, onTogglePanel }) {
   const t = useT();
+  const modeIcon = mode === 'host-runtime' ? 'sparkle' : mode === 'remote' ? 'external-link' : null;
+  const modeLabel = mode === 'host-runtime' ? t('header.modeHostRuntime') : mode === 'remote' ? t('header.modeRemote') : '';
   // The header looks again at what it states every quarter minute, so that the words of a moment keep up, and once more at
   // the moment a reading of the host grows too old. Each look reads the clock as it is then (`now` below): the time is never
   // kept from the look before. A reading is dated the moment its host answered, which is mostly between two looks; judged
@@ -182,6 +185,7 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
       onClick: event => { const rect = event.currentTarget.getBoundingClientRect(); openMenu(more.target, { x: rect.left, y: rect.bottom }); } },
       h(NativeIcon, { name: 'more', size: 15 })) : null;
   return h('header', { className: 'rssh-conversation-header', 'data-window-drag': '' },
+    modeIcon ? h('span', { className: 'rssh-conversation-mode', role: 'img', 'aria-label': modeLabel, title: modeLabel, 'data-mode': mode }, h(NativeIcon, { name: modeIcon, size: 16 })) : null,
     h('span', { className: 'rssh-conversation-title', title: title || undefined }, title),
     // What is reported, in three groups. The first is the one to keep when the rest does not fit.
     h('div', { className: 'rssh-header-facts' },
