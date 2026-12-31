@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0-rc.251 — Preview GIF and other raster images outside the workspace
+
+**Question.** The owner asked whether GIF preview is supported, and to add it if not. The workspace file sidebar already supported GIF: `.gif` is an image file type, the Host serves it as `image/gif`, and the sidebar renders it from the inline `session-download` route, so animated GIFs already played there. The read-only dialog for a file named outside the workspace did not: it only called `sessionFileText`, which returned `binary: true` for GIF and every raster image, and the dialog showed the generic binary message.
+
+**What changed.** `lib/files.js` adds `IMAGE_PREVIEW_LIMIT` (20 MiB) and `sessionFileMedia(args)`: a bounded read of a supported raster image by absolute path outside the workspace, returning base64 `data`, `mimeType` and `media: true`; unsupported extensions return `unsupported_media`, and the path validation matches `sessionFileText`. `lib/index.js` registers the `sessionFileMedia` RPC. `outside-file-preview.js` calls that method for `image` preview kinds (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO) and draws the image in the same image view as SVG; a load failure uses the dialog's existing retry state. The workspace sidebar's GIF path is unchanged, and a new DOM test pins it. `lib/client.js` was rebuilt.
+
+**Trade-offs.** The outside-workspace raster preview is bounded to 20 MiB and travels as base64 JSON rather than a streaming HTTP route; larger images still show the preview-too-large message. GIF animation is left to the browser's `<img>` decoder. Workspace-side GIF preview remains streaming and has no such 20 MiB preview cap. The installed GUI was not visually checked after the build.
+
+**Validation.** Complete `tests/client-*.test.mjs` **1296/1296**; `coverage-client-views-n.test.mjs` **33/33**; `coverage-client-views-p.test.mjs` **26/26**; `ssh-files-worktrees.test.mjs` **19/19**; `coverage-host-d.test.mjs` **32/32**; changed source lines **21/21 (100%)** (`lib/files.js` 11, `lib/index.js` 3, `outside-file-preview.js` 7). No full gate was run; the owner said it was not needed.
+
 ## 3.0.0-rc.250 — Preview SVG files as images in the file views
 
 **Symptom (the owner's screenshot).** The remote file sidebar opened `research/high-end-ai-chip/figures/03-wafer-yield-loop.svg` as syntax-highlighted XML source with an 「编辑源码」 action; no rendered image was offered. Native DSH's image viewer supports SVG as `image/svg+xml`.

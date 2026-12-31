@@ -29,9 +29,11 @@ export function OutsideFilePreview({sessionId, path, line, t, onClose}) {
   React.useEffect(() => {
     const controller = new AbortController();
     setView({status: 'loading', text: ''});
-    api('sessionFileText', {sessionId, path}, controller.signal).then(result => {
+    const media = filePreviewKind(path) === 'image';
+    api(media ? 'sessionFileMedia' : 'sessionFileText', {sessionId, path}, controller.signal).then(result => {
       if (controller.signal.aborted) return;
-      if (result?.ok && typeof result.content === 'string' && result.binary !== true) setView({status: 'ready', text: result.content});
+      if (result?.ok && result.media === true && typeof result.data === 'string' && typeof result.mimeType === 'string' && result.mimeType.startsWith('image/')) setView({status: 'media', text: '', data: result.data, mimeType: result.mimeType});
+      else if (result?.ok && typeof result.content === 'string' && result.binary !== true) setView({status: 'ready', text: result.content});
       else if (result?.ok && result.binary === true) setView({status: 'binary', text: ''});
       else if (result?.code === 'file_too_large') setView({status: 'tooLarge', text: ''});
       else if (result?.code === 'not_regular_file') setView({status: 'notRegular', text: ''});
@@ -52,6 +54,9 @@ export function OutsideFilePreview({sessionId, path, line, t, onClose}) {
     h('p', {className: 'rssh-external-file-preview-path', title: path}, path),
     h('div', {className: 'rssh-external-file-preview-body', ref: body},
       view.status === 'loading' ? h('p', {className: 'rssh-external-file-preview-status', role: 'status'}, t('acp.filePreviewLoading'))
+      : view.status === 'media' ? h('div', {className: 'rssh-files-image-view'},
+          h('img', {className: 'rssh-files-image', src: 'data:' + view.mimeType + ';base64,' + view.data, alt: path,
+            onError: () => setView({status: 'error', text: '', error: t('acp.filePreviewFailed')})}))
       : view.status === 'binary' ? h('p', {className: 'rssh-external-file-preview-status', role: 'status'}, t('acp.filePreviewBinary'))
       : view.status === 'tooLarge' ? h('p', {className: 'rssh-external-file-preview-status', role: 'status'}, t('acp.filePreviewTooLarge'))
       : view.status === 'notRegular' ? h('p', {className: 'rssh-external-file-preview-status', role: 'status'}, t('acp.filePreviewNotRegular'))
