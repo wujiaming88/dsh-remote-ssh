@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.249 — Classify model-emitted think blocks as reasoning
+
+**Symptom (the owner's screenshot).** In the Codex chip-research Session, a standalone assistant row showed the raw text `<think>继续保持这个搜索结果说明。我们大约 30 个来源。</think>` between process rows. The message was streamed as `text` events seq 8792–8801 (messageId `msg_03AaLKQ8_ErBgEnwAAAAB-KnOiAQKjmwgIjeFyIwCMayHSGDBPHIk`), not `thought` events; the same turn also had normal `thought` events (`rs_...`). Across 103 local remote journals, reconstructing streamed chunks found only this one text message containing think tags.
+
+**Root cause.** The model leaked reasoning tags into the assistant message content (`item/agentMessage/delta`). The pinned Codex adapter `2.18.0` strips heartbeat blocks and file citations from agent message text but not `<think>` tags, and forwards the result as `agent_message_chunk`. The plugin rendered every `text` event as assistant prose, so the tags appeared literally. This was not a plugin parser bug and not a protocol thought event.
+
+**What changed.** `events.js` now reclassifies an assistant message whose complete text is one or more `<think>...</think>` blocks (case-insensitive, whitespace allowed) as a settled `thought` item with the raw tags removed and inner text kept (multiple blocks joined by blank lines). The rule runs in the reducer used by live delivery and history replay, so existing journals display correctly after reload. Normal prose, mixed text and code fences that merely mention the tags are unchanged. `lib/client.js` was rebuilt.
+
+**Trade-offs.** This is a display normalization for the observed whole-message leak; mixed prose plus think tags, tags inside code, or tags inside actual thought events are left as the Agent sent them. The upstream Codex adapter/model still emits the tags; no adapter patch was added. The installed GUI was not visually checked after the build.
+
+**Validation.** Complete `tests/client-*.test.mjs` **1294/1294**; `coverage-client-views-b.test.mjs` **27/27**; `coverage-client-views-i.test.mjs` **38/38**; changed source lines **18/18 (100%)** (`events.js` 18). No full gate was run; the owner said it was not needed.
+
 ## 3.0.0-rc.248 — Render Codex AskUserQuestion as the native question card
 
 **Symptom (the owner's screenshot).** In Codex remote Session `acp_6d196239-6011-4967-8246-0f5b2ae462f3`, the AskUserQuestion batches (journal seq 413 with 3 questions, seq 681 with 3, seq 1242 with 2) were drawn as the generic orange-bordered form: `Codex needs your input to continue.` as the heading, native `<select>` controls for each question, separate `Additional answer or note` text fields, all questions at once, and the composer still visible below. DSH's native question card is a single-question takeover with a short header, the full question as title, numbered option rows, a 「推荐」 badge, an inline custom row, a 1 / N pager and footer actions.
