@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.0.0-rc.247 — Handle no-input slash commands in the composer
+
+**Symptom (the owner's Codex `/plan` test).** In Codex remote Session `acp_6d196239-6011-4967-8246-0f5b2ae462f3`, sending `/plan 帮我调研芯片设计制造全流程` produced the Agent text `Command "/plan" requires no arguments.` and ended the turn (journal seq 4 and 9). Sending `/plan` alone worked (seq 12; `collaboration_mode` became `plan`), and the following prompt produced the Markdown `plan_update` at 11:49:48. The composer's slash menu also appended a trailing space to every picked command, including `/plan`, inviting arguments that the command cannot take.
+
+**Root cause.** `@agentclientprotocol/codex-acp@2.18.0` advertises `/plan` with `input: null` and handles it locally; `tryHandleCommand` rejects any non-empty `rest` with that message. The plugin inserted `/${name} ` unconditionally and sent the draft without checking the advertised input.
+
+**What changed.** `presentation.js` adds `acpCommandTakesNoInput` and `acpNoInputCommandWithArguments`. A command is no-input only for Agents whose `input` field is reliable (Codex, TRAE CLI, Hermes) and only when it is omitted/null, never for a Codex `$skill`. The composer inserts no trailing space for such commands and dismisses the menu after the pick so it does not reopen over `/plan`. On send, a line that starts with a no-input command followed by non-whitespace arguments is refused locally with `命令 {command} 不接受参数，请单独发送。` / `Command {command} takes no arguments. Send it on its own.`; the draft is kept and `acpPrompt` is not called. A bare command is still sent normally. When a quotation or referenced conversation is present it is written before the draft, so the check does not fire and the Agent receives ordinary text.
+
+**Other slash commands checked.** Across 98 local Session records — 44 Claude (196 commands), 41 Codex (125), 5 TRAE (99), 2 Hermes (14), 6 Pi (84):
+- Codex 2.18.0: no-input built-ins `plan`, `skills`, `status`, `compact`, `logout`; only `plan` rejects arguments, the other four ignore them. All five now follow the rule. `mcp`, `review`, `review-branch`, `review-commit`, `goal` and `rename` advertise an input hint and keep the trailing space and arguments; `$...` skills are prompt-taking and exempt.
+- TRAE CLI: 96 of 99 commands advertise input hints (including skills with `optional skill instructions`); `init`, `compact` and `logout` have no input and are included.
+- Hermes: 5 of 14 commands advertise input hints; the nine built-ins `help`, `tools`, `context`, `reset`, `compress`, `usage`, `status`, `version` and `retry` have no input and are included.
+- Claude 0.120.1: the adapter derives `input` from the optional `argument-hint`; its absence is not proof that a command rejects arguments (custom commands and skills can use `$ARGUMENTS` without a hint), and the ACP list does not distinguish built-ins from skills. Claude is excluded to avoid false refusals.
+- Pi 0.6.0: its adapter reports no input metadata; excluded.
+
+**Trade-offs.** `/plan <arguments>` is not split into two turns automatically; the user sends `/plan`, then the prompt. The client refuses arguments for every no-input command from the three included Agents, even where the Agent would silently ignore them. Claude and Pi keep the previous insertion and send behavior. No adapter or protocol changes were made. TRAE and Hermes behavior was verified from real Session command metadata and shared client tests, not by running their servers with an argument-bearing no-input command.
+
+**Validation.** Complete `tests/client-*.test.mjs` **1292/1292**; `coverage-client-views-i.test.mjs` DOM **37/37**; `coverage-client-views-e.test.mjs` **35/35**; changed source lines **19/19 (100%)** (`chat.js` 5, `presentation.js` 12, `zh.js` 1, `en.js` 1; generated `lib/client.js` excluded). No full gate was run; the owner said it was not needed. The installed GUI was not visually checked after the build.
+
+
 ## 3.0.0-rc.246 — Pin pi-agent-acp 0.6.0 for Pi ACP v2 Plan Operations
 
 **Symptom (the owner's Pi Plan Operations follow-up).** The rc.245 plan UI was in place, but the remote runtime still pinned `@wujiaming88/pi-agent-acp` `0.5.0`, which had no `plan_update` / `plan_removed` mapping. Pi core itself has no built-in plan/todo store, so a Pi session could not show a plan card even when a Pi extension reported plan state.

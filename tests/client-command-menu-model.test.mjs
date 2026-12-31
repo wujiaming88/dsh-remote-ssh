@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   acpCommandFace, acpCommandGroups, acpCommandIsSkill, acpCommandName,
-  acpCommandSection, acpCommandSectioned,
+  acpCommandSection, acpCommandSectioned, acpCommandTakesNoInput,
+  acpNoInputCommandWithArguments,
 } from '../src/client/presentation.js';
 
 const codex = [
@@ -101,6 +102,39 @@ test('the face strips the skill prefix into an alias, and never invents one', ()
   assert.equal(acpCommandFace({ name: 'skill:x' }, 'some-other-agent').alias, null);
   // a leading slash is not part of the name
   assert.equal(acpCommandFace({ name: '/plan' }, 'codex').name, 'plan');
+});
+
+
+test('a command takes no input only where the Agent reports that, and never for its skills', () => {
+  assert.equal(acpCommandTakesNoInput(codex[0], 'codex'), true, 'Codex /plan declares input: null');
+  assert.equal(acpCommandTakesNoInput({ name: 'status' }, 'traecli'), true, 'an omitted input means the same as null');
+  assert.equal(acpCommandTakesNoInput({ name: 'help', input: null }, 'hermes'), true, 'Hermes reports its built-ins without input');
+  assert.equal(acpCommandTakesNoInput({ name: 'review', input: { hint: 'instructions' } }, 'codex'), false, 'a command with an input hint takes input');
+  assert.equal(acpCommandTakesNoInput(claude[2], 'claude'), false, 'Claude hints are optional, so they do not decide the rule');
+  assert.equal(acpCommandTakesNoInput(codex[3], 'codex'), false, 'a Codex skill keeps its prompt text');
+  assert.equal(acpCommandTakesNoInput(pi[0], 'pi'), false, 'Pi reports no input metadata, so nothing is assumed');
+  assert.equal(acpCommandTakesNoInput({ name: 'help', input: null }, 'some-other-agent'), false, 'an unknown Agent is not guessed at');
+  assert.equal(acpCommandTakesNoInput(null, 'codex'), false);
+});
+
+test('arguments after a no-input command are named before the line is sent', () => {
+  const withInput = { name: 'review', input: { hint: 'instructions' } };
+  const commands = [...codex, withInput, { name: 'empty-hint', input: { hint: '' } }];
+  assert.equal(acpNoInputCommandWithArguments('/plan 帮我调研', commands, 'codex'), 'plan');
+  assert.equal(acpNoInputCommandWithArguments('  /PLAN\tdo it  ', commands, 'codex'), 'plan', 'the command is case-insensitive and may follow leading space');
+  assert.equal(acpNoInputCommandWithArguments('/plan', commands, 'codex'), null, 'a bare command is allowed');
+  assert.equal(acpNoInputCommandWithArguments('/plan   ', commands, 'codex'), null, 'as is one followed only by whitespace');
+  assert.equal(acpNoInputCommandWithArguments('/plan\nnext', commands, 'codex'), 'plan', 'a new line is still an argument');
+  assert.equal(acpNoInputCommandWithArguments('/plan 帮我调研', commands, 'claude'), null, 'Claude keeps its old rule because its input field is only a hint');
+  assert.equal(acpNoInputCommandWithArguments('/init repo', [{ name: 'init', input: null }], 'traecli'), 'init', 'TRAE built-ins that take no input are covered too');
+  assert.equal(acpNoInputCommandWithArguments('/help me', [{ name: 'help', input: null }], 'hermes'), 'help', 'and so are Hermes built-ins');
+  assert.equal(acpNoInputCommandWithArguments('/review this', commands, 'codex'), null, 'a command with an input hint is left alone');
+  assert.equal(acpNoInputCommandWithArguments('/empty-hint this', commands, 'codex'), null, 'an input object still means input, even with an empty hint');
+  assert.equal(acpNoInputCommandWithArguments('/$agentkit-auth please', commands, 'codex'), null, 'a skill is never refused');
+  assert.equal(acpNoInputCommandWithArguments('/llama list', commands, 'pi'), null, 'Pi keeps the old insertion rule');
+  assert.equal(acpNoInputCommandWithArguments('/missing args', commands, 'codex'), null, 'a command the Agent did not report is not invented');
+  assert.equal(acpNoInputCommandWithArguments('text /plan args', commands, 'codex'), null, 'only a line that starts with the command counts');
+  assert.equal(acpNoInputCommandWithArguments('/plan args', [null, undefined, { name: '' }], 'codex'), null, 'malformed rows do not throw');
 });
 
 test('what gets typed on pick is the exact command the agent will receive', () => {

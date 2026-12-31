@@ -8,7 +8,7 @@ import { dockState, tailState, transcriptTurns } from './session-ledger-model.js
 import { useTurnLedger } from './session-ledger.js';
 import { useSessionMetrics } from './session-metrics.js';
 import { ComposerControls, AttachmentButton } from './composer-controls.js';
-import {acpBlockLabels,acpCommandGroups,acpCommandName} from './presentation.js';
+import {acpBlockLabels,acpCommandGroups,acpCommandName,acpCommandTakesNoInput,acpNoInputCommandWithArguments} from './presentation.js';
 import {CommandMenu} from './command-menu.js';
 import {AcpPermissionCard,AcpElicitationCard} from './cards.js';
 import {questionFlowModel} from './question-model.js';
@@ -266,10 +266,13 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
     backToEditor();
   }
   function chooseCommand(command) {
-    const text = `/${acpCommandName(command)} `;
+    const text = `/${acpCommandName(command)}${acpCommandTakesNoInput(command, backend.backend?.type) ? '' : ' '}`;
     const chosen = pickSlashCommand(draftRef.current, caretRef.current, text) || { value: draftRef.current, caret: draftRef.current.length };
     const editor = editorRef.current;
     input(chosen.value, chosen.caret);
+    // A command that takes no input ends without a space, so the caret stays
+    // on its token; keep the menu from reopening over the chosen command.
+    setCommandDismissed(true);
     backToEditor();
     // The draft has been rendered by the next frame: leave the caret after the command picked in the middle, not at the text's end.
     if (editor) requestAnimationFrame(() => {
@@ -286,6 +289,10 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
   }
   async function send(gesture='enter') {
     if (!client || inputUnavailable || busy || sending || readingFiles || (!draft.trim() && !quotes.length && !attachments.length && !references.length)) return;
+    // A quotation or a referenced conversation is written before the draft, so
+    // the line no longer begins with the slash command the Agent would parse.
+    const noInput = !quotes.length && !references.length ? acpNoInputCommandWithArguments(draft, state.commands, backend.backend?.type) : null;
+    if (noInput) { say(t('acp.commandNoInput', {command: '/' + noInput})); return; }
     const mode=resolveDeliveryMode(busyEnter,personRunning,gesture,{codex:codexDefault});
     // A message that refers to conversations is not steered into a running turn. It is not sent now: the draft keeps it, and the person is told.
     if(mode==='steer'&&references.length){say(t('acp.referenceNoSteer'));return;}

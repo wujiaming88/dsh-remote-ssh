@@ -47,6 +47,7 @@ export default {
   'acp.compactionStopped': '压缩已停止',
   'acp.notice': '通知',
   'acp.noCommands': '无可用指令',
+  'acp.commandNoInput': '命令 {command} 不接受参数，请单独发送。',
   'acp.noFiles': '无匹配文件',
   'acp.sectionCommands': '命令',
   'acp.sectionSkills': '技能',

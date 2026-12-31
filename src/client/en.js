@@ -47,6 +47,7 @@ export default {
   'acp.compactionStopped': 'Compaction stopped',
   'acp.notice': 'Notice',
   'acp.noCommands': 'No commands available',
+  'acp.commandNoInput': 'Command {command} takes no arguments. Send it on its own.',
   'acp.noFiles': 'No matching files',
   'acp.sectionCommands': 'Commands',
   'acp.sectionSkills': 'Skills',

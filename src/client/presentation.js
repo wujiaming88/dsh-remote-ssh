@@ -349,6 +349,27 @@ export function acpCommandFace(command, agent) {
     description: String((command && command.description) || ""),
   };
 }
+// Codex, TRAE and Hermes report a command's input explicitly: an omitted or
+// null input means the command takes no arguments. Claude derives its input
+// from the optional argumentHint, so a skill that accepts arguments without a
+// hint is reported as null; Pi reports no input metadata at all. Those two
+// keep the old insertion rule rather than risking a false refusal.
+var COMMAND_INPUT_AGENTS = new Set(['codex', 'traecli', 'hermes']);
+export function acpCommandTakesNoInput(command, agent) {
+  return !!command && COMMAND_INPUT_AGENTS.has(agent) && !acpCommandIsSkill(command, agent) && (command.input === null || command.input === undefined);
+}
+/** The command name when a submitted line gives arguments to a no-input command, otherwise null. */
+export function acpNoInputCommandWithArguments(text, commands, agent) {
+  var value = String(text || '').trim();
+  if (!value || value.charAt(0) !== '/') return null;
+  var match = /^\/(\S+)([\s\S]*)$/.exec(value);
+  if (!match || !match[2].trim()) return null;
+  var wanted = match[1].toLowerCase();
+  var command = (Array.isArray(commands) ? commands : []).find(function (candidate) {
+    return acpCommandName(candidate).toLowerCase() === wanted;
+  });
+  return command && acpCommandTakesNoInput(command, agent) ? acpCommandName(command) : null;
+}
 
 // The sections for one agent, each in the order the agent listed them — the
 // native groupOptions sorts neither groups nor rows, and an agent's order is
