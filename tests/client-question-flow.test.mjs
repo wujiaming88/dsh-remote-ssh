@@ -72,6 +72,88 @@ test('the custom field pairs by the Agent\u2019s name first, then by an unambigu
   assert.equal(multi.questions[0].custom.key, 'pick_custom');
 });
 
+
+test('Codex AskUserQuestion fields become native questions: full title, short header, options, notes and optionless text', () => {
+  const request = {
+    message: 'Codex needs your input to continue.',
+    requestedSchema: { type: 'object', required: ['deliverable', 'perspective'], properties: {
+      deliverable: { type: 'string', title: '你希望最终交付物是什么形式？', description: '交付形式',
+        oneOf: [
+          { const: '调研报告 (Recommended)', title: '调研报告 (Recommended)', description: '输出结构化中文报告' },
+          { const: '演示文稿', title: '演示文稿', description: '按汇报节奏组织' } ],
+        _meta: { codex: { isOther: true, isSecret: false } } },
+      deliverable_note: { type: 'string', title: 'Additional answer or note',
+        _meta: { codex: { questionId: 'deliverable', role: 'user_note', isSecret: false }, _askUserQuestionCustomAnswer: true } },
+      perspective: { type: 'string', title: '这次调研更偏向哪种视角？', description: '调研视角',
+        oneOf: [
+          { const: '工程+产业全景 (Recommended)', title: '工程+产业全景 (Recommended)', description: '兼顾技术与产业' },
+          { const: '技术流程深挖', title: '技术流程深挖', description: '拆解技术细节' } ],
+        _meta: { codex: { isOther: true, isSecret: false } } },
+      perspective_note: { type: 'string', title: 'Additional answer or note',
+        _meta: { codex: { questionId: 'perspective', role: 'user_note', isSecret: false } } },
+    } },
+  };
+  const flow = questionFlowModel(request);
+  assert.ok(flow, 'Codex\u2019s fields are read as a native question flow');
+  assert.equal(flow.questions.length, 2, 'the two note fields are not questions of their own');
+  const first = flow.questions[0];
+  assert.equal(first.heading, '你希望最终交付物是什么形式？', 'the field title is the full question, not the generic request message');
+  assert.equal(first.header, '交付形式', 'the field description is the short header');
+  assert.equal(first.detail, '', 'and not repeated as supporting detail');
+  assert.deepEqual(first.options.map(option => [option.value, option.label, option.recommended]), [
+    ['调研报告 (Recommended)', '调研报告', true], ['演示文稿', '演示文稿', false]]);
+  assert.deepEqual(first.initial, ['调研报告 (Recommended)'], 'the recommended const value is preselected');
+  assert.equal(first.custom.key, 'deliverable_note');
+  assert.equal(first.custom.required, false);
+  assert.equal(flow.questions[1].custom.key, 'perspective_note');
+  assert.deepEqual(initialQuestionDrafts(flow), [
+    { selected: ['调研报告 (Recommended)'], custom: '' },
+    { selected: ['工程+产业全景 (Recommended)'], custom: '' },
+  ]);
+  assert.deepEqual(questionContent(flow, [
+    { selected: ['调研报告 (Recommended)'], custom: '补充说明' },
+    { selected: ['工程+产业全景 (Recommended)'], custom: '' },
+  ]), { deliverable: '调研报告 (Recommended)', deliverable_note: '补充说明', perspective: '工程+产业全景 (Recommended)' },
+  'the answer keeps the schema\u2019s const values and sends the note under its own key');
+  assert.equal(questionFlowValid(flow, [{ selected: ['调研报告 (Recommended)'], custom: '' }, { selected: ['工程+产业全景 (Recommended)'], custom: '' }]), true);
+  assert.equal(firstIncompleteQuestion(flow, [{ selected: [], custom: '' }, { selected: [], custom: '' }]), 0);
+
+  // Codex names a note field by questionId even when its key has no _note suffix.
+  const renamed = flowOf({
+    q: { type: 'string', title: 'Q', oneOf: [{ const: 'a', title: 'A' }], _meta: { codex: { isOther: true } } },
+    note: { type: 'string', title: 'Additional answer or note', _meta: { codex: { questionId: 'q', role: 'user_note' } } },
+  }, ['q']);
+  assert.equal(renamed.questions[0].custom.key, 'note');
+  // A schema without Codex metadata still pairs an _note suffix by its title.
+  const suffixed = flowOf({
+    q: { type: 'string', title: 'Q', oneOf: [{ const: 'a', title: 'A' }] },
+    q_note: { type: 'string', title: 'Additional answer or note' },
+  }, ['q']);
+  assert.equal(suffixed.questions[0].custom.key, 'q_note');
+
+  const claudeAir = questionFlowModel({ message: 'Which?', requestedSchema: { properties: {
+    q: { type: 'string', title: 'Header', oneOf: [{ const: 'a', title: 'A' }] },
+    q_custom: { type: 'string', title: 'Other', _meta: { _askUserQuestionCustomAnswer: true } },
+  } } });
+  assert.equal(claudeAir.questions[0].heading, 'Which?', 'the legacy custom-answer key alone does not turn Claude into Codex');
+  assert.equal(claudeAir.questions[0].header, 'Header');
+
+  const free = flowOf({
+    goal: { type: 'string', title: '你的目标是什么？', description: '目标', _meta: { codex: { isOther: true, isSecret: false } } },
+  }, ['goal']);
+  assert.ok(free, 'an optionless Codex question is still a native question');
+  const open = free.questions[0];
+  assert.equal(open.heading, '你的目标是什么？'); assert.equal(open.header, '目标');
+  assert.deepEqual(open.options, []); assert.equal(open.multiSelect, false);
+  assert.deepEqual(open.custom, { key: 'goal', required: true, initial: '', description: '' });
+  assert.deepEqual(initialQuestionDrafts(free), [{ selected: [], custom: '' }]);
+  assert.equal(questionFlowValid(free, [{ selected: [], custom: '' }]), false);
+  assert.equal(questionFlowValid(free, [{ selected: [], custom: '做一份调研' }]), true);
+  assert.deepEqual(questionContent(free, [{ selected: [], custom: '做一份调研' }]), { goal: '做一份调研' });
+  assert.equal(firstIncompleteQuestion(free, [{ selected: [], custom: '' }]), 0);
+  assert.equal(questionAnswered(open, { selected: [], custom: '做一份调研' }), true);
+});
+
 test('the starting selection follows a schema default when there is one, otherwise the recommended options as the app picks them', () => {
   assert.deepEqual(flowOf({q: {type: 'string', enum: ['a', 'b']}}).questions[0].initial, []);
   assert.deepEqual(flowOf({q: {type: 'string', enum: ['a', 'b']}, keep: {type: 'string', title: 'Other'}}).questions[0].initial, [], 'a recommended second option alone is not preselected');

@@ -845,6 +845,65 @@ if (!installed || !uiDeps) {
     } finally { await view.unmount().catch(() => {}); }
   });
 
+
+  test('a Codex question is the native card: short header, full question, recommended option, note row and optionless block', async () => {
+    const answered = [];
+    const request = { requestId: 'q-codex', message: 'Codex needs your input to continue.', requestedSchema: { type: 'object', required: ['deliverable', 'perspective'], properties: {
+      deliverable: { type: 'string', title: '你希望最终交付物是什么形式？', description: '交付形式',
+        oneOf: [
+          { const: '调研报告 (Recommended)', title: '调研报告 (Recommended)', description: '输出结构化中文报告' },
+          { const: '演示文稿', title: '演示文稿', description: '按汇报节奏组织' } ],
+        _meta: { codex: { isOther: true, isSecret: false } } },
+      deliverable_note: { type: 'string', title: 'Additional answer or note',
+        _meta: { codex: { questionId: 'deliverable', role: 'user_note' }, _askUserQuestionCustomAnswer: true } },
+      perspective: { type: 'string', title: '这次调研更偏向哪种视角？', description: '调研视角',
+        oneOf: [
+          { const: '工程+产业全景 (Recommended)', title: '工程+产业全景 (Recommended)', description: '兼顾技术与产业' },
+          { const: '技术流程深挖', title: '技术流程深挖', description: '拆解技术细节' } ],
+        _meta: { codex: { isOther: true, isSecret: false } } },
+      perspective_note: { type: 'string', title: 'Additional answer or note',
+        _meta: { codex: { questionId: 'perspective', role: 'user_note' } } },
+    } } };
+    const view = await mount(h(cards.AcpElicitationCard, { request, t, busy: false, onAnswer: (...args) => answered.push(args) }));
+    const card = () => $('.rssh-question-card', view.container);
+    const options = () => $$('.rssh-question-option', card());
+    try {
+      assert.equal($('.ra-acp-perm', view.container), null, 'the generic orange form is not used');
+      assert.equal(textContent('.rssh-question-eyebrow', card()), '交付形式', 'the short description is the header');
+      assert.equal(textContent('.rssh-question-title', card()), '你希望最终交付物是什么形式？', 'the full title is the question');
+      assert.doesNotMatch(card().textContent, /Codex needs your input/, 'the generic ACP message is not shown as the question');
+      assert.deepEqual(texts('.rssh-question-optionLabel', card()), ['调研报告', '演示文稿']);
+      assert.deepEqual(texts('.rssh-question-badge', card()), [t('acp.questionRecommended')]);
+      assert.equal(options()[0].getAttribute('aria-checked'), 'true', 'the recommended const value starts selected');
+      assert.equal(textContent('.rssh-question-progress', card()), '1 / 2');
+      await click(options()[1]);
+      assert.equal(textContent('.rssh-question-eyebrow', card()), '调研视角');
+      assert.equal(textContent('.rssh-question-title', card()), '这次调研更偏向哪种视角？');
+      await click(options()[0]);
+      await typeInto($('textarea', card()), '补充说明');
+      await click(buttonNamed(t('acp.questionSubmit'), card()));
+      assert.deepEqual(answered, [[request, { action: 'accept', content: {
+        deliverable: '演示文稿', perspective: '工程+产业全景 (Recommended)', perspective_note: '补充说明' } }]],
+      'the schema const values and the note under its own key are sent');
+      await view.unmount();
+      const freeAnswered = [];
+      const freeRequest = { requestId: 'q-free', message: 'Codex needs your input to continue.', requestedSchema: { type: 'object', required: ['goal'], properties: {
+        goal: { type: 'string', title: '你的目标是什么？', description: '目标', _meta: { codex: { isOther: true } } } } } };
+      const free = await mount(h(cards.AcpElicitationCard, { request: freeRequest, t, busy: false, onAnswer: (...args) => freeAnswered.push(args) }));
+      const freeCard = () => $('.rssh-question-card', free.container);
+      try {
+        assert.equal($$('.rssh-question-option', freeCard()).length, 0);
+        assert.ok($('.rssh-question-customBlock', freeCard()), 'an optionless Codex question uses the native framed block');
+        assert.equal(textContent('.rssh-question-eyebrow', freeCard()), '目标');
+        assert.equal(textContent('.rssh-question-title', freeCard()), '你的目标是什么？');
+        assert.equal(buttonNamed(t('acp.questionSubmit'), freeCard()).disabled, true);
+        await typeInto($('textarea', freeCard()), '做一份调研');
+        await click(buttonNamed(t('acp.questionSubmit'), freeCard()));
+        assert.deepEqual(freeAnswered, [[freeRequest, { action: 'accept', content: { goal: '做一份调研' } }]]);
+      } finally { await free.unmount(); }
+    } finally { await view.unmount().catch(() => {}); }
+  });
+
   test('the native question card holds an unanswered question back, pages with the arrows, answers a custom field by Enter under its own key and jumps to what is still required', async () => {
     const answered = [];
     const request = { requestId: 'q-key', requestedSchema: { type: 'object', required: ['question_0', 'question_1'], properties: {

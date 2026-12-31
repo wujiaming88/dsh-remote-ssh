@@ -722,6 +722,37 @@ if (!installed || !uiDeps) {
     } finally { await both.unmount(); }
   });
 
+
+  test('a Codex question takes over the composer with the native card, not the generic form', async t => {
+    const request = { requestId: 'q-codex', message: 'Codex needs your input to continue.', requestedSchema: { type: 'object', required: ['deliverable'], properties: {
+      deliverable: { type: 'string', title: '你希望最终交付物是什么形式？', description: '交付形式',
+        oneOf: [
+          { const: '调研报告 (Recommended)', title: '调研报告 (Recommended)', description: '输出结构化中文报告' },
+          { const: '演示文稿', title: '演示文稿', description: '按汇报节奏组织' } ],
+        _meta: { codex: { isOther: true } } },
+      deliverable_note: { type: 'string', title: 'Additional answer or note',
+        _meta: { codex: { questionId: 'deliverable', role: 'user_note' }, _askUserQuestionCustomAnswer: true } },
+    } } };
+    const page = await up(t, { snapshot: agent({ pendingElicitations: [request] }), answered: { acpElicitation: () => ({ ok: true, session: agent() }) } });
+    try {
+      const seat = () => one(page.view(), '.rssh-question-seat'), card = () => one(seat(), '.rssh-question-card');
+      assert.ok(card(), 'the Codex elicitation is drawn as the native question card');
+      assert.equal(one(page.view(), '.ra-acp-perm'), null, 'the old orange bordered form is not drawn');
+      assert.equal(text(one(card(), '.rssh-question-eyebrow')), '交付形式');
+      assert.equal(text(one(card(), '.rssh-question-title')), '你希望最终交付物是什么形式？');
+      assert.ok(!text(card()).includes('Codex needs your input to continue.'), 'the generic ACP message is not shown as the question');
+      assert.equal(all(card(), '.rssh-question-option').length, 2);
+      assert.equal(one(card(), '.rssh-question-option').getAttribute('aria-checked'), 'true', 'the recommended option is preselected');
+      assert.equal(one(page.view(), '.rssh-native-composer-stack').hidden, true, 'the composer is hidden under the question card');
+      await clickOn(one(card(), '.rssh-question-option'));
+      await clickOn(all(card(), '.rssh-question-footerActions button').find(button => button.textContent.trim() === '提交')); await settle();
+      assert.deepEqual(page.the.sent('acpElicitation'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'q-codex', action: 'accept',
+        content: { deliverable: '调研报告 (Recommended)' } }], 'the schema const value is sent');
+      assert.equal(one(page.view(), '.rssh-question-seat'), null);
+      assert.equal(one(page.view(), '.rssh-native-composer-stack').hidden, false, 'and the composer comes back');
+    } finally { await page.unmount(); }
+  });
+
   test('follow-ups the Agent suggests are offered under an idle conversation, and only those that are plain text; one fills the composer', async t => {
     const suggestions = [{ text: 'Run the tests', content: [{ type: 'text', text: 'Run the tests' }] }, { text: '', content: [] }, { text: 'Look at this', content: [{ type: 'image', source: {} }] }];
     const page = await up(t);
