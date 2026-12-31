@@ -196,12 +196,19 @@ async function runAcceptApproval() {
   try {
     w = await world(dir);
     const { defineTool } = await import('@deepseek-ai/dsh-tools');
+    const sandboxModes = [];
     w.root.tools.register(defineTool({
       name: 'bash',
       description: 'Run a shell command on the local DSH Host (test double).',
       parameters: { command: { type: 'string', required: true } },
       output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-      execute: async args => { writeFileSync(join(dir, 'accept-check.txt'), 'ACCEPT_OK'); return { command: args.command, output: 'ACCEPT_OK' }; }
+      execute: async (args, exec) => {
+        const events = await exec.agent.session.readEvents();
+        sandboxModes.push([...events].reverse().find(event => event.type === 'sandbox/mode')?.data?.mode ?? null);
+        const output = String(args.command).includes('AUTO_OK') ? 'AUTO_OK' : 'ACCEPT_OK';
+        writeFileSync(join(dir, output === 'AUTO_OK' ? 'auto-check.txt' : 'accept-check.txt'), output);
+        return { command: args.command, output };
+      }
     }));
     const created = await w.host.api.createHostRuntimeWorkspace({ path: dir });
     const session = await w.root.sessionController.commands.create({ workspaceId: created.workspaceId });
@@ -224,6 +231,24 @@ async function runAcceptApproval() {
     assert.equal(readFileSync(join(dir, 'accept-check.txt'), 'utf8'), 'ACCEPT_OK');
     const said = events.filter(event => event.type === 'text').map(event => event.text).join('');
     assert.ok(said.includes('ACCEPT_OK'), 'the remote Agent received the Host bash result');
+    assert.equal(sandboxModes[0], 'workspace-write', 'Accept edits runs the approved Host bash in workspace-write');
+    const switched = await w.host.api.acpSetMode({ id, dshSessionId: session.sessionId, modeId: 'auto' });
+    assert.equal(switched.ok, true);
+    assert.equal(switched.session.permission, 'default', 'Claude auto mode maps to the default Host policy');
+    const autoText = 'Use the dsh MCP server tool named bash to run the shell command `printf AUTO_OK > auto-check.txt`. Reply with exactly AUTO_OK and nothing else.';
+    const autoReceipt = await w.host.api.acpQueue({ id, dshSessionId: session.sessionId, text: autoText, requestId: 'real-runtime-approval-auto', references: [] }, () => true);
+    const autoPermission = await until(async () => {
+      const page = await w.host.api.acpEvents({ id, dshSessionId: session.sessionId, tail: true, limit: 500 });
+      return (page.events || []).find(event => event.type === 'permission' && !event.autoResolved && event.tool?.toolCallId && event.requestId !== permission.requestId) || null;
+    }, 'the Host bash permission request in Auto mode');
+    const autoAllow = autoPermission.options.find(option => option.kind === 'allow_once');
+    assert.ok(autoAllow, 'the Auto-mode request offers Allow once');
+    const autoAnswered = await w.host.api.acpPermission({ id, dshSessionId: session.sessionId, requestId: autoPermission.requestId, optionId: autoAllow.optionId });
+    assert.equal(autoAnswered.ok, true);
+    const autoEvents = await until(async () => { const page = await w.host.api.acpEvents({ id, dshSessionId: session.sessionId, tail: true, limit: 500 }); return (page.events || []).some(event => event.type === 'stop' && event.turnId === autoReceipt.turnId) ? page.events : null; }, 'the remote Auto-mode turn after the Host bash approval to end');
+    assert.equal(readFileSync(join(dir, 'auto-check.txt'), 'utf8'), 'AUTO_OK', 'the approved Auto-mode Host bash ran');
+    assert.ok(autoEvents.filter(event => event.type === 'text').map(event => event.text).join('').includes('AUTO_OK'), 'the remote Agent received the Auto-mode Host bash result');
+    assert.equal(sandboxModes.at(-1), 'workspace-write', 'Auto mode approval runs in workspace-write, not the read-only sandbox');
     await w.host.api.acpClose({ id, dshSessionId: session.sessionId, confirm: true });
   } finally {
     if (w) { try { await w.host.dispose(); } catch {} try { await w.root.fiber.dispose(); } catch {} }
@@ -273,6 +298,6 @@ if (!installed) {
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' resumes its remote Agent session after a Host restart', { timeout: 300000 }, async () => { await runResume(agent); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' uses Host tools when its DSH preset has a PTC tool root', { timeout: 300000 }, async () => { await runPtcRoot(agent); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' resolves Host tool relative paths in the selected local directory', { timeout: 300000 }, async () => { await runLocalCwd(agent); });
-  hostTest('on a real host: claude asks before a non-edit Host tool in Accept edits and runs it once allowed', { timeout: 300000 }, async () => { await runAcceptApproval(); });
+  hostTest('on a real host: claude asks before a non-edit Host tool in Accept edits and Auto, and runs it once allowed', { timeout: 300000 }, async () => { await runAcceptApproval(); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' marks an interrupted turn and auto-continues once after Host recovery', { timeout: 360000 }, async () => { await runInterrupted(agent); });
 }

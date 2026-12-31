@@ -160,6 +160,16 @@ test('a user approval covers one Host tool call or the rest of the Session in th
   assert.equal((await f.bridge.callTool({ name: 'bash', arguments: {}, toolCallId: 'call-4', permission: { permission: 'plan', agent: 'claude' } })).isError, true, 'switching to plan revokes the standing approval');
 });
 
+test('an approved call in an extra mode runs with workspace-write instead of read-only', async () => {
+  const f = fixture({ definitions: [definition('bash')] });
+  f.bridge.noteApproval({ name: 'bash', kind: 'allow_once', mode: 'default' });
+  assert.equal((await f.bridge.callTool({ name: 'bash', arguments: {}, permission: { permission: 'default', agent: 'claude' } })).isError, false);
+  assert.deepEqual(f.appends, [['sandbox/mode', { mode: 'workspace-write' }], ['approval/policy', { policy: 'never' }]]);
+  const g = fixture({ definitions: [definition('read'), definition('bash')] });
+  assert.equal((await g.bridge.callTool({ name: 'read', arguments: {}, permission: { permission: 'default', agent: 'claude' } })).isError, false);
+  assert.deepEqual(g.appends, [['sandbox/mode', { mode: 'read-only' }], ['approval/policy', { policy: 'never' }]], 'an unapproved read stays in the read-only sandbox');
+});
+
 test('Host tool results carry stored images as MCP image content and fall back to a placeholder', async () => {
   const image = { type: 'image', attachment: { attachmentId: 'a1', mediaType: 'image/png' } };
   const make = readImage => fixture({ definitions: [definition('read_image')], readImage, execute: async () => ({ results: [{ result: { content: [image], isError: false } }] }) });
