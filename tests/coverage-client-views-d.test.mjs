@@ -1194,9 +1194,10 @@ if (!installed || !uiDeps) {
       assert.equal(asked('createRemoteWorkspace').length, 1, 'nor by submitting the form');
     } finally { await page.unmount(); }
   });
-  test('the add workspace dialog offers three modes, explains the selected one, and keeps one primary action in the footer', async () => {
-    answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', remoteRoot: '~' }] });
+  test('the add workspace dialog offers three modes and fills the middle with a directory card and Host Runtime defaults instead of explanatory copy', async () => {
+    answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', user: 'me', host: 'h', remoteRoot: '~' }, { id: 'p2', name: 'other', user: 'me', host: 'h2', remoteRoot: '/srv' }] });
     answer('listDir', { ok: true, path: '~', entries: [] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
     const page = await openFlow();
     try {
       await act(async () => { await sleep(5); });
@@ -1205,23 +1206,38 @@ if (!installed || !uiDeps) {
       assert.deepEqual(modes.map(button => button.textContent), ['远端 SSH', 'Host Runtime', '本机 DSH']);
       assert.ok(modes.every(button => button.querySelector('svg')), 'each mode has its own icon');
       assert.deepEqual(modes.map(button => button.getAttribute('aria-pressed')), ['true', 'false', 'false']);
-      assert.match(dialog.querySelector('.rssh-flow-modeDescription').textContent, /Agent 在远端运行/);
+      assert.equal(dialog.querySelector('.rssh-flow-modeDescription'), null, 'no mode paragraph takes the middle');
+      assert.equal(dialog.querySelector('.rssh-flow-facts'), null, 'no static fact list takes the middle');
       assert.equal(page.button('选择本机目录…'), undefined, 'the remote form does not mix in the local-only picker');
       assert.ok(dialog.querySelector('.rssh-native-modal-footer .rssh-native-button-primary'), 'the primary action lives in the footer');
       assert.ok(page.button('创建远端工作区'));
       await clickOn(modes[1]);
       assert.equal(modes[1].getAttribute('aria-pressed'), 'true');
-      assert.match(dialog.querySelector('.rssh-flow-modeDescription').textContent, /文件与命令通过本机 DSH 执行/);
-      assert.deepEqual([...dialog.querySelectorAll('.rssh-flow-facts li')].map(row => row.textContent), ['工作区目录本机目录（创建时选择）', '可选 Agent远端 Claude Code / Codex', '工具执行本机 DSH']);
-      assert.equal(dialog.querySelector('select'), null);
+      const card = dialog.querySelector('.rssh-flow-directory');
+      assert.ok(card, 'the local directory card fills the middle');
+      assert.match(card.textContent, /工作区目录/); assert.match(card.textContent, /尚未选择目录/); assert.match(card.textContent, /选择本机目录…/);
+      assert.equal(card.querySelectorAll('svg').length, 1, 'the card carries the folder icon');
+      const defaults = dialog.querySelector('.rssh-flow-defaults');
+      assert.match(defaults.textContent, /新会话默认设置/); assert.match(defaults.textContent, /可在新建会话时修改/);
+      const selects = [...dialog.querySelectorAll('select')];
+      assert.deepEqual(selects.map(select => select.value), ['claude', 'acceptEdits', 'p2'], 'the defaults start on Claude Code, Accept edits, and the settings default Runtime host');
+      assert.deepEqual([...selects[0].options].map(option => option.textContent), ['Claude Code', 'Codex']);
+      assert.deepEqual([...selects[1].options].map(option => option.textContent), ['Accept edits', 'Plan']);
+      assert.equal(card.getAttribute('aria-label'), '工作区目录: 选择本机目录…', 'the card names both what it is and what pressing it does');
+      assert.deepEqual([...selects[2].options].map(option => option.textContent), ['选择连接配置', 'box', 'other']);
       assert.equal(page.button('创建远端工作区'), undefined);
-      assert.ok(page.button('选择本机目录并创建'));
+      assert.equal(page.button('创建 Host Runtime 工作区').disabled, true, 'the Host Runtime workspace cannot be created before a directory is chosen');
+      await choose(selects[0], 'codex'); await choose(selects[1], 'plan'); await choose(selects[2], 'p1');
       await clickOn(modes[2]);
       assert.equal(modes[2].getAttribute('aria-pressed'), 'true');
-      assert.match(dialog.querySelector('.rssh-flow-modeDescription').textContent, /会话和工具都在本机运行/);
-      assert.match(dialog.querySelector('.rssh-flow-modeNote').textContent, /不会连接 SSH/);
-      assert.equal(dialog.querySelector('select'), null);
-      assert.ok(page.button('选择本机目录…'));
+      assert.equal(dialog.querySelector('.rssh-flow-defaults'), null, 'local DSH has no Host Runtime defaults');
+      assert.equal(dialog.querySelectorAll('select').length, 0);
+      assert.match(dialog.querySelector('.rssh-flow-modeNote').textContent, /会话和工具都在本机运行/);
+      assert.match(dialog.querySelector('.rssh-flow-modeNote').textContent, /Agent 和权限在新建会话时选择/);
+      assert.ok(dialog.querySelector('.rssh-flow-directory'), 'the same local directory card remains');
+      assert.equal(page.button('创建本机工作区').disabled, true, 'the local workspace cannot be created before a directory is chosen');
+      await clickOn(modes[1]);
+      assert.deepEqual([...dialog.querySelectorAll('select')].map(select => select.value), ['codex', 'plan', 'p1'], 'switching modes keeps the chosen defaults');
     } finally { await page.unmount(); }
   });
   test('a worktree is created from the branch named, a branch git could not create is refused before anything is sent, and a worktree created but not registered is said with what was kept', async () => {
@@ -1271,20 +1287,33 @@ if (!installed || !uiDeps) {
       // The system\'s own dialog picks a directory of this machine.
       answer('directoryPicker', { ok: true, path: null });
       await clickOn(listed.button('本机 DSH'));
-      await clickOn(listed.button('选择本机目录…')); await act(async () => { await sleep(5); });
-      assert.deepEqual(listed.cancelled, [true], 'a picker closed without a choice cancels the dialog');
-    } finally { await page.unmount(); }
+      await clickOn(listed.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
+      assert.deepEqual(listed.cancelled, [], 'a picker closed without a choice keeps the dialog open');
+      assert.match(listed.dialog().querySelector('.rssh-flow-directory').textContent, /尚未选择目录/, 'and no directory is adopted');
+      assert.deepEqual(listed.picked, []);
+    } finally { await listed.unmount(); }
     const picked = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: { ok: true, path: '/local/chosen' } });
-    try { await clickOn(picked.button('本机 DSH')); await clickOn(picked.button('选择本机目录…')); await act(async () => { await sleep(5); }); assert.deepEqual(picked.picked, ['/local/chosen'], 'the chosen directory is given to the page'); } finally { await picked.unmount(); }
+    try {
+      await clickOn(picked.button('本机 DSH'));
+      await clickOn(picked.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
+      assert.deepEqual(picked.picked, [], 'choosing a directory does not create the workspace yet');
+      assert.match(picked.dialog().querySelector('.rssh-flow-directory').textContent, /\/local\/chosen/);
+      assert.match(picked.dialog().querySelector('.rssh-flow-directory').textContent, /更换目录/);
+      assert.equal(picked.button('创建本机工作区').disabled, false);
+      await clickOn(picked.button('创建本机工作区')); await act(async () => { await sleep(5); });
+      assert.deepEqual(picked.picked, ['/local/chosen'], 'the chosen directory is given to the page only when the workspace is created');
+    } finally { await picked.unmount(); }
     const missing = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: { ok: true, path: 42 } });
-    try { await clickOn(missing.button('本机 DSH')); await clickOn(missing.button('选择本机目录…')); await act(async () => { await sleep(5); }); assert.deepEqual(missing.errors, ['Host 未返回可供 DSH 采用的工作区路径。已创建的文件保持不变。'], 'an answer without a path is reported, not guessed'); } finally { await missing.unmount(); }
+    try { await clickOn(missing.button('本机 DSH')); await clickOn(missing.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); }); assert.equal(missing.alert(), 'Host 未返回可供 DSH 采用的工作区路径。已创建的文件保持不变。', 'an answer without a path is reported, not guessed'); assert.ok(missing.dialog(), 'and the dialog stays'); } finally { await missing.unmount(); }
     const unsupported = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: { ok: false, error: { code: 'directory_picker_unavailable', message: 'no picker' } } });
     try {
       await clickOn(unsupported.button('本机 DSH'));
-      await clickOn(unsupported.button('选择本机目录…')); await act(async () => { await sleep(5); });
+      await clickOn(unsupported.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
       assert.equal(unsupported.alert(), '当前 DSH 未提供原生目录选择器。请检查本机目录选择器的配置；不会替换成本机文件浏览器。', 'a missing picker is named as such');
       assert.ok(unsupported.dialog(), 'and the dialog stays, as the remote choice is still available');
     } finally { await unsupported.unmount(); }
+    const thrownPicker = await openFlow({}, { listProfiles: { ok: true, profiles: [] }, directoryPicker: () => { throw new Error('picker offline'); } });
+    try { await clickOn(thrownPicker.button('本机 DSH')); await clickOn(thrownPicker.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); }); assert.match(thrownPicker.alert(), /picker offline/); assert.ok(thrownPicker.dialog(), 'a picker request that fails outright leaves the dialog open'); } finally { await thrownPicker.unmount(); }
     const thrown = await openFlow({ busy: true }, { listProfiles: () => { throw new Error('offline'); } });
     try { await act(async () => { await sleep(5); }); assert.ok(thrown.dialog().querySelector('.rssh-flow-error').textContent.startsWith('offline'), 'a request that fails outright is said'); assert.equal(thrown.button('创建远端工作区').disabled, true, 'and while the page is busy nothing is created'); assert.ok([...thrown.dialog().querySelectorAll('.rssh-flow-modeOption')].every(button => button.disabled), 'the mode choice is held as well'); } finally { await thrown.unmount(); }
   });
@@ -1311,8 +1340,9 @@ if (!installed || !uiDeps) {
       await clickOn(noPath.dialog().querySelector('button.rssh-native-modal-close')); assert.deepEqual(noPath.cancelled, [true], 'the dialog\'s own close control leaves it');
     } finally { await noPath.unmount(); }
   });
-  test('the Host Runtime mode chooses a local directory, creates the workspace and opens it; cancelling or refusing sends nothing else', async () => {
-    answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', host: 'h', user: 'me', remoteRoot: '~' }] });
+  test('the Host Runtime mode picks a local directory, saves the chosen defaults, creates the workspace and opens it; cancelling or refusing sends nothing else', async () => {
+    answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', host: 'h', user: 'me', remoteRoot: '~' }, { id: 'p2', name: 'other', host: 'h2', user: 'me', remoteRoot: '/srv' }] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
     answer('listDir', { ok: true, path: '~', entries: [] });
     answer('directoryPicker', { ok: true, path: '/local/project' });
     answer('createHostRuntimeWorkspace', { ok: true, workspaceId: 'native-1', workspace: { id: 'w-host', mode: 'host-runtime' } });
@@ -1321,14 +1351,19 @@ if (!installed || !uiDeps) {
     try {
       await act(async () => { await sleep(5); });
       await clickOn(page.button('Host Runtime'));
-      assert.equal(page.dialog().querySelector('select'), null, 'no remote connection is needed for the local mode');
-      assert.match(page.text(), /文件与命令通过本机 DSH 执行/);
-      assert.match(page.text(), /远端 Claude Code \/ Codex/);
-      assert.match(page.text(), /工具执行/);
+      const card = () => page.dialog().querySelector('.rssh-flow-directory');
+      const selects = () => [...page.dialog().querySelectorAll('select')];
+      assert.match(page.text(), /新会话默认设置/);
       assert.equal(page.button('创建远端工作区'), undefined, 'the remote submit button is not offered');
-      await clickOn(page.button('选择本机目录并创建')); await act(async () => { await sleep(5); });
+      assert.equal(page.button('创建 Host Runtime 工作区').disabled, true, 'a directory is needed before creating');
+      await choose(selects()[0], 'codex'); await choose(selects()[1], 'plan'); await choose(selects()[2], 'p1');
+      await clickOn(card()); await act(async () => { await sleep(5); });
       assert.deepEqual(asked('directoryPicker'), [{ action: 'pick' }]);
-      assert.deepEqual(asked('createHostRuntimeWorkspace'), [{ path: '/local/project' }]);
+      assert.deepEqual(asked('createHostRuntimeWorkspace'), [], 'picking a directory does not create the workspace yet');
+      assert.match(card().textContent, /\/local\/project/); assert.match(card().textContent, /更换目录/);
+      assert.equal(page.button('创建 Host Runtime 工作区').disabled, false);
+      await clickOn(page.button('创建 Host Runtime 工作区')); await act(async () => { await sleep(5); });
+      assert.deepEqual(asked('createHostRuntimeWorkspace'), [{ path: '/local/project', defaults: { agent: 'codex', permission: 'plan', profileId: 'p1' } }], 'the chosen defaults travel with the workspace');
       assert.deepEqual(opened, ['native-1'], 'the new DSH workspace is opened');
       assert.deepEqual(page.changed.map(result => result.workspaceId), ['native-1']);
       assert.deepEqual(page.cancelled, [true]);
@@ -1339,9 +1374,11 @@ if (!installed || !uiDeps) {
     try {
       await act(async () => { await sleep(5); });
       await clickOn(cancelled.button('Host Runtime'));
-      await clickOn(cancelled.button('选择本机目录并创建')); await act(async () => { await sleep(5); });
+      await clickOn(cancelled.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
       assert.equal(asked('createHostRuntimeWorkspace').length, createdBeforeCancel, 'a cancelled picker creates nothing');
-      assert.deepEqual(cancelled.cancelled, [true]);
+      assert.deepEqual(cancelled.cancelled, [], 'a cancelled picker keeps the dialog open');
+      assert.match(cancelled.dialog().querySelector('.rssh-flow-directory').textContent, /尚未选择目录/);
+      assert.equal(cancelled.button('创建 Host Runtime 工作区').disabled, true);
     } finally { await cancelled.unmount(); }
     answer('directoryPicker', { ok: true, path: '/local/refused' });
     answer('createHostRuntimeWorkspace', { ok: false, error: { code: 'invalid_workspace', message: 'not a directory' } });
@@ -1349,10 +1386,23 @@ if (!installed || !uiDeps) {
     try {
       await act(async () => { await sleep(5); });
       await clickOn(refused.button('Host Runtime'));
-      await clickOn(refused.button('选择本机目录并创建')); await act(async () => { await sleep(5); });
+      await clickOn(refused.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
+      await clickOn(refused.button('创建 Host Runtime 工作区')); await act(async () => { await sleep(5); });
       assert.equal(refused.alert(), 'not a directory');
       assert.deepEqual(refused.changed, []); assert.deepEqual(refused.cancelled, []);
+      assert.match(refused.dialog().querySelector('.rssh-flow-directory').textContent, /\/local\/refused/, 'the directory stays chosen for a retry');
     } finally { await refused.unmount(); }
+    answer('directoryPicker', { ok: true, path: '/local/no-id' });
+    answer('createHostRuntimeWorkspace', { ok: true });
+    const noId = await openFlow();
+    try {
+      await act(async () => { await sleep(5); });
+      await clickOn(noId.button('Host Runtime'));
+      await clickOn(noId.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
+      await clickOn(noId.button('创建 Host Runtime 工作区')); await act(async () => { await sleep(5); });
+      assert.equal(noId.alert(), 'Host 未返回可供 DSH 采用的工作区路径。已创建的文件保持不变。');
+      assert.deepEqual(noId.changed, []); assert.deepEqual(noId.cancelled, []);
+    } finally { await noId.unmount(); }
   });
   // ---- settings.js ----
   const { SettingsSection, profilePayload } = await import('../src/client/settings.js');

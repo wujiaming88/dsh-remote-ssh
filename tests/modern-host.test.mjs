@@ -1046,11 +1046,16 @@ test('a Host Runtime workspace is one local DSH workspace, and sits beside a nat
   const target = await local();
   const existing = await local();
   try {
-    const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: target, defaults: { permission: 'bypass' } }), { code: 'invalid_workspace' });
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: target, defaults: { profileId: 'missing' } }), { code: 'profile_not_found' });
+    assert.equal(f.raw.workspacesV3.some(workspace => workspace.mode === 'host-runtime'), false, 'a refused default leaves nothing registered');
+    const created = await f.host.api.createHostRuntimeWorkspace({ path: target, defaults: { agent: 'codex', permission: 'plan', profileId: 'p1' } });
     assert.equal(created.ok, true);
     assert.equal(created.workspace.mode, 'host-runtime');
     assert.equal(created.workspace.mirrorPath, await realpath(target));
     assert.equal(created.workspace.profileId, '');
+    assert.deepEqual(created.workspace.defaults, { agent: 'codex', permission: 'plan', profileId: 'p1' });
+    assert.deepEqual(f.raw.workspacesV3.find(workspace => workspace.mode === 'host-runtime').defaults, { agent: 'codex', permission: 'plan', profileId: 'p1' }, 'the chosen defaults are stored with the workspace');
     await f.host.api.saveHostPreferences({ preventHostSleep: false, hostRuntime: { keepAwake: true } });
     assert.equal(f.sleepCalls.at(-1), true, 'keepAwake holds the assertion for a Host Runtime workspace even when the global switch is off');
     await f.host.api.saveHostPreferences({ hostRuntime: { keepAwake: false } });
@@ -1064,6 +1069,7 @@ test('a Host Runtime workspace is one local DSH workspace, and sits beside a nat
     const again = await f.host.api.createHostRuntimeWorkspace({ path: target });
     assert.equal(again.reused, true);
     assert.equal(again.workspace.id, created.workspace.id);
+    assert.deepEqual(again.workspace.defaults, created.workspace.defaults, 'reusing the workspace keeps its stored defaults');
     // A directory that already has a native workspace keeps it first and gains a separate Host Runtime workspace.
     const nativeFirst = await f.root.workspaceRegistry.create(existing, 'existing native');
     const beside = await f.host.api.createHostRuntimeWorkspace({ path: existing });

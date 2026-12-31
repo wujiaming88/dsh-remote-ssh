@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Config, hostRuntimeDefaults, normalizeHostRuntime, validateWorkspace, validateSessionBackendSelection } from '../lib/config.js';
+import { Config, hostRuntimeDefaults, normalizeHostRuntime, normalizeHostRuntimeDefaults, validateWorkspace, validateSessionBackendSelection } from '../lib/config.js';
 
 test('Host Runtime settings default to a keep-awake Host with automatic continuation off', () => {
   assert.deepEqual(hostRuntimeDefaults(), { defaultProfileId: '', autoContinue: false, keepAwake: true });
@@ -30,6 +30,20 @@ test('a Host Runtime workspace keeps its local identity without a profile, while
   assert.throws(() => validateWorkspace({ id: 'w4', profileId: '', title: 'remote', mirrorPath: local, remotePath: '/remote' }), { code: 'invalid_workspace' });
   assert.deepEqual(validateWorkspace({ id: 'w5', profileId: 'p1', title: 'remote', mirrorPath: local, remotePath: '/remote', shellWorkspaceId: 'n' }),
     { id: 'w5', profileId: 'p1', title: 'remote', mirrorPath: local, shellWorkspaceId: 'n', remotePath: '/remote' });
+});
+
+test('Host Runtime workspace defaults accept only the supported Agent, permission and Runtime host', () => {
+  const local = '/tmp/local-project';
+  assert.equal(normalizeHostRuntimeDefaults(undefined), undefined);
+  assert.equal(normalizeHostRuntimeDefaults({}), undefined);
+  assert.deepEqual(normalizeHostRuntimeDefaults({ agent: 'claude', permission: 'acceptEdits', profileId: 'p1' }), { agent: 'claude', permission: 'acceptEdits', profileId: 'p1' });
+  assert.deepEqual(normalizeHostRuntimeDefaults({ agent: 'codex', permission: 'plan', profileId: '' }), { agent: 'codex', permission: 'plan', profileId: '' });
+  for (const bad of [null, [], 'x', { unknown: true }, { agent: 'pi' }, { agent: 1 }, { permission: 'bypass' }, { permission: 'default' }, { profileId: 1 }]) {
+    assert.throws(() => normalizeHostRuntimeDefaults(bad), { code: 'invalid_workspace' }, JSON.stringify(bad));
+  }
+  assert.deepEqual(validateWorkspace({ id: 'w6', mode: 'host-runtime', profileId: '', title: 'local', mirrorPath: local, remotePath: local, shellWorkspaceId: 'native-2', defaults: { agent: 'codex', permission: 'plan', profileId: 'p1' } }),
+    { id: 'w6', mode: 'host-runtime', profileId: '', title: 'local', mirrorPath: local, shellWorkspaceId: 'native-2', remotePath: local, defaults: { agent: 'codex', permission: 'plan', profileId: 'p1' } });
+  assert.throws(() => validateWorkspace({ id: 'w7', mode: 'host-runtime', profileId: '', title: 'local', mirrorPath: local, remotePath: local, defaults: { permission: 'bypass' } }), { code: 'invalid_workspace' });
 });
 
 test('a backend selection carries its Runtime host only as a valid profile id', () => {

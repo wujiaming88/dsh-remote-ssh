@@ -271,6 +271,60 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+
+  test('a Host Runtime workspace\'s saved defaults prefill its new Session, remain editable and travel with the selection', async () => {
+    answer('listProfiles', { ok: true, profiles: [
+      { id: 'p1', name: 'box one', host: 'one.example', user: 'me', remoteRoot: '~' },
+      { id: 'p2', name: 'box two', host: 'two.example', user: 'me', remoteRoot: '~' }
+    ] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-host', agent: 'claude', permission: 'acceptEdits' } });
+    const given = [];
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-defaults', hostRuntime: true, workspace: { remotePath: '/local/project', defaults: { agent: 'codex', permission: 'plan', profileId: 'p1' } } }, onSelected: result => given.push(result) }));
+    try {
+      await settle();
+      const field = label => all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === label);
+      const host = () => one(field('远端 Runtime 主机'), '.rssh-selector');
+      const agent = () => one(field('Agent'), '.rssh-selector');
+      assert.equal(shown(agent()), 'Codex', 'the saved default Agent is already chosen');
+      assert.equal(shown(page.permission()), '仅可查看', 'and its saved permission');
+      assert.equal(shown(host()), 'box one', 'and the saved Runtime host, ahead of the settings default');
+      assert.equal(page.start().disabled, false);
+      await pick(host(), 'p2');
+      await pick(agent(), 'claude');
+      assert.equal(shown(agent()), 'Claude Code');
+      assert.equal(shown(page.permission()), 'Accept edits · 默认', 'switching the Agent keeps that Agent\'s safe default permission');
+      assert.equal(shown(host()), 'box two', 'and keeps the Runtime host chosen for this Session');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-defaults', backend: { type: 'claude', permission: 'acceptEdits', runtimeProfileId: 'p2' } }], 'what is finally chosen, not the saved default, is sent');
+      assert.equal(given.length, 1);
+    } finally { await page.unmount(); }
+  });
+
+  test('a Host Runtime workspace\'s unusable saved defaults are ignored, and the Session falls back to safe choices', async () => {
+    answer('listProfiles', { ok: true, profiles: [
+      { id: 'p1', name: 'box one', host: 'one.example', user: 'me', remoteRoot: '~' },
+      { id: 'p2', name: 'box two', host: 'two.example', user: 'me', remoteRoot: '~' }
+    ] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-bad-defaults', hostRuntime: true, workspace: { remotePath: '/local/project', defaults: { agent: 'pi', permission: 'bypass', profileId: 'gone' } } }, onSelected: () => {} }));
+    try {
+      await settle();
+      const agent = target => one(all(target.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent'), '.rssh-selector');
+      assert.equal(shown(agent(page)), 'Agent 后端', 'an Agent outside Host Runtime is not pre-selected');
+      assert.equal(page.permission().disabled, true, 'and no permission is chosen without an Agent');
+      const field = all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === '远端 Runtime 主机');
+      assert.equal(shown(one(field, '.rssh-selector')), 'box two', 'a Runtime host that no longer exists falls back to the settings default');
+    } finally { await page.unmount(); }
+    const bypass = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-bypass-default', hostRuntime: true, workspace: { remotePath: '/local/project', defaults: { agent: 'claude', permission: 'bypass' } } }, onSelected: () => {} }));
+    try {
+      await settle();
+      const agent = target => one(all(target.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent'), '.rssh-selector');
+      assert.equal(shown(agent(bypass)), 'Claude Code');
+      assert.equal(shown(bypass.permission()), 'Accept edits · 默认', 'a saved bypass default is never enabled without the Session confirmation');
+    } finally { await bypass.unmount(); }
+  });
+
   test('a Host Runtime Session without any connection profile cannot be started, and says so', async () => {
     answer('listProfiles', { ok: true, profiles: [] });
     answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: '', autoContinue: false, keepAwake: true } });

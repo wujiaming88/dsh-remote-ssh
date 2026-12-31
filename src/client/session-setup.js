@@ -290,8 +290,12 @@ const EMPTY_AGENT_STATUS = { open: false, loading: false, result: null, error: n
 
 export function SessionSetup({ backend, onSelected }) {
   const t = useT();
-  const [form, setForm] = React.useState({ type: '', permission: '', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '',
-    modeId: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '', runtimeProfileId: '' });
+  const defaults = backend?.hostRuntime && backend.workspace?.defaults && typeof backend.workspace.defaults === 'object' ? backend.workspace.defaults : null;
+  const defaultAgent = defaults && HOST_RUNTIME_AGENT_IDS.includes(defaults.agent) ? defaults.agent : '';
+  const initial = defaultAgent ? sessionFormForAgent(defaultAgent) : { type: '', permission: '', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '', modeId: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '' };
+  const [form, setForm] = React.useState({ ...initial,
+    ...(defaultAgent && defaults.permission && defaults.permission !== 'bypass' && permissionValuesForAgent(defaultAgent).includes(defaults.permission) ? { permission: defaults.permission } : {}),
+    runtimeProfileId: defaults?.profileId || '' });
   const [runtimeProfiles, setRuntimeProfiles] = React.useState([]);
   const [runtimeProfilesError, setRuntimeProfilesError] = React.useState('');
   const [preview, setPreview] = React.useState(EMPTY_PREVIEW);
@@ -321,7 +325,11 @@ export function SessionSetup({ backend, onSelected }) {
       const list = Array.isArray(profiles.profiles) ? profiles.profiles : [];
       setRuntimeProfiles(list);
       const preferred = preferences?.ok && preferences.hostRuntime?.defaultProfileId;
-      setForm(current => current.runtimeProfileId || !list.length ? current : { ...current, runtimeProfileId: list.some(profile => profile.id === preferred) ? preferred : list[0].id });
+      setForm(current => {
+        if (!list.length) return current;
+        if (current.runtimeProfileId && list.some(profile => profile.id === current.runtimeProfileId)) return current;
+        return { ...current, runtimeProfileId: list.some(profile => profile.id === preferred) ? preferred : list[0].id };
+      });
     }).catch(error => { if (alive) setRuntimeProfilesError(formatError(error)); });
     return () => { alive = false; };
   }, [backend.sessionId, backend.hostRuntime]);
