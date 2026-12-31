@@ -251,15 +251,17 @@ if (!installed || !uiDeps) {
       const labels = all(page.section(), '.rssh-session-setup-field-label').map(text);
       assert.deepEqual(labels.slice(0, 3), ['远端 Runtime 主机', 'Agent', '权限模式'], 'the Runtime host is chosen before the Agent');
       const field = all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === '远端 Runtime 主机');
+      assert.ok(field.classList.contains('rssh-session-setup-fieldWide'), 'the Runtime host spans the row so Agent and permission share the next one');
       const host = one(field, '.rssh-selector');
       const agentField = () => all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent');
       const agentTrigger = () => one(agentField(), '.rssh-selector');
       assert.equal(shown(host), 'box two', 'the saved default Runtime host is chosen');
-      assert.match(text(field), /工具仍在本机 DSH 执行/);
+      assert.match(text(field), /Agent 在远端运行，工具仍在本机 DSH 执行。/);
       await clickOn(agentTrigger());
       assert.deepEqual(all(agentField(), '[data-menu-item-id]').map(node => node.getAttribute('data-menu-item-id')), ['claude', 'codex'], 'Host Runtime offers only Claude Code and Codex');
       await clickOn(one(agentField(), '[data-menu-item-id="claude"]')); await settle();
       assert.equal(page.start().disabled, false, 'a Runtime host, Agent and permission are enough to start');
+      assert.equal(one(page.section(), '.rssh-session-setup-summary'), null, 'the footer repeats no selection already visible above');
       await pick(host, 'p1');
       assert.equal(shown(host), 'box one');
       await pick(agentTrigger(), 'codex');
