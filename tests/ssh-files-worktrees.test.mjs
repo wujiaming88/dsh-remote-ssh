@@ -391,6 +391,26 @@ test('A conversation path preview reads a bounded absolute text file outside the
   await assert.rejects(f.files.sessionFileText({ sessionId: 'session', path }), code('not_remote_workspace'));
 });
 
+
+test('A conversation image preview reads a bounded raster image outside the workspace and refuses other files', async t => {
+  const f = await filesFixture(t);
+  const outside = join(f.root, 'outside media'); await mkdir(outside);
+  const gif = Buffer.from('GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b', 'binary');
+  const path = join(outside, 'anim.gif'); await writeFile(path, gif);
+  const read = await f.files.sessionFileMedia({ sessionId: 'session', path });
+  assert.equal(read.ok, true); assert.equal(read.media, true); assert.equal(read.mimeType, 'image/gif');
+  assert.equal(read.binary, false); assert.equal(read.content, ''); assert.equal(read.data, gif.toString('base64'));
+  assert.match(read.version, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(read.path, path); assert.equal(read.remotePath, path); assert.equal(read.source, 'remote');
+  const text = join(outside, 'notes.txt'); await writeFile(text, 'plain');
+  await assert.rejects(f.files.sessionFileMedia({ sessionId: 'session', path: text }), code('unsupported_media'));
+  for (const bad of ['../outside-media/anim.gif', 'anim.gif', '', null, 5, '/tmp/x\0']) {
+    await assert.rejects(f.files.sessionFileMedia({ sessionId: 'session', path: bad }), code('invalid_path'), JSON.stringify(bad));
+  }
+  f.binding.remote = false;
+  await assert.rejects(f.files.sessionFileMedia({ sessionId: 'session', path }), code('not_remote_workspace'));
+});
+
 // A download as a route reads it: what the Host says of the file, then its bytes, then the digest both sides agreed on.
 async function collect(files, args) {
   const parts = []; for await (const part of files.download(args)) parts.push(part);

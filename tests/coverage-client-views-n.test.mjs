@@ -630,6 +630,20 @@ if (!installed || !uiDeps) {
   });
 
 
+
+  test('a GIF in the workspace already uses the image preview route', async () => {
+    answer('sessionFiles', args => args.action === 'read' ? readFile('', { binary: true, size: 256, remotePath: '/home/me/proj/anim.gif' }) : listing([entry('anim.gif', 'file', 256)]));
+    const page = await openFiles();
+    try {
+      await settle(); await clickOn(page.row('anim.gif')); await settle();
+      const image = $('img.rssh-files-image', page.container);
+      assert.ok(image, 'a workspace GIF is drawn as an image');
+      assert.equal(image.getAttribute('src'), BASE + '/session-download?sessionId=s1&path=anim.gif&inline=1');
+      assert.equal(image.getAttribute('alt'), 'anim.gif');
+      assert.equal(page.editor(), null, 'it is not the text editor');
+    } finally { await page.unmount(); }
+  });
+
   test('an SVG is previewed as an image and can switch to its editable source', async () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>';
     answer('sessionFiles', args => args.action === 'read' ? readFile(svg, { size: svg.length, remotePath: '/home/me/proj/diagram.svg' }) : listing([entry('diagram.svg', 'file', svg.length)]));

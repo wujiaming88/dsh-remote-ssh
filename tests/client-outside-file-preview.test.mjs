@@ -65,6 +65,20 @@ test('JSON and source files use the syntax preview; plain text keeps its whitesp
 });
 
 
+
+test('a GIF outside the workspace is read as image media and previewed',async()=>{
+  const data='R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+  const t=setup(async method=>method==='sessionFileMedia'?{ok:true,media:true,data,mimeType:'image/gif'}:{ok:false,error:'wrong method'},{path:'/tmp/out/anim.gif'});
+  await t.runtime.flush(); t.view();
+  assert.deepEqual(t.calls.map(call=>call.method),['sessionFileMedia'],'raster images use the media read, not the text read');
+  const body=renderedBody(t.tree);
+  assert.equal(body.type,'div'); assert.equal(body.props.className,'rssh-files-image-view');
+  const img=children(body)[0];
+  assert.equal(img.type,'img'); assert.equal(img.props.className,'rssh-files-image'); assert.equal(img.props.alt,'/tmp/out/anim.gif');
+  assert.equal(img.props.src,'data:image/gif;base64,'+data);
+  t.runtime.unmount();
+});
+
 test('an SVG outside the workspace is drawn as an image from the text that was read',async()=>{
   const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>';
   const t=setup(async()=>({ok:true,binary:false,content:svg}),{path:'/tmp/out/diagram.svg'});

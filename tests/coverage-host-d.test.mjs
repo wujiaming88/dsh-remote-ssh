@@ -573,6 +573,12 @@ if (!installed) {
       const outsideText = join(outsideDir, 'report.md'); await writeFile(outsideText, '# Beyond the workspace\n');
       const outsideRead = await f.post('sessionFileText', { sessionId: native.id, path: outsideText });
       assert.deepEqual([outsideRead.status, outsideRead.ok, outsideRead.content, outsideRead.binary], [200, true, '# Beyond the workspace\n', false]);
+      const outsideGif = join(outsideDir, 'anim.gif');
+      const gifBytes = Buffer.from('GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b', 'binary');
+      await writeFile(outsideGif, gifBytes);
+      const outsideMedia = await f.post('sessionFileMedia', { sessionId: native.id, path: outsideGif });
+      assert.deepEqual([outsideMedia.status, outsideMedia.ok, outsideMedia.media, outsideMedia.mimeType, outsideMedia.data],
+        [200, true, true, 'image/gif', gifBytes.toString('base64')], 'a GIF outside the workspace reaches the read-only image preview');
       const outsideWorkspaceRead = await f.post('sessionFiles', { sessionId: native.id, action: 'read', path: outsideText });
       assert.deepEqual([outsideWorkspaceRead.ok, outsideWorkspaceRead.error.code], [false, 'path_outside_workspace'], 'sessionFiles remains bounded to the workspace');
       // Files of the workspace itself: up, down, and never over what is there unless asked to.

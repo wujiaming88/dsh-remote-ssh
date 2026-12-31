@@ -1,6 +1,6 @@
 {
   "name": "@wujiaming88/dsh-remote-ssh",
-  "version": "3.0.0-rc.250",
+  "version": "3.0.0-rc.251",
   "description": "Run coding agents over SSH without changing your local sessions.",
   "keywords": [
     "dsh",
