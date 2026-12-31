@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.246 — Pin pi-agent-acp 0.6.0 for Pi ACP v2 Plan Operations
+
+**Symptom (the owner's Pi Plan Operations follow-up).** The rc.245 plan UI was in place, but the remote runtime still pinned `@wujiaming88/pi-agent-acp` `0.5.0`, which had no `plan_update` / `plan_removed` mapping. Pi core itself has no built-in plan/todo store, so a Pi session could not show a plan card even when a Pi extension reported plan state.
+
+**What changed — pi-agent-acp 0.6.0.** The adapter now maps structured Pi extension state to ACP v2 Plan Operations: official plan-mode extension `plan-mode` custom entries (todos with `completed`) become `plan_update` / `plan_removed` items plans with `planId` `pi-plan-mode`, and the official todo extension's `todo` tool result details (todos with `done`) become `pi-todo`. `session/resume` and `session/fork` re-publish the current plan state by reading Pi session entries through the new `get_entries` RPC client method. Malformed or unrelated entries/tools are ignored; arbitrary model prose is not parsed and the adapter does not inject a plan tool. ACP v1 behavior is unchanged. The adapter package and its GitHub tag were bumped to `0.6.0` / `v0.6.0`.
+
+**What changed — plugin pin.** `REMOTE_ACP_PACKAGES` and `REMOTE_ACP_INSTALL_SPECS` now pin `@wujiaming88/pi-agent-acp` `0.6.0` / `github:wujiaming88/pi-agent-acp#v0.6.0`; the generated worker bundle was rebuilt with the same pin, and tests/docs were updated.
+
+**Trade-offs.** Pi core has no built-in plan/todo state; plans appear only when a Pi extension reports structured state (the official plan-mode custom entries or todo tool results). `PI_ACP_NO_EXTENSIONS=1` therefore yields no plan events. The adapter's plan mapping is covered by offline tests; no real Pi E2E was run for this change, and no installed-GUI visual verification was performed.
+
+**Validation.** pi-agent-acp `0.6.0`: `npm test` **57/57**, `npm run coverage` **98.67%** line coverage (threshold 95%), `npm run lint` and `node --check` on changed modules passed. Plugin rc.246 targeted set (all `tests/client-*.test.mjs` plus coverage-client-views-a/b/f/furnace/r/s, coverage-host, acp-runtime-remote, acp-v2-transport, activity-ledger, furnace, step-ledger, session-activity and overview-host) passed **1649/1649** with 0 skipped; complete `tests/client-*.test.mjs` passed **1290/1290**; changed source-line coverage (excluding generated bundles) was **2/2 (100%)**. No full gate was run; the owner said it was not needed.
+
 ## 3.0.0-rc.245 — Render ACP v2 plan operations as Turn-level plan cards with a live Markdown preview
 
 **Symptom (the owner's Plan Operations question).** ACP v2 `plan_update` and `plan_removed` were accepted by the event model, but the UI did not show a usable plan: a plan row lived inside the Turn's process disclosure and disappeared when the completed Turn folded, its header only showed a short step or raw text, and there was no Markdown preview, no proper handling of a type switch, and no removal that actually took the plan off the screen. The current desktop profile's 778 Session journals contain zero `plan_update` / `plan_removed` / `planId` events, so the current UI also had no real plan data to draw; the pinned Claude `0.120.1` and Codex `2.18.0` adapters do implement these operations (Claude for TodoWrite/Task lists and approved ExitPlanMode plans, Codex for structured and streamed Markdown plans).
