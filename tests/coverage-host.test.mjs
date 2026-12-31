@@ -233,6 +233,29 @@ test('mapToolCall projects every content item kind and the subagent metadata', (
   assert.deepEqual([viaMeta.subagent.agentId, viaMeta.subagent.taskId, viaMeta.subagent.description, viaMeta.subagent.outputFile, viaMeta.subagent.background], ['m', 'mt', 'md', 'co', true]);
 });
 
+test('MCP tool calls expose their nested arguments and text result without changing the raw payload', () => {
+  const rawInput = { server: 'dsh', tool: 'bash', arguments: { command: 'pwd && ls -la', description: 'List workspace directory contents' } };
+  const rawOutput = { result: { content: [{ type: 'text', text: 'line one' }, { type: 'text', text: 'line two' }], structuredContent: null, _meta: {} }, error: null };
+  const call = mapToolCall({ toolCallId: 'm1', title: 'dsh: bash', kind: 'execute', status: 'completed', rawInput, rawOutput }, 'tool_call_update');
+  assert.equal(call.command, 'pwd && ls -la');
+  assert.equal(call.description, 'List workspace directory contents');
+  assert.equal(call.output, 'line one\n\nline two');
+  assert.deepEqual(call.rawInput, rawInput, 'the wrapper stays for raw details');
+  assert.deepEqual(call.rawOutput, rawOutput);
+  const workdir = mapToolCall({ toolCallId: 'm2', rawInput: { server: 'bytedcli', tool: 'run_command', arguments: { command: 'git status', workdir: '/repo' } } });
+  assert.equal(workdir.cwd, '/repo');
+  assert.equal(mapToolCall({ toolCallId: 'm3', rawInput: { server: 'dsh', tool: 'bash', arguments: 'not an object' } }).command, undefined);
+  assert.equal(mapToolCall({ toolCallId: 'm4', rawInput: { arguments: { command: 'not mcp' } } }).command, undefined);
+  // The raw copy is bounded; the visible output survives a large MCP result.
+  const large = mapToolCall({ toolCallId: 'm5', rawInput: { server: 'dsh', tool: 'bash', arguments: { command: 'yes' } }, rawOutput: { result: { content: [{ type: 'text', text: 'x'.repeat(20000) }] } } });
+  assert.equal(large.rawOutput.truncated, true);
+  assert.ok(large.output.startsWith('x'.repeat(12000)));
+  assert.match(large.output, /已截断 8000 字符/);
+  // A direct result (not the MCP wrapper) is not guessed as MCP output.
+  assert.equal(mapToolCall({ toolCallId: 'm6', rawInput: { server: 'dsh', tool: 'bash', arguments: {} }, rawOutput: { content: [{ type: 'text', text: 'direct' }] } }).output, undefined);
+  assert.equal(mapToolCall({ toolCallId: 'm7', rawInput: { server: 'dsh', tool: 'bash', arguments: {} }, rawOutput: { result: { content: [null, { type: 'image' }] } } }).output, undefined);
+});
+
 test('a command\u2019s exit status is carried from the number the Agent reported and from nothing else', () => {
   // Recorded from Pi\u2019s adapter on the real host (pi-agent-acp 0.2.0): the final tool_call_update carries the bash tool\u2019s result, unchanged, as rawOutput.
   const final = mapToolCall({ toolCallId: 'p1', name: 'bash', kind: 'execute', status: 'failed', rawOutput: { content: [{ type: 'text', text: 'probe\n\nCommand exited with code 3' }],

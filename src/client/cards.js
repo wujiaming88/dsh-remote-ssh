@@ -1,6 +1,6 @@
 import React from "react";
 import {ui, h, NativeIcon} from "./shared.js";
-import {acpNativeName, acpContentText, acpNormalizeExit, acpNativeState, acpSubagentFromTool, acpItemId, acpChildrenFor, acpQuestionField, acpQuestionAnswersValid} from "./presentation.js";
+import {acpNativeName, acpContentText, acpNormalizeExit, acpNativeState, acpSubagentFromTool, acpItemId, acpChildrenFor, acpQuestionField, acpQuestionAnswersValid, acpMcpToolArguments} from "./presentation.js";
 import {questionFlowModel} from "./question-model.js";
 import {NativeQuestionCard} from "./question-card.js";
 import {ownedDisclosure as Disclosure,FlowIcon} from './disclosure.js';
@@ -166,7 +166,7 @@ function AcpToolBody({model,labels,t,rawInput}) {
   // The app's conversation page caps a read at 8 lines and a diff at 9 (read-card-model.ts CHAT_READ_MAX_LINES, diff-card-model.ts
   // CHAT_DIFF_MAX_LINES): the head and the tail stay, and the control between them shows the rest.
   const counts={},parts=toolBodyParts(model),generic=model.body==='generic';
-  const input=generic&&rawInput!=null?fullPayloadText(rawInput):null;
+  const input=generic&&rawInput!=null?fullPayloadText(acpMcpToolArguments(rawInput)||rawInput):null;
   const outputs=parts.filter(part=>part.kind==='text');
   return h(React.Fragment,null,parts.filter(part=>part.kind!=='text').map(part=>{
     const key=part.kind+':'+(counts[part.kind]=(counts[part.kind]||0)+1);
@@ -402,7 +402,8 @@ const ALLOW_ONCE = "allow_once", REJECT_ONCE = "reject_once";
 // makes the command the title too).
 function approvalCommand(tool, headline) {
   const raw = tool.rawInput;
-  const command = raw && typeof raw === "object" && !Array.isArray(raw) && !raw.truncated && typeof raw.command === "string" ? raw.command : "";
+  const input = acpMcpToolArguments(raw) || raw;
+  const command = input && typeof input === "object" && !Array.isArray(input) && !input.truncated && typeof input.command === "string" ? input.command : "";
   return command && command !== headline ? command : "";
 }
 export function AcpPermissionCard(props) {

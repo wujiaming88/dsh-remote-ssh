@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {parse} from 'acorn';
 import * as model from '../src/client/tool-model.js';
 import {toolHeaderPresentation} from '../src/client/tool-header-model.js';
-import {acpContentText} from '../src/client/presentation.js';
+import {acpContentText, acpMcpToolArguments} from '../src/client/presentation.js';
 import {createNativeTextControls, terminalStatusText} from '../src/client/native-text-controls.js';
 import {initialState,reduceEvent,replay} from '../src/client/events.js';
 const script="python3 - <<'PY'\nfrom pathlib import Path\n\nif True:\n    value = '<script>not HTML</script>'\n\tprint(value)\nPY\n";
@@ -17,7 +17,7 @@ function component(name,dependencies){
   const declaration=ast.body.map(node=>node.declaration||node).find(node=>node.type==='FunctionDeclaration'&&node.id.name===name);
   return new Function(...Object.keys(dependencies),`return (${source.slice(declaration.start,declaration.end)});`)(...Object.values(dependencies));
 }
-const dependencies={h,React,ui,...model,toolHeaderPresentation,acpContentText,terminalStatusText,AcpResultText:'Result'};
+const dependencies={h,React,ui,...model,toolHeaderPresentation,acpContentText,acpMcpToolArguments,terminalStatusText,AcpResultText:'Result'};
 const AcpToolBody=component('AcpToolBody',dependencies);
 const AcpToolCard=component('AcpToolCard',{...dependencies,AcpToolBody,payloadItem:(_props,type,tool)=>({type,tool}),nested:()=>null,
   Disclosure:'Disclosure',FlowIcon:'FlowIcon',UiButton:'Button',AcpSubagentMeta:'Subagent',AcpNativeDetails:'Raw',AcpSourceFallback:'Fallback'});
@@ -129,4 +129,34 @@ test('a read shows 8 lines and a diff 9 before the middle folds, as the app\u201
   const read=blocks({kind:'read',locations:[{path:'/a.js'}],output:'x\ny'}).find(node=>node.type===ui.ReadBlock);
   const diff=blocks({kind:'edit',title:'Edit',diffs:[{path:'/a.js',newText:'b'}]}).find(node=>node.type===ui.DiffBlock);
   assert.deepEqual([read.props.maxLines,diff.props.maxLines],[8,9]);
+});
+
+test('an MCP command shows its nested command, description and text result instead of an empty prompt',()=>{
+  // Recorded Host Runtime shape (Codex): the MCP wrapper keeps the call in rawInput.arguments and the text in rawOutput.result.content.
+  const rawInput={server:'dsh',tool:'bash',arguments:{command:'pwd && ls -la',description:'List workspace directory contents'}};
+  const rawOutput={result:{content:[{type:'text',text:'/repo\nfile.txt'}],structuredContent:null,_meta:{}},error:null};
+  const events=[{generation:'g',seq:1,type:'tool_call',toolCallId:'mcp',title:'dsh: bash',kind:'execute',status:'in_progress',rawInput},
+    {generation:'g',seq:2,type:'tool_call_update',toolCallId:'mcp',status:'completed',rawOutput}];
+  const tool=events.reduce(reduceEvent,initialState()).items[0].tool;
+  const value=model.toolFlowModel(tool);
+  assert.equal(value.command,'pwd && ls -la');
+  assert.equal(value.description,'List workspace directory contents');
+  assert.equal(value.output,'/repo\nfile.txt');
+  const shown=row(tool),expanded=nodes(shown.children());
+  assert.equal(shown.summary,'List workspace directory contents','the row says what the call does, not just the MCP tool name');
+  const terminal=nodes(AcpToolBody(expanded.find(node=>node.type===AcpToolBody).props)).find(node=>node.type===ui.TerminalBlock);
+  assert.equal(terminal.props.command,'pwd && ls -la');
+  assert.equal(terminal.props.output,'/repo\nfile.txt');
+  assert.deepEqual(expanded.find(node=>node.type==='Raw').props.payload.rawInput,rawInput,'raw details keep the complete wrapper');
+  const titleLine=expanded.find(node=>node.props?.className==='rssh-flow-text');
+  assert.deepEqual(titleLine.props.children,['dsh: bash'],'the original MCP tool name stays once in the body');
+  const generic=body({kind:'other',title:'dsh: read',rawInput:{server:'dsh',tool:'read',arguments:{path:'/repo/a.txt'}}});
+  const genericBody=nodes(generic).find(node=>node.type===AcpToolBody);
+  const input=nodes(AcpToolBody(genericBody.props)).find(node=>node.props?.className==='rssh-native-tool-io-text');
+  assert.match(String(input.props.children),/"path": "\/repo\/a.txt"/);
+  assert.doesNotMatch(String(input.props.children),/"server"/,'generic MCP input shows its own arguments, not the transport wrapper');
+  const truncated=model.toolFlowModel({kind:'execute',rawInput:{server:'dsh',tool:'bash',arguments:{command:'ls'}},rawOutput:{truncated:true,preview:'cut'}});
+  assert.equal(truncated.output,'','a truncated raw result is not guessed');
+  const malformed=model.toolFlowModel({kind:'execute',rawInput:{server:'dsh',tool:'bash',arguments:{command:'ls'}},rawOutput:{result:{content:[null,{type:'image'}]}}});
+  assert.equal(malformed.output,'','only text result blocks become visible output');
 });

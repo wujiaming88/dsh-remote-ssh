@@ -1046,6 +1046,10 @@ if (!installed || !uiDeps) {
     await view.rerender(h(cards.AcpPermissionCard, { permission: { requestId: 'p4', hostTool: 'bash', tool: { name: 'mcp__dsh__bash', title: 'dsh: bash', rawInput: { command: 'git pull' } }, options: [{ optionId: 'allow', kind: 'allow_once', name: 'Yes' }, { optionId: 'reject', kind: 'reject_once', name: 'No' }] }, t, busy: false, onAnswer() {}, onDismiss() {} }));
     assert.equal(textContent('.rssh-approval-headline', card()), t('acp.hostToolApproval', { toolName: 'dsh: bash' }));
     assert.equal(textContent('.rssh-approval-command', card()), 'git pull');
+    // Codex wraps an MCP call's arguments; the approval shows the same nested command the tool row uses.
+    await view.rerender(h(cards.AcpPermissionCard, { permission: { requestId: 'p5', hostTool: 'bash', tool: { name: 'mcp__dsh__bash', title: 'dsh: bash', rawInput: { server: 'dsh', tool: 'bash', arguments: { command: 'ls -la' } } }, options: [{ optionId: 'allow', kind: 'allow_once', name: 'Yes' }, { optionId: 'reject', kind: 'reject_once', name: 'No' }] }, t, busy: false, onAnswer() {}, onDismiss() {} }));
+    assert.equal(textContent('.rssh-approval-headline', card()), t('acp.hostToolApproval', { toolName: 'dsh: bash' }));
+    assert.equal(textContent('.rssh-approval-command', card()), 'ls -la');
     assert.deepEqual(names(), [t('acp.reject'), t('acp.allowOnce')], 'with no persistent option the grant says allow once');
     assert.equal($('input[type="checkbox"]', card()), null, 'and no remember box is offered');
     await view.unmount();
