@@ -32,6 +32,7 @@ import { installPlanPreviewOpener } from './plan-preview.js';
 import {ConversationStatus, messages as statusMessages} from './status.js';
 import {messages as connectionMessages} from './connection-status.js';
 import { RemoteWorkspaceFlow, messages as workspaceMessages } from './workspaces.js';
+import { installWorkspaceEdit, workspaceModeFor, messages as workspaceEditMessages } from './workspace-edit.js';
 import zh from './zh.js';
 import en from './en.js';
 import css from './styles.css';
@@ -47,6 +48,7 @@ import turnSummaryCss from './turn-summary-view.css';
 import nativeToolRowCss from './native-tool-row.css';
 import nativeComposerCss from './native-composer-view.css';
 import approvalCardCss from './approval-card.css';
+import workspaceEditCss from './workspace-edit.css';
 import questionCardCss from './question-card.css';
 import emptyHeroCss from './empty-hero.css';
 import queueCss from './native-queue-view.css';
@@ -118,8 +120,8 @@ export function apply(ctx) {
     return()=>document.removeEventListener('visibilitychange',onVisible);
   });
   ctx.effect(() => ctx.locale.register(NAMESPACE, {
-    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...setupMessages.zh, ...headerMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh, ...sideChatMessages.zh, ...furnaceMessages.zh },
-    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...setupMessages.en, ...headerMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en, ...sideChatMessages.en, ...furnaceMessages.en },
+    zh: { ...zh, ...settingsMessages.zh, ...workspaceMessages.zh, ...workspaceEditMessages.zh, ...setupMessages.zh, ...headerMessages.zh, ...sessionActionMessages.zh, ...sessionCopyMessages.zh, ...sessionStatusMessages.zh, ...usageMessages.zh, ...flowMessages.zh, ...statusMessages.zh, ...connectionMessages.zh, ...fileMessages.zh, ...searchMessages.zh, ...gitMessages.zh, ...forwardsMessages.zh, ...sideChatMessages.zh, ...furnaceMessages.zh },
+    en: { ...en, ...settingsMessages.en, ...workspaceMessages.en, ...workspaceEditMessages.en, ...setupMessages.en, ...headerMessages.en, ...sessionActionMessages.en, ...sessionCopyMessages.en, ...sessionStatusMessages.en, ...usageMessages.en, ...flowMessages.en, ...statusMessages.en, ...connectionMessages.en, ...fileMessages.en, ...searchMessages.en, ...gitMessages.en, ...forwardsMessages.en, ...sideChatMessages.en, ...furnaceMessages.en },
   }));
   locale.t = ctx.locale.bind(NAMESPACE);
   locale.subscribe = listener => ctx.locale.subscribe(listener);
@@ -133,12 +135,21 @@ export function apply(ctx) {
   installSessionStatus(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + panelCss + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + planCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + panelCss + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + workspaceEditCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + planCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 
   let router, refreshRoute = () => {}, catalog = [], catalogVersion = 0, active = true;
   let catalogController;
+  // The Edit workspace dialog asks which mode the workspace being edited has. Its mode lives in the
+  // plugin catalog, which loads after apply; this source makes the dialog follow a late catalog answer.
+  const workspaceModes = {
+    version: 0, listeners: new Set(),
+    subscribe: listener => { workspaceModes.listeners.add(listener); return () => { workspaceModes.listeners.delete(listener); }; },
+    getSnapshot: () => workspaceModes.version,
+    notify: () => { workspaceModes.version++; for (const listener of [...workspaceModes.listeners]) listener(); },
+  };
+  installWorkspaceEdit(ctx, { modeFor: workspaceId => workspaceModeFor(catalog, workspaceId), modeStore: workspaceModes });
   const trackSessionView=sessionId=>watchSessionCompletion(sessionStatuses,sessionId,{canView:()=>
     ctx.uiSession.adapter.current.getSnapshot().key===sessionId&&ctx.layout.panelInfo.getSnapshot().activePanelId===null
     &&router?.getSnapshot().sessionId===sessionId&&router?.getSnapshot().phase==='remote'});
@@ -147,11 +158,11 @@ export function apply(ctx) {
     catalogController?.abort(); catalogController=new AbortController();
     const result=await api('listWorkspaces',{},catalogController.signal);
     if(!active||version!==catalogVersion||!result.ok||!Array.isArray(result.workspaces))return;
-    catalog=result.workspaces;refreshRoute(true);
+    catalog=result.workspaces;workspaceModes.notify();refreshRoute(true);
   }
   const changed = result => {
-    if(Array.isArray(result?.workspaces)){catalogVersion++;catalog=result.workspaces;refreshRoute(true);}
-    else if(result?.workspace){catalogVersion++;catalog=[...catalog.filter(value=>value.id!==result.workspace.id),result.workspace];refreshRoute(true);}
+    if(Array.isArray(result?.workspaces)){catalogVersion++;catalog=result.workspaces;workspaceModes.notify();refreshRoute(true);}
+    else if(result?.workspace){catalogVersion++;catalog=[...catalog.filter(value=>value.id!==result.workspace.id),result.workspace];workspaceModes.notify();refreshRoute(true);}
     else void loadCatalog();
   };
   ctx.effect(()=>()=>{active=false;catalogVersion++;catalogController?.abort();});

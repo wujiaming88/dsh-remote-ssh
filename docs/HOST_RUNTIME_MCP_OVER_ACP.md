@@ -46,9 +46,10 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | DSH `ptc` 预设工具根下 Host 工具可见且可执行 | `host-tool-bridge.test.mjs`（PTC-root Agent…）、`host-runtime-real-host.test.mjs`（uses Host tools when its DSH preset has a PTC tool root） |
 | Host 工具相对路径按所选本机目录解析 | `host-runtime-real-host.test.mjs`（resolves Host tool relative paths in the selected local directory） |
 | 审批卡对齐 DSH 原生：等待审批条、拒绝/允许（有持久选项时为允许/允许一次）、记住我的选择、Host 工具标题；不显示忽略与原始详情 | `coverage-client-views-b.test.mjs`（a permission request is the app’s waiting-for-approval card…）、`coverage-client-views-i.test.mjs`、`host-runtime-interruption.test.mjs`（Host MCP permission requests…） |
+| 编辑工作区时只读显示工作区模式（Host Runtime / 远端 SSH / 本机 DSH）及模式说明 | `workspace-edit-dialog.test.mjs`（the Edit workspace dialog says which mode…） |
 | devbox2 真机 Claude Code + Codex：工具调用、Host 重启恢复、中断自动继续、PTC 工具根、本机相对路径、Accept edits 与 Auto 审批/沙箱 | `host-runtime-real-host.test.mjs`（11 个用例一次全通过） |
 
-需求项统计：22/22 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
+需求项统计：23/23 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
 
 ## 0. 结论摘要
 
@@ -269,6 +270,8 @@ Host Provider 复用 DSH 当前会话可见的工具注册表（`ctx.tools` / `c
    - 同一本机目录允许同时创建原生 DSH 工作区和 Host Runtime 工作区：两者是独立的工作区记录/身份，分别显示模式标记；用户在该目录下按所选工作区决定模式（原生 DSH 或远端 Runtime）。
 
 工作区列表/标题显示模式标记（例如「本机 · 远端 Agent Runtime」），与远端工作区区分。
+
+编辑工作区时，对话框顶部以只读的「工作区模式」块显示 Host Runtime、远端 SSH 或本机 DSH，并说明模式在创建后不可修改；名称输入框仍可改名，模式块不随名称变化。
 
 ### 3.2 新建会话
 
