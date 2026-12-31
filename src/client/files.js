@@ -509,8 +509,9 @@ export function RemoteFilesSidebar(props) {
   }
   const jsonView = !sourceMode && !dirty ? jsonText : null;
   const markdownView = fileKind === 'markdown' && !sourceMode && !dirty;
-  const codeView = !preview?.binary && !markdownView && !jsonView && language !== 'plain' && !sourceMode && !dirty && content.length <= HIGHLIGHT_LIMIT;
-  const canTogglePreview = !preview?.binary && (fileKind === 'markdown' || !!jsonText || (language !== 'plain' && content.length <= HIGHLIGHT_LIMIT));
+  const svgView = fileKind === 'svg' && !preview?.binary && !sourceMode && !dirty;
+  const codeView = !preview?.binary && !markdownView && !jsonView && !svgView && language !== 'plain' && !sourceMode && !dirty && content.length <= HIGHLIGHT_LIMIT;
+  const canTogglePreview = !preview?.binary && (fileKind === 'markdown' || fileKind === 'svg' || !!jsonText || (language !== 'plain' && content.length <= HIGHLIGHT_LIMIT));
   // Where the Host said the workspace is: its path, the last part set apart — shown only once the Host has said.
   const displayPath = remotePath, leafStart = displayPath.lastIndexOf('/') + 1;
   const action = (kind, label, onClick, disabled = busy || dirty) => h(ui.Button, {
@@ -666,9 +667,11 @@ export function RemoteFilesSidebar(props) {
           ? (!preview.tooLarge && fileKind === 'image'
             ? h('div',{className:'rssh-files-image-view'},h('img',{key:preview.viewRevision,className:'rssh-files-image',src:remoteFileUrl(sid,preview.path,true),alt:preview.path,onError:()=>setError(t('files.imageFailed'))}))
             : empty(t(preview.tooLarge?'acp.previewTooLarge':'agents.binary')))
-          : markdownView
-            ? h('div',{className:'rssh-files-markdown'},h(ui.MarkdownText,{text:content,labels:{}}))
-            : jsonView !== null
+          : svgView
+            ? h('div',{className:'rssh-files-image-view'},h('img',{key:preview.viewRevision + ':' + content.length,className:'rssh-files-image',src:'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(content),alt:preview.path,onError:()=>setError(t('files.imageFailed'))}))
+            : markdownView
+              ? h('div',{className:'rssh-files-markdown'},h(ui.MarkdownText,{text:content,labels:{}}))
+              : jsonView !== null
               ? h(SyntaxPreview,{text:jsonView,language:'json',label:preview.path})
               : codeView
                 ? h(SyntaxPreview,{text:content,language,label:preview.path})

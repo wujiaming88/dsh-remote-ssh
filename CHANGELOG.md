@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.250 — Preview SVG files as images in the file views
+
+**Symptom (the owner's screenshot).** The remote file sidebar opened `research/high-end-ai-chip/figures/03-wafer-yield-loop.svg` as syntax-highlighted XML source with an 「编辑源码」 action; no rendered image was offered. Native DSH's image viewer supports SVG as `image/svg+xml`.
+
+**Root cause.** `file-type-model.js` matched `.svg` under the XML file glyph and `filePreviewKind` returned `text`, so the sidebar's code preview took precedence over any image path. The outside-file dialog likewise had Markdown/JSON/syntax branches only. SVG is read as UTF-8 text for editing, so it never entered the binary image branch either.
+
+**What changed.** `filePreviewKind` now returns `svg` for SVG names (case-insensitive). The sidebar renders an SVG as an `<img>` built from a `data:image/svg+xml;charset=utf-8,` URL when the file is clean and the preview mode is active, with the existing 「编辑源码」 / 「预览」 toggle switching between the rendered image and the source editor; a load failure uses the existing image error and retry path. The read-only outside-file dialog renders SVG in the same image view, and its single-scrollport CSS includes that view. No Host, worker or MIME-table change was needed; `lib/client.js` was rebuilt.
+
+**Trade-offs.** SVG is read through the bounded text read (4 MiB); a larger SVG still shows the preview-too-large message instead of streaming. SVG is rendered in the browser's static `<img>` mode (scripts do not execute), but its markup is not sanitized or rewritten. The outside-workspace dialog is image-only for SVG; source remains available for workspace SVG through 「编辑源码」. The installed GUI was not visually checked after the build.
+
+**Validation.** Complete `tests/client-*.test.mjs` **1295/1295**; `coverage-client-views-n.test.mjs` **32/32**; `coverage-client-views-p.test.mjs` **26/26**; changed source lines **13/13 (100%)** (`file-type-model.js` 1, `files.js` 8, `outside-file-preview.js` 4). No full gate was run; the owner said it was not needed.
+
 ## 3.0.0-rc.249 — Classify model-emitted think blocks as reasoning
 
 **Symptom (the owner's screenshot).** In the Codex chip-research Session, a standalone assistant row showed the raw text `<think>继续保持这个搜索结果说明。我们大约 30 个来源。</think>` between process rows. The message was streamed as `text` events seq 8792–8801 (messageId `msg_03AaLKQ8_ErBgEnwAAAAB-KnOiAQKjmwgIjeFyIwCMayHSGDBPHIk`), not `thought` events; the same turn also had normal `thought` events (`rs_...`). Across 103 local remote journals, reconstructing streamed chunks found only this one text message containing think tags.

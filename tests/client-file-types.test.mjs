@@ -27,6 +27,8 @@ test('file glyphs recognize languages, config formats and images without remote 
   assert.equal(filePreviewKind('README.md'), 'markdown');
   assert.equal(filePreviewKind('package.json'), 'json');
   assert.equal(filePreviewKind('photo.webp'), 'image');
+  assert.equal(filePreviewKind('diagram.svg'), 'svg', 'SVG is a previewable image even though its file glyph is XML');
+  assert.equal(filePreviewKind('DIR/DIAGRAM.SVG'), 'svg');
   assert.equal(filePreviewKind('archive.zip'), 'binary');
   assert.equal(filePreviewKind('notes.txt'), 'text');
 });

@@ -629,6 +629,33 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+
+  test('an SVG is previewed as an image and can switch to its editable source', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>';
+    answer('sessionFiles', args => args.action === 'read' ? readFile(svg, { size: svg.length, remotePath: '/home/me/proj/diagram.svg' }) : listing([entry('diagram.svg', 'file', svg.length)]));
+    const page = await openFiles();
+    try {
+      await settle(); await clickOn(page.row('diagram.svg')); await settle();
+      const image = () => $('img.rssh-files-image', page.container);
+      assert.ok(image(), 'an SVG is drawn as an image');
+      assert.equal(image().getAttribute('alt'), 'diagram.svg');
+      assert.match(image().getAttribute('src'), /^data:image\/svg\+xml;charset=utf-8,/);
+      assert.equal(decodeURIComponent(image().getAttribute('src').split(',')[1]), svg, 'the image carries the SVG text');
+      assert.equal(page.editor(), null, 'the rendered preview is not the editor');
+      assert.ok(page.control(t('files.edit')), 'the source can still be edited');
+      await clickOn(page.control(t('files.edit'))); await settle();
+      assert.equal(image(), null); assert.equal(page.editor()?.value, svg, 'the source is the file as read');
+      await clickOn(page.control(t('files.preview'))); await settle();
+      assert.ok(image(), 'and the preview comes back');
+      const first = image();
+      await use(first, new window.Event('error'));
+      assert.equal(page.alert(), t('files.imageFailed'));
+      assert.ok(page.control(t('files.retry')), 'a failed SVG preview can be retried');
+      await clickOn(page.control(t('files.retry'))); await settle();
+      assert.notEqual(image(), first, 'the retry draws a new image');
+    } finally { await page.unmount(); }
+  });
+
   test('what cannot be previewed is said so — a binary file, and one over the preview limit with its download still offered — and a failed read is not shown as a file', async () => {
     const tooLarge = { ok: false, error: { code: 'file_too_large', message: 'File exceeds preview limit' } };
     answer('sessionFiles', args => args.action === 'read' ? (args.path === 'big.dat' ? tooLarge : { ...readFile('', { binary: true }), remotePath: '/home/me/proj/data.bin' })
