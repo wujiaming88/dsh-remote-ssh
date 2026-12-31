@@ -1,5 +1,7 @@
+import { ACP_AGENTS, HOST_RUNTIME_AGENT_IDS } from '../../lib/acp-agents.js';
 import React from 'react';
-import { api, useT, ui, formatError, NativeIcon, FileGlyph } from './shared.js';
+import { api, useT, ui, formatError, NativeIcon, FileGlyph, Select } from './shared.js';
+import { AgentMark } from './agent-mark.js';
 
 const h = React.createElement;
 export const messages = {
@@ -10,7 +12,6 @@ export const messages = {
     'rssh.flow.chooseLocal': '选择本机目录…', 'rssh.flow.changeLocal': '更换目录',
     'rssh.flow.defaults': '新会话默认设置', 'rssh.flow.defaultsHint': '可在新建会话时修改',
     'rssh.flow.defaultAgent': '默认 Agent', 'rssh.flow.defaultPermission': '默认权限', 'rssh.flow.defaultRuntimeHost': '默认 Runtime 主机',
-    'rssh.flow.defaultPermissionAcceptEdits': 'Accept edits', 'rssh.flow.defaultPermissionPlan': 'Plan',
     'rssh.flow.createHostRuntime': '创建 Host Runtime 工作区', 'rssh.flow.createNative': '创建本机工作区',
     'rssh.flow.nativeModeNote': 'Agent 和权限在新建会话时选择。',
     'rssh.flow.missingLocal': '请先选择本机目录。',
@@ -37,7 +38,6 @@ export const messages = {
     'rssh.flow.chooseLocal': 'Choose local directory…', 'rssh.flow.changeLocal': 'Change directory',
     'rssh.flow.defaults': 'New session defaults', 'rssh.flow.defaultsHint': 'Change these in each new session',
     'rssh.flow.defaultAgent': 'Default Agent', 'rssh.flow.defaultPermission': 'Default permission', 'rssh.flow.defaultRuntimeHost': 'Default Runtime host',
-    'rssh.flow.defaultPermissionAcceptEdits': 'Accept edits', 'rssh.flow.defaultPermissionPlan': 'Plan',
     'rssh.flow.createHostRuntime': 'Create Host Runtime workspace', 'rssh.flow.createNative': 'Create local workspace',
     'rssh.flow.nativeModeNote': 'Choose the Agent and permissions in each new session.',
     'rssh.flow.missingLocal': 'Choose a local directory first.',
@@ -85,13 +85,12 @@ export const css = `
 .rssh-flow-defaultsTitle{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
 .rssh-flow-defaultsGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .rssh-flow-defaults .rssh-flow-field > span:first-child{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
-.rssh-flow-defaults .rssh-native-input-wrap{height:38px;border-color:var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
-.rssh-flow-defaults .rssh-native-select{padding:0 30px 0 10px;font-size:13px;line-height:20px}
-.rssh-flow-defaults .rssh-native-select-chevron{right:10px}
+.rssh-flow-defaults .rssh-selector{box-sizing:border-box;width:100%;max-width:none;height:38px;min-height:38px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-bg-layer-1);justify-content:flex-start;text-align:left;font-size:13px;line-height:20px}
+.rssh-flow-defaults .rssh-selector > .rssh-selector-label{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rssh-flow-defaults .rssh-selector > svg:last-child{flex:none;margin-left:auto}
 .rssh-flow-modeNote{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .rssh-flow-remoteFields{display:flex;flex-direction:column;gap:14px}
-.rssh-flow-field{display:flex;flex-direction:column;gap:5px}.rssh-flow-line{display:flex;align-items:center;gap:8px}.rssh-flow-line > .rssh-native-input-wrap{flex:1;min-width:0}
-.rssh-flow-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.rssh-flow-select{width:100%;min-width:0}
+.rssh-flow-field{display:flex;flex-direction:column;gap:5px}.rssh-flow-line{display:flex;align-items:center;gap:8px}.rssh-flow-line > .rssh-native-input-wrap{flex:1;min-width:0}.rssh-flow-select{width:100%;min-width:0}
 .rssh-flow-muted{color:var(--dsw-alias-label-secondary);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}.rssh-flow-error{color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;overflow-wrap:anywhere}
 .rssh-flow-warning{padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;color:var(--dsw-alias-state-warn-label);white-space:pre-wrap}
 .rssh-flow-dialog{width:min(680px,calc(100vw - 32px))}
@@ -103,7 +102,7 @@ export const css = `
 .rssh-flow-folder-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rssh-flow-reading{grid-column:1/-1;padding:6px 4px}
 .rssh-flow-path{font-family:monospace;overflow-wrap:anywhere}.rssh-flow-worktree{display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1)}
-@media(max-width:500px){.rssh-flow-grid,.rssh-flow-defaultsGrid{grid-template-columns:1fr}.rssh-flow-line{align-items:stretch;flex-direction:column}.rssh-flow-modeOption{font-size:12px;padding:6px 4px}.rssh-flow-directoryAction{display:none}}
+@media(max-width:500px){.rssh-flow-defaultsGrid{grid-template-columns:1fr}.rssh-flow-line{align-items:stretch;flex-direction:column}.rssh-flow-modeOption{font-size:12px;padding:6px 4px}.rssh-flow-directoryAction{display:none}}
 `;
 
 /** Each open owns an epoch; a closed/replaced flow can never adopt a late path. */
@@ -139,6 +138,7 @@ export function pathCrumbs(path) {
   return [{ path: '/', name: '/' }, ...parts.map((name, index) => ({ path: '/' + parts.slice(0, index + 1).join('/'), name }))];
 }
 function field(label, control) { return h('label', { className: 'rssh-flow-field' }, h('span', null, label), control); }
+function fieldGroup(label, control) { return h('div', { className: 'rssh-flow-field' }, h('span', null, label), control); }
 function select(value, onChange, options, disabled) {
   return h(ui.SelectField, { value, disabled, className: 'rssh-flow-select', onChange: event => onChange(event.target.value) },
     options.map(([id, text]) => h('option', { key: id, value: id }, text)));
@@ -299,7 +299,9 @@ function OpenRemoteWorkspaceFlow(props) {
   const profileNotice = loading ? h('div', { role: 'status' }, t('rssh.flow.loading'))
     : profileError ? h('div', { role: 'alert', className: 'rssh-flow-error' }, profileError, h(ui.Button, { disabled, onClick: loadProfiles }, t('rssh.flow.retry')))
     : !profiles.length ? h('div', { className: 'rssh-flow-muted' }, t('rssh.flow.noProfiles')) : null;
-  const profileOptions = profiles.map(profile => [profile.id, profile.name || `${profile.user}@${profile.host}`]);
+  const profileOptions = profiles.map(profile => ({ id: profile.id, label: profile.name || `${profile.user}@${profile.host}` }));
+  const agentOptions = HOST_RUNTIME_AGENT_IDS.map(id => ({ id, label: ACP_AGENTS[id].label, icon: h(AgentMark, { agent: id }) }));
+  const permissionOptions = [{ id: 'acceptEdits', label: t('rssh.flow.acceptEdits') }, { id: 'plan', label: t('rssh.flow.plan') }];
   const directoryCard = h('button', { type: 'button', className: 'rssh-flow-directory', 'data-selected': localPath ? 'true' : undefined,
     disabled, 'aria-label': localPath ? `${t('rssh.flow.localDirectory')}: ${localPath} · ${t('rssh.flow.changeLocal')}` : `${t('rssh.flow.localDirectory')}: ${t('rssh.flow.chooseLocal')}`, onClick: pickLocalDirectory },
     h('span', { className: 'rssh-flow-directoryIcon' }, h(NativeIcon, { name: localPath ? 'folder-open' : 'folder', size: 18, 'aria-hidden': true })),
@@ -312,9 +314,9 @@ function OpenRemoteWorkspaceFlow(props) {
       h('span', { className: 'rssh-flow-defaultsTitle' }, t('rssh.flow.defaults')),
       h('span', { className: 'rssh-flow-muted' }, t('rssh.flow.defaultsHint'))),
     h('div', { className: 'rssh-flow-defaultsGrid' },
-      field(t('rssh.flow.defaultAgent'), select(defaultAgent, setDefaultAgent, [['claude', 'Claude Code'], ['codex', 'Codex']], disabled)),
-      field(t('rssh.flow.defaultPermission'), select(defaultPermission, setDefaultPermission, [['acceptEdits', t('rssh.flow.defaultPermissionAcceptEdits')], ['plan', t('rssh.flow.defaultPermissionPlan')]], disabled)),
-      field(t('rssh.flow.defaultRuntimeHost'), select(runtimeProfileId, setRuntimeProfileId, [['', t('rssh.flow.chooseProfile')], ...profileOptions], disabled || loading || profiles.length === 0))));
+      fieldGroup(t('rssh.flow.defaultAgent'), h(Select, { label: t('rssh.flow.defaultAgent'), value: defaultAgent, options: agentOptions, disabled, align: 'start', icon: h(AgentMark, { agent: defaultAgent }), onChange: setDefaultAgent })),
+      fieldGroup(t('rssh.flow.defaultPermission'), h(Select, { label: t('rssh.flow.defaultPermission'), value: defaultPermission, options: permissionOptions, disabled, align: 'start', icon: h(NativeIcon, { name: 'permission', size: 16 }), onChange: setDefaultPermission })),
+      fieldGroup(t('rssh.flow.defaultRuntimeHost'), h(Select, { label: t('rssh.flow.defaultRuntimeHost'), value: runtimeProfileId, options: [{ id: '', label: t('rssh.flow.chooseProfile') }, ...profileOptions], disabled: disabled || loading || profiles.length === 0, align: 'start', onChange: setRuntimeProfileId }))));
   return h(ui.Modal, { open: true, className: 'rssh-flow-dialog', title: t('rssh.flow.title'), closeLabel: t('rssh.flow.close'), onClose: cancel,
     footer: h(React.Fragment, null,
       h(ui.Button, { disabled: delivered || !!props.busy, onClick: cancel }, t('rssh.flow.cancel')),

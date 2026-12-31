@@ -1138,6 +1138,13 @@ if (!installed || !uiDeps) {
       folder: label => dialog() && [...dialog().querySelectorAll('.rssh-flow-folder')].find(button => button.textContent.trim() === label),
       crumbs: () => [...dialog().querySelectorAll('.rssh-flow-crumb')].map(button => button.textContent.trim()), select: () => dialog().querySelector('select') };
   }
+  // A Host Runtime default is chosen through the same DSH selector menu as the Session start form.
+  async function pickFlow(trigger, id) {
+    await clickOn(trigger); await act(async () => { await sleep(5); });
+    const item = document.querySelector('[data-menu-item-id="' + id + '"]');
+    assert.ok(item, 'the menu offers ' + id);
+    await clickOn(item); await act(async () => { await sleep(5); });
+  }
   test('the dialog that adds a workspace is drawn only while open, and opens on the connection\'s own directory with its folders listed', async () => {
     const closed = await mount(RemoteWorkspaceFlow, { open: false });
     try { assert.equal(closed.container.firstElementChild, null, 'closed, nothing is drawn'); } finally { await closed.unmount(); }
@@ -1220,15 +1227,25 @@ if (!installed || !uiDeps) {
       assert.ok(card.querySelector('.rssh-flow-directoryAction svg'), 'the action reads as a button');
       const defaults = dialog.querySelector('.rssh-flow-defaults');
       assert.match(defaults.textContent, /新会话默认设置/); assert.match(defaults.textContent, /可在新建会话时修改/);
-      const selects = [...dialog.querySelectorAll('select')];
-      assert.deepEqual(selects.map(select => select.value), ['claude', 'acceptEdits', 'p2'], 'the defaults start on Claude Code, Accept edits, and the settings default Runtime host');
-      assert.deepEqual([...selects[0].options].map(option => option.textContent), ['Claude Code', 'Codex']);
-      assert.deepEqual([...selects[1].options].map(option => option.textContent), ['Accept edits', 'Plan']);
+      const defaultsTriggers = () => [...dialog.querySelectorAll('.rssh-flow-defaults .rssh-selector')];
+      const triggers = defaultsTriggers();
+      assert.deepEqual(triggers.map(trigger => trigger.textContent.trim()), ['Claude Code', 'Accept edits · 默认', 'other'], 'the defaults start on Claude Code, Accept edits, and the settings default Runtime host');
+      assert.ok(triggers[0].querySelector('.rssh-agent-mark[data-rssh-agent="claude"]'), 'the Agent trigger carries the chosen Agent mark');
+      assert.ok(triggers[1].querySelector('svg'), 'the permission trigger carries the permission icon');
       assert.equal(card.getAttribute('aria-label'), '工作区目录: 选择本机目录…', 'the card names both what it is and what pressing it does');
-      assert.deepEqual([...selects[2].options].map(option => option.textContent), ['选择连接配置', 'box', 'other']);
       assert.equal(page.button('创建远端工作区'), undefined);
       assert.equal(page.button('创建 Host Runtime 工作区').disabled, true, 'the Host Runtime workspace cannot be created before a directory is chosen');
-      await choose(selects[0], 'codex'); await choose(selects[1], 'plan'); await choose(selects[2], 'p1');
+      await clickOn(triggers[0]); await act(async () => { await sleep(5); });
+      const agentItems = [...document.querySelectorAll('[data-menu-item-id="claude"], [data-menu-item-id="codex"]')];
+      assert.deepEqual(agentItems.map(item => item.textContent.trim()), ['Claude Code', 'Codex']);
+      assert.ok(agentItems.every(item => item.querySelector('.rssh-agent-mark')), 'the Agent menu carries each Agent mark, as the Session form does');
+      await clickOn(agentItems.find(item => item.getAttribute('data-menu-item-id') === 'codex')); await act(async () => { await sleep(5); });
+      await clickOn(defaultsTriggers()[1]); await act(async () => { await sleep(5); });
+      const permissionItems = [...document.querySelectorAll('[data-menu-item-id="acceptEdits"], [data-menu-item-id="plan"]')];
+      assert.deepEqual(permissionItems.map(item => item.textContent.trim()), ['Accept edits · 默认', 'Plan · 只读规划'], 'permission choices keep their meaning, without Bypass');
+      await clickOn(permissionItems.find(item => item.getAttribute('data-menu-item-id') === 'plan')); await act(async () => { await sleep(5); });
+      await pickFlow(defaultsTriggers()[2], 'p1');
+      assert.deepEqual(defaultsTriggers().map(trigger => trigger.textContent.trim()), ['Codex', 'Plan · 只读规划', 'box']);
       await clickOn(modes[2]);
       assert.equal(modes[2].getAttribute('aria-pressed'), 'true');
       assert.equal(dialog.querySelector('.rssh-flow-defaults'), null, 'local DSH has no Host Runtime defaults');
@@ -1238,7 +1255,7 @@ if (!installed || !uiDeps) {
       assert.ok(dialog.querySelector('.rssh-flow-directory'), 'the same local directory card remains');
       assert.equal(page.button('创建本机工作区').disabled, true, 'the local workspace cannot be created before a directory is chosen');
       await clickOn(modes[1]);
-      assert.deepEqual([...dialog.querySelectorAll('select')].map(select => select.value), ['codex', 'plan', 'p1'], 'switching modes keeps the chosen defaults');
+      assert.deepEqual([...dialog.querySelectorAll('.rssh-flow-defaults .rssh-selector')].map(trigger => trigger.textContent.trim()), ['Codex', 'Plan · 只读规划', 'box'], 'switching modes keeps the chosen defaults');
     } finally { await page.unmount(); }
   });
   test('a worktree is created from the branch named, a branch git could not create is refused before anything is sent, and a worktree created but not registered is said with what was kept', async () => {
@@ -1353,11 +1370,11 @@ if (!installed || !uiDeps) {
       await act(async () => { await sleep(5); });
       await clickOn(page.button('Host Runtime'));
       const card = () => page.dialog().querySelector('.rssh-flow-directory');
-      const selects = () => [...page.dialog().querySelectorAll('select')];
+      const triggers = () => [...page.dialog().querySelectorAll('.rssh-flow-defaults .rssh-selector')];
       assert.match(page.text(), /新会话默认设置/);
       assert.equal(page.button('创建远端工作区'), undefined, 'the remote submit button is not offered');
       assert.equal(page.button('创建 Host Runtime 工作区').disabled, true, 'a directory is needed before creating');
-      await choose(selects()[0], 'codex'); await choose(selects()[1], 'plan'); await choose(selects()[2], 'p1');
+      await pickFlow(triggers()[0], 'codex'); await pickFlow(triggers()[1], 'plan'); await pickFlow(triggers()[2], 'p1');
       await clickOn(card()); await act(async () => { await sleep(5); });
       assert.deepEqual(asked('directoryPicker'), [{ action: 'pick' }]);
       assert.deepEqual(asked('createHostRuntimeWorkspace'), [], 'picking a directory does not create the workspace yet');
