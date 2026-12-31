@@ -13,7 +13,7 @@ import {SessionStatusStore} from './session-status-store.js';
 import {installSessionStatus,messages as sessionStatusMessages} from './session-status.js';
 import { SessionSetup, messages as setupMessages } from './session-setup.js';
 import { NewRemoteSession } from './new-session.js';
-import { ConversationBar, messages as headerMessages } from './conversation-header.js';
+import { ConversationBar, NativeModeIcon, messages as headerMessages } from './conversation-header.js';
 import { SessionPanel } from './session-panel.js';
 import panelCss from './session-panel.css';
 import { RemoteFilesSidebar, assertFileCloseAllowed, messages as fileMessages } from './files.js';
@@ -151,6 +151,7 @@ export function apply(ctx) {
   };
   const workspaceFor = workspaceId => catalog.find(workspace => workspace.shellWorkspaceId === workspaceId);
   installWorkspaceEdit(ctx, { modeFor: workspaceId => workspaceModeFor(catalog, workspaceId), modeStore: workspaceModes, workspaceFor });
+  slots.inject('conversation.header.leading', () => slots.register({ name: 'conversation.header.leading' }, NativeModeIcon));
   const trackSessionView=sessionId=>watchSessionCompletion(sessionStatuses,sessionId,{canView:()=>
     ctx.uiSession.adapter.current.getSnapshot().key===sessionId&&ctx.layout.panelInfo.getSnapshot().activePanelId===null
     &&router?.getSnapshot().sessionId===sessionId&&router?.getSnapshot().phase==='remote'});

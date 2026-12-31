@@ -218,3 +218,10 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
       newSession,
       menuControl));
 }
+
+/** The leading mark of a native DSH conversation, in the app's own header slot. */
+export function NativeModeIcon() {
+  const t = useT();
+  return h('span', { className: 'rssh-conversation-mode', role: 'img', 'aria-label': t('header.modeNative'), title: t('header.modeNative') },
+    h(NativeIcon, { name: 'folder', size: 16 }));
+}

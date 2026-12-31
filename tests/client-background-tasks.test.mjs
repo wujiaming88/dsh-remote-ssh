@@ -12,7 +12,7 @@ const {backgroundTasks, backgroundTaskRows, runningSubagents} = await import('..
 const {default: zh} = await import('../src/client/zh.js');
 const {default: en} = await import('../src/client/en.js');
 const {locale, ui} = await import('../src/client/shared.js');
-const {ConversationHeader, BackgroundTasksFact, messages: headerMessages} = await import('../src/client/conversation-header.js');
+const {ConversationHeader, NativeModeIcon, BackgroundTasksFact, messages: headerMessages} = await import('../src/client/conversation-header.js');
 const {ownedDisclosure} = await import('../src/client/disclosure.js');
 const cards = await import('../src/client/cards.js');
 
@@ -44,6 +44,14 @@ test('the header marks Host Runtime and remote conversations with their own mode
   assert.equal(remoteMode.props.title, '远端 SSH');
   assert.equal(nodes(remoteMode, node => node.props?.name === 'external-link').length, 1, 'remote SSH uses the remote-link icon');
   assert.equal(labelled(renderHeader({ mode: undefined }).tree, 'rssh-conversation-mode'), undefined, 'a conversation with no mode yet has no icon');
+});
+
+test('the native DSH header leading slot carries the local mode icon', () => {
+  const tree = mount(NativeModeIcon, {});
+  const icon = labelled(tree, 'rssh-conversation-mode');
+  assert.equal(icon.props['aria-label'], '本机 DSH');
+  assert.equal(icon.props.title, '本机 DSH');
+  assert.equal(nodes(icon, node => node.props?.name === 'folder').length, 1);
 });
 
 test('the latest state item of the Session and its running background sub-agents make the rows, deduplicated by their reported identifiers', () => {
