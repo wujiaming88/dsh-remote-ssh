@@ -3,10 +3,10 @@
  * with only the class names changed to the plugin's .rssh-question-* (and the keyframes renamed with them).
  * .frame is followed by the approval seat's geometry (.rssh-question-seat, as .rssh-approval-seat) because the card
  * stands in the composer's place in src/client/chat.js; .card is .rssh-question-card.
- * Not copied: the countdown strip (.waitStatus/.waitButton: an ACP elicitation carries no deadline), the read-only review
- * note (.reviewNote) and the optionless custom block (.customBlock: the plugin draws the generic form for optionless
- * questions instead). The native .questionTitle expand and .description expand toggles are kept, with their scroll
- * timelines, as in the source. The focus rings below are the plugin's (the app paints them from its theme).
+ * Not copied: the countdown strip (.waitStatus/.waitButton: an ACP elicitation carries no deadline) and the read-only review
+ * note (.reviewNote). The native .questionTitle expand and .description expand toggles are kept, with their scroll
+ * timelines, as in the source; the optionless custom block below is the DSH 0.4.0-rc.2 .customBlock rule. The focus
+ * rings below are the plugin's (the app paints them from its theme).
  * This view replaces the app's ConversationRoot, so the host width axis is absent here: the two fallbacks
  * (748px for the shared content width, 16px for its side clearance) match the rest of the plugin's
  * native-style conversation column. When the app does expose the tokens, its values still win.
@@ -556,6 +556,24 @@
 /* Inline variant: the custom row's copy column, borrowing the row's chrome. */
 .rssh-question-customInline {
   flex: 1;
+}
+
+/* Optionless question (DSH 0.4.0-rc.2 .customBlock): the free-form answer is the
+   whole body, so it carries its own frame. The 12px side margins add to the
+   .options 12px padding so both edges align with the title's 24px inset; two
+   lines are reserved before the answer starts growing. */
+.rssh-question-customBlock {
+  min-height: 64px;
+  flex-shrink: 0;
+  margin: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+  --dsh-answer-field-padding: 8px 12px;
+}
+
+.rssh-question-customBlock:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
 }
 
 .rssh-question-footer {

@@ -7,7 +7,8 @@
 // ADAPT: the questions come from an ACP elicitation (src/client/question-model.js, never from a native pending
 // question), the component is the plugin's h(...) without the app's clsx/Tooltip/Icon components (the same SVG
 // shapes from native-icons.js), and there is no countdown strip or pending-question focus hold — an ACP request
-// has no deadline and the Host owns the pending state. The schema's paired custom field is a field of its own, so
+// has no deadline and the Host owns the pending state. question-model.js normalizes each Agent's schema into
+// the native header / heading / detail triple; an optionless Codex question uses the native framed block field. The schema's paired custom field is a field of its own, so
 // it is shown as the inline row and submitted under its key; choosing an option keeps typed custom text and typing
 // custom text keeps a single-select option (both are real fields of the Agent's schema, unlike the app's question
 // where the two are one answer). 「跳过」 and the dismiss button decline the whole request, the ACP action the Host
@@ -18,8 +19,8 @@ import {initialQuestionDrafts, questionAnswered, questionContent, questionFlowVa
 
 // QuestionComposer.tsx:172-189: the free-text answer grows with a hidden mirror (the mirror alone sizes the grid
 // row, the textarea shares its cell and stretches; past the mirror's cap the textarea scrolls).
-function QuestionAnswerField({value, disabled, placeholder, ariaLabel, onChange, onKeyDown}) {
-  return h('div', {className: 'rssh-question-field rssh-question-customInline'},
+function QuestionAnswerField({value, disabled, placeholder, ariaLabel, onChange, onKeyDown, variant = 'inline'}) {
+  return h('div', {className: 'rssh-question-field ' + (variant === 'block' ? 'rssh-question-customBlock' : 'rssh-question-customInline')},
     h('div', {'aria-hidden': true, className: 'rssh-question-fieldMirror'}, String(value) + '\n'),
     h('textarea', {className: 'rssh-question-fieldInput', value: String(value), disabled, rows: 1, placeholder,
       'aria-label': ariaLabel, onChange, onKeyDown}));
@@ -62,8 +63,9 @@ export function NativeQuestionCard(props) {
   const draft = drafts[at] || {selected: [], custom: ''};
   const last = at === questions.length - 1;
   const titleId = `${idPrefix}-question-${at}`;
-  const heading = String(request.message || question.title || t('acp.question'));
-  const eyebrow = request.message && question.title ? question.title : '';
+  const heading = String(question.heading || request.message || question.title || t('acp.question'));
+  const eyebrow = question.header || '';
+  const hasOptions = question.options.length > 0;
   const valid = questionFlowValid(flow, drafts);
   const answeredCurrent = questionAnswered(question, draft);
 
@@ -136,7 +138,7 @@ export function NativeQuestionCard(props) {
             'aria-expanded': expanded.includes('question'), 'aria-controls': titleId, 'aria-describedby': titleId,
             onClick: () => toggleExpanded('question')},
           h(NativeIcon, {name: expanded.includes('question') ? 'chevron-up-outline' : 'chevron-down-outline', size: 16}))),
-        question.description ? h('div', {className: 'rssh-question-detail'}, question.description) : null,
+        question.detail ? h('div', {className: 'rssh-question-detail'}, question.detail) : null,
         h('div', {className: 'rssh-question-options', role: question.multiSelect === true ? 'group' : 'radiogroup', 'aria-labelledby': titleId},
           question.options.map((option, optionIndex) => {
             const selected = draft.selected.includes(option.value);
@@ -166,8 +168,12 @@ export function NativeQuestionCard(props) {
                 onClick: () => toggleExpanded(optionIndex)},
               h(NativeIcon, {name: descriptionExpanded ? 'chevron-up-outline' : 'chevron-down-outline', size: 16})) : null);
           }),
-          question.custom ? h(QuestionCustomRow, {value: draft.custom, multiSelect: question.multiSelect === true,
-            selectedCount: draft.selected.length, disabled: busy, t, onChange: changeCustom, onKeyDown: onCustomKeyDown}) : null)),
+          question.custom ? (hasOptions
+            ? h(QuestionCustomRow, {value: draft.custom, multiSelect: question.multiSelect === true,
+              selectedCount: draft.selected.length, disabled: busy, t, onChange: changeCustom, onKeyDown: onCustomKeyDown})
+            : h(QuestionAnswerField, {variant: 'block', value: draft.custom, disabled: busy,
+              placeholder: t('acp.questionCustomPlaceholder'), ariaLabel: t('acp.questionCustomAnswer'),
+              onChange: changeCustom, onKeyDown: onCustomKeyDown})) : null)),
       h('footer', {className: 'rssh-question-footer'},
         h('div', {className: 'rssh-question-pager'},
           h('button', {type: 'button', className: 'rssh-question-iconButton', 'aria-label': t('acp.questionPrev'),

@@ -2,8 +2,8 @@
 // dsh-client-ui-user-questions/src/client/QuestionComposer.tsx). An ACP form is a JSON Schema; the native
 // question card asks one question per page with a list of choices, an optional free-text answer, a pager and
 // skip/submit. A form that fits that shape is read here into questions; anything else — numbers, booleans,
-// arrays without choices, plain text-only forms, mixed or unsupported fields — returns null and stays with the
-// plugin's generic form, which supports every field the Host supports.
+// arrays without choices, plain text-only forms without Codex's question metadata, mixed or unsupported fields —
+// returns null and stays with the plugin's generic form, which supports every field the Host supports.
 //
 // The Claude Code `AskUserQuestion` elicitation is one shape this reads: for each question a choice field
 // (`question_0`: oneOf consts with titles/descriptions, or a plain enum; an array of string choices is a
@@ -46,6 +46,18 @@ function optionsOf(source) {
 function plainText(field) {
   return field.type === 'string' && !(Array.isArray(field.enum) && field.enum.length > 0);
 }
+function codexMeta(field) {
+  return field && field._meta && typeof field._meta === 'object' && field._meta.codex && typeof field._meta.codex === 'object'
+    ? field._meta.codex : null;
+}
+function isCodexCustom(field) {
+  const meta = field && field._meta;
+  return !!(meta && typeof meta === 'object' && (meta._askUserQuestionCustomAnswer === true || (meta.codex && meta.codex.role === 'user_note')));
+}
+function isCodexQuestion(field) {
+  const codex = codexMeta(field);
+  return !!(codex && codex.role !== 'user_note' && !isCodexCustom(field));
+}
 
 // The selection a draft starts with, as the app starts one (QuestionComposer.tsx:58-79): a schema default when
 // the Agent gave one, otherwise the recommended choices — every one on a multi-select, the first option alone
@@ -65,7 +77,7 @@ function initialSelection(field, choice, options) {
 /**
  * Read an ACP elicitation request as a native question flow.
  * @param request - the pending elicitation (`requestedSchema` or `schema`, `message`).
- * @returns `{schema, questions}` when every field is a choice or its paired custom text; otherwise null (the generic form).
+ * @returns `{schema, questions}` when every field is a question (a choice, a Codex optionless text field, or a paired custom text field); otherwise null (the generic form).
  */
 export function questionFlowModel(request) {
   const schema = request && typeof request === 'object' ? request.requestedSchema || request.schema : null;
@@ -75,20 +87,54 @@ export function questionFlowModel(request) {
   const keys = Object.keys(properties);
   if (keys.length === 0) return null;
   const fields = new Map(keys.map(key => [key, acpQuestionField(properties[key])]));
-  const choiceKeys = keys.filter(key => choiceOf(fields.get(key)) !== null);
-  if (choiceKeys.length === 0) return null;
-  // Which plain text field, if any, belongs to a choice as its custom ("Other") answer: by name first
-  // (`question_0_custom`, as Claude Code names it; `_other` is accepted too), then by its title alone when
-  // exactly one choice is still without one — an ambiguous form stays with the generic renderer.
+  // Codex reports the full question as the field title and its short heading as the description; Claude
+  // reports the full question as the request message and the short heading as the field title. Keep the
+  // native header / question / detail triple apart so the card can show each in its own place.
+  const codexStyle = keys.some(key => codexMeta(fields.get(key)));
+  const questionKeys = keys.filter(key => {
+    const field = fields.get(key);
+    return choiceOf(field) !== null || (plainText(field) && isCodexQuestion(field));
+  });
+  if (questionKeys.length === 0) return null;
+  const choiceKeys = questionKeys.filter(key => choiceOf(fields.get(key)) !== null);
+  // Which plain text field, if any, belongs to a choice as its custom ("Other") answer: Codex names
+  // the question in `_meta.codex.questionId`; Claude uses `_custom`; `_other` and an unambiguous
+  // `Other` title are accepted too. An ambiguous form stays with the generic renderer.
   const customFor = new Map();
-  const claimed = new Set(choiceKeys);
+  const claimed = new Set(questionKeys);
+  for (const key of keys) {
+    if (claimed.has(key)) continue;
+    const field = fields.get(key);
+    if (!isCodexCustom(field) || !plainText(field)) continue;
+    const qid = codexMeta(field) && codexMeta(field).questionId;
+    if (typeof qid === 'string' && choiceKeys.includes(qid) && !customFor.has(qid)) {
+      customFor.set(qid, key);
+      claimed.add(key);
+    }
+  }
   for (const key of choiceKeys) {
+    if (customFor.has(key)) continue;
     for (const suffix of ['_custom', '_other']) {
       const candidate = key + suffix;
       if (fields.has(candidate) && !claimed.has(candidate) && plainText(fields.get(candidate))) {
         customFor.set(key, candidate);
         claimed.add(candidate);
         break;
+      }
+    }
+  }
+  for (const key of choiceKeys) {
+    if (customFor.has(key)) continue;
+    for (const candidate of keys) {
+      if (claimed.has(candidate)) continue;
+      const field = fields.get(candidate);
+      if (!plainText(field)) continue;
+      if (candidate === key + '_note' || (candidate.startsWith(key + '_note') && isCodexCustom(field))) {
+        if (isCodexCustom(field) || /^additional answer or note$/i.test(String(field.title || '').trim())) {
+          customFor.set(key, candidate);
+          claimed.add(candidate);
+          break;
+        }
       }
     }
   }
@@ -103,25 +149,38 @@ export function questionFlowModel(request) {
   }
   if (keys.some(key => !claimed.has(key))) return null;
   const required = Array.isArray(schema.required) ? schema.required.filter(key => typeof key === 'string') : [];
-  const questions = choiceKeys.map(key => {
+  const questions = questionKeys.map(key => {
     const field = fields.get(key);
     const choice = choiceOf(field);
     const customKey = customFor.get(key);
     const customField = customKey ? fields.get(customKey) : null;
+    const title = String(field.title || key);
+    const description = field.description ? String(field.description) : '';
+    const heading = codexStyle ? title : String(request.message || title);
+    const header = codexStyle ? description : (request.message && title ? title : '');
+    const detail = codexStyle ? '' : description;
     return {
       key,
-      title: String(field.title || key),
-      description: field.description ? String(field.description) : '',
+      title,
+      description,
+      heading,
+      header,
+      detail,
       required: required.includes(key),
-      multiSelect: choice.multiSelect,
-      options: choice.options,
-      initial: initialSelection(field, choice, choice.options),
-      custom: customField ? {
+      multiSelect: choice ? choice.multiSelect : false,
+      options: choice ? choice.options : [],
+      initial: choice ? initialSelection(field, choice, choice.options) : [],
+      custom: choice ? (customField ? {
         key: customKey,
         required: required.includes(customKey),
         initial: typeof customField.default === 'string' ? customField.default : '',
         description: customField.description ? String(customField.description) : '',
-      } : null,
+      } : null) : {
+        key,
+        required: required.includes(key),
+        initial: typeof field.default === 'string' ? field.default : '',
+        description: '',
+      },
     };
   });
   return {schema, questions};
