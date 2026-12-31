@@ -16,8 +16,14 @@ test('remote header begins with its title and retains only the requested right-s
   assert.match(entry,/useRemoteSessionStatuses: props\.useRemoteSessionStatuses, useSessions: props\.useSessions,/);
   assert.match(entry,/onTerminal: props\.openTerminal, onFiles: props\.toggleFiles,/);
   assert.doesNotMatch(entry,/h\('header', \{ className: 'rssh-conversation-header'/,'the entry no longer draws a header of its own');
-  // The header begins with the title, is still the area the window is dragged by, and holds no navigation control.
-  assert.match(header,/h\('header', \{ className: 'rssh-conversation-header', 'data-window-drag': '' \},\s*h\('span', \{ className: 'rssh-conversation-title'/);
+  // The header begins with the optional mode icon and the title, is still the area the window is dragged by, and holds no navigation control.
+  assert.match(header,/h\('header', \{ className: 'rssh-conversation-header', 'data-window-drag': '' \},\s*modeIcon \? h\('span', \{ className: 'rssh-conversation-mode'/);
+  assert.match(header,/h\('span', \{ className: 'rssh-conversation-title', title: title \|\| undefined \}, title\)/);
+  assert.match(header,/const modeIcon = mode === 'host-runtime' \? 'sparkle' : mode === 'remote' \? 'external-link' : null;/);
+  assert.match(header,/const mode = backend \? \(hostRuntime \? 'host-runtime' : 'remote'\) : undefined;/);
+  assert.match(header,/h\(NativeIcon, \{ name: modeIcon, size: 16 \}\)/);
+  assert.match(header,/export function NativeModeIcon\(\)/);
+  assert.match(entry,/slots\.inject\('conversation\.header\.leading', \(\) => slots\.register\(\{ name: 'conversation\.header\.leading' \}, guarded\(NativeModeIcon\)\)\)/);
   assert.doesNotMatch(header,/toggleNavigation|IconSidebarOutlineRegular|acp\.navigation/);
   // The ways into the workspace, from the left: a terminal only where the app has one, the files, then what the entry gives — a new conversation in the same place.
   // Each is one of the app's own header controls: a compact button with an icon and its name, and no words.

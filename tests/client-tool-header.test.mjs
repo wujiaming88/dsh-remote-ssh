@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {toolFlowModel, toolBodyParts} from '../src/client/tool-model.js';
-import {toolHeaderPresentation} from '../src/client/tool-header-model.js';
+import {toolHeaderPresentation, toolInputPath} from '../src/client/tool-header-model.js';
 
 // Use the real body model; rawInput is optional presentation-only source data.
 const header = (tool, options) => toolHeaderPresentation({...toolFlowModel(tool), rawInput: tool.rawInput}, options);
@@ -144,6 +144,21 @@ test('projection never mutates source model, original custom title, status or de
   assert.equal(model.error, 'Permission denied');
   assert.deepEqual(toolBodyParts(model), bodies);
   assert.equal(toolFlowModel({kind: 'execute', rawInput: {command: 'pwd'}}).title, 'pwd');
+});
+
+test('MCP wrapper arguments supply summaries and display paths without becoming link targets', () => {
+  const bash = header({kind: 'execute', title: 'dsh: bash', rawInput: {server: 'dsh', tool: 'bash', arguments: {command: 'pwd', description: 'List workspace'}}});
+  assert.equal(bash.summary, 'List workspace');
+  assert.equal(bash.icon, 'terminal');
+  const read = header({kind: 'read', title: 'dsh: read', rawInput: {server: 'dsh', tool: 'read', arguments: {path: '/repo/a.txt'}}});
+  assert.equal(read.summary, '/repo/a.txt');
+  assert.equal(read.path, undefined, 'an input path is shown, never turned into a link target');
+  assert.equal(read.pathLabel, undefined);
+  assert.equal(toolInputPath({rawInput: {server: 'dsh', tool: 'write', arguments: {file_path: '/repo/a.txt'}}}), '/repo/a.txt');
+  assert.equal(header({kind: 'search', title: 'dsh: grep', rawInput: {server: 'dsh', tool: 'grep', arguments: {pattern: 'foo', path: 'src'}}}).summary, 'foo · src');
+  assert.equal(header({kind: 'fetch', title: 'dsh: fetch', rawInput: {server: 'dsh', tool: 'fetch', arguments: {url: 'https://example.test'}}}).summary, 'https://example.test');
+  assert.equal(header({kind: 'read', title: 'Read', rawInput: {arguments: {path: '/not-mcp'}}}).summary, 'Read', 'only the explicit MCP wrapper is unwrapped');
+  assert.equal(header({kind: 'read', title: 'Read', rawInput: {truncated: true, server: 'dsh', tool: 'read', arguments: {path: '/partial'}}}).summary, 'Read');
 });
 
 test('long paths and exact search whitespace are not truncated or normalized', () => {

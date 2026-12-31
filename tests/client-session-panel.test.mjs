@@ -365,6 +365,20 @@ test('a sub-agent card carries its identity as the attribute the transcript look
   assert.ok(marked, 'the card hands the marker down to its disclosure');
 });
 
+test('a transport failure in the transcript is a compact connection notice, while an ordinary Agent error stays its own row', async () => {
+  const {Transcript} = await import('../src/client/transcript.js');
+  const adapter = 'ACP adapter 退出（code=255, signal=null） | stderr: bash: cannot set terminal process group (-1): Inappropriate ioctl for device\nRead from remote host 10.0.0.1: Broken pipe';
+  const props = {items: [{type: 'error', key: 'e1', text: adapter}, {type: 'error', key: 'e2', text: 'agent crashed'}], running: false, turns: {},
+    preferences: {transcriptView: 'standard'}, t: key => key, labels: {markdown: {}}, openFile: () => '', rootSessionId: 's1'};
+  const tree = mount(Transcript, props, newHooks());
+  const roots = Array.isArray(tree) ? tree : [tree];
+  const transport = roots.flatMap(root => nodes(root, node => node.type?.name === 'AcpTransportError'));
+  assert.equal(transport.length, 1, 'the transport error is handed to the compact notice');
+  assert.equal(transport[0].props.item.key, 'e1');
+  const plain = roots.flatMap(root => nodes(root, node => node.props?.className === 'ra-acp-error'));
+  assert.ok(plain.some(node => (node.children || []).includes('agent crashed')), 'an ordinary Agent error keeps its own row');
+});
+
 test('the panel\'s words exist in both languages of the plugin', () => {
   for (const language of ['zh', 'en']) for (const key of ['header.showSessionPanel', 'header.hideSessionPanel', 'sessionPanel.title', 'sessionPanel.subagents', 'sessionPanel.background', 'sessionPanel.empty', 'sessionPanel.showMore', 'sessionPanel.showLess', 'sessionPanel.openTranscript', 'sessionPanel.showInConversation']) {
     assert.equal(typeof headerMessages[language][key], 'string', language + ': ' + key);

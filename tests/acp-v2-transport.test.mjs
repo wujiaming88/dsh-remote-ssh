@@ -10,6 +10,7 @@ import * as sdkV1 from '@agentclientprotocol/sdk';
 import * as unstableV1 from '@agentclientprotocol/sdk/unstable';
 import {AcpSession, createAcpRuntime} from '../lib/acp.js';
 import {requestRemoteAcp} from '../lib/acp-transport.js';
+import {createHostMcp} from '../lib/host-mcp-provider.js';
 import {normalizeV2Initialize, normalizeV2ConfigOptions, normalizeV2Commands, normalizeV2SessionResponse, normalizeV2Update, v2PermissionRequest, v2ConfigValue} from '../lib/acp-v2.js';
 
 const profile = {id: 'remote', host: 'example.invalid', user: 'alice', authMethod: 'key', keyPath: '/tmp/key', proxyJump: '', port: 22};
@@ -395,6 +396,36 @@ test('v1 TRAE forwards its advertised systemPrompt, additionalDirectories, HTTP 
   await assert.rejects(requestRemoteAcp({profile, agent: 'traecli', remotePath: '~/project', spawn, env: {}}, {method: 'session/delete', params: {sessionId: 'older'}}), {code: 'acp_v2_required'});
   await assert.rejects(new AcpSession({profile, agent: 'traecli', remotePath: '~/project', cwd: '/does-not-exist', spawn, startTimeoutMs: 1000, permission: 'default',
     mcpServers: [{name: 's', type: 'stdio', command: '/bin/echo'}]}).start(), {code: 'mcp_transport_unsupported'});
+});
+
+test('a Host MCP bridge is declared on session/new and mcp/message is routed to its provider', async t => {
+  const child = fakeProcess();
+  const created = [], requests = [];
+  const options = [{configId: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{value: 'plan', name: 'Plan'}]}];
+  const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+  const agent = agentV2({name: 'host-mcp-v2-test'})
+    .onRequest(methodsV2.agent.initialize, () => ({protocolVersion: 2, info: {name: 'claude-agent-acp', version: '0.120.1'}, capabilities: {session: {prompt: {}, mcp: {acp: {}}, options: {}}}, providers: {}, auth: {status: {}}, quota: {}}))
+    .onRequest(methodsV2.agent.session.new, async ({params, client}) => {
+      created.push(params);
+      const listed = await client.request(methodsV2.client.mcp.message, { serverId: 'dsh-host-tools', requestId: '1', method: 'tools/list', params: { _meta: meta }, sessionId: 'v2-host' });
+      const called = await client.request(methodsV2.client.mcp.message, { serverId: 'dsh-host-tools', requestId: '2', method: 'tools/call', params: { _meta: meta, name: 'echo', arguments: { message: 'hi' } }, sessionId: 'v2-host', toolCallId: 'call-1' });
+      requests.push(listed, called);
+      return {sessionId: 'v2-host', configOptions: options};
+    })
+    .onRequest(methodsV2.agent.session.setConfigOption, ({params}) => ({configOptions: options.map(option => option.configId === params.configId ? { ...option, currentValue: params.value } : option) }))
+    .onRequest(methodsV2.agent.session.close, () => ({}));
+  const connection = agent.connect(ndJsonStreamV2(Writable.toWeb(child.stdout), Readable.toWeb(child.stdin)));
+  t.after(() => connection.close());
+  queueMicrotask(() => child.stderr.write('[dsh-acp-runtime] ' + JSON.stringify({type: 'ready', cwd: '/canonical/remote'}) + '\n'));
+  const calls = [];
+  const bridge = { listTools: async () => [{ name: 'echo', description: 'Echo', parameters: { type: 'object', properties: { message: { type: 'string' } } } }], callTool: async args => { calls.push(args); return { content: [{ type: 'text', text: 'ECHO:' + args.arguments.message }], isError: false }; } };
+  const session = new AcpSession({ profile, agent: 'claude', remotePath: '~/project', cwd: '/does-not-exist', spawn: () => child, startTimeoutMs: 2000, permission: 'plan', hostMcp: { bridge, createHostMcp } });
+  await session.start();
+  assert.deepEqual(created[0].mcpServers, [{ type: 'acp', name: 'dsh', serverId: 'dsh-host-tools' }], 'the Host MCP server declaration travels with the session');
+  assert.equal(requests[0].result.tools[0].name, 'echo');
+  assert.equal(requests[1].result.content[0].text, 'ECHO:hi');
+  assert.equal(calls[0].sessionId, 'v2-host'); assert.equal(calls[0].toolCallId, 'call-1');
+  await session.close();
 });
 
 test('runtime exposes session status, providers/auth/quota, capabilities and sessionRead controls', async t => {

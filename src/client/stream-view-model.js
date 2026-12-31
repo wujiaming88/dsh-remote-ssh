@@ -2,6 +2,7 @@ import {processGroupSummary,completedResponseCopyKeys} from './transcript-model.
 export {completedResponseCopyKeys};
 import {toolFlowModel} from './tool-model.js';
 import {acpItemId,acpItemParent} from './presentation.js';
+import {transportFailureKind} from './transport-error.js';
 
 const payload=item=>item?.type==='tool'?item.tool:item?.type==='subagent'?item.subagent:item;
 export function activeRootScope(turns={},rootSessionId) {
@@ -298,7 +299,12 @@ export function connectionPresentation(state, { now = Date.now } = {}) {
   // A fatal Agent error can arrive over a healthy link (the remote emits a
   // fatal error event while SSH stays connected). Recovery is manual, so this
   // must stay a Retry affordance; its wording must not blame the network.
-  if(state.binding?.status==='error')return {kind:'failed',labelKey:null,titleKey:'flow.agentFailedTitle',detailKey:'flow.agentFailedDetail',detail:state.error||'',tone:'error',manual:true};
+  if(state.binding?.status==='error'){
+    const failure=transportFailureKind(state.error||state.binding.lastTransportError||'');
+    if(failure==='connection')return {kind:'failed',labelKey:null,titleKey:'flow.connectionLostTitle',detailKey:'flow.connectionLostDetail',detail:state.error||'',tone:'error',manual:true};
+    if(failure==='adapter')return {kind:'failed',labelKey:null,titleKey:'flow.adapterFailedTitle',detailKey:'flow.adapterFailedDetail',detail:state.error||'',tone:'error',manual:true};
+    return {kind:'failed',labelKey:null,titleKey:'flow.agentFailedTitle',detailKey:'flow.agentFailedDetail',detail:state.error||'',tone:'error',manual:true};
+  }
   return null;
 }
 export function responseCopyParts(item,entry={}) {

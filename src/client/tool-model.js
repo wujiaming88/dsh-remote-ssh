@@ -1,4 +1,4 @@
-import {acpContentText,acpNormalizeExit} from './presentation.js';
+import {acpContentText,acpNormalizeExit,acpMcpToolArguments} from './presentation.js';
 
 export function fullPayloadText(value) {
   if(typeof value==='string')return value;
@@ -38,17 +38,31 @@ export function toolDetailTitles(tool,model,row={}) {
   return [...new Set([tool.title,model.title,model.description]
     .filter(value=>typeof value==='string'&&value.trim()&&!commands.has(value.trim())&&!shown.has(value.trim())))];
 }
+function mcpContentText(content) {
+  if(!Array.isArray(content))return '';
+  return content.map(block=>{
+    if(!block||typeof block!=='object')return '';
+    return typeof block.text==='string'?block.text:'';
+  }).filter(Boolean).join('\n\n');
+}
+function mcpResultText(rawOutput) {
+  if(!rawOutput||typeof rawOutput!=='object'||rawOutput.truncated)return '';
+  const result=rawOutput.result&&typeof rawOutput.result==='object'?rawOutput.result:null;
+  return result?mcpContentText(result.content):'';
+}
 export function toolFlowModel(tool={}) {
   const content=Array.isArray(tool.content)?tool.content:[];
   const diffs=Array.isArray(tool.diffs)&&tool.diffs.length?tool.diffs:content.filter(block=>block?.type==='diff');
   const terminals=Array.isArray(tool.terminals)&&tool.terminals.length?tool.terminals:content.filter(block=>block?.type==='terminal');
   const locations=Array.isArray(tool.locations)?tool.locations:[];
   const raw=tool.rawInput;
-  const command=typeof tool.command==='string'?tool.command:typeof raw==='string'?raw:raw&&typeof raw==='object'&&!raw.truncated?String(raw.command||raw.cmd||raw.command_line||raw.commandLine||''):'';
+  const mcp=acpMcpToolArguments(raw);
+  const command=typeof tool.command==='string'?tool.command:typeof raw==='string'?raw:raw&&typeof raw==='object'&&!raw.truncated?String(raw.command||raw.cmd||raw.command_line||raw.commandLine||mcp?.command||mcp?.cmd||mcp?.command_line||mcp?.commandLine||''):'';
   const contentOutput=acpContentText(content.filter(block=>block?.type!=='diff'&&block?.type!=='terminal'));
   const suppliedOutput=typeof tool.output==='string'?tool.output:tool.output!=null?fullPayloadText(tool.output):'';
-  const output=suppliedOutput||contentOutput;
-  const textOutputs=[...new Set([suppliedOutput,contentOutput].filter(Boolean))];
+  const mcpOutput=mcpResultText(tool.rawOutput);
+  const output=suppliedOutput||contentOutput||mcpOutput;
+  const textOutputs=[...new Set([suppliedOutput,contentOutput,mcpOutput].filter(Boolean))];
   const name=String(tool.name||tool.title||''),kind=String(tool.kind||'').toLowerCase();
   // Retain a primary kind for compatibility; toolBodyParts exposes every supplied
   // result section, rather than silently hiding mixed output behind diagnostics.
@@ -69,7 +83,8 @@ export function toolFlowModel(tool={}) {
   const resolvedOutput=typeof terminal.output==='string'?terminal.output:output;
   const suppliedTitle=String(tool.title||tool.name||'');
   const description=typeof tool.description==='string'?tool.description:
-    raw&&!raw.truncated&&typeof raw.description==='string'?raw.description:'';
+    raw&&!raw.truncated&&typeof raw.description==='string'?raw.description:
+    typeof mcp?.description==='string'?mcp.description:'';
   // Use an actual supplied description, never a guessed interpretation of shell text.
   const explicitTitle=String(tool.title||'').trim()?String(tool.title):'';
   const title=description.trim()&&(!explicitTitle||suppliedTitle.trim()===resolvedCommand.trim())?description:
@@ -80,7 +95,7 @@ export function toolFlowModel(tool={}) {
   const preview=suppliedSummary.length<=96&&suppliedSummary!==firstLine(resolvedCommand)?suppliedSummary:'';
   // ACP adapters often use the command/path as the title too. Show it only once.
   const summary=preview===firstLine(title)?'':preview;
-  return {title,summary,description,body,diffs,terminals,locations,command:resolvedCommand,cwd:String(terminal.cwd||tool.cwd||''),
+  return {title,summary,description,body,diffs,terminals,locations,command:resolvedCommand,cwd:String(terminal.cwd||tool.cwd||mcp?.cwd||mcp?.workdir||''),
     output:resolvedOutput,textOutput:output,textOutputs,kind,exit,failureExit,failed,running,name,toolName:String(tool.name||""),
     error:firstLine(tool.errorMessage||tool.error||terminalFailure?.output|| (failed?resolvedOutput:''))};
 }

@@ -1,5 +1,6 @@
 // Pure event projection shared by live delivery and durable history replay.
 import {normalizeTurnUsage,emptyAcpTokenUsage,accumulateAcpTokenUsage,summarizeAcpTokenUsage} from './message-meta-model.js';
+import {transportFailureKind} from './transport-error.js';
 const list = value => Array.isArray(value) ? value : [];
 const defined = (before, patch) => Object.assign({}, before, Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined && value !== null)));
 const itemKey = event => `${event.generation || 'event'}:${event.seq}`;
@@ -416,11 +417,22 @@ function reduceReplayEvent(previous, event, context) {
         turns: event.turnId ? {...state.turns,[scope]:{...previousTurn,status,stopReason:event.stopReason,endSeq:event.seq,endedAt:Number.isFinite(event.ts)?event.ts:null,usage:previousTurn?.usage||null,tokens:tokens||previousTurn?.tokens||null}} : state.turns,
         items: reasonRow ? [...updated, { ...event, key, type: 'system', text: reasonText }] : updated };
     }
-    case 'error': return { ...state, error: event.inherited===true?state.error:event.message || event.code || 'Agent error', running: event.inherited===true?state.running:event.fatal ? false : state.running,
-      binding: event.inherited!==true&&event.fatal ? { ...state.binding, status: 'error' } : state.binding,
-      // What the Agent said of a failed turn besides its message (`reason`) is kept with the turn, to be its reason row's text when it ends.
-      turns: event.turnId&&typeof event.reason==='string'&&event.reason ? {...state.turns,[JSON.stringify([event.sessionId||'',event.turnId])]:{...state.turns[JSON.stringify([event.sessionId||'',event.turnId])],reason:event.reason}} : state.turns,
-      items: [...items, { ...event, key, type: 'error', text: event.message || event.code || '' }] };
+    case 'error': {
+      const text = event.message || event.code || '';
+      const last = items[items.length - 1];
+      // A lost connection is reported twice in quick succession: first the SDK's
+      // generic close, then the adapter exit with the SSH stderr. Keep one item,
+      // with the fuller report, so the transcript shows one cause, not two walls.
+      const merge = event.inherited !== true && last?.type === 'error' && last.inherited !== true && transportFailureKind(text) && transportFailureKind(last.text);
+      const item = merge && String(last.text || '').length > text.length ? last : { ...event, key, type: 'error', text };
+      const turnEvent = merge && item === last ? last : event;
+      const fatal = merge ? !!(event.fatal || last.fatal) : !!event.fatal;
+      return { ...state, error: event.inherited===true?state.error:(merge ? item.text || 'Agent error' : text || 'Agent error'), running: event.inherited===true?state.running:fatal ? false : state.running,
+        binding: event.inherited!==true&&fatal ? { ...state.binding, status: 'error' } : state.binding,
+        // What the Agent said of a failed turn besides its message (`reason`) is kept with the turn, to be its reason row's text when it ends.
+        turns: turnEvent.turnId&&typeof turnEvent.reason==='string'&&turnEvent.reason ? {...state.turns,[JSON.stringify([turnEvent.sessionId||'',turnEvent.turnId])]:{...state.turns[JSON.stringify([turnEvent.sessionId||'',turnEvent.turnId])],reason:turnEvent.reason}} : state.turns,
+        items: merge ? [...items.slice(0, -1), item] : [...items, item] };
+    }
     case 'plan': {
       const identity = planIdentity(event);
       const index = items.findIndex(item => item.type === 'plan' && planIdentity(item) === identity);

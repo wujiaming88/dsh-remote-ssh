@@ -1,0 +1,185 @@
+/* COPY: DSH 0.3.0-rc.1 dsh-client-ui-workspace/src/client/EditProjectDialog.module.css (MIT), with the plugin's
+ * rssh-workspace-edit- prefix. The dialog is the shared Modal with the name field and folder list. The mode block
+ * is the plugin's own: the native dialog has no place to say which kind of workspace is being edited. */
+.rssh-workspace-edit-dialog {
+  width: min(480px, 100%);
+}
+.rssh-workspace-edit-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.rssh-workspace-edit-modeHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rssh-workspace-edit-modeLabel {
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+.rssh-workspace-edit-modeHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.rssh-workspace-edit-modeTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rssh-workspace-edit-name {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 7px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-lg);
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+.rssh-workspace-edit-name:disabled {
+  color: var(--dsw-alias-label-dimmed);
+}
+.rssh-workspace-edit-fieldLabel {
+  margin: 16px 0 6px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+.rssh-workspace-edit-hint {
+  margin: 8px 0 0;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-tertiary);
+}
+.rssh-workspace-edit-error {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+.rssh-workspace-edit-folderList {
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-lg);
+}
+.rssh-workspace-edit-folders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rssh-workspace-edit-folderRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 6px 0 14px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.rssh-workspace-edit-folderRow + .rssh-workspace-edit-folderRow,
+.rssh-workspace-edit-folders:not(:empty) + .rssh-workspace-edit-addFolder {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.rssh-workspace-edit-folderIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--dsw-alias-menu-icon);
+}
+.rssh-workspace-edit-folder {
+  display: flex;
+  flex: 1 1 0;
+  align-items: baseline;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rssh-workspace-edit-folderName {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rssh-workspace-edit-folderParent {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  text-overflow: ellipsis;
+}
+.rssh-workspace-edit-folderParent::before {
+  padding: 0 4px;
+  content: '·' / '';
+}
+.rssh-workspace-edit-unavailable {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: 16px;
+  margin-inline-start: 8px;
+  padding: 0 5px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent);
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.rssh-workspace-edit-folderRow[data-unavailable] .rssh-workspace-edit-folderIcon {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.rssh-workspace-edit-mainTag {
+  flex: none;
+  padding: 0 10px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-tertiary);
+}
+.rssh-workspace-edit-removeFolder {
+  flex: none;
+  padding: 0 7px;
+}
+.rssh-workspace-edit-addFolder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: start;
+  cursor: pointer;
+}
+.rssh-workspace-edit-addFolder:disabled {
+  cursor: default;
+}
+@media (hover: hover) {
+  .rssh-workspace-edit-addFolder:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.rssh-workspace-edit-addFolder:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .rssh-workspace-edit-name {
+    font-size: 16px;
+  }
+}

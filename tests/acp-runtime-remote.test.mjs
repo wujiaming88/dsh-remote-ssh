@@ -53,6 +53,34 @@ test('remote launcher constructs strict SSH stdio command without embedding secr
   assert.throws(()=>buildRemoteAcpLaunchSpec({profile,remotePath:'relative/path'}),{code:'bad_remote_path'})
 })
 
+test('Host Runtime bootstrap keeps loopback MCP traffic off the proxy and stops its server when stdin closes', async () => {
+  const launch = buildRemoteAcpLaunchSpec({ profile, agent: 'traecli', remotePath: '/work', hostMcp: true });
+  const stdin = new PassThrough();
+  const exits = [], kills = [], spawned = [];
+  const mockProcess = { argv: ['node', Buffer.from(JSON.stringify(launch.payload)).toString('base64')], versions: { node: '22.12.0' },
+    env: { PATH: '/remote/bin', http_proxy: 'http://proxy.invalid', NO_PROXY: 'existing.invalid' }, stdout: { write() {} }, stderr: { write() {} }, chdir() {}, exitCode: 0,
+    stdin, pid: 4242, on() {}, exit(code) { exits.push(code); }, kill(pid, signal) { kills.push([pid, signal]); } };
+  const filesystem = { constants: { X_OK: 1 }, accessSync() {}, existsSync: () => true, statSync: () => ({ isFile: () => true, isDirectory: () => true }), realpathSync: value => value };
+  let child;
+  const require = name => ({
+    'node:fs': filesystem, 'node:path': posix, 'node:os': { homedir: () => '/home/alice' }, 'node:module': { createRequire: () => ({ resolve: () => '/remote/x' }) },
+    'node:url': { pathToFileURL: value => ({ href: 'file://' + value }) },
+    'node:child_process': { spawn(command, args, opts) { spawned.push({ command, args, opts }); child = new EventEmitter(); child.stdin = new PassThrough(); child.pid = 99; child.kill = () => true; return child; } }
+  }[name]);
+  const running = runInNewContext(launch.bootstrapSource, { require, Buffer, process: mockProcess, setTimeout, clearTimeout });
+  await tick();
+  assert.equal(spawned.length, 1);
+  assert.deepEqual(Array.from(spawned[0].opts.stdio), ['pipe', 'inherit', 'inherit']);
+  assert.match(mockProcess.env.NO_PROXY, /existing\.invalid/);
+  for (const host of ['127.0.0.1', 'localhost', '::1']) assert.match(mockProcess.env.NO_PROXY, new RegExp(host.replace(/\./g, '\\.')));
+  assert.match(mockProcess.env.no_proxy, /127\.0\.0\.1/);
+  stdin.end();
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  assert.deepEqual(exits, [1], 'the watchdog exits the remote bootstrap after its grace period');
+  child.emit('exit', 0);
+  await running;
+});
+
 test('bootstrap resolves remote home/cwd and never probes the local mirror', async () => {
   const result=await executeBootstrap()
   const ready=JSON.parse(result.stdout)

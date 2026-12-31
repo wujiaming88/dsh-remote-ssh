@@ -66,6 +66,7 @@ export function sessionBackendPayload(sessionId, form) {
     backend.mcpServers = servers;
   }
   if (typeof form.resumeSessionId === 'string' && form.resumeSessionId.trim()) backend.resumeSessionId = form.resumeSessionId.trim();
+  if (typeof form.runtimeProfileId === 'string' && form.runtimeProfileId) backend.runtimeProfileId = form.runtimeProfileId;
   return { value: { sessionId, backend,
     ...(form.permission === 'bypass' ? { confirmBypass: true } : {}) } };
 }

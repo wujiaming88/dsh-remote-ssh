@@ -36,6 +36,16 @@ export const messages = {
     'rssh.settings.preventSleepTitle': '运行时防止系统休眠',
     'rssh.settings.preventSleepDescription': '开启后 Host 会持续保持唤醒，无论是否有远端 turn 运行；锁屏但保持通电时可继续执行。关闭后释放断言，系统可照常休眠。开启期间可能增加耗电。',
     'rssh.settings.preventSleepFailed': '无法保存防休眠设置，请重试。',
+    'rssh.settings.remoteRuntime': '远端 Runtime',
+    'rssh.settings.remoteRuntimeDescription': '本机 DSH 工作区 + 远端 Agent Runtime 的默认主机与恢复行为；项目文件、终端和工具仍在本机执行。',
+    'rssh.settings.runtimeDefaultHost': '默认远端 Runtime 主机',
+    'rssh.settings.runtimeDefaultHostAuto': '自动（第一个连接配置）',
+    'rssh.settings.runtimeDefaultHostRemoved': '已删除的连接配置',
+    'rssh.settings.runtimeKeepAwakeTitle': '锁屏时保持 Host 运行',
+    'rssh.settings.runtimeKeepAwakeDescription': '存在 Host Runtime 工作区时保持 Host 唤醒；锁屏但保持通电时可继续执行。合盖、断电或系统强制睡眠会中断当前轮，恢复后按 Host 恢复流程接续。开启期间可能增加耗电。',
+    'rssh.settings.runtimeAutoContinueTitle': 'Host 恢复后自动继续',
+    'rssh.settings.runtimeAutoContinueDescription': '仅当远端会话恢复成功、没有未决审批且上一轮没有未知副作用时，发送续写提示；不重发原消息，也不自动批准工具。',
+    'rssh.settings.runtimeSaveFailed': '无法保存远端 Runtime 设置，请重试。',
     'rssh.settings.kerberosTitle': '自动刷新 Kerberos 凭据',
     'rssh.settings.kerberosDescription': '为本机默认凭据缓存提供启动、定时及 SSH 前维护。优先无密码续期，macOS 可使用已有 Keychain；插件不会读取或保存密码。',
     'rssh.settings.kerberosFailed': '无法保存 Kerberos 设置，请重试。',
@@ -99,6 +109,16 @@ export const messages = {
     'rssh.settings.preventSleepTitle': 'Prevent system sleep while running',
     'rssh.settings.preventSleepDescription': 'When on, the Host stays awake continuously whether or not any remote turn is running. A locked screen on power can keep working. Turn it off to release the assertion and let the system sleep normally. Keeping it on may use more power.',
     'rssh.settings.preventSleepFailed': 'Could not save the sleep setting. Please retry.',
+    'rssh.settings.remoteRuntime': 'Remote runtime',
+    'rssh.settings.remoteRuntimeDescription': 'Defaults and recovery for a local DSH workspace with a remote Agent Runtime. Project files, terminal and tools still run on this Host.',
+    'rssh.settings.runtimeDefaultHost': 'Default remote runtime host',
+    'rssh.settings.runtimeDefaultHostAuto': 'Automatic (first connection)',
+    'rssh.settings.runtimeDefaultHostRemoved': 'Deleted connection profile',
+    'rssh.settings.runtimeKeepAwakeTitle': 'Keep the Host awake while locked',
+    'rssh.settings.runtimeKeepAwakeDescription': 'Keeps the Host awake while a Host Runtime workspace exists. A locked screen on power can keep working; closing the lid, losing power or forced sleep interrupts the current turn and recovery resumes it later. Keeping it on may use more power.',
+    'rssh.settings.runtimeAutoContinueTitle': 'Continue automatically after Host recovery',
+    'rssh.settings.runtimeAutoContinueDescription': 'Only when the remote session resumes, there are no pending approvals and the last turn has no unknown side effects, send a continuation prompt. The original message is not resent and tools are never approved automatically.',
+    'rssh.settings.runtimeSaveFailed': 'Could not save the remote runtime setting. Please retry.',
     'rssh.settings.kerberosTitle': 'Automatically refresh Kerberos credentials',
     'rssh.settings.kerberosDescription': 'Maintain the local default cache at startup, periodically and before SSH. Prefer noninteractive renewal and an existing macOS Keychain entry; this plugin never reads or stores passwords.',
     'rssh.settings.kerberosFailed': 'Could not save the Kerberos setting. Please retry.',
@@ -298,6 +318,8 @@ export function SettingsSection(props) {
   const [sleepSaving, setSleepSaving] = React.useState(false); const [sleepError, setSleepError] = React.useState('');
   const [kerberosAutoRefresh, setKerberosAutoRefresh] = React.useState(false); const [kerberos, setKerberos] = React.useState(null);
   const [kerberosSaving, setKerberosSaving] = React.useState(false); const [kerberosError, setKerberosError] = React.useState('');
+  const [hostRuntime, setHostRuntime] = React.useState({ defaultProfileId: '', autoContinue: false, keepAwake: true });
+  const [runtimeSaving, setRuntimeSaving] = React.useState(false); const [runtimeError, setRuntimeError] = React.useState('');
   const [remoteSubagents, setRemoteSubagents] = React.useState(() => remoteSubagentSettings());
   const [remoteDrafts, setRemoteDrafts] = React.useState({});
   const [remoteSaving, setRemoteSaving] = React.useState(false); const [remoteError, setRemoteError] = React.useState('');
@@ -314,6 +336,7 @@ export function SettingsSection(props) {
       if (!p?.ok || !w?.ok || !pref?.ok) { setLoadError(formatError(!p?.ok ? p : !w?.ok ? w : pref)); return; }
       setProfiles(p.profiles); setWorkspaces(w.workspaces); setPreventHostSleep(pref.preventHostSleep !== false);
       setKerberosAutoRefresh(pref.kerberosAutoRefresh === true); setKerberos(pref.kerberos || null); setLoaded(true);
+      setHostRuntime({ defaultProfileId: '', autoContinue: false, keepAwake: true, ...(pref.hostRuntime && typeof pref.hostRuntime === 'object' ? pref.hostRuntime : {}) }); setRuntimeError('');
       setRemoteSubagents(remoteSubagentSettings(pref.remoteSubagents)); setRemoteDrafts({}); setRemoteError('');
     } catch (error) { if (live.current && token === loadGeneration.current) setLoadError(formatError(error)); }
     finally { if (live.current && token === loadGeneration.current) setLoading(false); }
@@ -342,6 +365,18 @@ export function SettingsSection(props) {
     } catch (error) {
       if (live.current) { setKerberosAutoRefresh(previous); setKerberosError(formatError(error, '') || t('rssh.settings.kerberosFailed')); }
     } finally { if (live.current) setKerberosSaving(false); }
+  }
+  async function saveRuntime(patch) {
+    if (runtimeSaving) return;
+    const previous = hostRuntime; const next = { ...hostRuntime, ...patch };
+    setHostRuntime(next); setRuntimeSaving(true); setRuntimeError('');
+    try {
+      const result = await api('saveHostPreferences', { hostRuntime: next });
+      if (!result?.ok) throw result;
+      if (live.current) setHostRuntime({ defaultProfileId: '', autoContinue: false, keepAwake: true, ...(result.hostRuntime || next) });
+    } catch (error) {
+      if (live.current) { setHostRuntime(previous); setRuntimeError(formatError(error, '') || t('rssh.settings.runtimeSaveFailed')); }
+    } finally { if (live.current) setRuntimeSaving(false); }
   }
   async function saveRemote(next, confirmBypass = false) {
     if (remoteSaving) return false;
@@ -427,6 +462,24 @@ export function SettingsSection(props) {
           kerberosError?h('div',{className:'rssh-settings-row-result','data-tone':'error',role:'alert'},kerberosError):null),
         h('div',{className:'rssh-settings-actions'},h(ui.Switch,{checked:kerberosAutoRefresh,disabled:loading||kerberosSaving,
           onChange:toggleKerberos,label:t('rssh.settings.kerberosTitle')})))),
+    h('section', { className: 'rssh-settings-group', 'aria-label': t('rssh.settings.remoteRuntime') },
+      h('div', { className: 'rssh-settings-header' }, h('div', { className: 'rssh-settings-heading' }, h('h2', null, t('rssh.settings.remoteRuntime')), h('p', { className: 'rssh-settings-description' }, t('rssh.settings.remoteRuntimeDescription')))),
+      runtimeError ? h('div', { className: 'rssh-settings-row-result', 'data-tone': 'error', role: 'alert' }, runtimeError) : null,
+      h('label', { className: 'rssh-settings-field rssh-settings-remote-workspace' }, h('span', null, t('rssh.settings.runtimeDefaultHost')),
+        h(ui.SelectField, { className: 'rssh-settings-select', value: hostRuntime.defaultProfileId, disabled: loading || runtimeSaving, onChange: event => saveRuntime({ defaultProfileId: event.target.value }) },
+          [['', t('rssh.settings.runtimeDefaultHostAuto')], ...profiles.map(profile => [profile.id, profile.name || `${profile.user}@${profile.host}`]),
+            ...(hostRuntime.defaultProfileId && !profiles.some(profile => profile.id === hostRuntime.defaultProfileId) ? [[hostRuntime.defaultProfileId, t('rssh.settings.runtimeDefaultHostRemoved')]] : [])]
+            .map(([id, label]) => h('option', { key: id, value: id }, label)))),
+      h('div', { className: 'rssh-settings-row' },
+        h('div', { className: 'rssh-settings-info' },
+          h('div', { className: 'rssh-settings-row-title' }, t('rssh.settings.runtimeKeepAwakeTitle')),
+          h('div', { className: 'rssh-settings-muted' }, t('rssh.settings.runtimeKeepAwakeDescription'))),
+        h('div', { className: 'rssh-settings-actions' }, h(ui.Switch, { checked: hostRuntime.keepAwake !== false, disabled: loading || runtimeSaving, onChange: value => saveRuntime({ keepAwake: value }), label: t('rssh.settings.runtimeKeepAwakeTitle') }))),
+      h('div', { className: 'rssh-settings-row' },
+        h('div', { className: 'rssh-settings-info' },
+          h('div', { className: 'rssh-settings-row-title' }, t('rssh.settings.runtimeAutoContinueTitle')),
+          h('div', { className: 'rssh-settings-muted' }, t('rssh.settings.runtimeAutoContinueDescription'))),
+        h('div', { className: 'rssh-settings-actions' }, h(ui.Switch, { checked: hostRuntime.autoContinue === true, disabled: loading || runtimeSaving, onChange: value => saveRuntime({ autoContinue: value }), label: t('rssh.settings.runtimeAutoContinueTitle') })))),
     h('section', { className: 'rssh-settings-group', 'aria-label': t('rssh.settings.remoteSubagents') },
       h('div', { className: 'rssh-settings-header' }, h('div', { className: 'rssh-settings-heading' }, h('h2', null, t('rssh.settings.remoteSubagents')), h('p', { className: 'rssh-settings-description' }, t('rssh.settings.remoteSubagentsDescription')))),
       remoteError ? h('div', { className: 'rssh-settings-row-result', 'data-tone': 'error', role: 'alert' }, remoteError) : null,

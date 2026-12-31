@@ -156,14 +156,17 @@ test('owned disclosure bodies are lazy, keys stable, native details unified and 
   assert.match(cards,/props\.onAnswer\(request, \{ action: "accept", content: answers \}\)/);
   assert.match(cards,/props\.onAnswer\(permission, String\(optionId \|\| ""\)\)/);
   assert.match(cards,/props\.onDismiss\(permission\)/);
-  // DSH 0.3.0-rc.1 ApprovalCard.tsx:60-106, copied (cards.js says why the shared factory is not used): the strip that says the request
-  // waits, the body as one group, the action row; Enter allows once and Escape refuses once, and no key makes a decision that would persist.
+  // DSH 0.3.0-rc.1 ApprovalCard.tsx:60-106, copied: the strip that says the request waits, the body as one group, the remember box,
+  // the action row with the refusal before the grant; Enter allows and Escape refuses.
   assert.match(cards,/COPY: DSH 0\.3\.0-rc\.1 dsh-client-ui-approval\/src\/client\/ApprovalCard\.tsx:44-106/);
   assert.match(cards,/role: "group", "aria-label": t\("acp\.approvalDetail"\)/);
   assert.match(cards,/h\("div", \{ className: "rssh-approval-strip" \}, h\(ui\.StateDot, \{ state: answered \? "ongoing" : "warning" \}\), t\("acp\.approvalWaiting"\)\)/);
   assert.match(cards,/options\.find\(option => option\.kind === ALLOW_ONCE\)/);
   assert.match(cards,/options\.find\(option => option\.kind === REJECT_ONCE\)/);
-  assert.match(cards,/h\("div", \{ className: "rssh-approval-actionRow" \},\s*h\("div", \{ className: "rssh-approval-actions" \},\s*h\(UiButton, \{ variant: "ghost", disabled: busy, onClick: dismiss \}, t\("acp\.dismiss"\)\)/);
+  assert.match(cards,/h\("div", \{ className: "rssh-approval-actionRow" \},\s*remember \? h\(ui\.Checkbox, \{ className: "rssh-approval-remember"/);
+  assert.match(cards,/h\(UiButton, \{ variant: "outline", className: "rssh-approval-reject", disabled: busy, onClick: reject \}, t\("acp\.reject"\)\)/);
+  assert.match(cards,/h\(UiButton, \{ variant: "primary", disabled: busy, onClick: allow \}, remember \? t\("acp\.allow"\) : t\("acp\.allowOnce"\)\)/);
+  assert.doesNotMatch(cards,/t\("acp\.dismiss"\)/, 'the card uses the app\'s refusal/allow actions, not a separate dismissal');
   assert.doesNotMatch(cards,/role: "alertdialog"|aria-modal|showModal|focusTrap/);
   // A failing command whose exit the Agent reported keeps its description: the badge (exitLabel) says how it ended.
   assert.match(cards,/summary=processRowSummary\(header\.summary,props\.showProcessSummary,model\.failed,model\.error,exitLabel\)/);

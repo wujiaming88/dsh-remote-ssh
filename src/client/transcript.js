@@ -20,6 +20,8 @@ import {runningTailPresentation,formatTurnElapsed,subscribeRunningClock} from '.
 import {MarkdownBody} from './native-body.js';
 import {reportedToolPaths} from './path-mentions.js';
 import {activeRootScope,responseCopyParts,processTreeSummary,processCategoryPresentation,processActivityCounts,processItemActivity,connectionPresentation} from './stream-view-model.js';
+import {AcpTransportError} from './transport-error-view.js';
+import {transportFailureKind} from './transport-error.js';
 const PROCESS_ACTIVITY_ICONS={thinking:'thought',read:'read',readImage:'read',search:'search',write:'edit',edit:'edit',
   commands:'terminal',code:'code',webSearch:'search',webFetch:'read',subagents:'agent',plan:'plan',questions:'tool',tools:'tool',context:'native'};
 
@@ -37,6 +39,9 @@ export const messages={
     'flow.usage':'用量','flow.usageHint':'本轮 stop 时协议报告的 token 明细；缺失字段保持为空，不做估算。','flow.completedAt':'完成于',
     'flow.turnUsage':'本轮用量','flow.usageModel':'提供方 / 模型','flow.cacheHit':'缓存命中','flow.uncachedInput':'未缓存输入','flow.cacheRead':'缓存读取','flow.cacheWrite':'缓存写入','flow.outputTokens':'输出',
     'flow.ended':'已结束','flow.hadFailures':'含失败记录','flow.thinking':'思考中',
+    'flow.connectionLostTitle':'与远端主机的连接已断开','flow.connectionLostDetail':'远端 Agent 已退出，当前会话记录已保留。请检查网络、VPN 或 Kerberos 连接后重试。',
+    'flow.adapterFailedTitle':'远端 Agent 已退出','flow.adapterFailedDetail':'远端 Agent 进程已停止，当前会话记录已保留。重试将尝试重新连接。',
+    'flow.viewDetails':'查看详情',
     'flow.agentTurn':'Agent 自行开始本轮','flow.agentTurnHint':'Agent 在没有人发送消息的情况下开始工作；唤醒它的原因没有上报。',
     'flow.turnEndedUnreported':'已结束，Agent 未报告结束原因','flow.turnSuperseded':'已结束，由新的消息接替',
     'flow.permissionRecorded':'权限确认已处理','flow.permissionAllowed':'已允许此操作','flow.permissionDenied':'已拒绝此操作','flow.questionRecorded':'提问已处理','flow.questionDeclined':'已跳过此问题','flow.permissionCancelled':'权限确认已取消','flow.questionCancelled':'提问已取消',
@@ -60,6 +65,9 @@ export const messages={
     'flow.usage':'Usage','flow.usageHint':'Token details reported by the protocol when this turn stopped; missing fields stay empty rather than being estimated.','flow.completedAt':'Completed at',
     'flow.turnUsage':'Turn usage','flow.usageModel':'Provider / model','flow.cacheHit':'Cache hit','flow.uncachedInput':'Uncached input','flow.cacheRead':'Cache read','flow.cacheWrite':'Cache write','flow.outputTokens':'Output',
     'flow.ended':'Ended','flow.hadFailures':'Includes failed steps','flow.thinking':'Thinking',
+    'flow.connectionLostTitle':'Connection to the remote host was lost','flow.connectionLostDetail':'The remote Agent exited, and this conversation is preserved. Check your network, VPN, or Kerberos connection, then retry.',
+    'flow.adapterFailedTitle':'The remote Agent exited','flow.adapterFailedDetail':'The remote Agent process stopped, and this conversation is preserved. Retry to reconnect.',
+    'flow.viewDetails':'View details',
     'flow.agentTurn':'The Agent began this turn on its own','flow.agentTurnHint':'The Agent started working with no message sent. What woke it was not reported.',
     'flow.turnEndedUnreported':'Ended; the Agent reported no reason','flow.turnSuperseded':'Ended; a new message took over',
     'flow.permissionRecorded':'Permission request handled','flow.permissionAllowed':'Operation allowed','flow.permissionDenied':'Operation denied','flow.questionRecorded':'Question handled','flow.questionDeclined':'Question skipped','flow.permissionCancelled':'Permission request cancelled','flow.questionCancelled':'Question cancelled',
@@ -280,7 +288,7 @@ function TranscriptView({items,running,turns={},preferences,t,labels,openFile,gu
       case 'interaction_receipt': return h(AcpInteractionReceipt,common);
       // A question answered while the conversation is on screen: the answer, in the user's own bubble, where the receipt of it stands (question-answer.js).
       case 'question_answer': return h(AcpQuestionAnswerBubble,{key:item.key||id,item,t});
-      default: return h('div',{key:item.key,className:item.type==='error'?'ra-acp-error':'ra-acp-system',role:item.type==='error'?'alert':undefined},
+      default: return item.type==='error'&&transportFailureKind(item.text) ? h(AcpTransportError,{key:item.key||id,item,t}) : h('div',{key:item.key,className:item.type==='error'?'ra-acp-error':'ra-acp-system',role:item.type==='error'?'alert':undefined},
         fallback?h(AcpSourceFallback,{item,fallback,t}):null,
         item.type==='system'&&item.stopReason==='cancelled'?t('flow.stopped'):item.text);
     }

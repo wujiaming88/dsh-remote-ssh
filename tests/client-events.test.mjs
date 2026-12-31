@@ -505,3 +505,25 @@ test('a Session that runs because the Agent began a turn is running, but no turn
     assert.equal(state.turns[JSON.stringify(['root','agent'])].status===('completed'),stopReason==='end_turn',stopReason+': completed only when the Agent reported that');
   }
 });
+
+test('two transport reports for one dropped connection become one transcript cause', () => {
+  let state = { ...initialState(), binding: { id: 'a', status: 'ready' } };
+  state = reduceEvent(state, event(1, { type: 'error', code: 'acp_error', message: 'ACP connection closed', fatal: true }));
+  assert.equal(state.items.filter(item => item.type === 'error').length, 1);
+  assert.equal(state.binding.status, 'error');
+  const detailed = 'ACP adapter 退出（code=255, signal=null） | stderr: Read from remote host 10.0.0.1: Broken pipe';
+  state = reduceEvent(state, event(2, { type: 'error', code: 'adapter_exit', message: detailed, fatal: true }));
+  let errors = state.items.filter(item => item.type === 'error');
+  assert.equal(errors.length, 1, 'one cause, not two');
+  assert.equal(errors[0].text, detailed, 'the fuller report is kept');
+  assert.equal(state.error, detailed, 'and it is the state error');
+  // A generic close arriving after the detailed report does not replace it.
+  state = reduceEvent(state, event(3, { type: 'error', code: 'acp_error', message: 'ACP connection closed', fatal: true }));
+  errors = state.items.filter(item => item.type === 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].text, detailed);
+  // A different, ordinary Agent error is still its own row.
+  state = reduceEvent(state, event(4, { type: 'error', code: 'prompt_failed', message: 'Internal error', fatal: false }));
+  assert.equal(state.items.filter(item => item.type === 'error').length, 2);
+  assert.equal(state.items.at(-1).text, 'Internal error');
+});

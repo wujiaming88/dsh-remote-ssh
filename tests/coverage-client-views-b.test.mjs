@@ -977,9 +977,9 @@ if (!installed || !uiDeps) {
     } finally { await view.unmount().catch(() => {}); }
   });
 
-  test('a permission request is the app\u2019s waiting-for-approval card: a strip that says it waits, one headline, the places and the command, the Agent\u2019s options with the refusals on the left and the way forward last, Enter and Escape, and a way to dismiss', async () => {
-    // DSH 0.3.0-rc.1 dsh-client-ui-approval/src/client/ApprovalCard.tsx:60-106: the strip, the body as one group, the action row with the refusal
-    // before the grant, Enter to allow and Escape to refuse (cards.js says why the shared factory cannot carry an ACP request's options).
+  test('a permission request is the app\u2019s waiting-for-approval card: native refusal and allow labels, a remember box, Enter and Escape', async () => {
+    // DSH 0.3.0-rc.1 dsh-client-ui-approval/src/client/ApprovalCard.tsx:60-106: the strip, the body as one group, the remember box and the
+    // action row with the refusal before the grant, Enter to allow and Escape to refuse. ACP options are shown under the app's labels.
     const answered = [], dismissed = [];
     const permission = { requestId: 'p1', tool: { name: 'Bash', title: 'Remove the build', rawInput: { command: 'rm -rf build' }, locations: [{ path: 'build' }] },
       options: [{ optionId: 'allow', kind: 'allow_once', name: 'Allow once' }, { optionId: 'allow-always', kind: 'allow_always', name: 'Allow always' }, { optionId: 'reject', kind: 'reject_once', name: 'Reject' }, { optionId: 'reject-always', kind: 'reject_always', name: 'Reject always' }],
@@ -997,46 +997,61 @@ if (!installed || !uiDeps) {
     assert.ok(!textContent('.rssh-approval-headline', card()).includes('Bash'), 'and the tool\u2019s name is not repeated beside it');
     assert.deepEqual(texts('.ra-acp-loc', card()), ['build'], 'a location without a line number is the path alone');
     assert.equal(textContent('.rssh-approval-command', card()), 'rm -rf build', 'the command the call names, as the app\u2019s card shows the call\u2019s command');
-    assert.deepEqual(names(), [t('acp.dismiss'), 'Reject', 'Reject always', 'Allow always', 'Allow once'], 'the dismissal, then the refusals, then the grants, each as the Agent named it — the way forward last, as the app draws its refusal before its grant');
-    const allow = buttonNamed('Allow once', card());
-    assert.ok(allow.classList.contains('rssh-native-button-primary'), 'allowing once is the way forward');
-    assert.ok(!buttonNamed('Allow always', card()).classList.contains('rssh-native-button-primary'), 'a grant that persists is not');
-    for (const name of ['Reject', 'Reject always']) assert.ok(buttonNamed(name, card()).classList.contains('rssh-approval-reject'), name + ' hovers red, as the app\u2019s refusal does');
-    assert.ok(buttonNamed(t('acp.dismiss'), card()).classList.contains('rssh-native-button-ghost'), 'the dismissal is the quietest of them');
-    await click(allow); await click(buttonNamed('Reject always', card())); await click(buttonNamed(t('acp.dismiss'), card()));
-    assert.deepEqual(answered, [[permission, 'allow'], [permission, 'reject-always']], 'each option answers with its own id');
-    assert.deepEqual(dismissed, [[permission]], 'dismissing tells the Agent the request was cancelled');
-    // Enter allows once and Escape refuses once, once the card has the focus; a decision that would persist is never made by a key.
+    assert.deepEqual(names(), [t('acp.reject'), t('acp.allow')], 'the app\u2019s refusal and grant labels, not the Agent\u2019s raw option names');
+    const allow = buttonNamed(t('acp.allow'), card());
+    assert.ok(allow.classList.contains('rssh-native-button-primary'), 'allowing is the way forward');
+    assert.ok(buttonNamed(t('acp.reject'), card()).classList.contains('rssh-approval-reject'), 'the refusal hovers red, as the app\u2019s refusal does');
+    assert.equal(textContent('.rssh-approval-remember', card()).trim(), t('acp.rememberChoice'), 'persistent options offer the app\u2019s remember box');
+    await click(allow); await click(buttonNamed(t('acp.reject'), card()));
+    assert.deepEqual(answered, [[permission, 'allow'], [permission, 'reject']], 'unchecked: the once options');
+    const box = $('input[type="checkbox"]', card()); await click(box); assert.equal(box.checked, true);
+    await click(buttonNamed(t('acp.allow'), card())); await click(buttonNamed(t('acp.reject'), card()));
+    assert.deepEqual(answered.slice(2), [[permission, 'allow-always'], [permission, 'reject-always']], 'checked: the persistent options');
+    await click(box); assert.equal(box.checked, false);
+    // Enter allows once and Escape refuses once, once the card has the focus; a key alone never makes a decision that would persist.
     body.focus();
     await key(card(), 'Enter'); await key(card(), 'Escape');
-    assert.deepEqual(answered.slice(2), [[permission, 'allow'], [permission, 'reject']]);
-    // Enter on a button, or on the raw details' summary, is left to that control.
-    await key(allow, 'Enter'); await key($('summary', card()), 'Enter');
-    assert.equal(answered.length, 4, 'and answers nothing');
-    const details = $('details.rssh-flow-raw', card());
-    assert.equal(textContent('summary', details), t('acp.rawDetails')); details.open = true; await fire(details, event('toggle'));
-    assert.deepEqual(texts('.rssh-flow-raw-label', details), ['native']);
+    assert.deepEqual(answered.slice(4), [[permission, 'allow'], [permission, 'reject']]);
+    await key(allow, 'Enter'); assert.equal(answered.length, 6, 'Enter on a button is left to that control');
+    assert.equal($('details.rssh-flow-raw', card()), null, 'the card shows the app\u2019s detail, not the raw event disclosure');
     // While the answer is on its way the strip\u2019s dot turns, the card says it is busy and nothing can be answered twice.
     await view.rerender(h(cards.AcpPermissionCard, { permission, t, busy: true, pending: true, onAnswer() {}, onDismiss() {} }));
     assert.equal(card().getAttribute('aria-busy'), 'true'); assert.equal($('.rssh-approval-strip .rssh-native-spinner', card()).getAttribute('data-state'), 'ongoing', 'the dot turns while the answer is on its way');
     assert.ok($$('button', card()).every(button => button.disabled), 'held while the answer is on its way');
-    // A request that names no location but whose call does shows that path; a title that is the call\u2019s command is not repeated as the command.
-    await view.rerender(h(cards.AcpPermissionCard, { permission: { ...permission, tool: { name: 'Write', title: 'notes.md', rawInput: { file_path: 'notes.md' } }, options: [] }, t, busy: true, onAnswer() {}, onDismiss() {} }));
+    assert.ok($('input[type="checkbox"]', card()).disabled, 'the remember box is held as well');
+    // No options offered: the app still has its refusal, which cancels the request.
+    const noOptionsPermission = { ...permission, requestId: 'p2', tool: { name: 'Write', title: 'notes.md', rawInput: { file_path: 'notes.md' } }, options: [] };
+    await view.rerender(h(cards.AcpPermissionCard, { permission: noOptionsPermission, t, busy: false, onAnswer: (...args) => answered.push(args), onDismiss: (...args) => dismissed.push(args) }));
     assert.deepEqual(texts('.ra-acp-loc', card()), ['notes.md']);
     assert.equal($('.rssh-approval-command', card()), null);
-    assert.deepEqual(names(), [t('acp.dismiss')], 'no options offered: only the dismissal');
-    assert.equal(buttonNamed(t('acp.dismiss'), card()).disabled, true, 'held while busy');
+    assert.deepEqual(names(), [t('acp.reject')], 'no options offered: only the app\u2019s refusal');
+    await click(buttonNamed(t('acp.reject'), card()));
+    assert.deepEqual(dismissed, [[noOptionsPermission]], 'a refusal with no reject option cancels the request');
     // Nothing known of the tool: the app\u2019s own sentence names it by its generic name; no place and no command named: none shown.
-    await view.rerender(h(cards.AcpPermissionCard, { t, onAnswer() {}, onDismiss() {} }));
-    assert.equal(textContent('.rssh-approval-headline', card()), t('acp.permissionEscalation', { toolName: t('acp.tool') }));
-    absent('.rssh-approval-detail', card(), 'no place and no command named: none shown');
-    // With no way to refuse once offered, Escape dismisses; with no way to allow once offered, Enter does nothing — what would persist is pressed on its button.
-    await view.rerender(h(cards.AcpPermissionCard, { permission: { requestId: 'p2', tool: { name: 'Bash' }, options: [{ optionId: 'always', kind: 'allow_always', name: 'Allow always' }, { optionId: 'never', kind: 'reject_always', name: 'Reject always' }] }, t, busy: false,
+    const persistentPermission = { requestId: 'p3', tool: { name: 'Bash' }, options: [{ optionId: 'always', kind: 'allow_always', name: 'Allow always' }, { optionId: 'never', kind: 'reject_always', name: 'Reject always' }] };
+    await view.rerender(h(cards.AcpPermissionCard, { permission: persistentPermission, t, busy: false,
       onAnswer: (...args) => answered.push(args), onDismiss: (...args) => dismissed.push(args) }));
+    assert.equal(textContent('.rssh-approval-headline', card()), t('acp.permissionEscalation', { toolName: 'Bash' }));
+    absent('.rssh-approval-detail', card(), 'no place and no command named: none shown');
+    // Only persistent options: a key alone grants or refuses nothing; the remember box is the deliberate way to persist.
+    const persistentBefore = answered.length, dismissedBefore = dismissed.length;
     $('.rssh-approval-body', card()).focus();
     await key(card(), 'Enter'); await key(card(), 'Escape');
-    assert.equal(answered.length, 4, 'Enter grants nothing that would persist'); assert.equal(dismissed.length, 2, 'Escape refuses without persisting: the request is dismissed');
-    assert.deepEqual(names(), [t('acp.dismiss'), 'Reject always', 'Allow always']);
+    assert.equal(answered.length, persistentBefore, 'Enter grants nothing that would persist');
+    assert.equal(dismissed.length, dismissedBefore + 1, 'Escape refuses without persisting: the request is dismissed');
+    await click($('input[type="checkbox"]', card()));
+    await key(card(), 'Enter'); await key(card(), 'Escape');
+    assert.deepEqual(answered.slice(-2), [[persistentPermission, 'always'], [persistentPermission, 'never']], 'checked: Enter and Escape use the persistent options');
+    // A Host tool request names the local host in its headline.
+    await view.rerender(h(cards.AcpPermissionCard, { permission: { requestId: 'p4', hostTool: 'bash', tool: { name: 'mcp__dsh__bash', title: 'dsh: bash', rawInput: { command: 'git pull' } }, options: [{ optionId: 'allow', kind: 'allow_once', name: 'Yes' }, { optionId: 'reject', kind: 'reject_once', name: 'No' }] }, t, busy: false, onAnswer() {}, onDismiss() {} }));
+    assert.equal(textContent('.rssh-approval-headline', card()), t('acp.hostToolApproval', { toolName: 'dsh: bash' }));
+    assert.equal(textContent('.rssh-approval-command', card()), 'git pull');
+    // Codex wraps an MCP call's arguments; the approval shows the same nested command the tool row uses.
+    await view.rerender(h(cards.AcpPermissionCard, { permission: { requestId: 'p5', hostTool: 'bash', tool: { name: 'mcp__dsh__bash', title: 'dsh: bash', rawInput: { server: 'dsh', tool: 'bash', arguments: { command: 'ls -la' } } }, options: [{ optionId: 'allow', kind: 'allow_once', name: 'Yes' }, { optionId: 'reject', kind: 'reject_once', name: 'No' }] }, t, busy: false, onAnswer() {}, onDismiss() {} }));
+    assert.equal(textContent('.rssh-approval-headline', card()), t('acp.hostToolApproval', { toolName: 'dsh: bash' }));
+    assert.equal(textContent('.rssh-approval-command', card()), 'ls -la');
+    assert.deepEqual(names(), [t('acp.reject'), t('acp.allowOnce')], 'with no persistent option the grant says allow once');
+    assert.equal($('input[type="checkbox"]', card()), null, 'and no remember box is offered');
     await view.unmount();
   });
 

@@ -1,5 +1,6 @@
 // Header-only projection: body selection, original titles and command fallbacks
 // remain the responsibility of toolFlowModel and the expanded details renderer.
+import {acpMcpToolArguments} from './presentation.js';
 const KIND_PRESENTATIONS = Object.freeze({
   read: ['flow.toolRead', 'read'],
   edit: ['flow.toolEdit', 'edit'],
@@ -78,7 +79,8 @@ function locationPaths(locations) {
 // input. Shared by the tool row and an approval, so both read the same way.
 export function toolInputPath(model = {}) {
   const raw = model.rawInput && typeof model.rawInput === 'object' && !Array.isArray(model.rawInput) && !model.rawInput.truncated ? model.rawInput : {};
-  return firstText(raw.path, raw.file_path, raw.filePath);
+  const input = acpMcpToolArguments(raw) || raw;
+  return firstText(input.path, input.file_path, input.filePath);
 }
 
 export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
@@ -92,10 +94,11 @@ export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
   const location = paths[0];
   const raw = model.rawInput && typeof model.rawInput === 'object' && !Array.isArray(model.rawInput) && !model.rawInput.truncated
     ? model.rawInput : {};
+  const mcp = acpMcpToolArguments(raw) || {};
   const rawPath = toolInputPath(model);
   const pathSummary = paths.length ? paths.map(value => value.pathLabel).join(' · ') : rawPath;
   const title = firstText(model.title, model.name);
-  const description = firstText(model.description, raw.description);
+  const description = firstText(model.description, raw.description, mcp.description);
   const suppliedSummary = text(model.summary);
   const fallback = firstText(description, suppliedSummary, title);
   let summary;
@@ -115,7 +118,7 @@ export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
       summary = pathSummary || fallback;
       break;
     case 'search': {
-      const pattern = firstText(model.pattern, model.query, raw.pattern, raw.query);
+      const pattern = firstText(model.pattern, model.query, raw.pattern, raw.query, mcp.pattern, mcp.query);
       summary = pattern ? joinUnique([pattern, pathSummary]) : pathSummary || fallback;
       break;
     }
@@ -124,7 +127,7 @@ export function toolHeaderPresentation(model = {}, {subagent = false} = {}) {
       summary = firstText(description, title, model.command, suppliedSummary);
       break;
     case 'fetch':
-      summary = firstText(model.url, raw.url, fallback, pathSummary);
+      summary = firstText(model.url, raw.url, mcp.url, fallback, pathSummary);
       break;
     default:
       summary = fallback || pathSummary;

@@ -95,6 +95,16 @@ export function acpContentText(value) {
   return String(value);
 }
 
+// Codex (and other ACP adapters) wrap MCP calls as {server, tool, arguments},
+// while the tool's own input is the nested arguments object. Unwrap only that
+// explicit shape; a normal tool input is never searched for guessed fields.
+export function acpMcpToolArguments(rawInput) {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput) || rawInput.truncated) return null;
+  if (typeof rawInput.server !== 'string' || !rawInput.server || typeof rawInput.tool !== 'string' || !rawInput.tool) return null;
+  const args = rawInput.arguments;
+  return args && typeof args === 'object' && !Array.isArray(args) && !args.truncated ? args : null;
+}
+
 export function acpNormalizeExit(exitStatus) {
   if (exitStatus === undefined || exitStatus === null || exitStatus === "") {
     return { exitCode: undefined, signal: undefined, running: true };

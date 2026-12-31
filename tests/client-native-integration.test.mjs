@@ -64,7 +64,8 @@ test('question checkbox adapters preserve boolean values and enum choice identit
   const source=read('cards.js'),callbacks=[];
   walk(ast(source),node=>{
     if(node.type==='CallExpression'&&node.callee.name==='h'&&node.arguments[0]?.object?.name==='ui'&&node.arguments[0]?.property?.name==='Checkbox'){
-      const callback=property(node.arguments[1],'onChange');callbacks.push(source.slice(callback.start,callback.end));
+      const callback=property(node.arguments[1],'onChange');const code=source.slice(callback.start,callback.end);
+      if(code.includes('setValue'))callbacks.push(code);
     }
   });
   assert.equal(callbacks.length,2);

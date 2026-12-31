@@ -237,6 +237,111 @@ if (!installed || !uiDeps) {
     } finally { await page.unmount(); }
   });
 
+  test('a Host Runtime Session chooses its remote Runtime host from the saved default, preserves it across Agent switches and sends it with the selection', async () => {
+    answer('listProfiles', { ok: true, profiles: [
+      { id: 'p1', name: 'box one', host: 'one.example', user: 'me', remoteRoot: '~' },
+      { id: 'p2', name: 'box two', host: 'two.example', user: 'me', remoteRoot: '~' }
+    ] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-host', agent: 'claude', permission: 'acceptEdits' } });
+    const given = [];
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-host', hostRuntime: true, workspace: { remotePath: '/local/project' } }, onSelected: result => given.push(result) }));
+    try {
+      await settle();
+      const labels = all(page.section(), '.rssh-session-setup-field-label').map(text);
+      assert.deepEqual(labels.slice(0, 3), ['远端 Runtime 主机', 'Agent', '权限模式'], 'the Runtime host is chosen before the Agent');
+      const field = all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === '远端 Runtime 主机');
+      assert.ok(field.classList.contains('rssh-session-setup-fieldWide'), 'the Runtime host spans the row so Agent and permission share the next one');
+      const host = one(field, '.rssh-selector');
+      const agentField = () => all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent');
+      const agentTrigger = () => one(agentField(), '.rssh-selector');
+      assert.equal(shown(host), 'box two', 'the saved default Runtime host is chosen');
+      assert.match(text(field), /Agent 在远端运行，工具仍在本机 DSH 执行。/);
+      await clickOn(agentTrigger());
+      assert.deepEqual(all(agentField(), '[data-menu-item-id]').map(node => node.getAttribute('data-menu-item-id')), ['claude', 'codex'], 'Host Runtime offers only Claude Code and Codex');
+      await clickOn(one(agentField(), '[data-menu-item-id="claude"]')); await settle();
+      assert.equal(page.start().disabled, false, 'a Runtime host, Agent and permission are enough to start');
+      assert.equal(one(page.section(), '.rssh-session-setup-summary'), null, 'the footer repeats no selection already visible above');
+      await pick(host, 'p1');
+      assert.equal(shown(host), 'box one');
+      await pick(agentTrigger(), 'codex');
+      assert.equal(shown(agentTrigger()), 'Codex');
+      assert.equal(shown(host), 'box one', 'switching the Agent keeps the chosen Runtime host');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-host', backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } }], 'the selected Runtime host travels with the Agent and permission');
+      assert.deepEqual(given, [{ ok: true, session: { id: 'acp-host', agent: 'claude', permission: 'acceptEdits' } }]);
+    } finally { await page.unmount(); }
+  });
+
+
+  test('a Host Runtime workspace\'s saved defaults prefill its new Session, remain editable and travel with the selection', async () => {
+    answer('listProfiles', { ok: true, profiles: [
+      { id: 'p1', name: 'box one', host: 'one.example', user: 'me', remoteRoot: '~' },
+      { id: 'p2', name: 'box two', host: 'two.example', user: 'me', remoteRoot: '~' }
+    ] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
+    answer('selectSessionBackend', { ok: true, session: { id: 'acp-host', agent: 'claude', permission: 'acceptEdits' } });
+    const given = [];
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-defaults', hostRuntime: true, workspace: { remotePath: '/local/project', defaults: { agent: 'codex', permission: 'plan', profileId: 'p1' } } }, onSelected: result => given.push(result) }));
+    try {
+      await settle();
+      const field = label => all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === label);
+      const host = () => one(field('远端 Runtime 主机'), '.rssh-selector');
+      const agent = () => one(field('Agent'), '.rssh-selector');
+      assert.equal(shown(agent()), 'Codex', 'the saved default Agent is already chosen');
+      assert.equal(shown(page.permission()), '仅可查看', 'and its saved permission');
+      assert.equal(shown(host()), 'box one', 'and the saved Runtime host, ahead of the settings default');
+      assert.equal(page.start().disabled, false);
+      await pick(host(), 'p2');
+      await pick(agent(), 'claude');
+      assert.equal(shown(agent()), 'Claude Code');
+      assert.equal(shown(page.permission()), 'Accept edits · 默认', 'switching the Agent keeps that Agent\'s safe default permission');
+      assert.equal(shown(host()), 'box two', 'and keeps the Runtime host chosen for this Session');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [{ sessionId: 'dsh-defaults', backend: { type: 'claude', permission: 'acceptEdits', runtimeProfileId: 'p2' } }], 'what is finally chosen, not the saved default, is sent');
+      assert.equal(given.length, 1);
+    } finally { await page.unmount(); }
+  });
+
+  test('a Host Runtime workspace\'s unusable saved defaults are ignored, and the Session falls back to safe choices', async () => {
+    answer('listProfiles', { ok: true, profiles: [
+      { id: 'p1', name: 'box one', host: 'one.example', user: 'me', remoteRoot: '~' },
+      { id: 'p2', name: 'box two', host: 'two.example', user: 'me', remoteRoot: '~' }
+    ] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: 'p2', autoContinue: false, keepAwake: true } });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-bad-defaults', hostRuntime: true, workspace: { remotePath: '/local/project', defaults: { agent: 'pi', permission: 'bypass', profileId: 'gone' } } }, onSelected: () => {} }));
+    try {
+      await settle();
+      const agent = target => one(all(target.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent'), '.rssh-selector');
+      assert.equal(shown(agent(page)), 'Agent 后端', 'an Agent outside Host Runtime is not pre-selected');
+      assert.equal(page.permission().disabled, true, 'and no permission is chosen without an Agent');
+      const field = all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === '远端 Runtime 主机');
+      assert.equal(shown(one(field, '.rssh-selector')), 'box two', 'a Runtime host that no longer exists falls back to the settings default');
+    } finally { await page.unmount(); }
+    const bypass = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-bypass-default', hostRuntime: true, workspace: { remotePath: '/local/project', defaults: { agent: 'claude', permission: 'bypass' } } }, onSelected: () => {} }));
+    try {
+      await settle();
+      const agent = target => one(all(target.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent'), '.rssh-selector');
+      assert.equal(shown(agent(bypass)), 'Claude Code');
+      assert.equal(shown(bypass.permission()), 'Accept edits · 默认', 'a saved bypass default is never enabled without the Session confirmation');
+    } finally { await bypass.unmount(); }
+  });
+
+  test('a Host Runtime Session without any connection profile cannot be started, and says so', async () => {
+    answer('listProfiles', { ok: true, profiles: [] });
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: '', autoContinue: false, keepAwake: true } });
+    const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-no-host', hostRuntime: true, workspace: { remotePath: '/local/project' } }, onSelected: () => {} }));
+    try {
+      await settle();
+      assert.match(text(page.section()), /尚无可用连接配置/, 'the missing connection profiles are named before starting');
+      const agentTrigger = () => one(all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent'), '.rssh-selector');
+      await pick(agentTrigger(), 'claude');
+      assert.equal(page.start().disabled, true, 'no Runtime host is available');
+      await clickOn(page.start()); await settle();
+      assert.deepEqual(asked('selectSessionBackend'), [], 'nothing is sent without a Runtime host');
+    } finally { await page.unmount(); }
+  });
+
   test('Hermes is offered with the three permissions it advertises, each as it describes it, and one plain notice under the choices; the other Agents have no such notice', async () => {
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-1', workspace: { remotePath: '/work/app' } }, onSelected: () => {} }));
     const notices = () => all(page.section(), '.rssh-session-setup-note[role="status"]').map(text);
@@ -1162,6 +1267,38 @@ if (!installed || !uiDeps) {
       assert.equal(notices.length, 1, 'recovery itself is silent');
       await act(async () => publish(diagnostic));
       assert.deepEqual(notices.map(notice => notice.text), [t('acp.nativeRecordingWarning'), t('acp.nativeRecordingWarning')], 'a new failure after recovery is announced once');
+    } finally {
+      await page.unmount();
+      if (previousObserver === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = previousObserver;
+    }
+  });
+
+  test('an interrupted Host Runtime turn is shown and its continue action asks the Host to queue one new prompt', async () => {
+    const interruptedTurn = { id: 'turn-1', requestId: 'req-1', submitted: true, unsafe: false };
+    const state = { binding: { id: 'acp-host', sessionId: 'native-acp', agent: 'claude', status: 'ready', runtimeMode: 'host', interruptedTurn },
+      items: [], turns: {}, hasEarlier: false, oldestSeq: null, cursor: { generation: 'g1', seq: 0 }, permissions: [], elicitations: [], queuedMessages: [], suggestions: [],
+      config: {}, capabilities: {}, commands: [], running: false, loading: false, resuming: false, connecting: false, connected: true, everConnected: true,
+      failure: null, error: '', transportError: '', subscriptionDiagnostic: null };
+    const composerState = { draft: '', quotes: [], attachments: [], references: [], sending: false, readingFiles: false, uploads: {}, error: '', pendingKind: null };
+    const composer = { getSnapshot: () => composerState, subscribe: () => () => {}, setDraft() {}, addQuote() {}, removeQuote() {}, setAttachments() {}, receiveFiles: async () => [] };
+    let connects = 0;
+    const client = { viewKey: 'interrupted', composer, imageLoader: { peek: () => null }, get state() { return state; }, subscribe: () => () => {}, getSnapshot: () => state,
+      ensureConnected() {}, connect: async () => { connects++; }, history: async () => {}, action: async () => ({ ok: true }) };
+    const clients = { peek: () => client, acquire: () => ({ client, release() {} }) };
+    const backend = { sessionId: 'dsh-host', remote: true, hostRuntime: true, workspace: { id: 'w1', remotePath: '/local/app' }, backend: { type: 'claude' } };
+    const previousObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    answer('acpContinue', { ok: true, continued: true, session: { id: 'acp-host', interruptedTurn: null } });
+    const page = await mount(ChatPane, { backend, clients, preferences: { transcriptView: 'standard' }, busyEnter: 'queue', inputActions: { insertQuote() {} } });
+    try {
+      await settle();
+      const notice = one(page.container, '.rssh-connection-bar[data-kind="interrupted"]');
+      assert.ok(notice, 'the interrupted turn has its own notice');
+      assert.equal(text(one(notice, '.rssh-connection-title')), '上一轮已中断');
+      assert.match(text(notice), /不会重发原消息/);
+      await clickOn(buttonNamed(notice, '继续上一轮')); await settle();
+      assert.deepEqual(asked('acpContinue'), [{ id: 'acp-host', dshSessionId: 'dsh-host' }], 'the Host is asked for a manual continuation of this Session');
+      assert.equal(connects, 1, 'the page reconnects to read the new state');
     } finally {
       await page.unmount();
       if (previousObserver === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = previousObserver;
