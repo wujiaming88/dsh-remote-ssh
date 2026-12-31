@@ -1279,6 +1279,47 @@ if (!installed || !uiDeps) {
       await clickOn(noPath.dialog().querySelector('button.rssh-native-modal-close')); assert.deepEqual(noPath.cancelled, [true], 'the dialog\'s own close control leaves it');
     } finally { await noPath.unmount(); }
   });
+  test('the Host Runtime mode chooses a local directory, creates the workspace and opens it; cancelling or refusing sends nothing else', async () => {
+    answer('listProfiles', { ok: true, profiles: [{ id: 'p1', name: 'box', host: 'h', user: 'me', remoteRoot: '~' }] });
+    answer('listDir', { ok: true, path: '~', entries: [] });
+    answer('directoryPicker', { ok: true, path: '/local/project' });
+    answer('createHostRuntimeWorkspace', { ok: true, workspaceId: 'native-1', workspace: { id: 'w-host', mode: 'host-runtime' } });
+    const opened = [];
+    const page = await openFlow({ openWorkspace: id => opened.push(id) });
+    try {
+      await act(async () => { await sleep(5); });
+      await clickOn(page.button('本机 DSH 工作区 + 远端 Runtime'));
+      assert.equal(page.dialog().querySelector('select'), null, 'no remote connection is needed for the local mode');
+      assert.ok(page.text().includes('工具在本机 DSH 执行'));
+      assert.equal(page.button('创建远端工作区'), undefined, 'the remote submit button is not offered');
+      await clickOn(page.button('选择本机目录并创建远端 Runtime 工作区')); await act(async () => { await sleep(5); });
+      assert.deepEqual(asked('directoryPicker'), [{ action: 'pick' }]);
+      assert.deepEqual(asked('createHostRuntimeWorkspace'), [{ path: '/local/project' }]);
+      assert.deepEqual(opened, ['native-1'], 'the new DSH workspace is opened');
+      assert.deepEqual(page.changed.map(result => result.workspaceId), ['native-1']);
+      assert.deepEqual(page.cancelled, [true]);
+    } finally { await page.unmount(); }
+    answer('directoryPicker', { ok: true, path: null });
+    const createdBeforeCancel = asked('createHostRuntimeWorkspace').length;
+    const cancelled = await openFlow();
+    try {
+      await act(async () => { await sleep(5); });
+      await clickOn(cancelled.button('本机 DSH 工作区 + 远端 Runtime'));
+      await clickOn(cancelled.button('选择本机目录并创建远端 Runtime 工作区')); await act(async () => { await sleep(5); });
+      assert.equal(asked('createHostRuntimeWorkspace').length, createdBeforeCancel, 'a cancelled picker creates nothing');
+      assert.deepEqual(cancelled.cancelled, [true]);
+    } finally { await cancelled.unmount(); }
+    answer('directoryPicker', { ok: true, path: '/local/refused' });
+    answer('createHostRuntimeWorkspace', { ok: false, error: { code: 'invalid_workspace', message: 'not a directory' } });
+    const refused = await openFlow();
+    try {
+      await act(async () => { await sleep(5); });
+      await clickOn(refused.button('本机 DSH 工作区 + 远端 Runtime'));
+      await clickOn(refused.button('选择本机目录并创建远端 Runtime 工作区')); await act(async () => { await sleep(5); });
+      assert.equal(refused.alert(), 'not a directory');
+      assert.deepEqual(refused.changed, []); assert.deepEqual(refused.cancelled, []);
+    } finally { await refused.unmount(); }
+  });
   // ---- settings.js ----
   const { SettingsSection, profilePayload } = await import('../src/client/settings.js');
   const profile = (id, extra = {}) => ({ id, name: 'box ' + id, host: 'h' + id + '.example', user: 'me', port: 22, authMethod: 'key', keyPath: '', remoteRoot: '~', proxyJump: '', ...extra });
@@ -1622,6 +1663,40 @@ if (!installed || !uiDeps) {
       const select = stale.group('远端子代理').querySelector('.rssh-settings-remote-workspace select');
       assert.equal(select.value, 'gone');
       assert.deepEqual([...select.options].map(option => option.textContent), ['未选择', '（已移除的工作区）']);
+    } finally { await stale.unmount(); }
+  });
+  test('remote Runtime settings choose the default host and save both switches, rolling back a refusal', async () => {
+    const hostRuntime = { defaultProfileId: 'p2', autoContinue: false, keepAwake: true };
+    answer('saveHostPreferences', args => ({ ok: true, preventHostSleep: true, kerberosAutoRefresh: false, kerberos: null, hostRuntime: args.hostRuntime }));
+    const page = await openSettings({}, answered([profile('p1'), profile('p2')], [], prefs({ hostRuntime })));
+    try {
+      await act(async () => { await sleep(5); });
+      const group = () => page.group('远端 Runtime');
+      const select = group().querySelector('select');
+      assert.equal(select.value, 'p2', 'the saved default Runtime host is chosen');
+      assert.deepEqual([...select.options].map(option => option.textContent), ['自动（第一个连接配置）', 'box p1', 'box p2']);
+      const switches = () => [...group().querySelectorAll('button[role="switch"]')];
+      assert.deepEqual(switches().map(button => button.getAttribute('aria-label')), ['锁屏时保持 Host 运行', 'Host 恢复后自动继续']);
+      assert.deepEqual(switches().map(button => button.getAttribute('aria-checked')), ['true', 'false']);
+      await clickOn(switches()[1]); await act(async () => { await sleep(5); });
+      assert.deepEqual(asked('saveHostPreferences').at(-1), { hostRuntime: { defaultProfileId: 'p2', autoContinue: true, keepAwake: true } });
+      assert.equal(switches()[1].getAttribute('aria-checked'), 'true');
+      await clickOn(switches()[0]); await act(async () => { await sleep(5); });
+      assert.deepEqual(asked('saveHostPreferences').at(-1), { hostRuntime: { defaultProfileId: 'p2', autoContinue: true, keepAwake: false } });
+      assert.equal(switches()[0].getAttribute('aria-checked'), 'false');
+      await choose(select, 'p1'); await act(async () => { await sleep(5); });
+      assert.deepEqual(asked('saveHostPreferences').at(-1), { hostRuntime: { defaultProfileId: 'p1', autoContinue: true, keepAwake: false } });
+      answer('saveHostPreferences', { ok: false, error: { code: 'refused', message: 'the Host refused it' } });
+      await clickOn(switches()[1]); await act(async () => { await sleep(5); });
+      assert.equal(switches()[1].getAttribute('aria-checked'), 'true', 'a refused change is put back');
+      assert.equal(group().querySelector('[role="alert"]').textContent, 'the Host refused it');
+    } finally { await page.unmount(); }
+    const stale = await openSettings({}, answered([profile('p1')], [], prefs({ hostRuntime: { defaultProfileId: 'gone', autoContinue: true, keepAwake: false } })));
+    try {
+      await act(async () => { await sleep(5); });
+      const select = stale.group('远端 Runtime').querySelector('select');
+      assert.equal(select.value, 'gone');
+      assert.deepEqual([...select.options].map(option => option.textContent), ['自动（第一个连接配置）', 'box p1', '已删除的连接配置']);
     } finally { await stale.unmount(); }
   });
   // ---- transcript-scroll.js: the one scrollport of a conversation ----

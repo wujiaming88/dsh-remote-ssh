@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks, createRequire } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtemp, readFile, writeFile, mkdir, realpath, chmod } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, realpath, chmod, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -94,7 +94,7 @@ function runtimeFixture({ storeList = false } = {}) {
   };
   return { runtime, calls, saved, control };
 }
-async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory, subagents, ownerSleep } = {}) {
+async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFactory, subagents, ownerSleep, sshFactory } = {}) {
   const directory = await local(); const mirror = join(directory, 'mirror'); await mkdir(mirror);
   const root = new cordis.Context(); await root.plugin(sessionModule.SessionStore);
   const list = await nativeProjections(root);
@@ -123,7 +123,7 @@ async function fixture({ workspaceBackend = 'claude', blank = true, runtimeFacto
     beforeSsh: async () => kerberosState, dispose: () => kerberosCalls.push('disposed')
   });
   let runtimeOptions;
-  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: options => { runtimeOptions = options; return runtimeFactory ? runtimeFactory(options) : runtime; }, sshFactory: () => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} }), sleepInhibitorFactory, kerberosManagerFactory });
+  const host = await hostModule.createHost(pluginContext, config, { runtimeFactory: options => { runtimeOptions = options; return runtimeFactory ? runtimeFactory(options) : runtime; }, sshFactory: sshFactory || (() => ({ run: async () => { throw Error('Unexpected SSH'); }, shutdown() {} })), sleepInhibitorFactory, kerberosManagerFactory });
   return { shell, directory, mirror, root, list, raw, config, host, runtime, calls, saved, control, runtimeOptions, sleepCalls, kerberosCalls, writes: () => writes, async close() { await host.dispose(); await root.fiber.dispose(); } };
 }
 
@@ -289,7 +289,7 @@ test('a failure the Host answers carries the Agent\'s reason as a field of its o
 
 test('modern Config consists only of current volatile fields', { skip: !installed }, () => {
   const value = configModule.Config({});
-  assert.deepEqual(Object.keys(value).sort(), ['connectionReuse', 'kerberosAutoRefresh', 'ownerSleep', 'preventHostSleep', 'profiles', 'remoteSubagents', 'schemaVersion', 'workspacesV3']);
+  assert.deepEqual(Object.keys(value).sort(), ['connectionReuse', 'hostRuntime', 'kerberosAutoRefresh', 'ownerSleep', 'preventHostSleep', 'profiles', 'remoteSubagents', 'schemaVersion', 'workspacesV3']);
   for (const reference of Object.values(value)) assert.equal(typeof reference.get, 'function');
   assert.equal(value.schemaVersion.get(), 3); assert.deepEqual(value.workspacesV3.get(), []); assert.equal(value.preventHostSleep.get(), true);
   assert.equal(value.kerberosAutoRefresh.get(), false);
@@ -301,6 +301,7 @@ test('Host preferences persist independently and synchronize the Kerberos manage
     const initial = await f.host.api.getHostPreferences({});
     assert.equal(initial.preventHostSleep, true); assert.equal(initial.kerberosAutoRefresh, false); assert.equal(initial.kerberos.phase, 'disabled');
     assert.deepEqual(initial.remoteSubagents, configModule.remoteSubagentDefaults());
+    assert.deepEqual(initial.hostRuntime, configModule.hostRuntimeDefaults());
     assert.equal(f.sleepCalls[0], true);
     assert.equal((await f.host.api.saveHostPreferences({ preventHostSleep: false })).preventHostSleep, false);
     assert.equal(f.sleepCalls.at(-1), false); assert.equal(f.raw.preventHostSleep, false); assert.equal(f.raw.kerberosAutoRefresh, false);
@@ -310,6 +311,10 @@ test('Host preferences persist independently and synchronize the Kerberos manage
     assert.equal(f.raw.preventHostSleep, false); assert.equal(f.raw.kerberosAutoRefresh, true);
     const sleep = await f.host.api.saveHostPreferences({ preventHostSleep: true });
     assert.equal(sleep.kerberosAutoRefresh, true); assert.equal(f.raw.kerberosAutoRefresh, true);
+    const runtime = await f.host.api.saveHostPreferences({ hostRuntime: { defaultProfileId: 'p1', autoContinue: true, keepAwake: false } });
+    assert.deepEqual(runtime.hostRuntime, { defaultProfileId: 'p1', autoContinue: true, keepAwake: false });
+    assert.deepEqual(f.raw.hostRuntime, { defaultProfileId: 'p1', autoContinue: true, keepAwake: false });
+    for (const hostRuntime of [null, 'x', { autoContinue: 'yes' }, { unknown: true }]) await assert.rejects(f.host.api.saveHostPreferences({ hostRuntime }), error => ['invalid_preference', 'invalid_host_runtime'].includes(error.code));
     for (const value of [{}, { unknown: true }, { preventHostSleep: 'no' }, { kerberosAutoRefresh: 1 }]) await assert.rejects(f.host.api.saveHostPreferences(value), { code: 'invalid_preference' });
     await f.host.api.saveProfile({ ...profile, authMethod: 'kerberos' });
     assert.deepEqual(f.kerberosCalls.at(-1), { enabled: true, managed: true });
@@ -1032,5 +1037,141 @@ test('Agent metadata streams validate topics and admission, forward events, and 
   await failed(req2, res2, () => true, { topics: ['status'] });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(res2.frames[0].type, 'error'); assert.equal(res2.frames[0].code, 'watch_failed');
+});
+
+test('a Host Runtime workspace is a distinct local DSH workspace beside a native workspace for the same directory', async () => {
+  const f = await fixture();
+  const target = await local();
+  try {
+    const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    assert.equal(created.ok, true);
+    assert.equal(created.workspace.mode, 'host-runtime');
+    assert.equal(created.workspace.mirrorPath, await realpath(target));
+    assert.equal(created.workspace.profileId, '');
+    await f.host.api.saveHostPreferences({ preventHostSleep: false, hostRuntime: { keepAwake: true } });
+    assert.equal(f.sleepCalls.at(-1), true, 'keepAwake holds the assertion for a Host Runtime workspace even when the global switch is off');
+    await f.host.api.saveHostPreferences({ hostRuntime: { keepAwake: false } });
+    assert.equal(f.sleepCalls.at(-1), false, 'turning keepAwake off releases it when the global switch is off');
+    const native = await f.root.workspaceRegistry.findByMainDirectory(target);
+    assert.ok(native.some(workspace => workspace.id === created.workspaceId), 'the Host Runtime workspace starts in the chosen local directory');
+    assert.ok(native.some(workspace => workspace.id !== created.workspaceId), 'a native DSH workspace for the same directory also exists');
+    assert.ok(native.findIndex(workspace => workspace.id !== created.workspaceId) < native.findIndex(workspace => workspace.id === created.workspaceId), 'the native workspace is first so DSH create(path) still returns it');
+    assert.equal(await f.root.workspaceRegistry.environments.mainDirectory(f.root.workspaceRegistry.get(created.workspaceId).defaultEnvironmentId), await realpath(target));
+    assert.equal(f.raw.workspacesV3.filter(workspace => workspace.mode === 'host-runtime').length, 1);
+    const again = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    assert.equal(again.reused, true);
+    assert.equal(again.workspace.id, created.workspace.id);
+    const nativeAgain = await f.root.workspaceRegistry.create(target, 'another native');
+    assert.notEqual(nativeAgain.id, created.workspaceId, 'adding the directory natively again does not return the Host Runtime workspace');
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+});
+
+test('a Host Runtime Session chooses its Agent and remote Runtime host, and no remote durable owner is created', async () => {
+  const f = await fixture();
+  const target = await local();
+  try {
+    const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    const workspace = f.root.workspaceRegistry.get(created.workspaceId);
+    const native = await createNativeSession(f.root, 'host-runtime-selection', { workspace, meta: { cwd: target } });
+    const before = await f.host.api.sessionBackend({ sessionId: native.id });
+    assert.equal(before.remote, true); assert.equal(before.hostRuntime, true); assert.equal(before.selectionRequired, true);
+    await assert.rejects(f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan' } }), { code: 'runtime_profile_required' });
+    const selected = await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan', runtimeProfileId: 'p1' } });
+    assert.equal(selected.hostRuntime, true); assert.equal(selected.selectionRequired, false); assert.equal(selected.workspace.profileId, 'p1'); assert.equal(selected.backend.type, 'claude');
+    assert.equal(selected.binding.runtimeMode, 'host'); assert.equal(selected.binding.workspaceId, created.workspace.id); assert.equal(selected.binding.profileId, 'p1');
+    assert.equal(selected.binding.remoteExecution, undefined);
+    await assert.rejects(f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'plan', runtimeProfileId: 'p1' } }), { code: 'binding_conflict' });
+    await assert.rejects(f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'claude', permission: 'plan', runtimeProfileId: 'missing' } }), { code: 'profile_not_found' });
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+});
+
+test('a Host Runtime Session starts with Host MCP tools, a remote scratch cwd and no durable owner', async () => {
+  const f = await fixture({ sshFactory: () => ({ run: async () => ({ ok: true }), shutdown() {} }), ownerSleep: { enabled: true, autoAgents: ['codex'], minPromptedTurns: 0, idleMs: 0, detachedIdleMs: 0, sweepIntervalMs: 0, hibernateSpacingMs: 0, verifyPerSweepPerHost: 0 } });
+  const target = await local();
+  try {
+    const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    const workspace = f.root.workspaceRegistry.get(created.workspaceId);
+    const native = await createNativeSession(f.root, 'host-runtime-start', { workspace, meta: { cwd: target } });
+    f.root.provide('tools', { getAll: () => [], execute: async () => ({ results: [] }) });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } });
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    assert.equal(started.ok, true); assert.equal(started.session.runtimeMode, 'host');
+    assert.equal(f.calls.create, 1);
+    const options = f.control.created[0];
+    const localTarget = await realpath(target);
+    assert.equal(options.runtimeMode, 'host'); assert.equal(options.profileId, 'p1'); assert.equal(options.cwd, localTarget); assert.equal(options.configuredRemotePath, localTarget);
+    assert.equal(options.remotePath, '~/.local/share/dsh-remote-acp/v1/host-runtime/' + native.id);
+    assert.equal(options.dshSessionId, native.id); assert.equal(options.agent, 'codex');
+    assert.equal(options.hostMcp.dshSessionId, native.id); assert.equal(typeof options.hostMcp.createHostMcp, 'function');
+    assert.equal(typeof options.hostMcp.bridge.listTools, 'function'); assert.match(options.hostInstruction, /dsh.*MCP tools/i);
+    assert.equal(options.systemPrompt, ''); assert.equal(options.additionalDirectories.length, 0); assert.equal(options.mcpServers.length, 0);
+    const record = f.runtime.store.get(started.session.id);
+    assert.equal(record.runtimeMode, 'host'); assert.equal(record.remoteExecution, undefined); assert.equal(record.dshSessionId, native.id);
+    const swept = await f.host.ownerGovernor.sweep();
+    assert.equal(swept.hibernated.includes(started.session.id), false, 'the durable owner sleep policy never hibernates a Host Runtime Session');
+    assert.equal(f.runtime.get(started.session.id)?.alive, true, 'the Session remains running for a later message');
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+});
+
+test('Host Runtime control requests carry its local workspace and acpContinue only continues a Host Session', async () => {
+  const f = await fixture({ sshFactory: () => ({ run: async () => ({ ok: true }), shutdown() {} }) });
+  const target = await local();
+  try {
+    const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    const workspace = f.root.workspaceRegistry.get(created.workspaceId);
+    const native = await createNativeSession(f.root, 'host-runtime-control', { workspace, meta: { cwd: target } });
+    f.root.provide('tools', { getAll: () => [], execute: async () => ({ results: [] }) });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } });
+    const localTarget = await realpath(target);
+    const options = await f.host.api.acpSessionOptions({ sessionId: native.id });
+    assert.equal(options.ok, true);
+    const control = f.control.options.at(-1);
+    assert.equal(control.runtimeMode, 'host'); assert.equal(control.profileId, 'p1'); assert.equal(control.workspaceId, created.workspace.id);
+    assert.equal(control.dshSessionId, native.id); assert.equal(control.configuredRemotePath, localTarget); assert.equal(control.cwd, localTarget);
+    assert.equal(control.remotePath, '~', 'control requests use the Runtime host root, not a scratch directory');
+    await assert.rejects(f.host.api.acpContinue({ id: 'x' }), { code: 'session_required' });
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    const continued = await f.host.api.acpContinue({ id: started.session.id, dshSessionId: native.id });
+    assert.equal(continued.ok, true); assert.equal(continued.continued, false, 'nothing is queued when no turn was interrupted');
+    const remote = await createNativeSession(f.root, 'remote-control', { workspace: f.shell, meta: { cwd: f.mirror } });
+    await f.host.api.selectSessionBackend({ sessionId: remote.id, backend: { type: 'claude', permission: 'plan' } });
+    const remoteStarted = await f.host.api.acpStart({ dshSessionId: remote.id });
+    await assert.rejects(f.host.api.acpContinue({ id: remoteStarted.session.id, dshSessionId: remote.id }), { code: 'not_host_runtime' });
+    const bare = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    const bareSession = await createNativeSession(f.root, 'host-runtime-bare', { workspace: f.root.workspaceRegistry.get(bare.workspaceId), meta: { cwd: target } });
+    await f.host.api.deleteProfile({ id: 'p1' });
+    await assert.rejects(f.host.api.acpSessionOptions({ sessionId: bareSession.id, agent: 'codex' }), { code: 'runtime_profile_required' });
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+});
+
+test('deleting a Host Runtime workspace releases its live remote Runtime and keeps history', async () => {
+  const f = await fixture({ sshFactory: () => ({ run: async () => ({ ok: true }), shutdown() {} }) });
+  const target = await local();
+  try {
+    const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
+    const workspace = f.root.workspaceRegistry.get(created.workspaceId);
+    const native = await createNativeSession(f.root, 'host-runtime-delete', { workspace, meta: { cwd: target } });
+    f.root.provide('tools', { getAll: () => [], execute: async () => ({ results: [] }) });
+    await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } });
+    const started = await f.host.api.acpStart({ dshSessionId: native.id });
+    const removed = await f.host.api.deleteWorkspace({ id: created.workspace.id });
+    assert.equal(removed.ok, true);
+    assert.equal(f.runtime.get(started.session.id), undefined, 'the live remote owner is let go');
+    assert.equal(f.saved.get(started.session.id).status, 'closed', 'the remote Runtime is closed with its history kept');
+    assert.equal(f.raw.workspacesV3.some(w => w.id === created.workspace.id), false, 'the Host Runtime workspace is no longer registered');
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+});
+
+test('a Host Runtime workspace creation that fails after making its DSH workspace cleans up what it made', async () => {
+  const f = await fixture();
+  const target = await local();
+  try {
+    const insert = f.root.workspaceRegistry.insertBefore;
+    f.root.workspaceRegistry.insertBefore = async () => { throw new Error('insert failed'); };
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: target }), /insert failed/);
+    f.root.workspaceRegistry.insertBefore = insert;
+    assert.equal(f.raw.workspacesV3.some(w => w.mode === 'host-runtime'), false, 'nothing is registered');
+    assert.equal((await f.root.workspaceRegistry.findByMainDirectory(target)).length, 0, 'the DSH workspaces created for the attempt are removed');
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
 });
 }

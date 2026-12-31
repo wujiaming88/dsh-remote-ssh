@@ -1174,6 +1174,12 @@ test('buildRemoteAcpLaunchSpec validates the profile and emits a quoted remote c
   for (const [patch, expected] of errors) assert.throws(() => buildRemoteAcpLaunchSpec({ profile, agent: 'claude', ...patch }), code(expected), JSON.stringify(patch));
   assert.equal(buildRemoteAcpLaunchSpec({ profile }).action, 'start');
   assert.equal(buildRemoteAcpLaunchSpec({ profile, agent: 'CLAUDE' }).payload.agent, 'claude');
+  const hostMcp = buildRemoteAcpLaunchSpec({ profile, agent: 'claude', hostMcp: true });
+  assert.equal(hostMcp.payload.hostMcp, true);
+  assert.equal(buildRemoteAcpLaunchSpec({ profile, agent: 'claude' }).payload.hostMcp, undefined, 'durable mode never gets the Host Runtime watchdog');
+  assert.match(hostMcp.bootstrapSource, /DSH_HOST_RUNTIME_WATCH/);
+  assert.match(hostMcp.bootstrapSource, /process\.stdin\.on\("end", stop\)/);
+  assert.match(hostMcp.bootstrapSource, /signalAll\("SIGKILL"\)/);
 });
 
 test('remoteAcpPreparationPlan describes what preparation does for adapter and server agents', () => {
@@ -1289,7 +1295,7 @@ const serverSpec = patch => bootstrapSpec({ agent: 'traecli', packages: {}, adap
 const cliFile = { contents: '#!/bin/sh\nexit 0\n', mode: 0o755 };
 const ADAPTER_LAYOUT = 'userMessage.priority =\n  steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);\nexport const x = { steering: {\n    supported: true,\n  } };\n';
 
-async function runBootstrap(t, spec, { env, versions = { node: '22.1.0' }, childProcess = {}, files = {}, executables = [] } = {}) {
+async function runBootstrap(t, spec, { env, versions = { node: '22.1.0' }, childProcess = {}, files = {}, executables = [], pid = 4242, procFiles = null } = {}) {
   const dir = tempDir(t, 'acp-bootstrap-');
   const root = join(dir, 'runtime'), bin = join(dir, 'bin'), work = join(dir, 'work'), home = join(dir, 'home');
   for (const directory of [root, bin, work, home, join(root, 'node_modules', '@agentclientprotocol', 'sdk'), join(root, 'node_modules', 'acp-test-adapter', 'dist', 'v1')]) mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -1309,7 +1315,8 @@ async function runBootstrap(t, spec, { env, versions = { node: '22.1.0' }, child
   const settle = () => { if (!settled) { settled = true; setImmediate(done.resolve); } };
   const writes = { stdout: [], stderr: [], listeners: {} };
   const proc = new EventEmitter();
-  Object.assign(proc, { versions, env: { PATH: bin, ...env }, pid: 4242, execPath: process.execPath, chdir() { writes.chdir = true; } });
+  Object.assign(proc, { versions, env: { PATH: bin, ...env }, pid, execPath: process.execPath, chdir() { writes.chdir = true; }, stdin: new PassThrough(),
+    exit(code) { writes.exitCode = code; } });
   Object.defineProperty(proc, 'argv', { writable: true, value: [process.execPath, Buffer.from(JSON.stringify({ ...spec, agentPath: spec.agentPath === '/CLI' ? join(dir, 'CLI') : spec.agentPath, remotePath: spec.remotePath === 'WORK' ? work : spec.remotePath.startsWith('/') ? spec.remotePath : join(dir, spec.remotePath), runtimeDir: spec.runtimeDir.replace('ROOT', root) })).toString('base64')] });
   Object.defineProperty(proc, 'exitCode', { get: () => writes.exitCode, set: value => { writes.exitCode = value; settle(); } });
   proc.stdout = { write: line => { writes.stdout.push(String(line)); settle(); return true; } };
@@ -1317,7 +1324,12 @@ async function runBootstrap(t, spec, { env, versions = { node: '22.1.0' }, child
   proc.on = (event, listener) => { (writes.listeners[event] ||= []).push(listener); return proc; };
   const spawns = [];
   const child = Object.assign(new EventEmitter(), { killed: [], kill: signal => { child.killed.push(signal); return true; } });
-  const sandboxRequire = name => name === 'node:child_process' ? {
+  const sandboxFs = Object.create(nodeRequire('node:fs'));
+  if (procFiles) {
+    sandboxFs.readdirSync = path => path === '/proc' ? Object.keys(procFiles) : nodeRequire('node:fs').readdirSync(path);
+    sandboxFs.readFileSync = (path, ...rest) => path.startsWith('/proc/') ? procFiles[path.slice(6, path.indexOf('/', 6))]?.[path.endsWith('/environ') ? 'environ' : 'stat'] : nodeRequire('node:fs').readFileSync(path, ...rest);
+  }
+  const sandboxRequire = name => name === 'node:fs' ? sandboxFs : name === 'node:child_process' ? {
     spawnSync: (command, args, options) => { spawns.push({ command, args, options }); return childProcess.spawnSync ? childProcess.spawnSync(command, args, options) : { status: 0 }; },
     spawn: (command, args, options) => { spawns.push({ command, args, options }); childProcess.onSpawn?.(child); settle(); return child; },
   } : name === 'node:os' ? { ...nodeRequire('node:os'), homedir: () => home } : nodeRequire(name);
@@ -1347,6 +1359,36 @@ test('remote bootstrap probes a prepared runtime and reports its versions', asyn
   assert.equal(f.adapterLoaded(), false, 'a probe never starts the adapter');
   assert.equal(f.spawns.length, 0);
   assert.equal(f.writes.stdout.length, 1);
+});
+
+test('Host Runtime bootstrap keeps loopback off the proxy and stops its adapter when its channel closes', async t => {
+  const f = await runBootstrap(t, bootstrapSpec({ agentPath: '/CLI', action: 'start', hostMcp: true }), { env: { NO_PROXY: 'corp.invalid', http_proxy: 'http://proxy.invalid' }, files: { CLI: cliFile }, pid: 4_000_000_000 });
+  assert.equal(f.writes.exitCode, undefined);
+  assert.equal(f.adapterLoaded(), true, 'the adapter is started as usual');
+  assert.match(f.proc.env.NO_PROXY, /corp\.invalid/);
+  for (const host of ['127.0.0.1', 'localhost', '::1']) assert.match(f.proc.env.NO_PROXY, new RegExp(host.replace(/\./g, '\\.')));
+  assert.match(f.proc.env.no_proxy, /127\.0\.0\.1/, 'both spellings are set');
+  assert.match(f.proc.env.DSH_HOST_RUNTIME_WATCH, /^host-runtime:4000000000:\d+$/);
+  f.proc.stdin.emit('end');
+  await delay(1000);
+  assert.equal(f.writes.exitCode, 1, 'the watchdog exits the remote bootstrap after its grace period');
+});
+
+test('Host Runtime watchdog stops the adapter and its marked descendants, reading Linux process state', async t => {
+  const procFiles = {
+    'self': { stat: '', environ: '' },
+    '4000000001': { stat: '4000000001 (node) S 4000000000 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0', environ: 'PATH=/bin\0OTHER=1\0' },
+    '4000000002': { stat: '4000000002 (sh) S 4000000001 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0', environ: 'DSH_HOST_RUNTIME_WATCH=other\0' },
+    '4000000003': { stat: '4000000003 (zombie) Z 1 1 1 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0', environ: '' },
+  };
+  const f = await runBootstrap(t, bootstrapSpec({ agentPath: '/CLI', action: 'start', hostMcp: true }), { files: { CLI: cliFile }, pid: 4_000_000_000, procFiles });
+  assert.equal(f.adapterLoaded(), true);
+  const killed = [];
+  f.proc.kill = (pid, signal) => { killed.push([pid, signal]); return true; };
+  f.proc.stdin.emit('end');
+  await delay(1100);
+  assert.deepEqual(killed, [[4000000001, 'SIGTERM'], [4000000002, 'SIGTERM'], [4000000001, 'SIGKILL'], [4000000002, 'SIGKILL']], 'the child tree is stopped gracefully, then forcefully');
+  assert.equal(f.writes.exitCode, 1);
 });
 
 test('remote bootstrap refuses an unprepared or mismatched runtime with prepare-required codes', async t => {

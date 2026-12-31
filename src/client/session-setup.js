@@ -32,6 +32,9 @@ export const messages = {
     'session.setup.systemPromptOverride': '覆盖默认（override）',
     'session.setup.additionalDirectoriesField': '额外工作目录',
     'session.setup.mcpField': 'MCP servers（JSON）',
+    'session.setup.runtimeHostField': '远端 Runtime 主机',
+    'session.setup.runtimeHostHint': '选择运行 Claude Code / Codex 的远端主机；工具仍在本机 DSH 执行。',
+    'session.setup.runtimeHostRequired': '请选择远端 Runtime 主机。',
     'session.setup.mcpPlaceholder': '[{"name":"example","type":"stdio","command":"/usr/bin/foo","args":[],"env":[]}]',
     'session.setup.mcpHint': '以 JSON 数组配置 MCP servers；stdio 的 command 需为绝对路径。敏感 env/headers 会保存到本地配置。',
     'session.setup.mcpV1Hint': '该 Agent 的 ACP v1 仅支持 HTTP MCP servers。',
@@ -126,6 +129,9 @@ export const messages = {
     'session.setup.systemPromptOverride': 'Override default',
     'session.setup.additionalDirectoriesField': 'Additional directories',
     'session.setup.mcpField': 'MCP servers (JSON)',
+    'session.setup.runtimeHostField': 'Remote runtime host',
+    'session.setup.runtimeHostHint': 'Choose the remote host running Claude Code / Codex; tools still run on the local DSH host.',
+    'session.setup.runtimeHostRequired': 'Choose a remote runtime host.',
     'session.setup.mcpPlaceholder': '[{"name":"example","type":"stdio","command":"/usr/bin/foo","args":[],"env":[]}]',
     'session.setup.mcpHint': 'Configure MCP servers as a JSON array; a stdio command must be absolute. Sensitive env/headers are saved to the local config.',
     'session.setup.mcpV1Hint': 'This Agent\'s ACP v1 supports HTTP MCP servers only.',
@@ -285,7 +291,9 @@ const EMPTY_AGENT_STATUS = { open: false, loading: false, result: null, error: n
 export function SessionSetup({ backend, onSelected }) {
   const t = useT();
   const [form, setForm] = React.useState({ type: '', permission: '', confirmBypass: false, model: '', reasoningEffort: '', systemPrompt: '',
-    modeId: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '' });
+    modeId: '', systemPromptMode: 'append', additionalDirectoriesText: '', mcpServersText: '', resumeSessionId: '', runtimeProfileId: '' });
+  const [runtimeProfiles, setRuntimeProfiles] = React.useState([]);
+  const [runtimeProfilesError, setRuntimeProfilesError] = React.useState('');
   const [preview, setPreview] = React.useState(EMPTY_PREVIEW);
   const [remote, setRemote] = React.useState(EMPTY_REMOTE);
   const [agentStatus, setAgentStatus] = React.useState(EMPTY_AGENT_STATUS);
@@ -305,11 +313,24 @@ export function SessionSetup({ backend, onSelected }) {
     return () => selection.dispose();
   }, [backend.sessionId]);
   React.useEffect(() => {
+    if (!backend.hostRuntime) return;
+    let alive = true;
+    Promise.all([api('listProfiles'), api('getHostPreferences')]).then(([profiles, preferences]) => {
+      if (!alive) return;
+      if (!profiles?.ok) { setRuntimeProfilesError(formatError(profiles)); return; }
+      const list = Array.isArray(profiles.profiles) ? profiles.profiles : [];
+      setRuntimeProfiles(list);
+      const preferred = preferences?.ok && preferences.hostRuntime?.defaultProfileId;
+      setForm(current => current.runtimeProfileId || !list.length ? current : { ...current, runtimeProfileId: list.some(profile => profile.id === preferred) ? preferred : list[0].id });
+    }).catch(error => { if (alive) setRuntimeProfilesError(formatError(error)); });
+    return () => { alive = false; };
+  }, [backend.sessionId, backend.hostRuntime]);
+  React.useEffect(() => {
     if (!form.type) { setPreview(EMPTY_PREVIEW); return; }
     const type = form.type;
     let alive = true;
     setPreview(current => ({ ...current, loading: true }));
-    api('acpSessionOptions', { sessionId: backend.sessionId, agent: type }).then(result => {
+    api('acpSessionOptions', { sessionId: backend.sessionId, agent: type, ...(backend.hostRuntime && form.runtimeProfileId ? { runtimeProfileId: form.runtimeProfileId } : {}) }).then(result => {
       if (!alive) return;
       if (!result?.ok) { setPreview({ ...EMPTY_PREVIEW, reason: 'unavailable' }); return; }
       if (result.supported === false) {
@@ -322,7 +343,7 @@ export function SessionSetup({ backend, onSelected }) {
         reasoningEffort: current.reasoningEffort || choices.reasoning?.currentValue || '' });
     }).catch(() => { if (alive) setPreview({ ...EMPTY_PREVIEW, reason: 'unavailable' }); });
     return () => { alive = false; };
-  }, [form.type, backend.sessionId]);
+  }, [form.type, form.runtimeProfileId, backend.sessionId, backend.hostRuntime]);
   React.useEffect(() => {
     if (!advancedOpen || !remote.open || !form.type) return;
     const token = ++remoteToken.current;
@@ -373,7 +394,7 @@ export function SessionSetup({ backend, onSelected }) {
   const clearError = () => { setError(''); setStatus(current => ({ ...current, error: null })); };
   const change = (key, value) => {
     if (key === 'type') {
-      setForm(current => ({ ...current, ...sessionFormForAgent(value), systemPrompt: current.systemPrompt }));
+      setForm(current => ({ ...current, ...sessionFormForAgent(value), systemPrompt: current.systemPrompt, runtimeProfileId: current.runtimeProfileId }));
       setPreview(EMPTY_PREVIEW);
       remoteToken.current++;
       setRemote(EMPTY_REMOTE);
@@ -436,6 +457,7 @@ export function SessionSetup({ backend, onSelected }) {
   function submit(event) {
     event.preventDefault();
     if (disabled || confirmation) return;
+    if (backend.hostRuntime && !form.runtimeProfileId) { setError(t('session.setup.runtimeHostRequired')); return; }
     const payload = sessionBackendPayload(backend.sessionId, form);
     if (payload.error) {
       const keys = { bypassConfirm: 'session.setup.riskAcknowledge', overridePrompt: 'session.setup.overridePrompt',
@@ -614,6 +636,11 @@ export function SessionSetup({ backend, onSelected }) {
           h(NativeIcon, { name: 'folder', size: 16 }),
           h('span', { className: 'rssh-session-setup-workspace-path', dir: 'ltr' }, backend.workspace.remotePath)),
         h('div', { className: 'rssh-session-setup-chips' },
+          backend.hostRuntime ? h('div', { className: 'rssh-session-setup-field' },
+            h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.runtimeHostField')),
+            h(Select, { label: t('session.setup.runtimeHostField'), value: form.runtimeProfileId, disabled: disabled || !runtimeProfiles.length, align: 'start',
+              options: runtimeProfiles.map(profile => ({ id: profile.id, label: profile.name || `${profile.user}@${profile.host}` })), onChange: value => change('runtimeProfileId', value) }),
+            runtimeProfilesError ? h('span', { className: 'rssh-session-setup-note', role: 'alert' }, runtimeProfilesError) : h('span', { className: 'rssh-session-setup-note' }, t('session.setup.runtimeHostHint'))) : null,
           h('div', { className: 'rssh-session-setup-field' },
             h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.agentField')),
             h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start',
@@ -639,7 +666,7 @@ export function SessionSetup({ backend, onSelected }) {
         h('div', { className: 'rssh-session-setup-actions' },
           form.type && selectionSummary ? h('span', { className: 'rssh-session-setup-summary', title: selectionSummary }, selectionSummary) : null,
           h(ui.Button, { type: 'submit', variant: 'primary', loading: status.busy,
-            disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass }, t('session.setup.start')))),
+            disabled: disabled || !form.type || invalidPermission || form.permission === 'bypass' && !form.confirmBypass || (backend.hostRuntime && !form.runtimeProfileId) }, t('session.setup.start')))),
       h(ui.Modal, { open: advancedOpen, onClose: () => setAdvancedOpen(false),
         className: 'rssh-session-setup-advancedDialog',
         title: t('session.setup.advanced'), description: t('session.setup.advancedHint'), closeLabel: t('rssh.flow.close'),

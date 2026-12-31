@@ -163,7 +163,7 @@ export function apply(ctx) {
   // composed directory picker: creating an SSH workspace there would mutate the registry even on Cancel.
   for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']) {
     slots.inject(name, () => slots.register({ name, priority: -100, locale: NAMESPACE,
-      inject: () => ({ onBackendChanged: changed }) }, guarded(RemoteWorkspaceFlow)));
+      inject: () => ({ onBackendChanged: changed, openWorkspace: id => ctx.uiWorkspace.openWorkspace(id) }) }, guarded(RemoteWorkspaceFlow)));
   }
   ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/files', kind: 'remote-files',
     title: () => locale.t('agents.filesTitle'), keepMounted: true }));

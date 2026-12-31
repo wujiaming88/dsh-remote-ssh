@@ -80,7 +80,8 @@ export function ConversationBar({ title, sessionId, active, backend, clients, us
   const statusEntry = useRemoteSessionStatuses(snapshot => snapshot.byId[sessionId]) || null;
   const updatedAt = useSessions(value => value.byId[sessionId]?.updatedAt) || 0;
   const metrics = useHostMetrics({ sessionId, active: !!(active && backend), timing });
-  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal, onFiles, newSession, timing, renderFactorySlot, openMenu, panelOpen, onTogglePanel });
+  const hostRuntime = backend?.hostRuntime === true;
+  return h(ConversationHeader, { title, sessionId, statusEntry, snapshot, updatedAt, metrics, onTerminal: hostRuntime ? undefined : onTerminal, onFiles: hostRuntime ? undefined : onFiles, newSession, timing, renderFactorySlot, openMenu, panelOpen, onTogglePanel });
 }
 
 /** One thing reported about the Session: its icon, its value, the details on hover, and its name for what cannot see the icon. */
@@ -209,7 +210,7 @@ export function ConversationHeader({ title, sessionId, statusEntry, snapshot, up
           try { await onTerminal(sessionId, message => setTerminalFailure(String(message || ''))); }
           finally { setOpeningTerminal(false); }
         } }, h(NativeIcon, { name: 'terminal', size: 15 })) : null,
-      h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.files'), title: t('header.files'), onClick: onFiles }, h(NativeIcon, { name: 'folder-open', size: 15 })),
+      onFiles ? h(ui.Button, { size: 'sm', variant: 'ghost', className: 'rssh-header-control', 'aria-label': t('header.files'), title: t('header.files'), onClick: onFiles }, h(NativeIcon, { name: 'folder-open', size: 15 })) : null,
       newSession,
       menuControl));
 }

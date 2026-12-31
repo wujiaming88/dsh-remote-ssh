@@ -541,6 +541,12 @@ function ConnectedChatPane({ backend, client, openRemoteFile, preferences, busyE
             'aria-label':value.text + ' · ' + t('acp.suggestionFill'),
             onClick:()=>{input(value.text);backToEditor();}},
             h('span', {className:'rssh-suggestion-text'}, value.text))))) : null,
+      state.binding?.interruptedTurn && state.binding.id ? h('div', {className:'rssh-connection-bar','data-tone':'warning','data-kind':'interrupted',role:'status'},
+        h('div',{className:'rssh-connection-body'},
+          h('p',{className:'rssh-connection-title'},t('flow.interruptedTitle')),
+          h('p',{className:'rssh-connection-detail'},t(state.binding.interruptedTurn.unsafe?'flow.interruptedUnsafe':'flow.interruptedDetail'))),
+        h(ui.Button,{variant:'primary',size:'sm',disabled:inputUnavailable||state.connecting,
+          onClick:async()=>{setError('');try{const result=await api('acpContinue',{id:state.binding.id,dshSessionId:sid});if(!result?.ok)throw result;client.connect?.();}catch(failure){setError(formatError(failure));}}},t('flow.continueInterrupted'))) : null,
       h(ConnectionStatusBar,{presentation:connection,onRetry:mode=>client.connect(mode),busy:state.connecting,
         // A successful retry unmounts the bar; hand focus back to the editor
         // rather than letting it fall to <body>.
