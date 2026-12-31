@@ -65,6 +65,36 @@ test('Host tool discovery snapshots the tool list and keeps annotations', async 
   assert.equal((await f.bridge.callTool({ name: 'new_tool', arguments: {} })).isError, true);
 });
 
+test('a PTC-root Agent exposes its registered tools and executes them through the injected batch pipeline', async () => {
+  const calls = [];
+  const liveAgent = { session: { append() {} } };
+  const definitions = [definition('read'), definition('write'), definition('bash'), definition('run_code')];
+  const tools = {
+    getAll: scope => scope === undefined ? definitions : [definition('run_code')],
+    getRegistration: (name, scope) => scope === liveAgent ? definitions.find(def => def.name === name) : undefined,
+    execute: async () => { throw new Error('the PTC root refuses direct tool calls'); }
+  };
+  const bridge = createHostToolBridge({ tools, resolveAgent: async () => ({ agent: liveAgent }), dshSessionId: 'dsh-session', agent: 'claude',
+    executeBatch: async input => { calls.push(input); return { results: [{ callId: input.calls[0].id, result: { content: [{ type: 'text', text: 'via-pipeline' }], isError: false } }] }; } });
+  assert.deepEqual((await bridge.listTools()).map(tool => tool.name), ['read', 'write', 'bash'], 'the PTC root lists run_code only; the Host exposes its registrations');
+  assert.deepEqual(await bridge.callTool({ name: 'read', arguments: { path: 'x' }, permission: 'plan' }), { content: [{ type: 'text', text: 'via-pipeline' }], isError: false });
+  assert.equal(calls.length, 1); assert.equal(calls[0].calls[0].name, 'read'); assert.equal(calls[0].agent, liveAgent);
+});
+
+test('a PTC-root Agent lists the registrations visible to its scope', async () => {
+  const liveAgent = { session: { append() {} } };
+  const read = definition('read'), write = definition('write');
+  const tools = {
+    visible: scope => { assert.equal(scope, liveAgent); return new Map([['read', read], ['write', write]]); },
+    getAll: () => { throw new Error('the root listing must not be used'); },
+    execute: async () => { throw new Error('the PTC root refuses direct tool calls'); }
+  };
+  const bridge = createHostToolBridge({ tools, resolveAgent: async () => ({ agent: liveAgent }), dshSessionId: 'dsh-session', agent: 'claude',
+    executeBatch: async input => ({ results: [{ callId: input.calls[0].id, result: { content: [{ type: 'text', text: 'visible' }], isError: false } }] }) });
+  assert.deepEqual((await bridge.listTools()).map(tool => tool.name), ['read', 'write']);
+  assert.deepEqual(await bridge.callTool({ name: 'write', arguments: {}, permission: 'acceptEdits' }), { content: [{ type: 'text', text: 'visible' }], isError: false });
+});
+
 test('Host tool calls execute in the DSH Agent scope, enforce the current mode and map results', async () => {
   let executeResult = null; let executed; const abort = new AbortController();
   const f = fixture({ definitions: [definition('read'), definition('write'), definition('bash'), definition('mcp__other__read', { annotations: { readOnlyHint: true } })],

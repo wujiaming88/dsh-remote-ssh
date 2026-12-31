@@ -130,6 +130,66 @@ async function runResume(agent) {
   }
 }
 
+async function runPtcRoot(agent) {
+  const dir = mkdtempSync(join(tmpdir(), 'host-runtime-ptc-'));
+  let w, disposeRoot;
+  try {
+    w = await world(dir);
+    const created = await w.host.api.createHostRuntimeWorkspace({ path: dir });
+    const session = await w.root.sessionController.commands.create({ workspaceId: created.workspaceId });
+    const found = await w.root.sessionController.resolveAgent(session.sessionId);
+    assert.ok(found.agent, 'the native DSH Agent exists');
+    // Reproduce the profile's default PTC preset: its model-visible root lists
+    // only run_code, while the Host tools are the registrations the root binds.
+    const runCode = { name: 'run_code', description: 'program entry', parameters: { type: 'object', properties: { code: { type: 'string' } } } };
+    disposeRoot = found.agent.ctx.tools.setRoot({ register: () => () => {}, include: () => () => {},
+      get: name => name === 'run_code' ? runCode : undefined, getAll: () => [runCode] });
+    const selected = await w.host.api.selectSessionBackend({ sessionId: session.sessionId, backend: { type: agent, permission: 'acceptEdits', runtimeProfileId: w.profile.id } });
+    assert.equal(selected.hostRuntime, true);
+    const started = await w.host.api.acpStart({ dshSessionId: session.sessionId });
+    assert.equal(started.session.status, 'ready');
+    const id = started.session.id;
+    const file = join(dir, 'from-ptc.txt');
+    const text = 'Use the dsh MCP server tool named write to write the file ' + file + ' with exactly the content PTC_ROOT_OK (no trailing newline). Then use the dsh MCP server tool named read to read that same file. Reply with exactly the text you read, and nothing else.';
+    const receipt = await w.host.api.acpQueue({ id, dshSessionId: session.sessionId, text, requestId: 'real-runtime-ptc', references: [] }, () => true);
+    const events = await until(async () => { const page = await w.host.api.acpEvents({ id, dshSessionId: session.sessionId, tail: true, limit: 400 }); return (page.events || []).some(event => event.type === 'stop' && event.turnId === receipt.turnId) ? page.events : null; }, 'the remote turn with a PTC tool root to end');
+    assert.equal(existsSync(file), true, 'the Host write tool created the local file while the DSH root is PTC');
+    assert.equal(readFileSync(file, 'utf8'), 'PTC_ROOT_OK');
+    assert.ok(events.some(event => event.type === 'tool_call' && (event.name === 'mcp__dsh__write' || event.title === 'dsh: write' || event.name === 'write')), 'the remote Agent called the Host write tool');
+    assert.ok(events.filter(event => event.type === 'text').map(event => event.text).join('').includes('PTC_ROOT_OK'), 'the remote Agent read the Host file');
+    await w.host.api.acpClose({ id, dshSessionId: session.sessionId, confirm: true });
+  } finally {
+    try { disposeRoot?.(); } catch {}
+    if (w) { try { await w.host.dispose(); } catch {} try { await w.root.fiber.dispose(); } catch {} }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function runLocalCwd(agent) {
+  const dir = mkdtempSync(join(tmpdir(), 'host-runtime-cwd-'));
+  let w;
+  try {
+    w = await world(dir);
+    const created = await w.host.api.createHostRuntimeWorkspace({ path: dir });
+    const session = await w.root.sessionController.commands.create({ workspaceId: created.workspaceId });
+    const selected = await w.host.api.selectSessionBackend({ sessionId: session.sessionId, backend: { type: agent, permission: 'acceptEdits', runtimeProfileId: w.profile.id } });
+    assert.equal(selected.hostRuntime, true);
+    const started = await w.host.api.acpStart({ dshSessionId: session.sessionId });
+    assert.equal(started.session.status, 'ready');
+    const id = started.session.id;
+    const text = 'Use the dsh MCP server tool named write to write the file cwd-check.txt (a relative path; do not add any directory prefix) with exactly the content CWD_OK (no trailing newline). Then use the dsh MCP server tool named read to read cwd-check.txt. Reply with exactly the text you read, and nothing else.';
+    const receipt = await w.host.api.acpQueue({ id, dshSessionId: session.sessionId, text, requestId: 'real-runtime-cwd', references: [] }, () => true);
+    const events = await until(async () => { const page = await w.host.api.acpEvents({ id, dshSessionId: session.sessionId, tail: true, limit: 400 }); return (page.events || []).some(event => event.type === 'stop' && event.turnId === receipt.turnId) ? page.events : null; }, 'the remote turn with a relative Host tool path to end');
+    assert.equal(readFileSync(join(dir, 'cwd-check.txt'), 'utf8'), 'CWD_OK', 'a relative Host tool path resolves in the selected local directory');
+    const said = events.filter(event => event.type === 'text').map(event => event.text).join('');
+    assert.ok(said.includes('CWD_OK'), 'the remote Agent read the local file back');
+    await w.host.api.acpClose({ id, dshSessionId: session.sessionId, confirm: true });
+  } finally {
+    if (w) { try { await w.host.dispose(); } catch {} try { await w.root.fiber.dispose(); } catch {} }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function runInterrupted(agent) {
   const dir = mkdtempSync(join(tmpdir(), 'host-runtime-interrupt-'));
   let w, sessionId, id;
@@ -170,5 +230,7 @@ if (!installed) {
 } else if (target) {
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' uses the local DSH write and read tools through MCP over ACP', { timeout: 300000 }, async () => { await runAgent(agent); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' resumes its remote Agent session after a Host restart', { timeout: 300000 }, async () => { await runResume(agent); });
+  for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' uses Host tools when its DSH preset has a PTC tool root', { timeout: 300000 }, async () => { await runPtcRoot(agent); });
+  for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' resolves Host tool relative paths in the selected local directory', { timeout: 300000 }, async () => { await runLocalCwd(agent); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' marks an interrupted turn and auto-continues once after Host recovery', { timeout: 360000 }, async () => { await runInterrupted(agent); });
 }

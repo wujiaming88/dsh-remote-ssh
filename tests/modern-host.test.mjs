@@ -1092,7 +1092,7 @@ test('a Host Runtime Session starts with Host MCP tools, a remote scratch cwd an
     const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
     const workspace = f.root.workspaceRegistry.get(created.workspaceId);
     const native = await createNativeSession(f.root, 'host-runtime-start', { workspace, meta: { cwd: target } });
-    f.root.provide('tools', { getAll: () => [], execute: async () => ({ results: [] }) });
+    f.root.provide('tools', { getAll: () => [], getRegistration: () => undefined, execute: async () => ({ results: [] }) });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     assert.equal(started.ok, true); assert.equal(started.session.runtimeMode, 'host');
@@ -1120,7 +1120,7 @@ test('Host Runtime control requests carry its local workspace and acpContinue on
     const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
     const workspace = f.root.workspaceRegistry.get(created.workspaceId);
     const native = await createNativeSession(f.root, 'host-runtime-control', { workspace, meta: { cwd: target } });
-    f.root.provide('tools', { getAll: () => [], execute: async () => ({ results: [] }) });
+    f.root.provide('tools', { getAll: () => [], getRegistration: () => undefined, execute: async () => ({ results: [] }) });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } });
     const localTarget = await realpath(target);
     const options = await f.host.api.acpSessionOptions({ sessionId: native.id });
@@ -1151,7 +1151,7 @@ test('deleting a Host Runtime workspace releases its live remote Runtime and kee
     const created = await f.host.api.createHostRuntimeWorkspace({ path: target });
     const workspace = f.root.workspaceRegistry.get(created.workspaceId);
     const native = await createNativeSession(f.root, 'host-runtime-delete', { workspace, meta: { cwd: target } });
-    f.root.provide('tools', { getAll: () => [], execute: async () => ({ results: [] }) });
+    f.root.provide('tools', { getAll: () => [], getRegistration: () => undefined, execute: async () => ({ results: [] }) });
     await f.host.api.selectSessionBackend({ sessionId: native.id, backend: { type: 'codex', permission: 'acceptEdits', runtimeProfileId: 'p1' } });
     const started = await f.host.api.acpStart({ dshSessionId: native.id });
     const removed = await f.host.api.deleteWorkspace({ id: created.workspace.id });
