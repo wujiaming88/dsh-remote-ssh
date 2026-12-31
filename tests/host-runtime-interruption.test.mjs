@@ -99,11 +99,13 @@ test('Host MCP permission requests are resolved by the Host mode, including Code
   assert.equal(claude.broker.list().length, 0);
   const approvals = [];
   const asking = new AcpSession({ id: 'perm-ask', agent: 'claude', runtimeMode: 'host', sessionId: 'remote', hostMcp: { bridge: { noteApproval: value => approvals.push(value) } } });
+  const askingEvents = []; asking.subscribe(event => askingEvents.push(event));
   asking.permissionMode = 'acceptEdits';
   const askOptions = [{ optionId: 'allow', kind: 'allow_once', name: 'Allow' }, { optionId: 'always', kind: 'allow_always', name: 'Always' }, { optionId: 'reject', kind: 'reject_once', name: 'No' }];
   const waiting = asking.handlePermissionRequest(params({ toolCallId: 'c5', name: 'mcp__dsh__bash', kind: 'execute' }, askOptions), 'r5', new AbortController().signal);
   assert.equal(asking.broker.list().length, 1, 'Claude acceptEdits asks the person for a non-edit Host tool');
   assert.equal(asking.broker.list()[0].tool?.toolCallId, 'c5');
+  assert.equal(askingEvents.find(event => event.type === 'permission' && event.requestId === 'r5')?.hostTool, 'bash', 'the permission event names the local Host tool the card describes');
   assert.equal(asking.broker.respond('r5', 'allow'), true);
   assert.deepEqual(await waiting, { outcome: { outcome: 'selected', optionId: 'allow' } });
   assert.deepEqual(approvals, [{ toolCallId: 'c5', name: 'bash', kind: 'allow_once', mode: 'acceptEdits' }]);

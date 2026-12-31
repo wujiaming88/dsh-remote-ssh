@@ -584,7 +584,7 @@ if (!installed || !uiDeps) {
       assert.match(text(one(approval(), '.rssh-approval-strip')), /^等待审批$/, 'the strip says what waits');
       assert.equal(text(one(approval(), '.rssh-approval-headline')), 'npm test', 'the reason the Agent gave is the headline, once');
       assert.deepEqual(all(approval(), '.ra-acp-loc').map(text), ['package.json'], 'and where it acts');
-      assert.deepEqual(all(approval(), '.rssh-approval-actions button').map(text), ['忽略', '拒绝', '允许一次'], 'the options the Agent offered — the refusal before the grant — and a way to dismiss it');
+      assert.deepEqual(all(approval(), '.rssh-approval-actions button').map(text), ['拒绝', '允许一次'], 'the app\u2019s refusal before the grant; the Agent\u2019s option names are not shown');
       assert.equal(text(asked()), 'Which file should hold the notes?File *Keep the old one提交回答拒绝回答', 'the question stays above, with its fields and both ways to answer');
       assert.equal(buttonNamed(asked(), '提交回答').disabled, true, 'a required field empty: it cannot be answered yet');
       // While one answer is on its way, nothing can be answered twice.
@@ -619,11 +619,12 @@ if (!installed || !uiDeps) {
       assert.deepEqual(all(answered, 'dd').map(text), ['notes.md', '是']);
       assert.equal(one(page.view(), '.rssh-flow-notice'), null, 'and not as a line of the flow besides');
     } finally { await page.unmount(); }
-    // Dismissing a request is an answer too; declining a question is; and a refusal to take either is said.
-    const next = await up(t, { snapshot: agent({ pendingPermissions: [permission], pendingElicitations: [question] }),
+    // Dismissing a request with no answer option is an answer too; declining a question is; and a refusal to take either is said.
+    const dismissable = { ...permission, options: [] };
+    const next = await up(t, { snapshot: agent({ pendingPermissions: [dismissable], pendingElicitations: [question] }),
       answered: { acpPermission: () => refusal('agent_gone', 'The Agent is no longer running'), acpElicitation: args => ({ ok: true, session: agent({ pendingPermissions: [], pendingElicitations: [] }) }) } });
     try {
-      await clickOn(buttonNamed(one(next.view(), '.rssh-approval'), '忽略'));
+      await clickOn(buttonNamed(one(next.view(), '.rssh-approval'), '拒绝'));
       assert.deepEqual(next.the.sent('acpPermission'), [{ id: 'acp-1', dshSessionId: 'dsh-1', requestId: 'p1', cancelled: true }], 'dismissing tells the Agent the request was cancelled');
       await settle();
       assert.equal(text(next.notice()), 'The Agent is no longer running', 'a refusal is said where the answer was given');

@@ -3,8 +3,8 @@
  * .root → .rssh-approval-seat, .card → .rssh-approval-card, .strip, .body, .headline, .command, .actionRow, .actions and the refusal's hover;
  * .detail is the plugin's own grouping of the places and the command (the app's .command is the detail of its card).
  * The values are kept as the source writes them; only the class names are the plugin's. Not copied: the warning tag and its popover
- * (the plugin has no warning to show), the subject row and the remember box (an ACP request offers its own options instead, and the
- * refusal keeps the name the Agent gave it, so the hover of the app's one .reject is given to each refusal by .rssh-approval-reject). */
+ * (the plugin has no warning to show) and the subject row. The remember box is copied for ACP options that offer an allow/reject
+ * that persists; ACP options are shown with the app's own refusal/allow labels rather than the Agent's raw option names. */
 /* The plugin replaces the app's ConversationRoot, so the shared width axis is given the same fallbacks as
  * the plugin's other native-style conversation pieces: 748px content width, 16px side clearance. */
 
@@ -85,8 +85,27 @@
 .rssh-approval-actionRow {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px 16px;
   padding: 14px 16px;
+}
+
+.rssh-approval-remember {
+  flex: 1 1 200px;
+  min-width: 0;
+  align-items: flex-start;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.rssh-approval-remember > :first-child {
+  margin-top: 2px;
+}
+
+.rssh-approval-remember > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .rssh-approval-actions {

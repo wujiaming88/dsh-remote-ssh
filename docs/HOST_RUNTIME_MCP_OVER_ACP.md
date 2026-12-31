@@ -45,9 +45,10 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | 现有 durable 模式回归 | `acp-runtime-*`、`acp-v2-transport`、`durable-runtime-trust` 等定向用例；全量运行中 5 项既有失败已在 `origin/main` 复现 |
 | DSH `ptc` 预设工具根下 Host 工具可见且可执行 | `host-tool-bridge.test.mjs`（PTC-root Agent…）、`host-runtime-real-host.test.mjs`（uses Host tools when its DSH preset has a PTC tool root） |
 | Host 工具相对路径按所选本机目录解析 | `host-runtime-real-host.test.mjs`（resolves Host tool relative paths in the selected local directory） |
+| 审批卡对齐 DSH 原生：等待审批条、拒绝/允许（有持久选项时为允许/允许一次）、记住我的选择、Host 工具标题；不显示忽略与原始详情 | `coverage-client-views-b.test.mjs`（a permission request is the app’s waiting-for-approval card…）、`coverage-client-views-i.test.mjs`、`host-runtime-interruption.test.mjs`（Host MCP permission requests…） |
 | devbox2 真机 Claude Code + Codex：工具调用、Host 重启恢复、中断自动继续、PTC 工具根、本机相对路径、Accept edits 与 Auto 审批/沙箱 | `host-runtime-real-host.test.mjs`（11 个用例一次全通过） |
 
-需求项统计：21/21 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
+需求项统计：22/22 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
 
 ## 0. 结论摘要
 
@@ -288,7 +289,7 @@ Host Provider 复用 DSH 当前会话可见的工具注册表（`ctx.tools` / `c
 
 - 会话头部/标签：显示「远端 Claude Code / Codex」+ 主机名；本机工作区名称不变。
 - 工具行：来源标识「本机 DSH」；复用 DSH 原生工具展示（read/diff/terminal/image/document 等）；运行中进度、失败原因、取消状态；文件链接打开本机 DSH 文件/差异。
-- 权限审批：使用 DSH 原生风格审批卡片；标题明确“远端 Agent 请求在本机执行「工具名」”；展示参数摘要与影响范围；提供允许一次/本会话允许/拒绝；bypass 不出现审批；acceptEdits 下文件编辑不询问，其他工具按对应 Agent 约定询问。
+- 权限审批：使用 DSH 原生审批卡片的结构与文案：等待审批条、标题、参数摘要与影响范围、需要时显示“记住我的选择”，动作只有“拒绝”和“允许”（没有持久选项时为“允许一次”），不显示“忽略”或“原始详情”；Host 工具请求的标题明确“远端 Agent 请求在本机执行「工具名」”。勾选“记住我的选择”后，按钮和键盘 Enter/Escape 使用 Agent 提供的持久选项；未勾选时键盘只使用一次选项或取消请求。bypass 不出现审批；acceptEdits 下文件编辑不询问，其他工具按对应 Agent 约定询问。
 - 权限切换：输入区操作行/设置中可切换当前 Agent 的权限模式；切换后显示新模式的工具行为说明；Host 对后续每次调用按新模式校验；不重新加载/改变工具清单。
 - 错误/停止：Host 离线显示“本机 DSH 已离线，本轮已停止”，输入禁用/只读；恢复后显示“正在恢复远端 Runtime…”并允许继续；普通工具错误（文件不存在、权限拒绝）在工具行显示，Agent 可继续。
 - 文件侧栏/终端：使用 DSH 原生本机功能；插件 ConversationBar 在本模式隐藏远端文件/终端按钮，避免指向错误位置。
