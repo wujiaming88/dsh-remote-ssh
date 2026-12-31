@@ -310,7 +310,7 @@ if (!installed || !uiDeps) {
   const smallFile = name => aFile(name, 'note');
 
   test('typing "/" opens the menu of the Agent\'s commands; it is moved through with the arrow keys, picked with Enter or Tab, dismissed with Escape, or picked with the pointer', async t => {
-    const commands = [{ name: 'init', description: 'Initialize a new project' }, { name: 'compact', description: 'Summarize the conversation so far' }, { name: '/review', description: 'Review the changes' }, { name: 'bare' }];
+    const commands = [{ name: 'init', description: 'Initialize a new project', input: { hint: 'template' } }, { name: 'compact', description: 'Summarize the conversation so far', input: { hint: '[on|off]' } }, { name: '/review', description: 'Review the changes', input: { hint: 'instructions' } }, { name: 'bare' }];
     const page = await up(t, { snapshot: agent({ commands }) });
     try {
       await typeInto(page.editor(), '/'); await settle();
@@ -376,7 +376,7 @@ if (!installed || !uiDeps) {
   });
 
   test('a slash opens after whitespace or punctuation in the middle of a draft, and picking replaces only that token', async t => {
-    const commands = [{ name: 'plan', description: 'Plan the turn' }, { name: 'review', description: 'Review the changes' }];
+    const commands = [{ name: 'plan', description: 'Plan the turn', input: { hint: 'objective' } }, { name: 'review', description: 'Review the changes', input: { hint: 'instructions' } }];
     const page = await up(t, { snapshot: agent({ commands }) });
     try {
       await typeInto(page.editor(), '你好/'); await settle();
@@ -400,6 +400,60 @@ if (!installed || !uiDeps) {
       assert.equal(page.editor().value, '你好，/review  请看', 'the command replaces only the token, and the text after the caret is kept');
       await flushFrames();
       assert.equal(page.editor().selectionStart, '你好，'.length + '/review '.length, 'the caret is just after the picked command, before the text that followed');
+    } finally { await page.unmount(); }
+  });
+
+
+  test('a Codex command that takes no input is picked without a trailing space, and arguments to it are refused before anything is sent', async t => {
+    const commands = [
+      { name: 'plan', description: 'Turn plan mode on.', input: null },
+      { name: 'status', description: 'Show session status.', input: null },
+      { name: 'mcp', description: 'Show MCP server status.', input: { hint: 'status' } },
+      { name: '$tdd', description: 'Test first', input: null },
+    ];
+    const page = await up(t, { backend: session({ backend: { type: 'codex', permission: 'acceptEdits' } }), snapshot: agent({ agent: 'codex', commands }) });
+    try {
+      await typeInto(page.editor(), '/pl'); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.editor().value, '/plan', 'a command that takes no input is picked without a trailing space');
+      assert.equal(panel(), null, 'and the menu stays closed rather than reopening over the chosen command');
+      await typeInto(page.editor(), '/st'); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.editor().value, '/status', 'the rule covers every command advertised without input');
+      // A command with an input hint and a skill that takes prompt text keep the space.
+      await typeInto(page.editor(), '/mc'); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.editor().value, '/mcp ', 'a command with an input hint still gets its trailing space');
+      await typeInto(page.editor(), '/$t'); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.editor().value, '/$tdd ', 'and a skill is still followed by a space, whatever its input field says');
+      // Arguments to a no-input command are refused before the Host or the Agent sees them.
+      const withArguments = '/plan 帮我调研芯片设计制造全流程';
+      await typeInto(page.editor(), withArguments); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.deepEqual(page.the.sent('acpPrompt'), [], 'nothing is sent for a no-input command given arguments');
+      assert.equal(page.said().at(-1), '命令 /plan 不接受参数，请单独发送。', 'the composer says why, in its own words');
+      assert.equal(page.editor().value, withArguments, 'and keeps the draft');
+      // On its own the command is sent as the Agent expects it.
+      await typeInto(page.editor(), '/plan'); await settle();
+      await keyOn(page.editor(), 'Escape'); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.the.sent('acpPrompt').length, 1, 'a no-input command on its own is sent');
+      assert.equal(page.the.sent('acpPrompt')[0].text, '/plan');
+    } finally { await page.unmount(); }
+  });
+
+
+  test('a quoted passage before a no-input command keeps it ordinary text, not a command refusal', async t => {
+    const commands = [{ name: 'plan', description: 'Turn plan mode on.', input: null }];
+    const page = await up(t, { backend: session({ backend: { type: 'codex', permission: 'acceptEdits' } }), snapshot: agent({ agent: 'codex', commands }) });
+    try {
+      page.pool.peek(page.backend).composer.addQuote({ id: 'q1', text: 'quoted passage', summary: 'quoted passage' });
+      await settle();
+      await typeInto(page.editor(), '/plan 帮我调研'); await settle();
+      await keyOn(page.editor(), 'Enter'); await settle();
+      assert.equal(page.the.sent('acpPrompt').length, 1, 'the message is sent because the quotation comes first');
+      assert.equal(page.the.sent('acpPrompt')[0].text, '> quoted passage\n\n/plan 帮我调研', 'and the Agent sees a quotation followed by ordinary text');
     } finally { await page.unmount(); }
   });
 
