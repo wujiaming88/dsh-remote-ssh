@@ -1,5 +1,5 @@
 import {acpNormalizeExit} from './presentation.js';
-const PROCESS_TYPES = new Set(['thought','tool','plan','subagent','terminal_event','compaction']);
+const PROCESS_TYPES = new Set(['thought','tool','subagent','terminal_event','compaction']);
 const processValue = item => item?.type === 'tool' ? item.tool : item?.type === 'subagent' ? item.subagent : item;
 export function transcriptScope(item) {
   const value = processValue(item);
@@ -28,6 +28,7 @@ export function visibleTranscriptItem(item) {
     return !['end_turn', 'completed'].includes(String(item.stopReason));
   }
   if (item.type === 'native_event' && ['title','lifecycle'].includes(item.event?.type)) return false;
+  if (item.type==='plan') return !item.removed && ((Array.isArray(item.entries)&&item.entries.length>0)||!!String(item.content||'').trim());
   return true;
 }
 // Select across the full transcript using authoritative completion, never the
@@ -107,6 +108,24 @@ function carryProcessKeys(entries,previousEntries) {
 export function transcriptEntries(items,{turns={},previousEntries=[],finalResponses}={}) {
   const visible=items.filter(visibleTranscriptItem),entries=[],latestUser=new Map(),latestStart=new Map();
   const responses=responseEntries(visible,turns,finalResponses);
+  // Plans are Turn-level execution artifacts, not process rows. A plan update
+  // never splits the tool run around it and never appears twice: the stack is
+  // emitted once after the Turn's user input (or before its first entry when
+  // there is none), and plan items themselves are transparent to grouping.
+  const plansByScope=new Map(),userScopes=new Set();
+  for(const item of visible){
+    if(item.type==='plan'){
+      const scope=transcriptScope(item);
+      if(!plansByScope.has(scope))plansByScope.set(scope,[]);
+      plansByScope.get(scope).push(item);
+    }else if(item.type==='user')userScopes.add(transcriptScope(item));
+  }
+  const emittedPlans=new Set();
+  const emitPlans=scope=>{
+    if(emittedPlans.has(scope)||!plansByScope.has(scope))return;
+    entries.push({kind:'plans',key:`plans:${scope}`,scope,items:plansByScope.get(scope)});
+    emittedPlans.add(scope);
+  };
   for(const [scope,turn] of Object.entries(turns)){
     const sessionId=JSON.parse(scope)[0];
     if(Number.isFinite(turn.startSeq))latestStart.set(sessionId,Math.max(latestStart.get(sessionId)||0,turn.startSeq));
@@ -118,14 +137,21 @@ export function transcriptEntries(items,{turns={},previousEntries=[],finalRespon
   let pending=null,pendingScoped=false;
   for(let index=0;index<visible.length;index++){
     const item=visible[index],scope=transcriptScope(item);
+    if(item.type==='plan'){
+      if(!userScopes.has(scope))emitPlans(scope);
+      continue;
+    }
     // Visible assistant prose is always a reply row, including live and
     // intermediate prose. Settlement changes copy authority, not row position.
     const inProcess=PROCESS_TYPES.has(item.type);
     if(!inProcess){
       // Independent rows are semantic boundaries. Never relocate them around a
       // process: their canonical order is also their visible relative order.
-      entries.push(responses.get(item)||{kind:'item',key:item.key??`item:${index}`,item,scope});pending=null;continue;
+      entries.push(responses.get(item)||{kind:'item',key:item.key??`item:${index}`,item,scope});pending=null;
+      if(item.type==='user')emitPlans(scope);
+      continue;
     }
+    if(!userScopes.has(scope))emitPlans(scope);
     const source=processValue(item),scoped=!!source?.turnId;
     // A Turn owns a logical summary, not one physical process group. Consecutive
     // process records form a run; input, replies, notices, and scope changes end
@@ -143,6 +169,7 @@ export function transcriptEntries(items,{turns={},previousEntries=[],finalRespon
     pending.items.push(item);
     if(responses.has(item))pending.responses.set(item.key,responses.get(item));
   }
+  for(const scope of plansByScope.keys())emitPlans(scope);
   // Flattening process runs must reproduce the visible canonical items exactly.
   // This pure, order-preserving projection makes prepends and reply promotion
   // local changes; no hidden history metadata or anchor correction is required.

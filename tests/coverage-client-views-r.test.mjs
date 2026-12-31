@@ -185,7 +185,7 @@ if (!installed || !uiDeps) {
   function createApp({ webTerminals } = {}) {
     const effects = [], services = new Map(), tabTypes = new Map(), closeHandlers = new Map(), menus = new Map(), tables = new Map(), configForms = new Map();
     const menuService = createMenuService();
-    const calls = { refresh: 0, create: [], openSession: [], beginNavigation: 0, openTab: [], openTabIn: [], toggleExpanded: 0, notify: [] };
+    const calls = { refresh: 0, create: [], openSession: [], beginNavigation: 0, openTab: [], openTabIn: [], openContent: [], toggleExpanded: 0, notify: [] };
     // What the plugin's scope collects: each effect's cleanup, run once — when the plugin disposes it, or when the scope is disposed.
     const collect = cleanup => { const record = { cleanup: typeof cleanup === 'function' ? cleanup : () => {}, disposed: false }; effects.push(record);
       return () => { const at = effects.indexOf(record); if (at < 0) return; effects.splice(at, 1); record.disposed = true; record.cleanup(); }; };
@@ -231,6 +231,7 @@ if (!installed || !uiDeps) {
       workspaces: { list: workspaces },
       layout: { panelInfo, beginNavigation: () => { calls.beginNavigation++; } },
       sidebarRight: { openTab: (kind, options) => { calls.openTab.push([kind, options]); }, openTabIn: (sessionId, kind) => { calls.openTabIn.push([sessionId, kind]); },
+        openContent: (kind, content, options) => { calls.openContent.push([kind, content, options]); },
         isExpanded: () => app.expanded, toggleExpanded: () => { app.expanded = !app.expanded; calls.toggleExpanded++; return app.expanded; },
         registerCloseHandler: (kind, handler) => { closeHandlers.set(kind, handler); return () => closeHandlers.delete(kind); } },
       sidebarRightTabs: { register: definition => { tabTypes.set(definition.kind, definition); return () => tabTypes.delete(definition.kind); } },
@@ -344,16 +345,18 @@ if (!installed || !uiDeps) {
     const sheets = $$('style', document.head);
     assert.equal(sheets.length, 1, 'one sheet, for all of the plugin\u2019s views');
     // The tab kinds: the files of a conversation, kept mounted while their tab is closed; and a side chat, which is not kept.
-    assert.deepEqual([...app.tabTypes.keys()].sort(), ['remote-files', 'remote-side-chat']);
+    assert.deepEqual([...app.tabTypes.keys()].sort(), ['remote-files', 'remote-plan', 'remote-side-chat']);
     assert.equal(app.tabTypes.get('remote-files').id, '@wujiaming88/dsh-remote-ssh/files'); assert.equal(app.tabTypes.get('remote-files').title(), zh['agents.filesTitle']);
     assert.equal(app.tabTypes.get('remote-files').keepMounted, true); assert.equal(app.tabTypes.get('remote-side-chat').keepMounted, undefined, 'a side chat is released when its tab is closed');
     assert.equal(app.tabTypes.get('remote-side-chat').title(), zh['side.title']);
+    assert.equal(app.tabTypes.get('remote-plan').id, '@wujiaming88/dsh-remote-ssh/plan'); assert.equal(app.tabTypes.get('remote-plan').title(), zh['plan.title']);
+    assert.equal(app.tabTypes.get('remote-plan').keepMounted, true, 'a plan preview keeps its content while its tab is closed');
     // The plugin asks to be told first when either tab is closed.
     assert.deepEqual([...app.closeHandlers.keys()].sort(), ['remote-files', 'remote-side-chat']);
     // What it registers for the app's seats.
     const settings = app.entries('settings.section'); assert.equal(settings.length, 1);
     assert.equal(settings[0].options.id, 'remote-ssh'); assert.equal(settings[0].options.order, 40); assert.equal(settings[0].options.label(), zh['rssh.settings.title']);
-    assert.equal(app.entries('sidebar.right.pane.tab').length, 2);
+    assert.equal(app.entries('sidebar.right.pane.tab').length, 3);
     for (const name of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']) assert.equal(app.entries(name).length, 1, name);
     assert.equal(app.injectors('workspace.dialogs.directoryFlow').length, 0, 'Add folder stays with the composed picker');
     // Start-up: the workspaces, the list of Sessions once (restoring rows copied before an upgrade), the overview of remote sessions, and the session actions.
@@ -764,5 +767,26 @@ if (!installed || !uiDeps) {
       assert.deepEqual([paramsOf('src/a.js', 0)[1].params, paramsOf('src/a.js')[1].params, paramsOf('src/a.js', '3')[1].params, paramsOf('src/a.js', 2.5)[1].params, paramsOf('src/a.js', -1)[1].params],
         [{ path: 'src/a.js' }, { path: 'src/a.js' }, { path: 'src/a.js' }, { path: 'src/a.js' }, { path: 'src/a.js' }]);
     } finally { await files.unmount(); }
+  });
+
+  test('the plan sidebar opener opens a live preview tab and resolves plan files inside the workspace', async () => {
+    host({});
+    const app = boot();
+    await settle();
+    const planTab = app.entries('sidebar.right.pane.tab').find(entry => entry.options.key.endsWith('/plan'));
+    const face = planTab.face ?? (planTab.face = planTab.options.inject());
+    const { openPlanPreview } = await import('../src/client/plan-preview.js');
+    openPlanPreview({ type: 'plan', planId: 'p1', planType: 'markdown', content: '# Plan', sessionId: 's1' });
+    assert.deepEqual(app.calls.openContent.at(-1).slice(0, 2), ['remote-plan', { previewKey: JSON.stringify(['s1', '', 'p1']) }]);
+    assert.equal(app.expanded, true, 'opening a preview expands a folded sidebar');
+    assert.equal(app.calls.toggleExpanded, 1);
+    answer('sessionBackend', { ok: true, canonicalRemotePath: '/work/app', sessionId: 's1' });
+    assert.equal(await face.openPlanFile('s1', '/work/app/PLAN.md'), true);
+    assert.deepEqual(app.calls.openTab.at(-1), ['remote-files', { params: { path: 'PLAN.md' } }]);
+    assert.equal(await face.openPlanFile('s1', '/other/PLAN.md'), false, 'a file outside the workspace is not opened');
+    assert.equal(await face.openPlanFile('s1', 'relative/PLAN.md'), true);
+    answer('sessionBackend', failed('session_not_found', 'The session is not there'));
+    assert.equal(await face.openPlanFile('s1', '/work/app/PLAN.md'), false);
+    app.unload();
   });
 }

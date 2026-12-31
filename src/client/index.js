@@ -27,6 +27,8 @@ import {installSessionActions, messages as sessionActionMessages} from './sessio
 import {installSessionCopy, messages as sessionCopyMessages} from './session-copy.js';
 import {messages as usageMessages} from './usage.js';
 import {messages as flowMessages} from './transcript.js';
+import { PlanPreviewSidebar } from './plan-preview-sidebar.js';
+import { installPlanPreviewOpener } from './plan-preview.js';
 import {ConversationStatus, messages as statusMessages} from './status.js';
 import {messages as connectionMessages} from './connection-status.js';
 import { RemoteWorkspaceFlow, messages as workspaceMessages } from './workspaces.js';
@@ -59,6 +61,7 @@ import { openSurface, openSidebar, toggleFiles as showFiles } from './sidebar-pl
 import sideChatCss from './side-chat.css';
 import { installFurnace, messages as furnaceMessages } from './furnace.js';
 import furnaceCss from './furnace.css';
+import planCss from './plan.css';
 
 // What fails while the conversation is drawn is left out, and the rest stays. A failure this plugin cannot place
 // costs it the page for that conversation on purpose — the app then draws its own — so that the plugin never
@@ -130,7 +133,7 @@ export function apply(ctx) {
   installSessionStatus(ctx,sessionStatuses);
   ctx.effect(()=>{sessionStatuses.start();return ()=>sessionStatuses.dispose();});
   ctx.effect(() => {
-    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + panelCss + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + connectionCss; document.head.appendChild(style);
+    const style = document.createElement('style'); style.textContent = nativeControlsCss + "\n" + nativeOverlaysCss + "\n" + nativeTextCss + "\n" + uiCss + "\n" + toolCss + "\n" + css + "\n" + panelCss + "\n" + nativeMessageCss + "\n" + turnSummaryCss + "\n" + nativeToolRowCss + "\n" + nativeComposerCss + "\n" + approvalCardCss + "\n" + questionCardCss + "\n" + emptyHeroCss + "\n" + queueCss + "\n" + nativeAttachmentCss + "\n" + filesCss + "\n" + searchCss + "\n" + gitCss + "\n" + forwardsCss + "\n" + attachmentCss + "\n" + sentAttachmentCss + "\n" + outputImageCss + "\n" + sideChatCss + "\n" + furnaceCss + "\n" + planCss + "\n" + connectionCss; document.head.appendChild(style);
     return () => style.remove();
   });
 
@@ -200,6 +203,27 @@ export function apply(ctx) {
   // with it, when one is: the app keeps what a tab is asked to show as it is given, so a line that is no line of a file is not passed on.
   const openFiles = (path, line) => openSurface(ctx.sidebarRight, 'remote-files', { sidebar: sidebar(), beside: sideChatElement(),
     ...(path ? { params: { path, ...(Number.isSafeInteger(line) && line > 0 ? { line } : {}) } } : {}) });
+  // A Markdown plan's optional path is a remote absolute path; open its file in the workspace files when it lies inside this Session's workspace.
+  const openPlanFile = async (sessionId, path) => {
+    const result = await api('sessionBackend', { sessionId });
+    if (!result?.ok) return false;
+    let relative = String(path || '');
+    const root = result.canonicalRemotePath?.replace(/\/$/, '');
+    if (relative.startsWith('/')) {
+      if (!root || !relative.startsWith(root + '/')) return false;
+      relative = relative.slice(root.length + 1);
+    }
+    openFiles(relative);
+    return true;
+  };
+  ctx.effect(() => ctx.sidebarRightTabs.register({ id: '@wujiaming88/dsh-remote-ssh/plan', kind: 'remote-plan',
+    title: () => locale.t('plan.title'), keepMounted: true }));
+  slots.inject('sidebar.right.pane.tab', () => slots.register({ name: 'sidebar.right.pane.tab', key: '@wujiaming88/dsh-remote-ssh/plan', locale: NAMESPACE,
+    inject: () => ({ openPlanFile }) }, guarded(PlanPreviewSidebar)));
+  ctx.effect(() => installPlanPreviewOpener(key => {
+    ctx.sidebarRight.openContent('remote-plan', { previewKey: key }, { key });
+    if (!ctx.sidebarRight.isExpanded()) ctx.sidebarRight.toggleExpanded();
+  }));
   // Text is offered to the side chat of a conversation, and that side chat is opened beside what is named.
   const askBeside = (dshSessionId, text, beside) => {
     if (!sideChatBridge.offer(dshSessionId, text)) return false;

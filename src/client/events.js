@@ -196,11 +196,12 @@ function appendText(items, event, type) {
 }
 function finishThoughts(items, event) {
   return items.map(item => item.sessionId === event.sessionId && (!event.turnId || item.turnId === event.turnId)
-    ? item.type === 'thought' ? {...item,streaming:false}
-      : item.type === 'plan' ? {...item,settled:true,settledReason:event.type === 'stop' ? 'stop' : 'idle'} : item
+    ? item.type === 'thought' ? {...item,streaming:false} : item
     : item);
 }
-const planIdentity = event => JSON.stringify([event.sessionId || '',event.turnId || '',event.parentToolCallId || '',event.planId || '']);
+// A planId is unique within a Session (ACP v2), not within a Turn: the same
+// plan may be updated or removed in a later Turn and keeps one identity.
+const planIdentity = event => JSON.stringify([event.sessionId || '',event.parentToolCallId || '',event.planId || '']);
 const receiptIdentity = item => JSON.stringify([item.interaction,item.sessionId || '',item.turnId || '',item.requestId || '',item.parentToolCallId || '']);
 function resolveInteraction(state, event, interaction) {
   const field = interaction === 'permission' ? 'permissions' : 'elicitations';
@@ -398,13 +399,19 @@ function reduceReplayEvent(previous, event, context) {
       turns: event.turnId&&typeof event.reason==='string'&&event.reason ? {...state.turns,[JSON.stringify([event.sessionId||'',event.turnId])]:{...state.turns[JSON.stringify([event.sessionId||'',event.turnId])],reason:event.reason}} : state.turns,
       items: [...items, { ...event, key, type: 'error', text: event.message || event.code || '' }] };
     case 'plan': {
-      const identity = planIdentity(event),turn = state.turns[JSON.stringify([event.sessionId || '',event.turnId || ''])];
-      return {...state,items:upsert(items,item => item.type === 'plan' && planIdentity(item) === identity,
-        item => ({...defined(item,event),key:item?.key || key,type:'plan',lastSeq:event.seq,
-          settled:item?.settled === true || !!turn?.status && turn.status !== 'running'}))};
+      const identity = planIdentity(event);
+      const index = items.findIndex(item => item.type === 'plan' && planIdentity(item) === identity);
+      const previous = index >= 0 ? items[index] : null;
+      // plan_update replaces the whole plan, including its type: never merge
+      // entries/content/path from the snapshot it supersedes.
+      const next = {...event,key:previous?.key || key,type:'plan',lastSeq:event.seq};
+      if (previous && previous.turnId !== event.turnId) {
+        return {...state,items:[...items.filter((_,at)=>at!==index),next]};
+      }
+      return {...state,items:previous?items.map((item,at)=>at===index?next:item):[...items,next]};
     }
     case 'plan_removed': return {...state,items:items.map(item => item.type === 'plan' && planIdentity(item) === planIdentity(event)
-      ? {...item,settled:true,settledReason:'removed',removed:true,lastSeq:event.seq} : item)};
+      ? {...item,removed:true,lastSeq:event.seq} : item)};
     case 'notice': return { ...state, items: [...items, { ...event, key, type: 'notice' }] };
     case 'compaction': case 'compaction_chunk': {
       const match = item => item.type === 'compaction' && item.compactionId === event.compactionId && item.sessionId === event.sessionId;

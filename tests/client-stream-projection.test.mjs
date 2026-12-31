@@ -1,41 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {initialState,reduceEvent,replay} from '../src/client/events.js';
-import {transcriptScope,transcriptEntries,transcriptPolicy,processGroupOpen,processGroupSummary,responseHidden} from '../src/client/transcript-model.js';
+import {transcriptScope,transcriptEntries,transcriptPolicy,processGroupOpen,processGroupSummary,responseHidden,visibleTranscriptItem} from '../src/client/transcript-model.js';
 import {thoughtSummary} from '../src/client/thought-model.js';
 const event=(seq,patch)=>({generation:'g',seq,sessionId:'root',turnId:'turn',...patch});
 const project=events=>events.reduce(reduceEvent,initialState());
 const plans=state=>state.items.filter(item=>item.type==='plan');
 const receipts=state=>state.items.filter(item=>item.type==='interaction_receipt');
 
-test('plan snapshots update one stable identity while named plans, parents, sessions and turns remain isolated',()=>{
+test('plan snapshots replace one session identity while named plans, parents and sessions stay isolated',()=>{
   const values=[event(1,{type:'plan',entries:[{content:'old',status:'in_progress'}]}),event(2,{type:'plan',entries:[{content:'new',status:'completed'}]}),
-    event(3,{type:'plan',planId:'named',content:'named'}),event(4,{type:'plan',parentToolCallId:'child',entries:[]}),
-    event(5,{type:'plan',sessionId:'other',entries:[]}),event(6,{type:'plan',turnId:'other',entries:[]})];
-  const state=project(values);assert.equal(plans(state).length,5);
-  assert.equal(plans(state)[0].key,'g:1');assert.equal(plans(state)[0].lastSeq,2);
-  assert.deepEqual(plans(state)[0].entries,[{content:'new',status:'completed'}]);
-  const updated=reduceEvent(state,event(7,{type:'plan',planId:'named',path:'plan.md'}));
-  assert.equal(plans(updated).length,5);assert.equal(plans(updated)[1].content,'named');assert.equal(plans(updated)[1].path,'plan.md');
+    event(3,{type:'plan',planId:'named',planType:'markdown',content:'named'}),event(4,{type:'plan',parentToolCallId:'child',entries:[]}),
+    event(5,{type:'plan',sessionId:'other',entries:[]}),event(6,{type:'plan',turnId:'other',entries:[{content:'moved',status:'pending'}]})];
+  const state=project(values);assert.equal(plans(state).length,4,'one root plan across Turns, one named, one child and one other Session');
+  const root=plans(state).find(plan=>(plan.planId||'')===''&&!plan.parentToolCallId&&(plan.sessionId||'root')==='root');
+  assert.equal(root.turnId,'other');assert.equal(root.lastSeq,6);assert.deepEqual(root.entries,[{content:'moved',status:'pending'}]);
+  const updated=reduceEvent(state,event(7,{type:'plan',planId:'named',planType:'markdown',content:'named 2',path:'plan.md'}));
+  const named=plans(updated).find(plan=>plan.planId==='named');assert.equal(named.content,'named 2');assert.equal(named.path,'plan.md');
+  const replaced=reduceEvent(updated,event(8,{type:'plan',planId:'named',planType:'items',entries:[{content:'step',status:'pending'}]}));
+  const switched=plans(replaced).find(plan=>plan.planId==='named');assert.equal(switched.content,undefined);assert.equal(switched.path,undefined);assert.deepEqual(switched.entries,[{content:'step',status:'pending'}]);
 });
-test('stop settles only its session and turn without rewriting plan entry outcomes',()=>{
+test('a stop leaves plan snapshots as reported without rewriting entry outcomes',()=>{
   const step={content:'unfinished',status:'in_progress'};
-  const state=project([event(1,{type:'plan',entries:[step]}),event(2,{type:'plan',turnId:'next',entries:[step]}),
-    event(3,{type:'plan',sessionId:'child',entries:[step]}),event(4,{type:'stop',stopReason:'end_turn'})]);
-  assert.equal(plans(state)[0].settled,true);assert.equal(plans(state)[0].settledReason,'stop');assert.deepEqual(plans(state)[0].entries,[step]);
-  assert.equal(plans(state)[1].settled,false);assert.equal(plans(state)[2].settled,false);
-  assert.equal(processGroupSummary({items:[plans(state)[0]]}).runningItem,null);
-  assert.equal(plans(reduceEvent(state,event(5,{type:'plan',entries:[step]})))[0].settled,true);
+  const state=project([event(1,{type:'plan',planId:'a',entries:[step]}),event(2,{type:'plan',planId:'b',turnId:'next',entries:[step]}),
+    event(3,{type:'plan',planId:'c',sessionId:'child',entries:[step]}),event(4,{type:'stop',stopReason:'end_turn'})]);
+  assert.equal(plans(state).length,3);
+  for(const plan of plans(state)){assert.equal(plan.settled,undefined);assert.deepEqual(plan.entries,[step]);}
 });
-test('session idle settles plans even without a turn ID and preserves completed and pending facts',()=>{
+test('session idle leaves plan statuses as reported',()=>{
   const entries=[{status:'completed',content:'done'},{status:'in_progress',content:'unknown outcome'}];
-  const state=project([event(1,{type:'plan',entries}),event(2,{type:'plan',turnId:'next',entries}),
+  const state=project([event(1,{type:'plan',planId:'a',entries}),event(2,{type:'plan',planId:'b',turnId:'next',entries}),
     event(3,{type:'state',turnId:undefined,state:{state:'idle'}})]);
-  for(const item of plans(state)){assert.equal(item.settled,true);assert.equal(item.settledReason,'idle');assert.deepEqual(item.entries,entries);}
+  for(const item of plans(state)){assert.equal(item.settled,undefined);assert.deepEqual(item.entries,entries);}
 });
-test('plan removal retires a known snapshot instead of displaying it as active',()=>{
+test('plan removal hides a known snapshot instead of displaying it as active',()=>{
   const state=project([event(1,{type:'plan',planId:'a',entries:[{status:'in_progress'}]}),event(2,{type:'plan_removed',planId:'a'})]);
-  assert.equal(plans(state)[0].removed,true);assert.equal(processGroupSummary({items:plans(state)}).runningItem,null);
+  assert.equal(plans(state)[0].removed,true);assert.equal(visibleTranscriptItem(plans(state)[0]),false);
 });
 test('subagent wrappers use their factual session and turn for grouping and settled state',()=>{
   const state=project([event(1,{type:'subagent',taskId:'a',status:'running'}),event(2,{type:'stop',stopReason:'end_turn'})]);

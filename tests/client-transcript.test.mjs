@@ -9,8 +9,8 @@ import {transcriptScope,transcriptPolicy,transcriptEntries,visibleTranscriptItem
 const item=(type,key,patch={})=>({type,key,sessionId:'root',turnId:'turn',...patch});
 const scope=transcriptScope(item('assistant','a'));
 const closed={ [scope]:{status:'completed',startSeq:1,endSeq:10,startedAt:100,endedAt:200} };
-const entryShape=entries=>entries.map(entry=>entry.kind==='process'?`process:[${entry.items.map(item=>item.key).join(',')}]`:entry.key);
-const flattened=entries=>entries.flatMap(entry=>entry.kind==='process'?entry.items:[entry.item]);
+const entryShape=entries=>entries.map(entry=>entry.kind==='process'?`process:[${entry.items.map(item=>item.key).join(',')}]`:entry.kind==='plans'?`plans:[${entry.items.map(item=>item.key).join(',')}]`:entry.key);
+const flattened=entries=>entries.flatMap(entry=>entry.kind==='process'||entry.kind==='plans'?entry.items:[entry.item]);
 
 test('empty text and transient idle state do not create visible message shells',()=>{
   assert.equal(visibleTranscriptItem(item('assistant','a',{text:' \n'})),false);
@@ -32,6 +32,13 @@ test('one process item still receives the completed-turn fold policy',()=>{
     assert.equal(processGroupOpen(group,transcriptPolicy({transcriptView:'verbose'})),true);
     assert.equal(processGroupOpen(group,transcriptPolicy({transcriptView:'standard'}),true),true);
   }
+});
+test('a plan is a Turn-level entry that does not split the process run around it',()=>{
+  const items=[item('user','u',{text:'Do it'}),item('tool','read',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call'}}),
+    item('plan','p',{planId:'p',planType:'items',entries:[{status:'in_progress',content:'Work'}]}),
+    item('tool','run',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call2'}}),item('assistant','after',{text:'After',seq:9})];
+  const entries=transcriptEntries(items,{turns:closed});
+  assert.deepEqual(entryShape(entries),['u','plans:[p]','process:[read,run]','after']);
 });
 test('a compaction joins the process run around it instead of standing as a row of its own',()=>{
   const items=[item('tool','read',{tool:{sessionId:'root',turnId:'turn',toolCallId:'call'}}),
@@ -114,13 +121,14 @@ test('visible replies retain canonical positions and split process runs without 
   const items=[item('user','input',{text:'Please work'}),item('assistant','intro',{text:'Checking',seq:2}),
     item('thought','thought',{text:'Reasoning'}),item('notice','notice',{text:'Notice'}),
     item('tool','tool',{tool:{sessionId:'root',turnId:'turn'}}),item('assistant','progress',{text:'Still checking',seq:4}),
-    item('system','system',{text:'System'}),item('plan','plan'),item('error','error',{text:'Error'}),
+    item('system','system',{text:'System'}),item('plan','plan',{entries:[{status:'pending',content:'Plan'}]}),item('error','error',{text:'Error'}),
     item('subagent','agent',{subagent:{sessionId:'root',turnId:'turn'}}),item('terminal_event','terminal'),
     item('user','next',{turnId:'next',text:'Next input'}),item('assistant','final',{text:'Done',seq:9})];
   const entries=transcriptEntries(items,{turns:closed});
-  assert.deepEqual(entryShape(entries),['input','intro','process:[thought]','notice','process:[tool]','progress','system','process:[plan]','error','process:[agent,terminal]','next','final']);
-  assert.equal(entries[2].laterInput,true);
-  assert.deepEqual(flattened(entries),items.filter(visibleTranscriptItem));
+  assert.deepEqual(entryShape(entries),['input','plans:[plan]','intro','process:[thought]','notice','process:[tool]','progress','system','error','process:[agent,terminal]','next','final']);
+  assert.equal(entries[3].laterInput,true);
+  assert.deepEqual(flattened(entries).filter(item=>item.type!=='plan'),items.filter(item=>visibleTranscriptItem(item)&&item.type!=='plan'));
+  assert.equal(flattened(entries).filter(item=>item.type==='plan').length,1,'the plan appears once, moved to its Turn top');
   const reply=entries.find(entry=>entry.key==='progress');
   assert.equal(reply.responseTail,false);
   assert.equal(reply.responseText,'Checking\n\nStill checking\n\nDone');

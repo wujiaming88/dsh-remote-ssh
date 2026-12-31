@@ -283,6 +283,9 @@ test('mapSessionUpdate normalizes every session/update kind', () => {
   assert.deepEqual(planUpdate, { type: 'plan', planId: 'p', planType: 'note', entries: [{ content: 'e', priority: 'medium', status: 'pending' }], content: 'c', path: '/plan.md', native: 'plan_update' });
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'plan_update', plan: 'bad' }), { type: 'plan', planId: '', planType: 'items', native: 'plan_update' });
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'plan_removed' }), { type: 'plan_removed', planId: '', native: 'plan_removed' });
+  assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'plan_update', plan: { planId: 'm', type: 'markdown', content: '# Plan\nBody', path: '/home/u/PLAN.md' } }),
+    { type: 'plan', planId: 'm', planType: 'markdown', content: '# Plan\nBody', path: '/home/u/PLAN.md', native: 'plan_update' });
+  assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'plan_removed', planId: 'm' }), { type: 'plan_removed', planId: 'm', native: 'plan_removed' });
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: '/init', description: 'd', input: { hint: 'h' } }, { name: '/x', input: 'bad' }, null] }),
     { type: 'commands', commands: [{ name: '/init', description: 'd', input: { hint: 'h' } }, { name: '/x', description: '', input: null }, { name: '', description: '', input: null }], native: 'available_commands_update' });
   assert.deepEqual(mapSessionUpdate({ sessionUpdate: 'current_mode_update', currentModeId: 'plan' }), { type: 'mode', currentModeId: 'plan', native: 'current_mode_update' });

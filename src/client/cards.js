@@ -10,6 +10,7 @@ import {thoughtIsStreaming} from './thought-model.js';
 import {toolHeaderPresentation, toolInputPath, locationLine} from './tool-header-model.js';
 import {terminalStatusText} from './native-text-controls.js';
 import {backgroundTaskRows} from './conversation-header-model.js';
+import {openPlanPreview} from './plan-preview.js';
 const UiButton=ui.Button, UiInput=ui.Input;
 function AcpMarkdown(props) { return h(ui.MarkdownText, {text:props.text,labels:props.labels}); }
 function payloadItem(props,type,payload) {
@@ -247,14 +248,61 @@ export function AcpToolCard(props) {
       h(AcpToolBody,{model,labels:props.labels,t,rawInput:tool.rawInput}),h(AcpNativeDetails,{t,payload:tool}),nested(props,item))}),
       h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));
 }
+function planEntriesOf(item) {
+  return Array.isArray(item?.entries) ? item.entries : [];
+}
+function planHeading(content) {
+  const heading = /^#{1,6}[ \t]+(.+)$/m.exec(String(content || ''));
+  return heading ? heading[1].trim() : '';
+}
+function planTurnRunning(item, turns, running) {
+  if (!running) return false;
+  const turn = turns?.[JSON.stringify([item?.sessionId || '', item?.turnId || ''])];
+  return !turn || turn.status === 'running';
+}
+function planProgress(item, t, turnRunning) {
+  const entries = planEntriesOf(item);
+  if (!entries.length) return String(item?.content || '');
+  const done = entries.filter(entry => entry.status === 'completed').length;
+  const active = entries.filter(entry => entry.status === 'in_progress');
+  const cancelled = entries.filter(entry => entry.status === 'cancelled').length;
+  const total = entries.length;
+  let summary = `${done}/${total}`;
+  if (done === total) summary += ` ${t('plan.completed')}`;
+  if (cancelled) summary += ` · ${t('plan.cancelled', {count: cancelled})}`;
+  if (active.length) {
+    summary += ` · ${turnRunning ? t('plan.running', {step: String(active[0].content || '')}) : t('plan.ended')}`;
+  }
+  return summary;
+}
 export function AcpPlanCard(props) {
-  var entries=Array.isArray(props.entries)?props.entries:[],t=props.t,item=props.item||props;
-  var active=item.settled||item.removed?[]:entries.filter(entry=>entry.status==='in_progress'),done=entries.filter(entry=>entry.status==='completed');
-  var summary=active[0]?.content||(entries.length?done.length+'/'+entries.length:String(props.content||''));
-  return h(React.Fragment,null,h(Disclosure,{secondary:true,icon:h(FlowIcon,{kind:'plan'}),title:t('acp.plan'),summary:String(summary),running:active.length>0,status:active.length?t('acp.running'):item.settled?t('flow.ended'):undefined,
-    children:()=>h(React.Fragment,null,entries.length?entries.map((entry,i)=>h('div',{key:entry.id||i,className:'rssh-flow-plan-row'},
-      h(ui.StateDot,{state:entry.status==='completed'?'done':!item.settled&&!item.removed&&entry.status==='in_progress'?'ongoing':'idle'}),h('span',null,String(entry.content||'')))):h('div',null,String(props.content||'')),
+  var item=props.item||props,t=props.t;
+  var entries=planEntriesOf(item),content=String(item.content||'');
+  if(!entries.length&&!content.trim())return null;
+  var turnRunning=planTurnRunning(item,props.turns,props.running);
+  if(item.planType==='markdown'||(!entries.length&&content)) {
+    var title=planHeading(content)||t('plan.title');
+    return h(React.Fragment,null,h('section',{className:'rssh-plan-card rssh-plan-markdown','data-plan-id':item.planId||undefined},
+      h('button',{type:'button',className:'rssh-plan-markdown-open',onClick:()=>openPlanPreview(item),'aria-label':title+' · '+t('plan.view')},
+        h('span',{className:'rssh-plan-markdown-icon','aria-hidden':true},h(FlowIcon,{kind:'file'})),
+        h('span',{className:'rssh-plan-markdown-copy'},h('span',{className:'rssh-plan-title'},title),h('span',{className:'rssh-plan-subtitle'},t('plan.markdown'))),
+        h('span',{className:'rssh-plan-view'},t('plan.view')))),
+      h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));
+  }
+  var active=entries.filter(entry=>entry.status==='in_progress');
+  return h(React.Fragment,null,h(Disclosure,{secondary:true,className:'rssh-plan-card rssh-plan-items',icon:h(FlowIcon,{kind:'plan'}),title:t('plan.title'),
+    summary:planProgress(item,t,turnRunning),running:turnRunning&&active.length>0,status:turnRunning&&active.length>0?t('acp.running'):undefined,
+    children:()=>h(React.Fragment,null,h('div',{className:'rssh-plan-list'},entries.map((entry,i)=>h('div',{key:entry.id||i,className:'rssh-plan-entry','data-status':entry.status},
+      h(ui.StateDot,{state:entry.status==='completed'?'done':entry.status==='in_progress'&&turnRunning?'ongoing':'idle'}),
+      h('span',{className:'rssh-plan-entry-content'},String(entry.content||'')),
+      entry.priority==='high'?h('span',{className:'rssh-plan-priority'},t('plan.highPriority')):null))),
       h(AcpNativeDetails,{t,payload:item}),nested(props,item))}),h(AcpSourceFallback,{item,t,fallback:props.sourceFallback}));
+}
+export function AcpPlanStack(props) {
+  var plans=Array.isArray(props.plans)?props.plans:[];
+  if(!plans.length)return null;
+  return h('div',{className:'rssh-plan-stack'},plans.map(plan=>h(AcpPlanCard,{key:plan.planId||plan.key,item:plan,t:props.t,labels:props.labels,turns:props.turns,running:props.running,
+    childMap:props.childMap,fallbacks:props.fallbacks,sourceFallback:props.fallbacks&&props.fallbacks[acpItemId(plan)],renderNested:props.renderNested})));
 }
 
 export function AcpInteractionReceipt({item,t}) {
