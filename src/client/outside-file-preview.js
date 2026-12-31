@@ -6,12 +6,14 @@ import {SyntaxPreview} from './syntax-preview.js';
 import {HIGHLIGHT_LIMIT, languageForFile} from './syntax-highlight.js';
 import {filePreviewKind} from './file-type-model.js';
 
-function TextBody({path, text}) {
+function TextBody({path, text, onSvgError}) {
   const kind = filePreviewKind(path), language = languageForFile(path);
   let json = null;
   if (kind === 'json' && text.length <= HIGHLIGHT_LIMIT) {
     try { json = JSON.stringify(JSON.parse(text), null, 2); } catch { json = null; }
   }
+  if (kind === 'svg') return h('div', {className: 'rssh-files-image-view'},
+    h('img', {className: 'rssh-files-image', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text), alt: path, onError: onSvgError}));
   if (kind === 'markdown') return h('div', {className: 'rssh-files-markdown'}, h(ui.MarkdownText, {text, labels: {}}));
   if (json !== null) return h(SyntaxPreview, {text: json, language: 'json', label: path});
   if (language !== 'plain' && text.length <= HIGHLIGHT_LIMIT) return h(SyntaxPreview, {text, language, label: path});
@@ -56,5 +58,5 @@ export function OutsideFilePreview({sessionId, path, line, t, onClose}) {
       : view.status === 'error' ? h(React.Fragment, null,
           h('p', {className: 'ra-acp-error rssh-external-file-preview-status', role: 'alert'}, view.error),
           h(ui.Button, {variant: 'outline', onClick: () => setAttempt(value => value + 1)}, t('acp.retryFilePreview')))
-      : h(TextBody, {path, text: view.text})));
+      : h(TextBody, {path, text: view.text, onSvgError: () => setView({status: 'error', text: '', error: t('acp.filePreviewFailed')})})));
 }

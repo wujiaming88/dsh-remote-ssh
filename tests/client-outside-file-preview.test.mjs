@@ -64,6 +64,20 @@ test('JSON and source files use the syntax preview; plain text keeps its whitesp
   t.runtime.unmount();
 });
 
+
+test('an SVG outside the workspace is drawn as an image from the text that was read',async()=>{
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/></svg>';
+  const t=setup(async()=>({ok:true,binary:false,content:svg}),{path:'/tmp/out/diagram.svg'});
+  await t.runtime.flush(); t.view();
+  const body=renderedBody(t.tree);
+  assert.equal(body.type,'div'); assert.equal(body.props.className,'rssh-files-image-view');
+  const img=children(body)[0];
+  assert.equal(img.type,'img'); assert.equal(img.props.className,'rssh-files-image'); assert.equal(img.props.alt,'/tmp/out/diagram.svg');
+  assert.match(img.props.src,/^data:image\/svg\+xml;charset=utf-8,/);
+  assert.equal(decodeURIComponent(img.props.src.slice(img.props.src.indexOf(',')+1)),svg,'the image carries the file\u2019s own SVG text');
+  t.runtime.unmount();
+});
+
 test('a line named with a source file is scrolled to and highlighted once it is read',async()=>{
   let t=setup(async()=>({ok:true,binary:false,content:'a\nb\nc\n'}),{path:'/tmp/out/app.py',line:2});
   await t.runtime.flush(); t.view();
@@ -96,7 +110,7 @@ test('binary, too-large, irregular and failed reads each say their own state; a 
 test('the external preview has one scrollport: the dialog body owns the wheel, not a nested contained preview',()=>{
   const body=previewCss.match(/\.rssh-external-file-preview-body \{([^}]*)\}/)?.[1]??'';
   assert.match(body,/overflow: auto/); assert.match(body,/overscroll-behavior: contain/);
-  const rich=previewCss.match(/\.rssh-external-file-preview-body > \.rssh-files-code-preview,\s*\.rssh-external-file-preview-body > \.rssh-files-markdown \{([^}]*)\}/)?.[1]??'';
+  const rich=previewCss.match(/\.rssh-external-file-preview-body > \.rssh-files-code-preview,\s*\.rssh-external-file-preview-body > \.rssh-files-markdown,\s*\.rssh-external-file-preview-body > \.rssh-files-image-view \{([^}]*)\}/)?.[1]??'';
   assert.match(rich,/flex: none/); assert.match(rich,/min-height: auto/); assert.match(rich,/overflow: visible/); assert.match(rich,/overscroll-behavior: auto/);
   const plain=previewCss.match(/\.rssh-external-file-preview-body > \.rssh-sent-text-preview \{([^}]*)\}/)?.[1]??'';
   assert.match(plain,/max-height: none/); assert.match(plain,/overflow: visible/);

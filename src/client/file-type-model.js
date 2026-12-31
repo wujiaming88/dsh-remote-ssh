@@ -53,5 +53,8 @@ export function fileType(name, { directory = false } = {}) {
 }
 
 export function filePreviewKind(name) {
+  // SVG is an XML document that is also a browser image: the sidebar and the
+  // outside-file dialog render it as an image, while the source stays editable.
+  if (/\.svg$/i.test(String(name || '').replace(/\\/g, '/'))) return 'svg';
   return FILE_TYPE_PREVIEW[fileType(name).kind] || 'text';
 }
