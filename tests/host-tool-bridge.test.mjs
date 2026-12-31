@@ -144,6 +144,22 @@ test('Host tool calls handle failures, cancellation, unknown tools and an unavai
   assert.equal((await stringPermission.bridge.callTool({ name: 'write', arguments: {} })).isError, false);
 });
 
+test('a user approval covers one Host tool call or the rest of the Session in the mode it was granted in', async () => {
+  const f = fixture({ definitions: [definition('bash')] });
+  const call = (extra = {}) => f.bridge.callTool({ name: 'bash', arguments: {}, permission: { permission: 'acceptEdits', agent: 'claude' }, ...extra });
+  assert.equal((await call({ toolCallId: 'call-1' })).isError, true, 'acceptEdits refuses bash before any approval');
+  f.bridge.noteApproval({ toolCallId: 'call-1', name: 'bash', kind: 'allow_once', mode: 'acceptEdits' });
+  assert.equal((await call({ toolCallId: 'call-1' })).isError, false, 'the approved call runs');
+  assert.equal((await call({ toolCallId: 'call-1' })).isError, true, 'allow once is consumed');
+  f.bridge.noteApproval({ name: 'bash', kind: 'allow_once', mode: 'acceptEdits' });
+  assert.equal((await call()).isError, false, 'an approval without a tool call id covers the next call');
+  assert.equal((await call()).isError, true, 'and only that call');
+  f.bridge.noteApproval({ name: 'bash', kind: 'allow_always', mode: 'acceptEdits' });
+  assert.equal((await call({ toolCallId: 'call-2' })).isError, false, 'allow always covers later calls');
+  assert.equal((await call({ toolCallId: 'call-3' })).isError, false);
+  assert.equal((await f.bridge.callTool({ name: 'bash', arguments: {}, toolCallId: 'call-4', permission: { permission: 'plan', agent: 'claude' } })).isError, true, 'switching to plan revokes the standing approval');
+});
+
 test('Host tool results carry stored images as MCP image content and fall back to a placeholder', async () => {
   const image = { type: 'image', attachment: { attachmentId: 'a1', mediaType: 'image/png' } };
   const make = readImage => fixture({ definitions: [definition('read_image')], readImage, execute: async () => ({ results: [{ result: { content: [image], isError: false } }] }) });

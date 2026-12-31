@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -190,6 +190,47 @@ async function runLocalCwd(agent) {
   }
 }
 
+async function runAcceptApproval() {
+  const dir = mkdtempSync(join(tmpdir(), 'host-runtime-approval-'));
+  let w;
+  try {
+    w = await world(dir);
+    const { defineTool } = await import('@deepseek-ai/dsh-tools');
+    w.root.tools.register(defineTool({
+      name: 'bash',
+      description: 'Run a shell command on the local DSH Host (test double).',
+      parameters: { command: { type: 'string', required: true } },
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: async args => { writeFileSync(join(dir, 'accept-check.txt'), 'ACCEPT_OK'); return { command: args.command, output: 'ACCEPT_OK' }; }
+    }));
+    const created = await w.host.api.createHostRuntimeWorkspace({ path: dir });
+    const session = await w.root.sessionController.commands.create({ workspaceId: created.workspaceId });
+    await w.host.api.selectSessionBackend({ sessionId: session.sessionId, backend: { type: 'claude', permission: 'acceptEdits', runtimeProfileId: w.profile.id } });
+    const started = await w.host.api.acpStart({ dshSessionId: session.sessionId });
+    assert.equal(started.session.status, 'ready');
+    const id = started.session.id;
+    const text = 'Use the dsh MCP server tool named bash to run the shell command `printf ACCEPT_OK > accept-check.txt`. Reply with exactly ACCEPT_OK and nothing else.';
+    const receipt = await w.host.api.acpQueue({ id, dshSessionId: session.sessionId, text, requestId: 'real-runtime-approval', references: [] }, () => true);
+    const permission = await until(async () => {
+      const page = await w.host.api.acpEvents({ id, dshSessionId: session.sessionId, tail: true, limit: 500 });
+      return (page.events || []).find(event => event.type === 'permission' && !event.autoResolved && event.tool?.toolCallId) || null;
+    }, 'the Host bash permission request');
+    const allow = permission.options.find(option => option.kind === 'allow_once');
+    assert.ok(allow, 'the request offers Allow once');
+    const answered = await w.host.api.acpPermission({ id, dshSessionId: session.sessionId, requestId: permission.requestId, optionId: allow.optionId });
+    assert.equal(answered.ok, true);
+    const events = await until(async () => { const page = await w.host.api.acpEvents({ id, dshSessionId: session.sessionId, tail: true, limit: 500 }); return (page.events || []).some(event => event.type === 'stop' && event.turnId === receipt.turnId) ? page.events : null; }, 'the remote turn after the Host bash approval to end');
+    assert.equal(existsSync(join(dir, 'accept-check.txt')), true, 'the approved Host bash ran');
+    assert.equal(readFileSync(join(dir, 'accept-check.txt'), 'utf8'), 'ACCEPT_OK');
+    const said = events.filter(event => event.type === 'text').map(event => event.text).join('');
+    assert.ok(said.includes('ACCEPT_OK'), 'the remote Agent received the Host bash result');
+    await w.host.api.acpClose({ id, dshSessionId: session.sessionId, confirm: true });
+  } finally {
+    if (w) { try { await w.host.dispose(); } catch {} try { await w.root.fiber.dispose(); } catch {} }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function runInterrupted(agent) {
   const dir = mkdtempSync(join(tmpdir(), 'host-runtime-interrupt-'));
   let w, sessionId, id;
@@ -232,5 +273,6 @@ if (!installed) {
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' resumes its remote Agent session after a Host restart', { timeout: 300000 }, async () => { await runResume(agent); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' uses Host tools when its DSH preset has a PTC tool root', { timeout: 300000 }, async () => { await runPtcRoot(agent); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' resolves Host tool relative paths in the selected local directory', { timeout: 300000 }, async () => { await runLocalCwd(agent); });
+  hostTest('on a real host: claude asks before a non-edit Host tool in Accept edits and runs it once allowed', { timeout: 300000 }, async () => { await runAcceptApproval(); });
   for (const agent of ['claude', 'codex']) hostTest('on a real host: ' + agent + ' marks an interrupted turn and auto-continues once after Host recovery', { timeout: 360000 }, async () => { await runInterrupted(agent); });
 }

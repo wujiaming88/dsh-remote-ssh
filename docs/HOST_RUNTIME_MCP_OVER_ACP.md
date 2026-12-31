@@ -8,7 +8,7 @@
 
 Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-tool-bridge.js`、`lib/host-tool-policy.js`、`lib/acp.js`、`lib/acp-transport.js`、`lib/workspaces.js`、`lib/workspace-backend.js`、`lib/index.js` 及客户端设置/工作区/SessionSetup/Chat 中。
 
-已验证（devbox2 真机，Claude Code + Codex）：Host MCP 工具调用读写本机文件；Host 优雅退出后新 Host `acpResume` 恢复同一远端会话；中断回合在安全判定通过时自动继续一次（不重发原消息）；DSH 默认 `ptc` 预设（模型可见工具根只有 `run_code`）下 Host 仍能列出并执行注册工具；Host 工具的相对路径按所选本机目录解析。定向单测/功能测试覆盖 Host Runtime 配置、工作区创建/删除/失败清理、权限映射、工具桥、MCP over ACP v2 传输、远端 watchdog、中断恢复与自动继续、客户端工作区/设置/SessionSetup/对话提示。
+已验证（devbox2 真机，Claude Code + Codex）：Host MCP 工具调用读写本机文件；Host 优雅退出后新 Host `acpResume` 恢复同一远端会话；中断回合在安全判定通过时自动继续一次（不重发原消息）；DSH 默认 `ptc` 预设（模型可见工具根只有 `run_code`）下 Host 仍能列出并执行注册工具；Host 工具的相对路径按所选本机目录解析；Claude 的 Accept edits 下 `bash` 等非编辑 Host 工具会向用户发出审批卡片，允许后执行（允许一次/本会话）。定向单测/功能测试覆盖 Host Runtime 配置、工作区创建/删除/失败清理、权限映射、工具桥、MCP over ACP v2 传输、远端 watchdog、中断恢复与自动继续、客户端工作区/设置/SessionSetup/对话提示。
 
 与设计草案的偏差与边界：
 
@@ -32,6 +32,7 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | Host 侧 ACP Client 与 MCP Provider 声明/调用 | `host-mcp-provider.test.mjs`、`acp-v2-transport.test.mjs`（Host MCP bridge…） |
 | DSH 工具复用：权限矩阵、工具清单快照、Agent 作用域执行、失败/取消、图片 | `host-tool-bridge.test.mjs` |
 | 权限请求按 Host 模式自动判定（Claude 名称与 Codex 已宣布标题） | `host-runtime-interruption.test.mjs`（Host MCP permission requests…） |
+| Accept edits 下非编辑 Host 工具向用户询问，允许一次/本会话，切换模式后失效 | `host-runtime-interruption.test.mjs`、`host-tool-bridge.test.mjs`、`host-runtime-real-host.test.mjs`（claude asks before a non-edit Host tool…） |
 | Host 恢复、中断安全判定、自动继续一次、手动继续 | `host-runtime-interruption.test.mjs`、`host-runtime-real-host.test.mjs`、`coverage-client-views-j.test.mjs` |
 | 锁屏保活断言 | `modern-host.test.mjs`（Host preferences / keepAwake） |
 | 长空闲不进入 durable 休眠/释放 | `modern-host.test.mjs`（Host Runtime Session starts… + ownerGovernor sweep） |
@@ -41,9 +42,9 @@ Host Runtime 模式已实现，代码在 `lib/host-mcp-provider.js`、`lib/host-
 | 现有 durable 模式回归 | `acp-runtime-*`、`acp-v2-transport`、`durable-runtime-trust` 等定向用例；全量运行中 5 项既有失败已在 `origin/main` 复现 |
 | DSH `ptc` 预设工具根下 Host 工具可见且可执行 | `host-tool-bridge.test.mjs`（PTC-root Agent…）、`host-runtime-real-host.test.mjs`（uses Host tools when its DSH preset has a PTC tool root） |
 | Host 工具相对路径按所选本机目录解析 | `host-runtime-real-host.test.mjs`（resolves Host tool relative paths in the selected local directory） |
-| devbox2 真机 Claude Code + Codex：工具调用、Host 重启恢复、中断自动继续、PTC 工具根、本机相对路径 | `host-runtime-real-host.test.mjs`（10 个用例一次全通过） |
+| devbox2 真机 Claude Code + Codex：工具调用、Host 重启恢复、中断自动继续、PTC 工具根、本机相对路径、Accept edits 审批 | `host-runtime-real-host.test.mjs`（11 个用例一次全通过） |
 
-需求项统计：18/18 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
+需求项统计：19/19 已映射到自动化功能测试（100%）；其中真机项 1/1 覆盖 Claude Code 与 Codex。
 
 ## 0. 结论摘要
 
