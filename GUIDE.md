@@ -48,13 +48,17 @@
 ### 工作区与会话
 
 1. **设置 → 炼丹炉**：新增 key/Kerberos 连接，或从 SSH config 选取配置后明确保存；测试连接。
-2. **添加工作区 → 远端工作区**：只选择连接、目录，以及可选的独立 worktree，不选择 Agent。
+2. **添加工作区**：选择工作区模式。**远端 SSH** 只选择连接、目录以及可选的独立 worktree，不选择 Agent；**Host Runtime** 选择本机目录并可预设新会话默认的 Agent、权限与 Runtime 主机；**本机 DSH** 只选择本机目录。
 3. 点击工作区的原生 **新会话**，在主会话页选择 **Claude Code / Codex / Pi / TRAE / Hermes** 和权限，再点击 **开始会话**。公共界面仍取 ACP v2 最大公约数，高级能力按所选 Agent 的 capability 渐进显示：Claude、Codex、Pi 会在选择 Agent 后读取 `session/options`，主表单显示模型和思考级别（含如 Claude 的 `ultracode`、Codex 的 `collaboration_mode` 等额外配置项）；其余字段收进 **高级设置** 弹窗：有额外 Agent 模式时可在权限模式之外选择；`systemPrompt` 支持追加或覆盖（仅广告 override 的 Agent）；额外工作目录以列表添加/移除（绝对路径，最多 16 个）；MCP servers 为 JSON（TRAE v1 仅支持 HTTP），可在弹窗内格式化；恢复会话 ID 可手填、清除，或从远端会话列表选择。弹窗按钮会汇总已配置项数，也可一键重置；校验失败会自动打开对应弹窗。这些选择随会话创建一起传给 Agent。高级设置弹窗内以紧凑操作行提供“远端会话”（分页查看、打开/继续、查询状态（仅广告 `session/status` 的 Agent）并删除（仅广告 `session/delete` 的 Agent））与“登录与配额”面板（只读显示 Agent 自身上报的登录状态、当前账户、模型服务/网关与配额（仅广告这些能力的 Agent），未上报配额不代表没有额度）。从恢复会话字段打开列表时，它也在同一弹窗内展开；选中后留在弹窗并填回会话 ID；关闭高级设置会停止已打开列表和状态面板的实时监听。TRAE CLI 与 Hermes 仍使用 ACP v1：TRAE 可用的系统指令、额外目录、HTTP MCP 与远端会话列表会显示，Hermes 只显示其列表/恢复能力；v1 不提供的新建前模型预览、删除与状态查询保持隐藏并说明原因。设置页的工作区路径单独显示并可完整换行（超长不截断），Agent 与权限模式以带标签的字段呈现。权限默认 Accept edits（Pi 与 TRAE CLI 为其自身策略）；Bypass 必须明确确认；确认后修改模型、思考级别或其他高级设置不会撤销确认，只有切换权限模式或更换 Agent 才会清除确认。 Hermes 的三个权限选项对应它自己的三种模式，只管文件修改：终端命令是否先询问由 Hermes 自己的配置决定。Hermes 不支持把消息插入正在运行的一轮（只能排队），不支持按路径附加远端文件（内容可作为文字发送），不上报费用；它正在回答时不能打开侧边对话，一轮结束后才能打开。在一台主机上第一次启动 Hermes 可能需要几分钟。未选择前不启动远端 Agent，也不绑定工作区默认值。
 4. 缺少依赖时，查看「准备远端运行环境」计划并确认。错误留在对应远端页面，不偷偷改用本机 DSH 执行。
 
 已选 Agent 后，主会话页顶部也提供 **新建会话**，可在同一工作区重新选择 Agent，并保留当前会话。该入口始终创建独立会话，避免原生工作区入口复用尚未发送消息的空白会话。
 
-本机目录入口使用原生 DSH；远端工作区提供 Claude/Codex/Pi/TRAE CLI/Hermes，不提供一个只能操作本机空目录的虚假 DSH 远端选项。本机目录选择仍调用 DSH 原生选择器。
+本机目录入口提供原生 DSH 与 Host Runtime 两种模式；普通本机工作区使用原生 DSH。远端 SSH 工作区提供 Claude/Codex/Pi/TRAE CLI/Hermes，不提供一个只能操作本机空目录的虚假 DSH 远端选项。本机目录选择仍调用 DSH 原生选择器。
+
+### Host Runtime（本机 DSH 工作区 + 远端 Agent Runtime）
+
+在 **添加工作区** 中选择 **Host Runtime**，选择本机目录，并可预设新会话默认的 Agent、权限和 Runtime 主机。创建后，文件、终端、Git 与工具都在本机 DSH 工作区执行；远端只运行 Claude Code 或 Codex 的 Agent 循环（仅这两个 Agent 可选），通过 Host 声明的 `dsh` MCP 工具读写项目，ACP 工作目录是远端临时 scratch 目录。新会话仍可选择或修改 Agent、权限和 Runtime 主机；设置页可配置默认 Runtime 主机、锁屏保活（默认开启）与 Host 恢复后的自动继续（默认关闭）。会话是 Host-bound：Host 离线时当前轮停止，恢复后接续同一远端 ACP 会话；不安全的被中断轮次不会自动重放，可手动继续。Host Runtime 工作区标题以 `✦` 开头，远端 SSH 以 `↗` 开头，本机 DSH 保持无前缀；同一本机目录可以与原生工作区并存，新建目录只创建一个 Host Runtime 工作区。权限卡沿用 DSH 原生审批样式；Accept edits / Auto 下非编辑 Host 工具会询问，Auto 中允许的调用以 `workspace-write` 执行，需要工作区外写入时使用 Bypass。模型调用、登录与计费仍在远端 Agent。完整设计与边界见 [docs/HOST_RUNTIME_MCP_OVER_ACP.md](./docs/HOST_RUNTIME_MCP_OVER_ACP.md)。
 
 ### 执行主机（实验性，用 DSH 自己的 Agent 在远端目录执行）
 
