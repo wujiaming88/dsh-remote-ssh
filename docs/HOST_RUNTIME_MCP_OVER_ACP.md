@@ -270,7 +270,7 @@ Host Provider 复用 DSH 当前会话可见的工具注册表（`ctx.tools` / `c
 
 三种模式都保留底部说明「Agent 和权限在新建会话时选择；同一工作区可使用不同 Agent」。同一本机目录允许同时创建原生 DSH 工作区和 Host Runtime 工作区：两者是独立的工作区记录/身份；用户在该目录下按所选工作区决定模式（原生 DSH 或远端 Runtime）。
 
-工作区标题用模式图标而不是文字后缀：Host Runtime 以 `✦` 开头，远端 SSH 以 `↗` 开头，本机 DSH 保持无图标。旧版本写入的 ` · Host Runtime` 后缀在 Host 启动时迁移为 `✦`，插件配置里保存不带图标的名称。添加工作区的模式选择器、编辑工作区的模式块和会话顶部栏使用同一套图标（Host Runtime 为 sparkle，远端 SSH 为 external-link，本机 DSH 为 folder）；会话顶部栏的图标带模式名称的 tooltip 与 `aria-label`。
+工作区标题用模式图标而不是文字后缀：Host Runtime 以 `✦` 开头，远端 SSH 以 `↗` 开头，本机 DSH 保持无图标。旧版本写入的 ` · Host Runtime` 后缀在 Host 启动时迁移为 `✦`；启动迁移只改 DSH 标题，不改写插件配置（新建/更新时配置保存不带图标的名称）。添加工作区的模式选择器、编辑工作区的模式块和会话顶部栏使用同一套图标（Host Runtime 为 sparkle，远端 SSH 为 external-link，本机 DSH 为 folder）；会话顶部栏的图标带模式名称的 tooltip 与 `aria-label`。
 
 编辑工作区时，对话框顶部以只读的「工作区模式」块显示 Host Runtime、远端 SSH 或本机 DSH，并说明模式在创建后不可修改；名称输入框仍可改名，模式块不随名称变化。
 

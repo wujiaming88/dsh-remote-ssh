@@ -38,15 +38,15 @@ test('startup removes only the empty native sibling an older Host Runtime build 
   assert.deepEqual((await run({ host, sibling: { ...sibling, title: 'other' } })).deleted, [], 'a different native workspace is kept');
 });
 
-test('startup gives plugin workspaces their mode glyph and removes the old Host Runtime suffix', async () => {
+test('startup gives plugin workspaces their mode glyph without rewriting the stored configuration', async () => {
   titles = [];
   const legacy = await run({ host: { ...host, title: 'local' }, sibling: null });
   assert.deepEqual(titles, ['✦ local']);
-  assert.deepEqual(legacy.configs, [[['w1', 'local']]], 'the stored title loses the old suffix');
+  assert.deepEqual(legacy.configs, [], 'startup does not edit the configuration during activation');
   titles = [];
   const oldSuffix = await run({ host: { ...host, title: 'local · Host Runtime' }, sibling: null });
   assert.deepEqual(titles, ['✦ local']);
-  assert.deepEqual(oldSuffix.configs, [[['w1', 'local']]]);
+  assert.deepEqual(oldSuffix.configs, []);
   titles = [];
   const newIcon = await run({ host: { ...host, title: '✦ local' }, sibling: null, workspaces: [{ id: 'w1', mode: 'host-runtime', mirrorPath: '/local', shellWorkspaceId: 'host', title: 'local' }] });
   assert.deepEqual(titles, []);
@@ -64,11 +64,11 @@ test('startup gives remote workspaces their own mode glyph and keeps a custom na
   });
   await api.normalizeWorkspaceTitles();
   assert.deepEqual(titles, ['↗ devbox2']);
-  assert.deepEqual(configs, [[['w2', 'devbox2']]], 'the generic stored title follows the name the workspace already had');
+  assert.deepEqual(configs, [], 'startup does not rewrite the generic stored title');
   titles.length = 0;
   remote.title = 'my remote';
   snapshot.workspaces = [{ ...snapshot.workspaces[0], title: 'my remote' }];
   await api.normalizeWorkspaceTitles();
   assert.deepEqual(titles, ['↗ my remote'], 'a name changed in DSH is kept under the remote icon');
-  assert.deepEqual(configs, [[['w2', 'devbox2']]], 'and the stored title is not rewritten again');
+  assert.deepEqual(configs, []);
 });
