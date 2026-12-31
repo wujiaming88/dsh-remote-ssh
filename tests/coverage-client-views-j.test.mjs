@@ -333,6 +333,7 @@ if (!installed || !uiDeps) {
     const page = setup(await mount(SessionSetup, { backend: { sessionId: 'dsh-no-host', hostRuntime: true, workspace: { remotePath: '/local/project' } }, onSelected: () => {} }));
     try {
       await settle();
+      assert.match(text(page.section()), /尚无可用连接配置/, 'the missing connection profiles are named before starting');
       const agentTrigger = () => one(all(page.section(), '.rssh-session-setup-field').find(node => text(one(node, '.rssh-session-setup-field-label')) === 'Agent'), '.rssh-selector');
       await pick(agentTrigger(), 'claude');
       assert.equal(page.start().disabled, true, 'no Runtime host is available');

@@ -1422,6 +1422,25 @@ if (!installed || !uiDeps) {
       assert.deepEqual(noId.changed, []); assert.deepEqual(noId.cancelled, []);
     } finally { await noId.unmount(); }
   });
+  test('a Host Runtime workspace waits for its Runtime host profiles and cannot be created when none exist', async () => {
+    let resolveProfiles = () => {};
+    const profilesPending = new Promise(resolve => { resolveProfiles = resolve; });
+    answer('listProfiles', () => profilesPending);
+    answer('getHostPreferences', { ok: true, hostRuntime: { defaultProfileId: '', autoContinue: false, keepAwake: true } });
+    answer('directoryPicker', { ok: true, path: '/local/project' });
+    const page = await openFlow();
+    try {
+      await act(async () => { await sleep(5); });
+      await clickOn(page.button('Host Runtime'));
+      await clickOn(page.dialog().querySelector('.rssh-flow-directory')); await act(async () => { await sleep(5); });
+      assert.match(page.dialog().querySelector('.rssh-flow-directory').textContent, /\/local\/project/);
+      assert.equal(page.button('创建 Host Runtime 工作区').disabled, true, 'the defaults are not ready while the connection profiles are still loading');
+      await act(async () => { resolveProfiles({ ok: true, profiles: [] }); await sleep(5); });
+      assert.match(page.text(), /尚无连接配置/, 'without a Runtime host the reason is said');
+      assert.equal(page.button('创建 Host Runtime 工作区').disabled, true, 'a Host Runtime workspace needs a Runtime host to run a Session');
+      assert.deepEqual(asked('createHostRuntimeWorkspace'), []);
+    } finally { await page.unmount(); }
+  });
   // ---- settings.js ----
   const { SettingsSection, profilePayload } = await import('../src/client/settings.js');
   const profile = (id, extra = {}) => ({ id, name: 'box ' + id, host: 'h' + id + '.example', user: 'me', port: 22, authMethod: 'key', keyPath: '', remoteRoot: '~', proxyJump: '', ...extra });

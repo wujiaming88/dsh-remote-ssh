@@ -34,6 +34,7 @@ export const messages = {
     'session.setup.mcpField': 'MCP servers（JSON）',
     'session.setup.runtimeHostField': '远端 Runtime 主机',
     'session.setup.runtimeHostHint': 'Agent 在远端运行，工具仍在本机 DSH 执行。',
+    'session.setup.runtimeHostNone': '尚无可用连接配置，请先在设置中创建连接配置，再开始会话。',
     'session.setup.runtimeHostRequired': '请选择远端 Runtime 主机。',
     'session.setup.mcpPlaceholder': '[{"name":"example","type":"stdio","command":"/usr/bin/foo","args":[],"env":[]}]',
     'session.setup.mcpHint': '以 JSON 数组配置 MCP servers；stdio 的 command 需为绝对路径。敏感 env/headers 会保存到本地配置。',
@@ -130,6 +131,7 @@ export const messages = {
     'session.setup.mcpField': 'MCP servers (JSON)',
     'session.setup.runtimeHostField': 'Remote runtime host',
     'session.setup.runtimeHostHint': 'The Agent runs remotely; tools still run on the local DSH host.',
+    'session.setup.runtimeHostNone': 'No connection profiles are available. Create one in Settings before starting a session.',
     'session.setup.runtimeHostRequired': 'Choose a remote runtime host.',
     'session.setup.mcpPlaceholder': '[{"name":"example","type":"stdio","command":"/usr/bin/foo","args":[],"env":[]}]',
     'session.setup.mcpHint': 'Configure MCP servers as a JSON array; a stdio command must be absolute. Sensitive env/headers are saved to the local config.',
@@ -296,6 +298,7 @@ export function SessionSetup({ backend, onSelected }) {
     runtimeProfileId: defaults?.profileId || '' });
   const [runtimeProfiles, setRuntimeProfiles] = React.useState([]);
   const [runtimeProfilesError, setRuntimeProfilesError] = React.useState('');
+  const [runtimeProfilesLoaded, setRuntimeProfilesLoaded] = React.useState(false);
   const [preview, setPreview] = React.useState(EMPTY_PREVIEW);
   const [remote, setRemote] = React.useState(EMPTY_REMOTE);
   const [agentStatus, setAgentStatus] = React.useState(EMPTY_AGENT_STATUS);
@@ -322,6 +325,7 @@ export function SessionSetup({ backend, onSelected }) {
       if (!profiles?.ok) { setRuntimeProfilesError(formatError(profiles)); return; }
       const list = Array.isArray(profiles.profiles) ? profiles.profiles : [];
       setRuntimeProfiles(list);
+      setRuntimeProfilesLoaded(true);
       const preferred = preferences?.ok && preferences.hostRuntime?.defaultProfileId;
       setForm(current => {
         if (!list.length) return current;
@@ -642,7 +646,7 @@ export function SessionSetup({ backend, onSelected }) {
             h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.runtimeHostField')),
             h(Select, { label: t('session.setup.runtimeHostField'), value: form.runtimeProfileId, disabled: disabled || !runtimeProfiles.length, align: 'start',
               options: runtimeProfiles.map(profile => ({ id: profile.id, label: profile.name || `${profile.user}@${profile.host}` })), onChange: value => change('runtimeProfileId', value) }),
-            runtimeProfilesError ? h('span', { className: 'rssh-session-setup-note', role: 'alert' }, runtimeProfilesError) : h('span', { className: 'rssh-session-setup-note' }, t('session.setup.runtimeHostHint'))) : null,
+            runtimeProfilesError ? h('span', { className: 'rssh-session-setup-note', role: 'alert' }, runtimeProfilesError) : h('span', { className: 'rssh-session-setup-note' }, t(runtimeProfilesLoaded && !runtimeProfiles.length ? 'session.setup.runtimeHostNone' : 'session.setup.runtimeHostHint'))) : null,
           h('div', { className: 'rssh-session-setup-field' },
             h('span', { className: 'rssh-session-setup-field-label' }, t('session.setup.agentField')),
             h(Select, { label: t('rssh.flow.backend'), value: form.type, options: agents, disabled, align: 'start',

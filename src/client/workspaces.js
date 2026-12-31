@@ -290,6 +290,7 @@ function OpenRemoteWorkspaceFlow(props) {
     : mode === 'host-runtime' ? t('rssh.flow.createHostRuntime') : t('rssh.flow.createNative');
   const primaryDisabled = mode === 'remote'
     ? disabled || loading || !form.profileId || !form.remotePath.trim() || !!recovery
+    : mode === 'host-runtime' ? disabled || !localPath || loading || !!profileError || profiles.length === 0
     : disabled || !localPath;
   const primaryAction = () => {
     if (mode === 'remote') create();
@@ -316,7 +317,7 @@ function OpenRemoteWorkspaceFlow(props) {
     h('div', { className: 'rssh-flow-defaultsGrid' },
       fieldGroup(t('rssh.flow.defaultAgent'), h(Select, { label: t('rssh.flow.defaultAgent'), value: defaultAgent, options: agentOptions, disabled, align: 'start', icon: h(AgentMark, { agent: defaultAgent }), onChange: setDefaultAgent })),
       fieldGroup(t('rssh.flow.defaultPermission'), h(Select, { label: t('rssh.flow.defaultPermission'), value: defaultPermission, options: permissionOptions, disabled, align: 'start', icon: h(NativeIcon, { name: 'permission', size: 16 }), onChange: setDefaultPermission })),
-      fieldGroup(t('rssh.flow.defaultRuntimeHost'), h(Select, { label: t('rssh.flow.defaultRuntimeHost'), value: runtimeProfileId, options: [{ id: '', label: t('rssh.flow.chooseProfile') }, ...profileOptions], disabled: disabled || loading || profiles.length === 0, align: 'start', onChange: setRuntimeProfileId }))));
+      fieldGroup(t('rssh.flow.defaultRuntimeHost'), h(Select, { label: t('rssh.flow.defaultRuntimeHost'), value: runtimeProfileId, options: profiles.length ? profileOptions : [{ id: '', label: t('rssh.flow.chooseProfile') }], disabled: disabled || loading || profiles.length === 0, align: 'start', onChange: setRuntimeProfileId }))));
   return h(ui.Modal, { open: true, className: 'rssh-flow-dialog', title: t('rssh.flow.title'), closeLabel: t('rssh.flow.close'), onClose: cancel,
     footer: h(React.Fragment, null,
       h(ui.Button, { disabled: delivered || !!props.busy, onClick: cancel }, t('rssh.flow.cancel')),

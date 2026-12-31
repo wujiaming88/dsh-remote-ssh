@@ -1189,6 +1189,23 @@ test('a Host Runtime workspace creation that fails after making its DSH workspac
     f.root.workspaceRegistry.environments.setResources = setResources;
     assert.equal(f.raw.workspacesV3.some(w => w.mode === 'host-runtime'), false, 'nothing is registered');
     assert.equal((await f.root.workspaceRegistry.findByMainDirectory(target)).length, 0, 'the DSH workspaces created for the attempt are removed');
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: join(target, 'missing') }), { code: 'invalid_workspace', message: 'The local directory does not exist or cannot be accessed' });
+    const file = join(target, 'file.txt'); await writeFile(file, 'x');
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: file }), { code: 'invalid_workspace', message: 'The local path is not a directory' });
+    assert.equal((await f.root.workspaceRegistry.findByMainDirectory(target)).length, 0, 'a path that is not a directory registers nothing');
+  } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
+});
+test('a Host Runtime workspace whose config write fails removes the DSH workspace it made', async () => {
+  const f = await fixture();
+  const target = await local();
+  try {
+    const editor = f.root.configEditor;
+    const edit = editor.edit;
+    editor.edit = async () => { throw new Error('config write failed'); };
+    await assert.rejects(f.host.api.createHostRuntimeWorkspace({ path: target }), /config write failed/);
+    editor.edit = edit;
+    assert.equal(f.raw.workspacesV3.some(w => w.mode === 'host-runtime'), false, 'the plugin config is unchanged');
+    assert.equal((await f.root.workspaceRegistry.findByMainDirectory(target)).length, 0, 'the DSH workspace made for the attempt is removed');
   } finally { await rm(target, { recursive: true, force: true }); await f.close(); }
 });
 }

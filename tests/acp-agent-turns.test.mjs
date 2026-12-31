@@ -257,3 +257,17 @@ test('read back later: an open turn is running only while the owner says so, and
   assert.equal(Object.values(rebuilt.turns)[1].status, 'interrupted', 'an owner rebuilt on the host reports the Session idle: the turn is read as ended')
   assert.equal(Object.values(rebuilt.turns)[1].stopReason, 'lost', 'and never as completed')
 })
+
+test('a lost connection is logged once with its code and last stderr', async t => {
+  const warnings = []
+  const f = await fixture(t, { logger: { warn: (...args) => warnings.push(args) } }).start()
+  try {
+    f.session.lastStderr = 'bash: noise\nRead from remote host 10.0.0.1: Broken pipe\n'
+    f.kill(Object.assign(new Error('ACP connection closed'), { code: 'acp_error' }))
+    f.kill(Object.assign(new Error('ACP adapter 退出（code=255）'), { code: 'adapter_exit' }))
+    assert.equal(warnings.length, 1, 'one fatal connection is logged once')
+    assert.equal(warnings[0][1], 'acp_error')
+    assert.match(warnings[0][2], /ACP connection closed/)
+    assert.match(warnings[0][3], /Read from remote host 10\.0\.0\.1: Broken pipe/)
+  } finally { await f.session.close() }
+})
